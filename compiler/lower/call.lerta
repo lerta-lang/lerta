@@ -1,0 +1,120 @@
+# Lowers calls, constructions and the reads of members.
+import Call, construction_arguments, Identifier, Member from '../ast'
+import BuiltinMethod from '../checker/builtins'
+import EnumValue, InterfaceProperty, Method, Property, PropertyKind from '../checker/member_targets'
+import info_of from '../checker/object_types'
+import
+  CodableConversion, CollectionMaker, Constructor, EnumQuery, ExternReference, FunctionReference,
+  LocalFunction, Reference
+from '../checker/references'
+import arguments_of from '../checker/shared'
+import '../core/core' as core
+import lower_expression from './expression'
+import Lowering, type_of, unsupported from './lower'
+import ObjectType, RecordType, Type from '../types'
+
+# A call: of a method, of the instance of a generic function, of a function written in Lerta or in
+# C by its name, a construction, or a call of a function value, which is evaluated before the
+# arguments.
+export lower_call := (l: Lowering, call: Call, type: Type): core.Expr ->
+  unsupported 'intrinsic call' if call in l.facts.intrinsic_calls
+  callee := call.callee
+  if callee is Identifier
+    reference := l.facts.references[callee]
+    if reference is Constructor
+      return lower_construction(l, call, reference.type)
+  (values, target) := callee_of(l, call)
+  lowered := [
+    for argument in arguments_of(l.facts, call)
+      lower_expression(l, argument)
+  ]
+  core.Call(type, callee: target, arguments: values + lowered, position: call.position)
+
+# What the call calls, and the values that it passes before the arguments: a method's object, or a
+# function value.
+callee_of := (l: Lowering, call: Call): (core.Expr[], core.Callee) ->
+  callee := call.callee
+  if callee is Member
+    return member_callee(l, call, callee)
+  return ([], core.InstanceCallee(instance)) if instance := l.facts.instances[call]?.instance
+  if callee is Identifier
+    reference := l.facts.references[callee]
+    case reference
+      when FunctionReference
+        return ([], core.FunctionCallee(reference, type: type_of(l, callee)))
+      when ExternReference
+        return ([], core.ExternCallee(symbol: reference.symbol, type: type_of(l, callee)))
+      when CollectionMaker, CodableConversion, EnumQuery, LocalFunction
+        unsupported called_name(reference)
+      else pass
+  closure := lower_expression(l, callee)
+  ([closure], core.ValueCallee(closure.type))
+
+# A method, called on its object, or a field that holds a function, read before the arguments: the
+# checker lets a member be called only if it is one of the two.
+member_callee := (l: Lowering, call: Call, member: Member): (core.Expr[], core.Callee) ->
+  target := l.facts.members[member]
+  unless target is Method
+    closure := lower_expression(l, member)
+    return ([closure], core.ValueCallee(closure.type))
+  { source } := target
+  object := lower_expression(l, member.object)
+  type := type_of(l, member)
+  name := member.name.name
+  if source is BuiltinMethod
+    return ([object], core.BuiltinCallee(source, name, type))
+  ([object], core.MethodCallee(source, type, name, instance: l.facts.instances[call]?.instance))
+
+# What a call that lowering does not lower yet calls, by its kind.
+called_name := (reference: Reference) ->
+  case reference
+    when CollectionMaker then 'collection maker'
+    when CodableConversion then 'codable conversion'
+    when EnumQuery then 'enum query'
+    else 'local function'
+
+lower_construction := (l: Lowering, call: Call, type: ObjectType) ->
+  arguments := [
+    for argument in construction_arguments(call)
+      core.Argument(name: argument.name.name, value: lower_expression(l, argument.value))
+  ]
+  core.Construct(type, arguments, position: call.position)
+
+# A member that is read: a member of an enum, a member of an interface value, a field, narrowed
+# where it is read, or a property of a builtin type; never a method, as the checker rejects one that
+# is not called, or, where a function is expected, replaces it with a function literal that calls it
+# (see NodeFacts.replacements).
+export lower_member := (l: Lowering, member: Member, type: Type): core.Expr ->
+  target := l.facts.members[member]
+  position := member.position
+  case target
+    when EnumValue then core.Constant(type, position, text: "#{target.index}")
+    when InterfaceProperty
+      object := lower_expression(l, member.object)
+      core.InterfaceRead(type, position, object, index: target.index)
+    else
+      kind := (target as Property!).kind
+      object := lower_expression(l, member.object)
+      name := member.name.name
+      if property := builtin_property(kind)
+        return core.Property(type, position, object, property)
+      declared := declared_field_type(l, object.type, name) else type
+      core.Field(type, position, object, name, declared)
+
+# The builtin property of the kind, or nil for a field.
+builtin_property := (kind: PropertyKind): core.BuiltinProperty? ->
+  case kind
+    when FIELD then nil
+    when ARRAY_LENGTH then ARRAY_LENGTH
+    when MAP_LENGTH then MAP_LENGTH
+    when BINARY_LENGTH then BINARY_LENGTH
+    when STRING_BINARY then STRING_BINARY
+
+# The type of the field of the class, struct or anonymous struct; nil for a union, whose members'
+# fields are of the type read.
+declared_field_type := (l: Lowering, object_type: Type, name: String): Type? ->
+  case object_type
+    when RecordType then object_type.fields.find((field) -> field.name == name)!.type
+    when ObjectType
+      info_of(l.program, object_type).fields.find((field) -> field.name.name == name)!.type
+    else nil

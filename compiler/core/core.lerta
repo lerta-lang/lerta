@@ -4,7 +4,10 @@
 # the order in which a construct evaluates its parts, are decided where it is lowered.
 # Nodes are classes, so that passes can key maps by them.
 import Position from '../ast'
+import BuiltinMethod from '../checker/builtins'
+import Instance from '../checker/generics'
 import Itab from '../checker/interface_values'
+import ExtensionSource, InterfaceMethod, OwnMethod, UnionMethod from '../checker/methods'
 import FunctionReference, TopLevelValue from '../checker/references'
 import FunctionType, Type from '../types'
 
@@ -64,16 +67,93 @@ export class Read
     type: Type
     position: Position?
 
-# A function written in Lerta, by its reference, and its own type.
+# A field of a class, a struct or an anonymous struct, or one that every member of a union has: its
+# `declared` type, which the read narrows to `type`; for a union, the type read.
+export class Field
+  args
+    object: Expr
+    name: String
+    declared: Type
+    type: Type
+    position: Position?
+
+# A property of a builtin type: the length of an array, a map or a Binary, or a String's bytes as a
+# Binary.
+export enum BuiltinProperty
+  ARRAY_LENGTH
+  MAP_LENGTH
+  BINARY_LENGTH
+  STRING_BINARY
+
+export class Property
+  args
+    property: BuiltinProperty
+    object: Expr
+    type: Type
+    position: Position?
+
+# A member of an interface value that is no method, by its place in the interface.
+export class InterfaceRead
+  args
+    object: Expr
+    index: Int
+    type: Type
+    position: Position?
+
+# An argument of a construction, by the name of its field.
+export struct Argument
+  name: String
+  value: Expr
+
+# The construction of a class or struct, of the type: its arguments in the order they are written,
+# which they are evaluated in.
+export class Construct
+  args
+    type: Type
+    arguments: Argument[]
+    position: Position?
+
+# A function written in Lerta, by its reference, with its type.
 export struct FunctionCallee
   reference: FunctionReference
   type: Type
 
-# A call, whose `type` is its result's. One with fewer arguments than parameters calls the entry
-# that computes the defaults of the others.
+# The instance of a generic function, whose type is the instance's own (`instance.entry.type`).
+export struct InstanceCallee
+  instance: Instance
+
+# A method written in Lerta, or of an interface or a union, whose object is the call's first
+# argument, with its type at the call, and its instance if it is generic.
+export struct MethodCallee
+  source: OwnMethod | ExtensionSource | InterfaceMethod | UnionMethod
+  name: String
+  type: Type
+  instance: Instance?
+
+# A builtin method of the source, whose object is the first argument too, with its type at the call.
+export struct BuiltinCallee
+  source: BuiltinMethod
+  name: String
+  type: Type
+
+# A C function, with its type.
+export struct ExternCallee
+  symbol: String
+  type: Type
+
+# A function value, the call's first argument, of the type.
+export struct ValueCallee
+  type: Type
+
+export type Callee =
+  FunctionCallee | InstanceCallee | MethodCallee | BuiltinCallee | ExternCallee | ValueCallee
+
+# A call, whose `type` is its result's. One with fewer arguments than parameters, not counting the
+# object of a method or the function value, calls the entry that computes the defaults of the
+# others.
 export class Call
   args
-    callee: FunctionCallee
+    callee: Callee
     arguments: Expr[]
     type: Type
     position: Position?
@@ -160,6 +240,7 @@ export class Jump
 
 export type Expr =
   Constant | Text | Nil | Read | Call | Convert | Present | Operate | Unary | If | Return | Jump
+  Field | Property | InterfaceRead | Construct
 
 # The declaration of a variable with its first value.
 export class Let

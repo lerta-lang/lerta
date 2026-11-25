@@ -2,36 +2,39 @@
 # written: every node gives its value owned, and every operand that a node only reads is held while
 # the later ones are evaluated and released after the node.
 import
-  Assign, Block, Call, Constant, Convert, Discard, Expr, Function, If, Jump, Let, Nil, Operate,
-  Present, Read, Return, Statement, Text, Unary, Var, While
+  Assign, Block, BuiltinProperty, Call, Constant, Construct, Convert, Discard, Expr, Field,
+  Function, If, InterfaceRead, Jump, Let, Nil, Operate, Present, Property, Read, Return, Statement,
+  Text, Unary, Var, While
 from '../core/core'
 import Position from '../ast'
+import emit_length from './array'
 import combine from './assignment'
-import call_user_function, entry_symbol from './call'
+import emit_call, emit_construct from './emit_call'
+import read_any_field from './field'
 import branch_values, merge from './case'
 import
-  emit_assume_no_exception, emit_exception_check, holding, leave_scopes, pop_temporaries,
-  push_temporary
+  emit_assume_no_exception, holding, leave_scopes, pop_temporaries, push_temporary
 from './exceptions'
 import wrapped_type from './expression'
 import emit_return, emit_settling_closure from './function'
 import CodegenLocal, Generator, located_value, SlotLocal, ValueLocal from './generator'
-import emit_interface_value from './interface'
-import emit_if_else from './ir_builder'
+import emit_interface_read, emit_interface_value from './interface'
+import emit_if_else, IrBuilder from './ir_builder'
 import emit_adapter_iter from './iter'
 import binary_constant, emit_release_value, ir_type, ownership from './lerta_ir'
-import emit_box_value, read_local, slot_pointer, slot_tag from './local'
+import emit_box_value, emit_narrowed_owned, read_local, slot_pointer, slot_tag from './local'
+import emit_map_length from './map'
 import apply_binary, invert, negate from './operator'
 import emit_is_present, emit_wrap, nil_constant from './optional'
-import function_reference_symbol, referred_local from './references'
+import referred_local from './references'
 import release_scope, store_in_slot from './statement'
-import emit_extend from './string'
+import emit_binary_length, emit_extend from './string'
 import scalar_operand from './scalar'
-import inner_of, is_kind, is_one_of_kinds, IterType, void_type from '../types'
+import inner_of, InterfaceType, is_kind, is_one_of_kinds, IterType, Type, void_type from '../types'
 
 # The emission of one function: where its variables are, which the generator's scopes hold too, so
 # that a jump or an exception out of a scope releases them.
-class Emitter
+export class Emitter
   args
     g: Generator
   locals: Map<Var, CodegenLocal> = Map()
@@ -150,7 +153,7 @@ emit_while := (e: Emitter, statement: While) ->
   ir.start_block exit_label
 
 # The value of the expression, owned.
-emit := (e: Emitter, expression: Expr): String ->
+export emit := (e: Emitter, expression: Expr): String ->
   at(e, expression.position, -> emit_node(e, expression))
 
 emit_node := (e: Emitter, expression: Expr): String ->
@@ -162,6 +165,18 @@ emit_node := (e: Emitter, expression: Expr): String ->
     when Nil then nil_constant(ir.program, expression.type)
     when Read then read_local(g, local_of(e, expression.variable), expression.type)
     when Call then emit_call(e, expression)
+    when Construct then emit_construct(e, expression)
+    when Field
+      { object, name, type } := expression
+      value := read_any_field(g, emit(e, object), object.type, name, type)
+      emit_narrowed_owned(ir, value, expression.declared, type)
+    when Property
+      { object } := expression
+      emit_property(ir, emit(e, object), object.type, expression.property)
+    when InterfaceRead
+      { object } := expression
+      interface_type := object.type as InterfaceType!
+      emit_interface_read(g, emit(e, object), interface_type, expression.index, expression.type)
     when Convert then emit_convert(e, expression)
     when Present
       { value } := expression
@@ -220,9 +235,16 @@ emit_if := (e: Emitter, expression: If) ->
     return ''
   merge(g, type, branch_values(g, test, then_value, else_value))
 
-# The arguments, each held while the later ones are evaluated, which `use` reads; they are released
+# The operands, each held while the later ones are evaluated, which `use` reads; they are released
 # after it.
-reading_all := (e: Emitter, expressions: Expr[], use: (String[]) -> String) ->
+export reading_all := (e: Emitter, expressions: Expr[], use: (String[]) -> String) ->
+  holding_all(e, expressions, use, true)
+
+# As reading_all, of operands that `use` takes over, which are not released after it.
+export taking_all := (e: Emitter, expressions: Expr[], use: (String[]) -> String) ->
+  holding_all(e, expressions, use, false)
+
+holding_all := (e: Emitter, expressions: Expr[], use: (String[]) -> String, releases: Bool) ->
   g := e.g
   depth := g.temporaries.length
   operands := [
@@ -233,27 +255,9 @@ reading_all := (e: Emitter, expressions: Expr[], use: (String[]) -> String) ->
   ]
   result := use(operands)
   pop_temporaries g, depth
-  for (expression, operand) in expressions.zip(operands)
-    emit_release_value g.ir, operand, expression.type
-  result
-
-# A call that leaves out arguments calls the entry that computes their defaults. A call typed
-# `never` does not come back to the code after it.
-emit_call := (e: Emitter, call: Call) ->
-  g := e.g
-  ir := g.ir
-  { callee, arguments } := call
-  symbol := function_reference_symbol(g, callee.reference)
-  target := entry_symbol(symbol, callee.type, arguments.length)
-  call_with := (operands: String[]) ->
-    typed := ["#{ir_type(ir.program, argument.type)} #{operands[i]}" for argument at i in arguments]
-    result := call_user_function(ir, target, callee.type, typed.join(', '))
-    emit_exception_check g
-    result
-  result := reading_all(e, arguments, call_with)
-  if is_kind(call.type, 'never')
-    ir.emit 'unreachable'
-    ir.start_unreachable()
+  if releases
+    for (expression, operand) in expressions.zip(operands)
+      emit_release_value g.ir, operand, expression.type
   result
 
 emit_convert := (e: Emitter, convert: Convert) ->
@@ -268,3 +272,15 @@ emit_convert := (e: Emitter, convert: Convert) ->
     when ADAPTER
       emit_adapter_iter(ir, operand, convert.itab!.target, (inner_of(type) as IterType!).item)
     when SETTLE then emit_settling_closure(g, operand, value.type, type)
+
+# The builtin property of the object, owned, which it releases: a String's bytes are the String
+# itself, whose reference passes on.
+emit_property := (ir: IrBuilder, object: String, object_type: Type, property: BuiltinProperty) ->
+  released := (value: String) ->
+    emit_release_value ir, object, object_type
+    value
+  case property
+    when STRING_BINARY then object
+    when ARRAY_LENGTH then released(emit_length(ir, object))
+    when MAP_LENGTH then released(emit_map_length(ir, object))
+    when BINARY_LENGTH then released(emit_binary_length(ir, object))

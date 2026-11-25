@@ -2,12 +2,15 @@
 # functions, a node per line, with what it is made of indented under it; a function that is not
 # lowered yet says what stops it.
 import FunctionLiteral from '../ast'
+import Instance from '../checker/generics'
 import NodeFacts, ProgramWide from '../checker/shared'
 import module_functions, trace_name from '../module_functions'
 import lower_function_or_throw, Unsupported from '../lower/lower'
 import
-  Assign, Block, Call, Constant, Convert, ConvertKind, Discard, Expr, If, Jump, Let, Nil, Operate,
-  Present, Read, Return, Statement, Text, Unary, Var, While
+  Assign, Block, BuiltinCallee, Call, Callee, Constant, Construct, Convert, ConvertKind, Discard,
+  Expr, ExternCallee, Field, FunctionCallee, If, InstanceCallee, InterfaceRead, Jump, Let,
+  MethodCallee, Nil, Operate, Present, Property, Read, Return, Statement, Text, Unary, ValueCallee,
+  Var, While
 from './core'
 import quote_bytes from '../dumps'
 import format_type, Type from '../types'
@@ -79,7 +82,7 @@ write_expression := (lines: String[], expression: Expr, indent: String): void ->
     when Nil then line('nil')
     when Read then line("read #{expression.variable.name}")
     when Call
-      line "call #{expression.callee.reference.name}"
+      line "call #{callee_text(expression.callee)}"
       for argument in expression.arguments
         write_expression lines, argument, inner
     when Convert
@@ -105,6 +108,36 @@ write_expression := (lines: String[], expression: Expr, indent: String): void ->
       if value := expression.value
         write_expression lines, value, inner
     when Jump then line(expression.kind == BREAK then 'break' else 'continue')
+    when Field
+      { declared } := expression
+      narrowed := declared != expression.type then " (#{format_type(declared)})" else ''
+      line "field #{expression.name}#{narrowed}"
+      write_expression lines, expression.object, inner
+    when Property
+      line "property #{expression.property == STRING_BINARY then 'binary' else 'length'}"
+      write_expression lines, expression.object, inner
+    when InterfaceRead
+      line "interface member #{expression.index}"
+      write_expression lines, expression.object, inner
+    when Construct
+      line 'construct'
+      for argument in expression.arguments
+        lines.push "#{inner}argument #{argument.name}"
+        write_expression lines, argument.value, inner + INDENT
+
+# What a call calls: a function by its name, an instance by its function's name and its type
+# arguments, a method by its name or by its instance's, a builtin method by its name, a C function
+# by its symbol, or a function value, its first argument.
+callee_text := (callee: Callee) ->
+  case callee
+    when FunctionCallee then callee.reference.name
+    when InstanceCallee then "instance #{instance_text(callee.instance)}"
+    when MethodCallee
+      instance := callee.instance
+      "method #{instance then instance_text(instance) else callee.name}"
+    when BuiltinCallee then "builtin #{callee.name}"
+    when ExternCallee then "extern #{callee.symbol}"
+    when ValueCallee then 'value'
 
 convert_text := (kind: ConvertKind) ->
   case kind
@@ -113,3 +146,8 @@ convert_text := (kind: ConvertKind) ->
     when INTERFACE then 'interface'
     when ADAPTER then 'adapter'
     when SETTLE then 'settle'
+
+# The instance by its function's name and its type arguments, as `first_of<Int>`.
+instance_text := (instance: Instance) ->
+  arguments := [format_type(argument) for argument in instance.type_arguments]
+  "#{instance.entry.name.name}<#{arguments.join(', ')}>"

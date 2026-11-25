@@ -1,0 +1,319 @@
+# The Core of calls, constructions and reads of members that dump-core prints (see
+# tests/cli/dump_core_calls.args), which run as written.
+import './lib/values' as lib
+
+extern lerta_string_equals: (String, String) -> Bool
+
+interface Shape
+  sides: Int
+  area: () -> Int
+  grown: (Int) -> Int
+
+struct Halt: Error
+  message: String
+
+struct Square: Shape
+  side: Int
+  sides := 4
+  area := -> @side * @side
+  scaled := (by = 2) -> @side * by
+  grown := (by: Int) -> @side + by
+  stop := -> throw Halt('stop')
+
+class Counter
+  args
+    label: String?
+    var count = 0
+
+    # A field that holds a function.
+    step: (Int) -> Int
+
+  plus := (n: Int) -> @count + n
+
+  bump := ->
+    @count = @step(@count)
+    @count
+
+struct Circle
+  radius: Int
+  sides := 0
+  area := -> @radius * 3
+  grown := (by: Int) -> @radius + by
+
+struct Tally
+  count: Int?
+
+class Parent
+  args
+    name: String
+  greet := -> @name
+
+class Child
+  args
+    weak parent: Parent!
+    weak guardian: Parent?
+
+struct Holder
+  shape: Shape
+
+struct Named
+  name: String
+  with := (n: Int) -> @name.byte_count() + n
+
+struct Titled
+  name: String
+  title: String
+
+struct Trio
+  a: String
+  b: String
+  c: String
+
+class Stepper
+  args
+    step: (Int) -> Int
+
+class Guest
+  args
+    name: String
+  greet := -> @name + '?'
+
+class Box<T>
+  args
+    value: T
+
+  map := <U>(f: (T) -> U) -> Box(f(@value))
+
+extend<T> T[]
+  counted := -> @length
+
+extend String
+  shouted := -> @ + '!'
+
+# Methods of a struct, a class, an interface, an extend, a generic extend and a union, and one whose
+# default is left out.
+methods := (
+  square: Square, shape: Shape, either: Square | Circle, counter: Counter, items: Int[]
+) ->
+  total := square.area() + shape.area() + counter.bump() + either.area()
+  word := 'hi'.shouted()
+  total + word.byte_count() + square.scaled() + items.counted()
+
+# Fields of a class, of a struct and of an anonymous struct, a field that every member of a union
+# has, fields narrowed where they are read, builtin properties, and a member of an interface value.
+members := (counter: Counter, point: { x: Int, y: Int }, either: Square | Circle, shape: Shape) ->
+  sides := counter.label != nil then counter.label.byte_count() else 0
+  counter.count + point.y + either.sides + sides + shape.sides
+
+narrowed := (tally: Tally, word: String, items: Int[], map: Map<String, Int>) ->
+  count := tally.count != nil then tally.count + 1 else 0
+  count + word.binary.length + items.length + map.length
+
+# A field that every member of a union of classes has, and a method of such a union.
+host_name := (host: Parent | Guest) -> host.name
+
+host_greet := (host: Parent | Guest) -> host.greet()
+
+# Reads of owned values that calls give: a String field of an anonymous struct, a String's bytes,
+# and an Iter that its next takes over.
+recorded := (word: String) -> { name: word }
+
+record_name := (word: String) -> recorded(word).name
+
+temporary_binary := (word: String) -> word.shouted().binary.length
+
+first_step := (items: Int[]) -> items.iter().next()
+
+# Weak fields: one of `T?`, nil once its object is gone, and one of `T!`, which throws then.
+guarded := (child: Child) -> child.guardian != nil
+
+parent_name := (child: Child) -> child.parent.name
+
+# Constructions: with arguments in another order than the fields', with a default, and with an
+# optional field left out.
+made := (word: String, step: (Int) -> Int) ->
+  counter := Counter(step, label: word, count: 2)
+  plain := Counter(step)
+  counter.count + plain.count + (plain.label != nil then 1 else 0)
+
+# A C function, a function value held by a parameter, by a local and by a field, and the instance
+# of a generic function, whose optional result the caller sees as its own, which it differs from
+# where the type argument is optional.
+first_of := <T>(items: T[]): T? -> items.first()
+
+first_present := (items: (Int?)[]) -> first_of(items) != nil
+
+values := (word: String, counter: Counter, twice: (Int) -> Int, items: Int[]) ->
+  equal := lerta_string_equals(word, 'w')
+  found := first_of(items) != nil then 1 else 0
+  doubled := twice
+  (equal then 1 else 0) + twice(found) + doubled(1) + counter.step(10)
+
+# A builtin method, which may leave an exception; the construction of a struct; an instance whose
+# default is left out; and a generic method of a generic class.
+pushed := (items: String[], word: String) ->
+  items.push word
+  items.length
+
+square_area := (side: Int) -> Square(side).area()
+
+repeated := <T>(value: T, _times = 1) -> value
+
+defaulted := (n: Int) -> repeated(n)
+
+mapped := (box: Box<Int>, f: (Int) -> String) -> box.map(f).value
+
+# An Iter's has_next and next, which take their object over, and may throw.
+stepped := (items: Iter<Int>) ->
+  var total = 0
+  total += items.next() while items.has_next()
+  total
+
+throwing := ->
+  yield 1
+  throw Halt('in the Iter')
+
+# Calls typed never, of a method, of a function value, and as an argument.
+halt := -> throw Halt('halt')
+
+stopping := (square: Square, n: Int) -> n > 0 then n else square.stop()
+
+ended := (n: Int, end: () -> never) -> n > 0 then n else end()
+
+join := (a: String, b: String) -> a + b
+
+joined := (word: String) -> join(word + 'y', halt())
+
+# Arguments that throw while the object, the function value or an earlier argument of a
+# construction is held.
+boom := (n: Int) -> n + 9223372036854775807
+
+held_object := (step: (Int) -> Int) -> Counter(step).plus(boom(1))
+
+held_function := (add: (Int) -> Int) -> add(boom(1))
+
+adder := (k: Int) -> (n: Int) -> n + k
+
+# Methods of an interface and of a union that take arguments, and an instance whose default is
+# left out.
+with_arguments := (shape: Shape, either: Square | Circle, n: Int) ->
+  shape.grown(n) + either.grown(n) + repeated(n)
+
+# Constructions of a generic class, and of a struct whose argument is converted.
+boxed := (n: Int) -> Box(n).value
+
+holder := (square: Square) -> Holder(square).shape.sides
+
+# A call of a top-level value that holds a function.
+top := inc
+
+called_top := (n: Int) -> top(n)
+
+# Arguments that throw while a builtin method's object and a C function's argument are held.
+held_push := (items: Int[]) ->
+  items.push boom(1)
+  items.length
+
+held_extern := (word: String) -> lerta_string_equals(word + '!', halt())
+
+# Arguments that throw while a struct that holds a String, as a method's object, and an earlier
+# argument of an instance are held.
+held_struct := (word: String) -> Named(word + '!').with(boom(1))
+
+held_instance := (word: String) -> pair_of(word + '!', boom(1))
+
+pair_of := <T>(first: T, _second: Int) -> first
+
+# A builtin method of a tuple, which its parts give, and the length of an array that a call gives.
+literal_of := (pair: (Int, String)) -> pair.to_literal()
+
+listed := (n: Int) -> [n, n]
+
+listed_length := (n: Int) -> listed(n).length
+
+# A function value read from a field of a union, and the length of a Set.
+union_step := (counter: Counter | Stepper) -> counter.step(1)
+
+set_length := (set: Set<Int>) -> set.length
+
+# A call and a construction through a module's name, and a construction that spreads a value.
+qualified := (n: Int) -> lib.padded(n) + lib.Spot(x: n, y: 1).y + lib.echo(n)
+
+spread := (spot: lib.Spot) -> lib.Spot(spot..., x: 9).x
+
+# A String field of a union of structs, a function value that a call gives, a method of an optional
+# narrowed where it is read, and a builtin operator method of Floats.
+union_name := (either: Named | Titled) -> either.name
+
+curried := (n: Int) -> adder(n)(2)
+
+narrowed_object := (word: String?) -> word != nil then word.byte_count() else 0
+
+divided := (a: Float, b: Float) -> a.div(b) > 1.0
+
+# Arguments typed never, of an instance and of a method.
+never_instance := -> repeated<Int>(halt())
+
+never_method := (square: Square) -> square.scaled(halt())
+
+# Arguments of a construction, evaluated in the order they are written.
+noted := (word: String) ->
+  print word
+  word
+
+ordered := -> Trio(c: noted('c'), a: noted('a'), b: noted('b')).a
+
+# A builtin method that leaves no exception, called as any other.
+converted := (n: Int) -> n.to_byte() != nil
+
+held_construction := (word: String, step: (Int) -> Int) ->
+  Counter(step, label: word + '!', count: boom(1)).count
+
+inc := (n: Int) -> n + 1
+
+print methods(Square(3), Square(2), Circle(1), Counter(inc), [1, 2])
+print members(Counter(step: inc, label: 'abc'), { x: 1, y: 2 }, Square(1), Square(1))
+print made('w', inc)
+print values('w', Counter(inc), (n) -> n * 2, [1, 2])
+print stepped([1, 2, 3].iter())
+print host_name(Guest('g'))
+print "#{host_greet(Guest('g'))} #{record_name('r')} #{temporary_binary('ab')} #{first_step([7])}"
+print pushed(['a'], 'b')
+print square_area(3)
+print defaulted(5)
+print mapped(Box(4), (n) -> "#{n}!")
+print ordered()
+print "#{literal_of((1, 'a'))} #{listed_length(3)}"
+print "#{union_step(Stepper(inc))} #{set_length(Set([1, 2, 2]))}"
+print "#{qualified(1)} #{spread({ x: 1, y: 2 })} #{curried(1)}"
+print union_name(Titled(name: 't', title: 'x'))
+print "#{narrowed_object('ab')} #{narrowed_object(nil)} #{divided(3.0, 2.0)}"
+print with_arguments(Square(2), Circle(1), 3)
+print "#{boxed(5)} #{holder(Square(1))} #{called_top(1)}"
+print "#{converted(5)} #{converted(300)}"
+print narrowed({ count: 4 }, 'ab', [1], { 'a': 1 })
+print "#{first_present([nil])} #{first_present([1])} #{first_present([])}"
+parent := Parent('p')
+print guarded(Child(parent, guardian: parent))
+print parent_name(Child(parent, guardian: nil))
+print guarded(Child(parent, guardian: Parent('gone')))
+for attempt in 0..15
+  try
+    case attempt
+      when 0 then print(stopping(Square(1), 0))
+      when 1 then print(ended(0, halt))
+      when 2 then print(joined('x'))
+      when 3 then print(held_object(inc))
+      when 4 then print(held_function(adder(3)))
+      when 5 then print(held_construction('w', inc))
+      when 6 then print(parent_name(Child(parent: Parent('gone'), guardian: nil)))
+      when 7 then print(stepped(throwing()))
+      when 8 then print(never_instance())
+      when 9 then print(never_method(Square(1)))
+      when 10 then print(held_push([1]))
+      when 11 then print(held_extern('w'))
+      when 12 then print(divided(0.0, 0.0))
+      when 13 then print(held_struct('w'))
+      else print(held_instance('w'))
+  catch error
+    print error.message
