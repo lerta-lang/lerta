@@ -1,0 +1,390 @@
+# Lowers a function of the syntax tree, with what the checker found of its nodes, to Core (see
+# compiler/core/core.lerta): every decision that reads the checker's facts is made here.
+import
+  ArrayLiteral, Await, Case, Cast, Coalesce, Comprehension, Index, IsTest, MapLiteral, Member,
+  RecordLiteral, RegexLiteral, Throw, Try, TupleItem, TupleLiteral, Unwrap, Yield, Assignment,
+  binary_literal_bytes, BinaryOperation, BooleanLiteral, Call, Conditional, Declaration,
+  EnumDeclaration, Expression, Extend, Extern, FloatLiteral, FunctionLiteral, Identifier, If,
+  Import, For, IntegerLiteral, InterfaceDeclaration, Interpolation, Intrinsic, is_nil_test, Jump,
+  NilLiteral, Pass, Position, Return, Statement, statement_else_body, StringLiteral, This,
+  TypeAlias, TypeDeclaration, UnaryOperation, While
+from '../ast'
+import Constant from '../checker/constants'
+import EnumValue from '../checker/member_targets'
+import
+  CodableConversion, CollectionMaker, Constructor, EnumQuery, ExternReference, FunctionReference,
+  LocalFunction, Reference, ScopedLocal, TopLevelValue
+from '../checker/references'
+import arguments_of, NodeFacts, ProgramWide from '../checker/shared'
+import boxes_member_into, is_value_type from '../checker/value_layout'
+import '../core/core' as core
+import literal_text from '../scalar_literals'
+import TextPart from '../lexer/string_literal'
+import
+  bool_type, FunctionType, inner_of, IterType, is_float, is_kind, never_type, OptionalType,
+  settles_into, Type, UnionType, void_type
+from '../types'
+
+# What lowering meets that it does not lower yet: the function is generated as it was, without Core.
+export struct Unsupported: Error
+
+unsupported := (what: String) -> throw Unsupported(what)
+
+# What a function is lowered with: the program, the facts of its nodes, its `@`, its variables, by
+# their declarations' names, and the variables of the top-level values that it reads, by their
+# references.
+class Lowering
+  args
+    program: ProgramWide
+    facts: NodeFacts
+    this: core.Var?
+  variables: Map<Identifier, core.Var> = Map()
+  globals: Map<TopLevelValue, core.Var> = Map()
+
+# The function as Core, or nil where it has what lowering does not lower yet.
+export lower_function := (
+  program: ProgramWide, facts: NodeFacts, literal: FunctionLiteral, this_type: Type?
+): core.Function? ->
+  try
+    lower_function_or_throw(program, facts, literal, this_type)
+  catch _: Unsupported
+    nil
+
+export lower_function_or_throw := (
+  program: ProgramWide, facts: NodeFacts, literal: FunctionLiteral, this_type: Type?
+) ->
+  unsupported 'captures' if literal in facts.captures
+  unsupported 'yield' if literal.yields
+  unsupported 'settling a Promise' if literal.awaits or literal in facts.settling
+  type := facts.types[literal] as FunctionType!
+  this := this_type then core.Var(name: '@', type: this_type)
+  l := Lowering(program, facts, this)
+  params := [
+    for param at i in literal.params
+      unsupported 'parameter parts' unless param.parts.is_empty()
+      variable := core.Var(name: param.name.name, type: type.params[i])
+      l.variables[param.name] = variable
+      variable
+  ]
+  body := lower_body(l, literal.body, type.result)
+  core.Function(type, this, params, body)
+
+# The statements as a block that gives a value of the type, or none for void.
+lower_body := (l: Lowering, statements: Statement[], type: Type) ->
+  if is_kind(type, 'void')
+    lower_block(l, statements)
+  else
+    lower_block_value(l, statements)
+
+# The statements as a block that gives no value.
+lower_block := (l: Lowering, statements: Statement[]) ->
+  core.Block(statements: lower_statements(l, statements), value: nil)
+
+# The statements as a block whose last, if an expression, gives its value.
+lower_block_value := (l: Lowering, statements: Statement[]) ->
+  last := statements.last() else return core.Block(statements: [], value: nil)
+  expression := last as Expression else return lower_block(l, statements)
+  core.Block(
+    statements: lower_statements(l, statements.all_but_last())
+    value: lower_expression(l, expression)
+  )
+
+lower_statements := (l: Lowering, statements: Statement[]) ->
+  lowered: core.Statement[]
+  for statement in statements
+    lowered.push node if node := lower_statement(l, statement)
+  lowered
+
+# The statement, or nil for one that generates nothing.
+lower_statement := (l: Lowering, statement: Statement): core.Statement? ->
+  position := statement.position
+  case statement
+    when Declaration then lower_declaration(l, statement)
+    when Assignment then lower_assignment(l, statement)
+    when While
+      condition := statement.condition as Expression else unsupported('while binding')
+      core.While(
+        position
+        condition: lower_condition(l, condition)
+        body: lower_block(l, statement.body)
+      )
+    when If then core.Discard(position, value: lower_if(l, statement, void_type))
+    when TypeDeclaration, EnumDeclaration, InterfaceDeclaration, TypeAlias then nil
+    when Import, Extern, Intrinsic, Extend, Pass then nil
+    # One that ends a branch of an if that gives no value, which the checker allows alone.
+    when NilLiteral then nil
+    else
+      expression :=
+        statement as Expression else unsupported(statement is For then 'for' else 'statement')
+      core.Discard(position, value: lower_expression(l, expression))
+
+lower_declaration := (l: Lowering, declaration: Declaration) ->
+  { name, value, mutable } := declaration
+  unsupported 'weak local' if declaration.weak
+  unsupported 'shared var' if name in l.facts.shared_vars
+  variable := core.Var(mutable, name: name.name, type: type_of(l, name))
+  lowered := lower_expression(l, value)
+  l.variables[name] = variable
+  core.Let(variable, value: lowered, position: declaration.position)
+
+lower_assignment := (l: Lowering, assignment: Assignment) ->
+  unsupported 'assignment by method' if assignment in l.facts.operator_calls
+  target := assignment.target
+  unsupported 'assignment of an item' if target is Index
+  unsupported 'assignment of a member' if target is Member
+  variable := variable_of(l, target) else unsupported('assignment of a top-level value')
+  unsupported 'float arithmetic' if assignment.operator != '=' and is_float(variable.type)
+  read := core.Read(variable, type: variable.type, position: target.position)
+  value := lower_expression(l, assignment.value)
+  core.Assign(value, target: read, operator: assignment.operator, position: assignment.position)
+
+# The `if` as an expression of the type: one that gives no value is void.
+lower_if := (l: Lowering, statement: If, type: Type) ->
+  condition := statement.condition as Expression else unsupported('if binding')
+  lower_branch := (statements: Statement[]) -> lower_body(l, statements, type)
+  core.If(
+    type
+    condition: lower_condition(l, condition)
+    then_block: lower_branch(statement.then_body)
+    else_block: lower_branch(
+      is_kind(type, 'void') then statement_else_body(statement) else statement.else_body
+    )
+    position: statement.position
+  )
+
+# A Bool: the condition's value, or whether an optional one is not nil.
+lower_condition := (l: Lowering, condition: Expression): core.Expr ->
+  value := lower_expression(l, condition)
+  return value unless value.type is OptionalType
+  core.Present(value, type: bool_type, position: condition.position)
+
+# The expression's value, converted where it is used.
+lower_expression := (l: Lowering, expression: Expression): core.Expr ->
+  target := conversion_of(l, expression)
+  position := expression.position
+  if expression is NilLiteral
+    return core.Nil(position, type: target else unsupported('nil of no type'))
+  value := lower_value(l, expression)
+  converted := target else return value
+  convert(l, value, expression, converted)
+
+# The value as one of the type that it is converted to.
+convert := (l: Lowering, value: core.Expr, expression: Expression, target: Type): core.Expr ->
+  position := expression.position
+  source := type_of(l, expression)
+  itab := l.facts.itabs[expression]
+  make := (kind: core.ConvertKind, of: core.Expr, type: Type) ->
+    uses_itab := kind in [INTERFACE, ADAPTER]
+    core.Convert(kind, type, position, value: of, itab: uses_itab then itab)
+
+  # A value of a member's interface, made first, is what the union's box holds.
+  if inner_of(target) is UnionType and itab != nil
+    return make(BOX, make(INTERFACE, value, itab.target), target)
+
+  if boxes_member_into(l.program, source, target)
+    return make(BOX, value, target)
+  if settles_into(source, target)
+    settling := make(SETTLE, value, inner_of(target))
+    return
+      if target is OptionalType
+        make(WRAP, settling, target)
+      else
+        settling
+  if itab == nil
+    return make(WRAP, value, target)
+  interface_value := make(INTERFACE, value, itab.target)
+  if inner_of(target) is IterType
+    return make(ADAPTER, interface_value, target)
+  make(INTERFACE, value, target)
+
+# The value of the expression as it is, not converted. What the checker replaced it with stands for
+# it (see NodeFacts.replacements).
+lower_value := (l: Lowering, written: Expression): core.Expr ->
+  expression := replaced(l, written)
+  position := written.position
+  type := type_of(l, written)
+  if constant := l.facts.constants[expression]
+    return constant_node(constant, type, position)
+  case expression
+    when BooleanLiteral, FloatLiteral, IntegerLiteral
+      core.Constant(type, position, text: literal_text(expression, type))
+    when StringLiteral then lower_string(l, expression, type, position)
+    when Interpolation
+      if is_kind(type, 'Byte')
+        return core.Constant(type, position, text: "#{binary_literal_bytes(expression)![0]}")
+      only := expression.parts.first()
+      unsupported 'interpolation' if expression.parts.length != 1 or only is not TextPart
+      core.Text(type, position, bytes: only.bytes)
+    when Identifier then lower_identifier(l, expression, type)
+    when This then core.Read(type, position, variable: l.this!)
+    when Call then lower_call(l, expression, type)
+    when BinaryOperation then lower_binary(l, expression, type)
+    when If then lower_if(l, expression, type)
+    when Conditional
+      core.If(
+        type
+        position
+        condition: lower_condition(l, expression.condition)
+        then_block: value_block(lower_expression(l, expression.then_value))
+        else_block: value_block(lower_expression(l, expression.else_value))
+      )
+    when Return
+      value := expression.value
+      core.Return(position, type: never_type, value: value then lower_expression(l, value))
+    when Jump
+      kind: core.JumpKind = expression.kind == 'break' then BREAK else CONTINUE
+      core.Jump(kind, position, type: never_type)
+    when UnaryOperation then lower_unary(l, expression, type)
+    else unsupported(kind_name(expression))
+
+# What lowering does not lower yet, by its kind.
+kind_name := (expression: Expression) ->
+  case expression
+    when Member then 'member'
+    when Index then 'index'
+    when ArrayLiteral then 'array literal'
+    when MapLiteral then 'map literal'
+    when RecordLiteral then 'record'
+    when TupleLiteral, TupleItem then 'tuple'
+    when Comprehension then 'comprehension'
+    when FunctionLiteral then 'function literal'
+    when RegexLiteral then 'regex'
+    when Throw then 'throw'
+    when Try then 'try'
+    when Case then 'case'
+    when IsTest then 'is'
+    when Cast then 'cast'
+    when Coalesce then 'else'
+    when Unwrap then '!'
+    when Yield then 'yield'
+    when Await then 'await'
+    else 'expression'
+
+lower_unary := (l: Lowering, unary: UnaryOperation, type: Type): core.Expr ->
+  unsupported 'operator method' if unary in l.facts.operator_calls
+  position := unary.position
+  if unary.operator == 'not'
+    operand := lower_condition(l, unary.operand)
+    return core.Unary(type, position, operand, operator: 'not')
+  core.Unary(type, position, operator: unary.operator, operand: lower_expression(l, unary.operand))
+
+# A block of no statements that gives the value.
+value_block := (value: core.Expr) -> core.Block(value, statements: [])
+
+lower_string := (l: Lowering, literal: StringLiteral, type: Type, position: Position): core.Expr ->
+  if index := l.facts.enum_literals[literal]
+    return core.Constant(type, position, text: "#{index}")
+  if is_kind(type, 'Char')
+    return core.Constant(type, position, text: "#{literal.value.iter().next().to_int()}")
+  core.Text(type, position, bytes: literal.value.binary)
+
+# What the checker replaced the expression with, through each replacement in turn, or the
+# expression itself.
+replaced := (l: Lowering, expression: Expression): Expression ->
+  replacement := l.facts.replacements[expression] else return expression
+  replaced(l, replacement)
+
+# A name: a read of a variable, or a member of an enum.
+lower_identifier := (l: Lowering, identifier: Identifier, type: Type): core.Expr ->
+  position := identifier.position
+  unsupported 'intrinsic value' if identifier in l.facts.intrinsic_values
+  reference := l.facts.references[identifier]
+  case reference
+    when ScopedLocal
+      variable := variable_of(l, identifier) else unsupported('captured local')
+      core.Read(variable, type, position)
+    when TopLevelValue
+      core.Read(type, position, variable: global_of(l, reference, identifier.name))
+    when EnumValue then core.Constant(type, position, text: "#{reference.index}")
+    when FunctionReference then unsupported('function value')
+    when LocalFunction then unsupported('local function')
+    else unsupported('name')
+
+# The variable of the function that the name refers to.
+variable_of := (l: Lowering, identifier: Identifier) ->
+  declaration := l.facts.local_declarations[identifier] else return nil
+  l.variables[declaration]
+
+global_of := (l: Lowering, reference: TopLevelValue, name: String) ->
+  return found if found := l.globals[reference]
+  declared := l.program.shared[reference.module_index].top_level.locals[reference.name]!
+  variable := core.Var(name, type: declared.type, mutable: declared.mutable, global: reference)
+  l.globals[reference] = variable
+  variable
+
+constant_node := (constant: Constant, type: Type, position: Position): core.Expr ->
+  if constant is String
+    return core.Text(type, position, bytes: constant.binary)
+  core.Constant(type, position, text: "#{constant}")
+
+lower_call := (l: Lowering, call: Call, type: Type): core.Expr ->
+  unsupported 'intrinsic call' if call in l.facts.intrinsic_calls
+  unsupported 'generic call' if call in l.facts.instances
+  callee := call.callee
+  unsupported 'method call' if callee is Member
+  unsupported 'call of a value' unless callee is Identifier
+  reference := l.facts.references[callee]
+  unsupported called_name(reference) unless reference is FunctionReference
+  arguments := [
+    for argument in arguments_of(l.facts, call)
+      lower_expression(l, argument)
+  ]
+  function := core.FunctionCallee(reference, type: type_of(l, callee))
+  core.Call(arguments, type, callee: function, position: call.position)
+
+# What a call that lowering does not lower yet calls, by its kind.
+called_name := (reference: Reference?) ->
+  case reference
+    when Constructor then 'construction'
+    when ExternReference then 'extern call'
+    when CollectionMaker then 'collection maker'
+    when CodableConversion then 'codable conversion'
+    when EnumQuery then 'enum query'
+    else 'call of a value'
+
+# `and` and `or` evaluate their right operand only where their left one does not decide.
+lower_binary := (l: Lowering, binary: BinaryOperation, type: Type): core.Expr ->
+  { operator, position } := binary
+  unsupported 'operator method' if binary in l.facts.operator_calls
+  unsupported 'in' if operator == 'in'
+  unsupported 'order by compare' if binary in l.facts.order_calls
+  if operator in ['and', 'or']
+    left := lower_condition(l, binary.left)
+    right := value_block(lower_condition(l, binary.right))
+    decided := value_block(core.Constant(type, text: operator == 'and' then 'false' else 'true'))
+    is_and := operator == 'and'
+    return core.If(
+      type
+      position
+      condition: left
+      then_block: is_and then right else decided
+      else_block: is_and then decided else right
+    )
+  if is_nil_test(binary)
+    value := binary.left is NilLiteral then binary.right else binary.left
+    present := core.Present(position, value: lower_expression(l, value), type: bool_type)
+    return
+      if operator == '!='
+        present
+      else
+        core.Unary(type, position, operator: 'not', operand: present)
+  unsupported 'float arithmetic' if operator in FLOAT_ARITHMETIC and is_float(type)
+  left := lower_expression(l, binary.left)
+  right := lower_expression(l, binary.right)
+  core.Operate(operator, left, right, type, position)
+
+# The float operations that may give a NaN, which is checked where it is used (see
+# docs/reference/types.md#where-nan-is-checked), as Core cannot defer the check yet.
+FLOAT_ARITHMETIC := ['+', '-', '*', '/']
+
+type_of := (l: Lowering, expression: Expression): Type -> l.facts.types[expression]!
+
+# The type that the expression is converted to where it is used, or the union it goes into, which
+# holds it in a box if it is a value (see NodeFacts.boxings); nil if neither.
+conversion_of := (l: Lowering, expression: Expression): Type? ->
+  return converted if converted := l.facts.conversions[expression]
+  boxed := l.facts.boxings[expression] else return nil
+  if is_value_type(l.program, inner_of(type_of(l, expression)))
+    boxed
+  else
+    nil

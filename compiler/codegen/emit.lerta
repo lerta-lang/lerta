@@ -1,0 +1,270 @@
+# Emits LLVM IR for a function in Core (see compiler/core/core.lerta), node by node, as it is
+# written: every node gives its value owned, and every operand that a node only reads is held while
+# the later ones are evaluated and released after the node.
+import
+  Assign, Block, Call, Constant, Convert, Discard, Expr, Function, If, Jump, Let, Nil, Operate,
+  Present, Read, Return, Statement, Text, Unary, Var, While
+from '../core/core'
+import Position from '../ast'
+import combine from './assignment'
+import call_user_function, entry_symbol from './call'
+import branch_values, merge from './case'
+import
+  emit_assume_no_exception, emit_exception_check, holding, leave_scopes, pop_temporaries,
+  push_temporary
+from './exceptions'
+import wrapped_type from './expression'
+import emit_return, emit_settling_closure from './function'
+import CodegenLocal, Generator, located_value, SlotLocal, ValueLocal from './generator'
+import emit_interface_value from './interface'
+import emit_if_else from './ir_builder'
+import emit_adapter_iter from './iter'
+import binary_constant, emit_release_value, ir_type, ownership from './lerta_ir'
+import emit_box_value, read_local, slot_pointer, slot_tag from './local'
+import apply_binary, invert, negate from './operator'
+import emit_is_present, emit_wrap, nil_constant from './optional'
+import function_reference_symbol, referred_local from './references'
+import release_scope, store_in_slot from './statement'
+import emit_extend from './string'
+import scalar_operand from './scalar'
+import inner_of, is_kind, is_one_of_kinds, IterType, void_type from '../types'
+
+# The emission of one function: where its variables are, which the generator's scopes hold too, so
+# that a jump or an exception out of a scope releases them.
+class Emitter
+  args
+    g: Generator
+  locals: Map<Var, CodegenLocal> = Map()
+  var count = 0
+
+# The body of the function, whose parameters, borrowed, are SSA values; `@` is `%this`.
+export emit_function_body := (g: Generator, function: Function) ->
+  e := Emitter(g)
+  emit_assume_no_exception g.ir
+  g.locals.push()
+  if this := function.this
+    e.locals[this] = ValueLocal(operand: '%this', type: this.type)
+  for param at i in function.params
+    e.locals[param] = ValueLocal(operand: "%p#{i}", type: param.type)
+  body := function.body
+  emit_statements e, body.statements
+  if value := body.value
+    emit_return g, emit(e, value), value.type
+  else if is_kind(function.type.result, 'void')
+    emit_return g, '', void_type
+  else
+    g.ir.emit 'unreachable'
+  g.locals.pop()
+
+# The block's value, or '', computed before its variables are released, as it may be one of them.
+emit_block := (e: Emitter, block: Block) ->
+  g := e.g
+  scope := g.locals.push()
+  emit_statements e, block.statements
+  expression := block.value
+  value := expression then emit(e, expression) else ''
+  release_scope g, scope
+  g.locals.pop()
+  value
+
+emit_statements := (e: Emitter, statements: Statement[]) ->
+  emit_statement e, statement for statement in statements
+
+emit_statement := (e: Emitter, statement: Statement) ->
+  at(e, statement.position, ->
+    emit_statement_node e, statement
+    ''
+  )
+
+emit_statement_node := (e: Emitter, statement: Statement): void ->
+  g := e.g
+  case statement
+    when Let then emit_let(e, statement)
+    when Assign then emit_assign(e, statement)
+    when Discard
+      { value } := statement
+      emit_release_value g.ir, emit(e, value), value.type
+    when While then emit_while(e, statement)
+
+# Generates `body` at the position, if any, after which the place is where it was.
+at := (e: Emitter, position: Position?, body: () -> String) ->
+  position then located_value(e.g, position, body) else body()
+
+emit_let := (e: Emitter, statement: Let) ->
+  g := e.g
+  { variable } := statement
+  value := emit(e, statement.value)
+  slot := store_in_slot(g, value, variable.type)
+  local := SlotLocal(pointer: slot.pointer, type: variable.type, is_var: variable.mutable)
+  define e, variable, local
+
+# Holds the variable in the innermost scope, under a name that the source cannot write.
+define := (e: Emitter, variable: Var, local: CodegenLocal) ->
+  e.count += 1
+  e.g.locals.define "(core #{e.count})", local
+  e.locals[variable] = local
+
+# The value is evaluated first, and then, for `+=` and so on, the old value is loaded, which sees
+# what the value did to the target. The target's reference to the old value passes to `combine`,
+# which consumes it, so that a String or a Binary that nothing else holds grows in place; `=`
+# releases the old value once the new one is stored.
+emit_assign := (e: Emitter, statement: Assign) ->
+  g := e.g
+  ir := g.ir
+  { target, operator } := statement
+  slot := local_of(e, target.variable) as SlotLocal!
+  type := slot.type
+  tag := slot_tag(ir, slot)
+  pointer := slot_pointer(g, slot)
+  load := -> ir.load(ir_type(ir.program, type), pointer, tag)
+  value := emit(e, statement.value)
+  is_plain := operator == '='
+  old := is_plain then '' else load()
+  result := combine(g, operator, old, value, type, statement.value.type)
+  replaced :=
+    if is_plain and ownership(ir.program, type) != NONE
+      load()
+    else
+      ''
+  ir.store ir_type(ir.program, type), result, pointer, tag
+  unless replaced.is_empty()
+    emit_release_value ir, replaced, type
+
+emit_while := (e: Emitter, statement: While) ->
+  g := e.g
+  ir := g.ir
+  header_label := ir.fresh_label('while.header')
+  body_label := ir.fresh_label('while.body')
+  exit_label := ir.fresh_label('while.exit')
+  ir.branch header_label
+  ir.start_block header_label
+  ir.branch_if emit(e, statement.condition), body_label, exit_label
+  ir.start_block body_label
+  scope_depth := g.locals.depth()
+  g.loops.push {
+    scope_depth, break_label: exit_label, continue_label: header_label, break_depth: scope_depth
+  }
+  emit_block e, statement.body
+  g.loops.pop()
+  ir.branch header_label
+  ir.start_block exit_label
+
+# The value of the expression, owned.
+emit := (e: Emitter, expression: Expr): String ->
+  at(e, expression.position, -> emit_node(e, expression))
+
+emit_node := (e: Emitter, expression: Expr): String ->
+  g := e.g
+  ir := g.ir
+  case expression
+    when Constant then scalar_operand(expression.text, expression.type)
+    when Text then binary_constant(ir, expression.bytes)
+    when Nil then nil_constant(ir.program, expression.type)
+    when Read then read_local(g, local_of(e, expression.variable), expression.type)
+    when Call then emit_call(e, expression)
+    when Convert then emit_convert(e, expression)
+    when Present
+      { value } := expression
+      operand := emit(e, value)
+      present := emit_is_present(ir, operand, value.type)
+      emit_release_value ir, operand, value.type
+      present
+    when Operate then emit_operate(e, expression)
+    when Unary
+      operand := emit(e, expression.operand)
+      case expression.operator
+        when 'not' then ir.negate(operand)
+        when '~' then invert(g, operand, expression.type)
+        else negate(g, operand, expression.type)
+    when If then emit_if(e, expression)
+    when Return
+      if value := expression.value
+        emit_return g, emit(e, value), value.type
+      else
+        emit_return g, '', void_type
+      ir.start_unreachable()
+      'poison'
+    when Jump
+      loop := g.loops.last()!
+      is_break := expression.kind == BREAK
+      leave_scopes g, is_break then loop.break_depth else loop.scope_depth
+      ir.branch is_break then loop.break_label else loop.continue_label
+      ir.start_unreachable()
+      'poison'
+
+# Where the variable is: a top-level value's global, or a slot or a value of the function.
+local_of := (e: Emitter, variable: Var) ->
+  if global := variable.global
+    return referred_local(e.g, global, variable.name)
+  e.locals[variable]!
+
+# The operator takes over its operands; a String or a Binary that nothing else holds grows in place
+# by `+`.
+emit_operate := (e: Emitter, operate: Operate) ->
+  g := e.g
+  { left, right, operator } := operate
+  left_operand := emit(e, left)
+  right_operand := holding(g, left_operand, left.type, -> emit(e, right))
+  if operator == '+' and is_one_of_kinds(left.type, ['String', 'Binary'])
+    return emit_extend(g.ir, left_operand, right_operand, right.type)
+  apply_binary(g, operator, left_operand, right_operand, left.type)
+
+emit_if := (e: Emitter, expression: If) ->
+  g := e.g
+  test := emit(e, expression.condition)
+  then_value := -> emit_block(e, expression.then_block)
+  else_value := -> emit_block(e, expression.else_block)
+  { type } := expression
+  if is_kind(type, 'void')
+    emit_if_else g.ir, test, -> then_value(), -> else_value()
+    return ''
+  merge(g, type, branch_values(g, test, then_value, else_value))
+
+# The arguments, each held while the later ones are evaluated, which `use` reads; they are released
+# after it.
+reading_all := (e: Emitter, expressions: Expr[], use: (String[]) -> String) ->
+  g := e.g
+  depth := g.temporaries.length
+  operands := [
+    for expression in expressions
+      operand := emit(e, expression)
+      push_temporary g, operand, expression.type
+      operand
+  ]
+  result := use(operands)
+  pop_temporaries g, depth
+  for (expression, operand) in expressions.zip(operands)
+    emit_release_value g.ir, operand, expression.type
+  result
+
+# A call that leaves out arguments calls the entry that computes their defaults. A call typed
+# `never` does not come back to the code after it.
+emit_call := (e: Emitter, call: Call) ->
+  g := e.g
+  ir := g.ir
+  { callee, arguments } := call
+  symbol := function_reference_symbol(g, callee.reference)
+  target := entry_symbol(symbol, callee.type, arguments.length)
+  call_with := (operands: String[]) ->
+    typed := ["#{ir_type(ir.program, argument.type)} #{operands[i]}" for argument at i in arguments]
+    result := call_user_function(ir, target, callee.type, typed.join(', '))
+    emit_exception_check g
+    result
+  result := reading_all(e, arguments, call_with)
+  if is_kind(call.type, 'never')
+    ir.emit 'unreachable'
+    ir.start_unreachable()
+  result
+
+emit_convert := (e: Emitter, convert: Convert) ->
+  g := e.g
+  ir := g.ir
+  { value, type } := convert
+  operand := emit(e, value)
+  case convert.kind
+    when WRAP then emit_wrap(ir, operand, wrapped_type(value.type, type))
+    when BOX then emit_box_value(ir, operand, value.type)
+    when INTERFACE then emit_interface_value(g, operand, convert.itab!)
+    when ADAPTER
+      emit_adapter_iter(ir, operand, convert.itab!.target, (inner_of(type) as IterType!).item)
+    when SETTLE then emit_settling_closure(g, operand, value.type, type)

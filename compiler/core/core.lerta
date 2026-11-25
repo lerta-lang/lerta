@@ -1,0 +1,192 @@
+# Core: a function of a checked program as a tree of typed nodes, which the syntax tree and the
+# checker's facts are lowered to (see compiler/lower) and LLVM IR is emitted from (see
+# compiler/codegen/emit.lerta). It is a small language: what a name or an operator stands for, and
+# the order in which a construct evaluates its parts, are decided where it is lowered.
+# Nodes are classes, so that passes can key maps by them.
+import Position from '../ast'
+import Itab from '../checker/interface_values'
+import FunctionReference, TopLevelValue from '../checker/references'
+import FunctionType, Type from '../types'
+
+# A variable, which nodes refer to as an object rather than by its name: a parameter, `@` among
+# them, a local, or a top-level value of a module.
+export class Var
+  args
+    name: String
+    type: Type
+    mutable := false
+
+    # Where it is a top-level value.
+    global: TopLevelValue?
+
+# A function, the unit of the output: `this` is `@` of a method.
+export class Function
+  args
+    type: FunctionType
+    this: Var?
+    params: Var[]
+    body: Block
+
+# Statements in order and the value that they end with, if any, in a scope of their own: the
+# variables that they declare are released at its end.
+export class Block
+  args
+    statements: Statement[]
+    value: Expr?
+
+# A value of a type whose values are no references, by its text: a Bool as `true` or `false`; an
+# integer, a Char's number or an enum member's place in decimal; and a Float or a Float32 as the
+# decimal text that rounds to it.
+export class Constant
+  args
+    text: String
+    type: Type
+    position: Position?
+
+# A String or a Binary of the bytes.
+export class Text
+  args
+    bytes: Binary
+    type: Type
+    position: Position?
+
+# nil of the optional type.
+export class Nil
+  args
+    type: Type
+    position: Position?
+
+# A read of a variable, whose `type` is the one that the value is known to have where it is read,
+# which may be narrower than the one it is declared with.
+export class Read
+  args
+    variable: Var
+    type: Type
+    position: Position?
+
+# A function written in Lerta, by its reference, and its own type.
+export struct FunctionCallee
+  reference: FunctionReference
+  type: Type
+
+# A call, whose `type` is its result's. One with fewer arguments than parameters calls the entry
+# that computes the defaults of the others.
+export class Call
+  args
+    callee: FunctionCallee
+    arguments: Expr[]
+    type: Type
+    position: Position?
+
+export enum ConvertKind
+  # To an optional type, or to a union that holds the value as it is, with no box. Where the checker
+  # records no conversion, as for a String that a value `if` gives as its `String | Pair`, the
+  # value stands for the union as it is, with no Convert.
+  WRAP
+
+  # To a union, in a box where the value's type is a value.
+  BOX
+
+  # To an interface value of the itab.
+  INTERFACE
+
+  # An interface value of Iterable to an Iter that goes through it.
+  ADAPTER
+
+  # A function that returns a value to one that returns a Promise settled with it.
+  SETTLE
+
+# The value as one of the type.
+export class Convert
+  args
+    kind: ConvertKind
+    value: Expr
+    type: Type
+    position: Position?
+    itab: Itab?
+
+# Whether the optional value is not nil.
+export class Present
+  args
+    value: Expr
+    type: Type
+    position: Position?
+
+# A builtin operator of numbers, Bools, Chars, enums, Strings, Binaries and objects: arithmetic,
+# comparisons and bit operations, of two operands of the same type, but for `+` of a String or a
+# Binary, which may take a Char or a Byte on its right.
+export class Operate
+  args
+    operator: String
+    left: Expr
+    right: Expr
+    type: Type
+    position: Position?
+
+# `not`, `-` or `~`.
+export class Unary
+  args
+    operator: String
+    operand: Expr
+    type: Type
+    position: Position?
+
+# One of the blocks by the condition, a Bool, which gives the value of the one that runs, or none,
+# for the type void.
+export class If
+  args
+    condition: Expr
+    then_block: Block
+    else_block: Block
+    type: Type
+    position: Position?
+
+export class Return
+  args
+    value: Expr?
+    type: Type
+    position: Position?
+
+export enum JumpKind
+  BREAK
+  CONTINUE
+
+# `break` or `continue` of the innermost loop.
+export class Jump
+  args
+    kind: JumpKind
+    type: Type
+    position: Position?
+
+export type Expr =
+  Constant | Text | Nil | Read | Call | Convert | Present | Operate | Unary | If | Return | Jump
+
+# The declaration of a variable with its first value.
+export class Let
+  args
+    variable: Var
+    value: Expr
+    position: Position?
+
+# An assignment of the value to the target: `=`, or an operator such as `+=`, which combines the old
+# value, read after the new one is evaluated, with it.
+export class Assign
+  args
+    target: Read
+    operator: String
+    value: Expr
+    position: Position?
+
+# The value evaluated for its effects, and released.
+export class Discard
+  args
+    value: Expr
+    position: Position?
+
+export class While
+  args
+    condition: Expr
+    body: Block
+    position: Position?
+
+export type Statement = Let | Assign | Discard | While

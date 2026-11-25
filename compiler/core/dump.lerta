@@ -1,0 +1,115 @@
+# What `dump-core` prints (see docs/reference/compiler.md#dumps): the Core of the entry module's
+# functions, a node per line, with what it is made of indented under it; a function that is not
+# lowered yet says what stops it.
+import FunctionLiteral from '../ast'
+import NodeFacts, ProgramWide from '../checker/shared'
+import module_functions, trace_name from '../module_functions'
+import lower_function_or_throw, Unsupported from '../lower/lower'
+import
+  Assign, Block, Call, Constant, Convert, ConvertKind, Discard, Expr, If, Jump, Let, Nil, Operate,
+  Present, Read, Return, Statement, Text, Unary, Var, While
+from './core'
+import quote_bytes from '../dumps'
+import format_type, Type from '../types'
+
+INDENT := '  '
+
+export dump_core := (program: ProgramWide) ->
+  index := program.modules.length - 1
+  { facts } := program.shared[index]
+  lines: String[]
+  for function in module_functions(program, index)
+    { literal, this_type } := function
+    write_function lines, program, facts, literal, this_type, trace_name(function.name, this_type)
+  [line + "\n" for line in lines].join()
+
+write_function := (
+  lines: String[], program: ProgramWide, facts: NodeFacts, literal: FunctionLiteral,
+  this_type: Type?, name: String
+) ->
+  try
+    function := lower_function_or_throw(program, facts, literal, this_type)
+    lines.push "function #{name}: #{format_type(function.type)}"
+    params := [function.this, function.params...]
+    named := [variable_text(param) for param in params when param]
+    lines.push "#{INDENT}params #{named.join(', ')}" unless named.is_empty()
+    write_block lines, function.body, INDENT
+  catch error: Unsupported
+    lines.push "function #{name}: not lowered: #{error.message}"
+
+variable_text := (variable: Var) -> "#{variable.name}: #{format_type(variable.type)}"
+
+write_block := (lines: String[], block: Block, indent: String): void ->
+  for statement in block.statements
+    write_statement lines, statement, indent
+  if value := block.value
+    write_expression lines, value, indent
+
+# A block under the line that says which it is.
+write_branch := (lines: String[], name: String, block: Block, indent: String) ->
+  lines.push indent + name
+  write_block lines, block, indent + INDENT
+
+write_statement := (lines: String[], statement: Statement, indent: String): void ->
+  inner := indent + INDENT
+  case statement
+    when Let
+      { variable } := statement
+      what := variable.mutable then 'var' else 'let'
+      lines.push "#{indent}#{what} #{variable_text(variable)}"
+      write_expression lines, statement.value, inner
+    when Assign
+      lines.push "#{indent}assign #{statement.operator}"
+      write_expression lines, statement.target, inner
+      write_expression lines, statement.value, inner
+    when Discard
+      lines.push "#{indent}discard"
+      write_expression lines, statement.value, inner
+    when While
+      lines.push "#{indent}while"
+      write_expression lines, statement.condition, inner
+      write_branch lines, 'body', statement.body, inner
+
+write_expression := (lines: String[], expression: Expr, indent: String): void ->
+  inner := indent + INDENT
+  line := (text: String) -> lines.push "#{indent}#{text}: #{format_type(expression.type)}"
+  case expression
+    when Constant then line("constant #{expression.text}")
+    when Text then line("text #{quote_bytes(expression.bytes)}")
+    when Nil then line('nil')
+    when Read then line("read #{expression.variable.name}")
+    when Call
+      line "call #{expression.callee.reference.name}"
+      for argument in expression.arguments
+        write_expression lines, argument, inner
+    when Convert
+      line "convert #{convert_text(expression.kind)}"
+      write_expression lines, expression.value, inner
+    when Present
+      line 'present'
+      write_expression lines, expression.value, inner
+    when Operate
+      line "operate #{expression.operator}"
+      write_expression lines, expression.left, inner
+      write_expression lines, expression.right, inner
+    when Unary
+      line "unary #{expression.operator}"
+      write_expression lines, expression.operand, inner
+    when If
+      line 'if'
+      write_expression lines, expression.condition, inner
+      write_branch lines, 'then', expression.then_block, inner
+      write_branch lines, 'else', expression.else_block, inner
+    when Return
+      line 'return'
+      if value := expression.value
+        write_expression lines, value, inner
+    when Jump then line(expression.kind == BREAK then 'break' else 'continue')
+
+convert_text := (kind: ConvertKind) ->
+  case kind
+    when WRAP then 'wrap'
+    when BOX then 'box'
+    when INTERFACE then 'interface'
+    when ADAPTER then 'adapter'
+    when SETTLE then 'settle'

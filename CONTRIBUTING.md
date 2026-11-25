@@ -28,6 +28,8 @@ Before changing the language, read [Changing the language](#changing-the-languag
 | `lexer/`, `parser/` | Build the tree of `ast.lerta` |
 | `loader.lerta` | Reads the modules of a program |
 | `checker/` | Checks them |
+| `lower/` | Lowers the checked functions to Core |
+| `core/` | Core, the typed tree of a function that codegen emits LLVM IR from, and `dump-core` |
 | `codegen/` | Emits LLVM IR |
 | `format/` | The formatter (see [the formatter](docs/internals/compiler.md#formatter)) |
 | `llit.lerta` | Reads [llit](docs/internals/llit.md), Lerta literals as data, for the tools |

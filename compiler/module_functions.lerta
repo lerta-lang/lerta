@@ -1,0 +1,51 @@
+# The functions of a module that are generated from their own literals, which codegen generates and
+# dump-core prints, and how traces name them.
+import Declaration, FunctionLiteral, Statement from './ast'
+import ExtensionMethod from './checker/extensions'
+import is_generic_object from './checker/object_types'
+import ProgramWide from './checker/shared'
+import format_type, Type from './types'
+
+# A function of a module: its name, its literal, the type of its `@`, for a method, and its
+# extend's method, for a method of an extend.
+export struct ModuleFunction
+  name: String
+  literal: FunctionLiteral
+  this_type: Type?
+  extension: ExtensionMethod?
+
+# The module's functions, methods of classes and structs, and methods of extends, but the generic
+# ones, of which each instance is generated (see instances_on_demand); and those of a generic class
+# or struct, whose methods are all generic.
+export module_functions := (program: ProgramWide, index: Int) ->
+  shared := program.shared[index]
+  functions: ModuleFunction[]
+  for statement in program.modules[index].program
+    (name, literal) := plain_function(statement) else continue
+    functions.push { name, literal, this_type: nil, extension: nil }
+  for info in shared.objects.values()
+    continue if is_generic_object(info)
+    for (method, literal) in info.methods
+      continue if method in info.generics
+      functions.push { literal, name: method, this_type: info.type, extension: nil }
+  for method in shared.own_methods
+    continue if method.generic != nil
+    functions.push {
+      name: method.name.name
+      literal: method.literal
+      this_type: method.receiver
+      extension: method
+    }
+  functions
+
+# The name and the literal of a top-level function that is not generic; a generic function is
+# generated per instance instead.
+plain_function := (statement: Statement) ->
+  return nil unless statement is Declaration
+  value := statement.value
+  return nil if value is not FunctionLiteral or not value.type_params.is_empty()
+  (statement.name.name, value)
+
+# How a trace names a function: a method by its type and its name, as `Point.length`.
+export trace_name := (name: String, this_type: Type?) ->
+  this_type then "#{format_type(this_type)}.#{name}" else name

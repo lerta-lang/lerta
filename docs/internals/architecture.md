@@ -66,6 +66,13 @@ Compiling the runtime once takes 3.7 s more on the Mac. The benchmarks run as fa
 - The representation of the non-reference types (the integer types, `Float`, `Bool` and enums) comes from one row per type (`compiler/codegen/scalar.lerta`): the IR type, the bits and the sign. From these a value becomes a word and back, and is extended as an argument or result of C.
   - The integer types' bits and sign come from `compiler/types.lerta`, which the checker and the checked arithmetic read too.
 
+### Core
+
+- Codegen is moving to Core (`compiler/core/core.lerta`), a typed tree of a function between the checker and the IR: lowering (`compiler/lower/`) makes it from the syntax tree and the checker's facts, which it alone reads, and `compiler/codegen/emit.lerta` emits it node by node.
+- A variable is an object that the nodes refer to, rather than a name; a construct whose parts are evaluated in an order of its own is lowered to plain nodes.
+- So far emit holds every value it reads owned: it retains each read and releases each operand that a node only reads after the node.
+- A function that has what lowering does not lower yet, such as a function literal that captures, a function that suspends or one that settles a Promise, is generated without Core, as before. So is one with float arithmetic, as emit cannot defer its NaN checks yet (see [where NaN is checked](../reference/types.md#where-nan-is-checked)).
+
 
 ## Runtime rules
 

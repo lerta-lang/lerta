@@ -53,7 +53,7 @@ lerta --version
 | [`cflags`](#cflags) | Prints the flag that finds the runtime's header. |
 | [`clean`](#clean) | Empties the [cache](#cache). |
 | [`license`](#license) | Prints the license notices that go with an executable. |
-| [`dump-tokens`, `dump-ast`, `dump-checked`, `dump-llvm`](#dumps) | Print what the compiler makes of a source. |
+| [`dump-tokens`, `dump-ast`, `dump-checked`, `dump-core`, `dump-llvm`](#dumps) | Print what the compiler makes of a source. |
 
 ### build
 
@@ -689,7 +689,7 @@ lerta license
 
 ### Dumps
 
-- These commands print what the lexer, the parser, the checker and codegen make of the source.
+- These commands print what the lexer, the parser, the checker, the lowering to Core and codegen make of the source.
 - They are there for debugging the compiler.
 - Each takes one argument, the source: more, or an option, is a usage error.
 
@@ -698,6 +698,7 @@ lerta license
 | `lerta dump-tokens <source>` | The tokens of one file | No |
 | `lerta dump-ast <source>` | The syntax tree of one file | No |
 | `lerta dump-checked <source>` | The checked syntax trees of the program | Yes |
+| `lerta dump-core <source>` | The Core of the entry module's functions | Yes |
 | `lerta dump-llvm <source>` | The LLVM IR of the program | Yes |
 
 #### dump-tokens
@@ -725,6 +726,14 @@ lerta license
 - The header line of each node that the checker gave a type is followed by ` : <type>`, and by ` => <type>` if the node is converted where it is used, such as an `Int` passed as an `Int?`. Types are written as in messages.
 - The bodies of generic functions, which are checked only for each use, have no types.
 - Not printed: the rest of what the checker works out: the captures of closures, the shared variables, the instances of generic functions and their checked bodies, the exports, the extends and the objects.
+- Warnings and errors are reported as by `build`.
+
+#### dump-core
+
+- Loads and checks the program as `build` does, and prints the Core of the entry module's functions that are not generic, and of the methods of its classes, structs and extends, which codegen emits LLVM IR from. The function literals in them are not printed.
+- Each function is a line `function <name>: <type>`, then its parameters, if any, `params <name>: <type>, ...`, `@` first for a method, then its body; a function that is not lowered to Core yet is the line `function <name>: not lowered: <what>`.
+- A node is a line, followed by its parts, indented under it: an expression is `<kind> <detail>: <type>`, and a block is its statements and then its value, if any. A block that is one of several parts of a node is under a line that names it, such as `then` or `body`; a function's body is right under the function's lines.
+- A statement is a line, followed by its parts: `let <name>: <type>` or `var <name>: <type>` and the value; `assign <operator>`, the target and the value; `discard` and the value, which is evaluated for its effects; `while`, the condition and `body`. An `if` that gives no value has the type `void`, and its `else` line has nothing under it where the source has no `else`.
 - Warnings and errors are reported as by `build`.
 
 #### dump-llvm

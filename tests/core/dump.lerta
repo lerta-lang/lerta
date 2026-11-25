@@ -1,0 +1,379 @@
+# The Core of functions that dump-core prints (see tests/cli/dump_core.args), which run as written.
+import LIMIT, LIMITS, padded from './lib/values'
+
+interface Named
+  name: String
+
+struct Pet: Named
+  name: String
+
+  # A method, whose `@` is its first parameter.
+  itself := -> @
+
+  greeting := (word: String) -> word + @name
+
+struct Pair
+  a: Int
+  b: Int
+
+enum Mode
+  'fast'
+  'slow'
+
+extend Int
+  doubled := -> @ * 2
+
+GREETING := 'hi, ' + 'you'
+
+scaled := (n: Int, by = 2) -> n * by
+
+# A loop that breaks and continues, `and`, and an assignment that combines.
+count_to := (limit: Int?) ->
+  var total = 0
+  var turns = 0
+  while turns < 10 and limit != nil
+    turns += 1
+    continue if turns == 2
+    break if turns > 6
+    total = total + scaled(turns)
+  total
+
+describe := (n: Int, flag: Bool) ->
+  return 'none' if n == 0 or not flag
+  -n > -5 then 'small' else 'big'
+
+optional := (n: Int) -> n > 0 then n
+
+named := (pet: Pet): Named -> pet
+
+# Conversions into unions: a struct in a box, and in an interface value in one.
+boxed := (pair: Pair): Pair | String -> pair
+
+named_or_mode := (pet: Pet): Named | Mode -> pet
+
+# A function value that returns an Int, as one that returns a Promise of it.
+settling := (f: () -> Int): (() -> Promise<Int>) -> f
+
+maybe_settling := (f: () -> Int): (() -> Promise<Int>)? -> f
+
+constants := ->
+  half := 0.5
+  byte: Byte = b'a'
+  binary := b"\xff"
+  mode: Mode = 'slow'
+  half > 0.25 and byte == 97 and binary != b'' and mode == 'slow' and GREETING == 'hi, you'
+
+var counted = 0
+
+# Top-level values, of the module and of another one.
+counting := ->
+  return false if counted > LIMIT
+  counted == 1
+
+# A const of another module that is no constant.
+limits := -> LIMITS
+
+# A return without a value.
+noting := (n: Int) ->
+  var seen = n
+  return if seen > 0
+  seen = 0
+
+# A void call as a statement.
+calling := (n: Int) ->
+  noting n
+  n
+
+# A var narrowed where it is read.
+narrowed := ->
+  var found: Int?
+  found = 4
+  found != nil then found + 1 else 0
+
+# An argument that throws while a String and the arguments before it are held.
+second := (_word: String, n: Int) -> n
+
+failing := (word: String, n: Int) -> second(word, scaled(n, 9223372036854775807))
+
+# String locals in a loop, which `continue`, `return` and `break` leave, and a String that grows.
+joined := (word: String, times: Int) ->
+  var result = ''
+  var turn = 0
+  while turn < times
+    turn += 1
+    piece := word + '!'
+    continue if turn == 1
+    return result if turn > 3
+    break if turn == times
+    result += piece
+  result
+
+# An exception thrown while a String local is held.
+overflowing := (word: String, n: Int) ->
+  held := word + '?'
+  second(held, n + 9223372036854775807)
+
+characters := (n: Int) ->
+  inverted := ~n
+  letter: Char = 'a'
+  quoted: Char = 'b'
+  mode: Mode = 'fast'
+  inverted == -6 and letter != quoted and mode == 'fast'
+
+# An optional as a condition.
+present := (n: Int?) ->
+  var count = 0
+  count = 1 if n
+  count
+
+# A return as the last statement, and an `if` whose branches all return.
+last_return := (n: Int) ->
+  m := n + 1
+  return m
+
+# The style would write it as a two-way value, whose branches do not return.
+# fmt: off
+both_return := (n: Int) ->
+  if n > 0
+    return n
+  else
+    return -n
+
+# fmt: on
+
+# A generic function, which is not printed, as only its instances are lowered.
+identity := <T>(value: T) -> value
+
+# Exceptions thrown while a String operand, or a String local of a loop's body, is held.
+label := (_n: Int) -> 'label'
+
+added := (word: String, n: Int) -> word + label(n + 9223372036854775807)
+
+looped := (word: String, n: Int) ->
+  var turn = 0
+  while turn < 2
+    held := word + '!'
+    turn += 1
+    second held, n + 9223372036854775807
+  turn
+
+# A call that gives a String as a statement, which releases it.
+discarding := (word: String) ->
+  word_of word
+  true
+
+word_of := (word: String) -> word + '?'
+
+# A call typed never.
+struct Halt: Error
+  message: String
+
+halt := (): never -> throw Halt('halt')
+
+stopping := (n: Int) -> n > 0 then n else halt()
+
+# A String as a String?, objects compared as themselves, and negations.
+maybe_word := (word: String): String? -> word
+
+same := (a: Countdown, b: Countdown) -> a == b
+
+negated := (f: Float, n: Int8) -> -f < 0.0 and -n > 0
+
+# Optionals as conditions of `not`, of a loop and of a two-way value.
+conditions := (n: Int?, m: Int?) ->
+  var left = n
+  var turns = 0
+  while left
+    turns += 1
+    left = nil
+  absent := not m
+  absent then turns else padded(turns)
+
+chosen := (m: Int?) -> m then 1 else 0
+
+# Conversions to an optional interface, of a value and in an assignment.
+maybe_named := (pet: Pet): Named? -> pet
+
+renamed := (pet: Pet) ->
+  var found: Named?
+  found = pet
+  found != nil
+
+# What arithmetic throws: a NaN, an overflow in a compound assignment, and a division by zero. Float
+# arithmetic is not lowered yet, as a NaN is checked where it is used: one never used throws
+# nowhere, and a chain throws at its end, after the calls in it.
+not_a_number := (big: Float) ->
+  x := big * big
+  x - x
+
+unused_nan := (big: Float) ->
+  _x := big * big - big * big
+  1
+
+noted := ->
+  print 'noted'
+  1.0
+
+chained_nan := (big: Float) -> big * big - big * big + noted()
+
+byte_overflow := (n: Byte) ->
+  var b = n
+  b += 250
+  b
+
+divided := (a: Int, b: Int) -> a / b
+
+# A value `if` whose branch gives a String local of its own.
+branch_local := (word: String, loud: Bool) ->
+  if loud
+    shouted := word + '!'
+    shouted
+  else
+    word
+
+# Value `if`s that leave a loop's body by `continue` and `return` while a String local is held, and
+# an assignment whose value breaks.
+leaving := (word: String, limit: Int) ->
+  var turn = 0
+  var last = ''
+  while turn < limit
+    turn += 1
+    held := word + '?'
+    kept := turn == 1 then continue else held
+    picked := turn < 4 then kept else return kept + '.'
+    last = turn < limit then picked else break
+  last
+
+# A value of a class that has has_next and next, as an Iter.
+class Countdown
+  var left = 2
+  has_next := -> @left > 0
+  next := ->
+    @left -= 1
+    @left
+
+counting_down := (countdown: Countdown): Iter<Int> -> countdown
+
+# Assignments that release the old value, and optional references as conditions.
+replaced := (first: String, second: Pet?) ->
+  var word = first
+  word = word + '!'
+  var pet = second
+  pet = nil if pet
+  word == 'w!' and pet == nil
+
+# Literals of Float32, of a UInt64 beyond Int, and -0 as a Float.
+literals := ->
+  small: Float32 = 1.5
+  large: UInt64 = 18446744073709551615
+  zero: Float = -0
+  small > 1.0 and large > 1 and is_negative_zero(zero)
+
+is_negative_zero := (x: Float) -> x == 0.0 and 1.0 / x < 0.0
+
+# What lowering does not lower yet: a comprehension, a function that settles a Promise, one that
+# yields, one that takes its argument apart, an assignment of an item, and float arithmetic in an
+# assignment.
+summed := (items: Int[]) -> [item for item in items]
+
+set_first := (xs: Int[]) ->
+  xs[0] = 1
+  xs
+
+grown := (x: Float) ->
+  var y = x
+  y += 1.0
+  y
+
+yielding := -> yield 1
+
+parted := ((a, b): (Int, Int)) -> a + b
+
+settled := (): Promise<Int> -> 5
+
+print count_to(4)
+print "#{describe(3, true)} #{describe(0, true)} #{describe(9, true)}"
+print "#{optional(1) else -1} #{optional(0) else -1}"
+print named({ name: 'Rex' }).name
+print Pet('Max').greeting('hello, ')
+print Pet('Max').itself().name
+print 21.doubled()
+print boxed({ a: 1, b: 2 }) is Pair
+print named_or_mode({ name: 'Ada' }) is Named
+print await settling(-> 7)()
+print await maybe_settling(-> 8)!()
+print constants()
+counted = 1
+print counting()
+counted = 5
+print counting()
+print narrowed()
+print limits()
+print calling(1)
+print joined('a', 3)
+print joined('b', 9)
+print characters(5)
+print "#{present(2)} #{present(nil)}"
+print "#{last_return(1)} #{both_return(-3)}"
+print identity('same')
+print summed([1, 2]).length
+print [n for n in counting_down(Countdown())]
+print replaced('w', { name: 'Rex' })
+print literals()
+print "#{branch_local('a', true)} #{branch_local('b', false)}"
+print "#{leaving('w', 2)} #{leaving('x', 3)} #{leaving('y', 9)}"
+try
+  print not_a_number(1e300)
+catch error
+  print error.message
+print unused_nan(1e300)
+try
+  print chained_nan(1e300)
+catch error
+  print error.message
+try
+  print byte_overflow(10)
+catch error
+  print error.message
+try
+  print divided(1, 0)
+catch error
+  print error.message
+print "#{conditions(1, nil)} #{conditions(nil, 2)}"
+print "#{chosen(4)} #{chosen(nil)}"
+print maybe_named({ name: 'Ann' }) != nil
+print renamed({ name: 'Bo' })
+print discarding('w')
+print "#{stopping(3)} #{maybe_word('m') else ''}"
+countdown := Countdown()
+print "#{same(countdown, countdown)} #{same(countdown, Countdown())}"
+print negated(1.5, 3)
+try
+  print added('w', 1)
+catch error
+  print error.message
+try
+  print looped('w', 1)
+catch error
+  print error.message
+try
+  print stopping(0)
+catch error
+  print error.message
+try
+  print negated(1.0, -128)
+catch error
+  print error.message
+print [n for n in yielding()]
+print parted((1, 2))
+print set_first([0, 2])
+print grown(1.0)
+print await settled()
+try
+  overflowing 'word', 1
+catch error
+  print error.message
+try
+  failing 'word', 2
+catch error
+  print error.message
