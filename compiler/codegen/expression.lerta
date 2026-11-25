@@ -35,6 +35,7 @@ import emit_is_present, emit_wrap, nil_constant from './optional'
 import emit_concat from './string'
 import scalar_literal from './scalar'
 import emit_platform_member from './enum'
+import call_void_runtime from './runtime_calls'
 import generate_yield from './yielding'
 import
   EnumType, inner_of, is_kind, IterType, ObjectType, OptionalType, settles_into, string_type, Type,
@@ -259,8 +260,14 @@ intrinsic_value := (g: Generator, identifier: Identifier, name: String) ->
     else panic("no intrinsic value '#{name}'")
 
 # The Error becomes the exception (see exceptions).
-# An AssertionError of the message, a String, which its constructor takes owned.
+# An AssertionError of the message, a String, which its constructor takes owned; or, with
+# `--panic-on-assert`, a panic with the message where it is, so that a debugger sees its frames.
 generate_assertion_throw := (g: Generator, message: Expression) ->
+  if g.code.panic_on_assert
+    call_void_runtime g.ir, 'void @lerta_panic_string(ptr)', "ptr #{generate(g, message)}"
+    g.ir.emit 'unreachable'
+    g.ir.start_unreachable()
+    return 'poison'
   is_assertion_error := (itab: Itab) -> (itab.type as ObjectType!).name == 'AssertionError'
   itab := g.code.program.runtime_errors.find(is_assertion_error)!
   text := generate(g, message)

@@ -29,7 +29,8 @@ import
   bool_type, EnumType, format_type, FunctionType, is_one_of_kinds, OptionalType, Type, void_type
 from '../types'
 
-INTRINSICS := ['assert', 'dbg', 'print_trace', 'encode_value', 'decode_value', 'parse', 'members']
+INTRINSICS :=
+  'assert', 'unreachable', 'dbg', 'print_trace', 'encode_value', 'decode_value', 'parse', 'members'
 
 # What an intrinsic value is, as a message tells it, and whether a declared type is that.
 struct ValueIntrinsic
@@ -94,6 +95,7 @@ export type_of_intrinsic_call := (body: Body, call: Call, name: String, expected
   code: IntrinsicCode =
     case name
       when 'assert' then { statements: assertion(body, call), value: nil }
+      when 'unreachable' then { statements: [], value: unreachable_throw(body, call) }
       when 'print_trace' then { statements: [traced(body, call)], value: nil }
       else debugged(body, call, expected)
   body.facts.intrinsic_calls[call] = code
@@ -119,6 +121,14 @@ assertion := (body: Body, call: Call) ->
     ]
   statements: Statement[] = [held.declarations..., guard(body, call, test, shown)]
   statements
+
+# `unreachable()`: throws an AssertionError whose message tells where the call is and quotes it, as
+# a failed assert's does.
+unreachable_throw := (body: Body, call: Call): Expression ->
+  unless call.args.is_empty()
+    fail body.program, call.position, 'unreachable takes no arguments'
+  at := call.position
+  Throw(position: at, message: text(quoted_call(body, call), at), assertion: true)
 
 # The guard that throws an AssertionError where the test does not hold, checked so that what
 # follows is narrowed where it does. `shown` gives the texts that the message adds, made where the
