@@ -103,26 +103,39 @@ typed_of := (program: ProgramWide, index: Int): Typed ->
   imported := Set([each.name.name for each in all_imported])
   { program, imported, facts: shared.facts, unused_imports }
 
-# The calls whose values the functions give as their results, in the last statements of their
-# bodies or of the arms of those, which keep their parentheses (see Calls without parentheses);
-# not those of a function of no value, whose last statement's value is dropped.
-export result_calls := (typed: Typed): Set<Call> ->
-  { facts } := typed
-  found: Set<Call>
-  for (literal, results) in facts.results
-    known := facts.types[literal] else continue
-    type := known as FunctionType else continue
-    continue if literal.yields or gives_no_value(literal, type.result, facts)
-    add_result_calls found, result for result in results
-  found
+# The calls in the last statements of the bodies of functions, or of the arms of those, that give
+# their results, which keep their parentheses, and those that may, which keep them as written (see
+# Calls without parentheses).
+export struct Results
+  known: Set<Call>
+  possible: Set<Call>
 
-# The calls that may be results where the program does not check, whose types do not tell which
-# are: those in the last statements of the bodies of functions or of the arms of those, which keep
-# their parentheses as written.
-export possible_result_calls := (statements: Statement[]): Set<Call> ->
+# The results of the functions, but for those of no value, whose last statement's value is dropped;
+# those that may be results where the types do not tell, as where the program does not check, or of
+# a function whose body the checker did not go through, as one of std:builtins that no program
+# calls.
+export result_calls := (typed: Typed?, statements: Statement[]): Results ->
+  { facts } := typed else return { known: Set<Call>(), possible: possible_result_calls(statements) }
+  known: Set<Call>
+  for (literal, results) in facts.results
+    known_type := facts.types[literal] else continue
+    type := known_type as FunctionType else continue
+    continue if literal.yields or gives_no_value(literal, type.result, facts)
+    add_result_calls known, result for result in results
+  unknown := (literal: FunctionLiteral) ->
+    literal not in facts.results or literal not in facts.types
+  { known, possible: possible_result_calls(statements, unknown) }
+
+# The calls that may be results where no types tell which are: those in the last statements of the
+# bodies of the functions that `included` takes, or of the arms of those.
+possible_result_calls := (
+  statements: Statement[]
+  included: (FunctionLiteral) -> Bool = (literal) -> true
+): Set<Call> ->
   found: Set<Call>
   places_of statements, { before: (value) ->
     literal := value as FunctionLiteral else return
+    return unless included(literal)
     add_result_calls found, last if last := literal.body.last() as Expression?
   }
   found

@@ -30,7 +30,7 @@ class File
   args
     path: String
 
-  deinit := -> print("closing #{@path}")
+  deinit := -> print "closing #{@path}"
 
 open := ->
   file := File('a.txt')

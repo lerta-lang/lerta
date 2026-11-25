@@ -294,6 +294,7 @@ text :=
 
 1. Allowed **only at the start of a statement**. In the middle of an expression (`g(f x)`), parentheses are required.
 2. Arguments are taken **greedily to the end of the line**, or to a postfix `if`, `unless`, `while`, `until` or `for`, which applies to the whole call: `print x if done` is `(print x) if done`, while `f a then b else c` passes `a then b else c`.
+   - A function literal's body on the line of `->` is a statement of its own, which takes the postfix form: `run -> print x if done` passes a function whose body is `print x if done`. As the element of a comprehension, it leaves the `for` to the comprehension: `[-> print x for x in xs]` is a function for each item.
 3. There are no nested parenthesis-free calls: `f g x` is an error; write `f g(x)`.
 4. At the start of a statement, whitespace after the callee marks the start of the arguments: `f (a), b` is `f((a), b)`, while `f(a)` is a call with parentheses.
    - `f -1` is `f(-1)`. With whitespace after the operator too, as in `f - 1`, it is a binary operator.

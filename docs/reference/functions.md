@@ -8,7 +8,7 @@ gcd := (a: Int, b: Int): Int ->
   gcd b, a % b
 
 square := (x: Int) -> x * x
-greet := -> print('hello')
+greet := -> print 'hello'
 ```
 
 - A function is declared as a top-level `const` whose value is a [function literal](#function-literals): `(<parameters>): <return type> -> <body>`.
@@ -276,7 +276,7 @@ struct Point
   to_string := -> "(#{@x}, #{@y})"
 
 first := <T>(xs: T[]): T -> xs[0]
-show := <T: Stringable>(label: String, x: T) -> print("#{label}: #{x}")
+show := <T: Stringable>(label: String, x: T) -> print "#{label}: #{x}"
 empty := <T>(): T[] -> []
 
 print first(['a', 'b'])

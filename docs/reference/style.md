@@ -161,7 +161,7 @@ A list is parameters, arguments, an index, the items of an array or a map, the n
 
 - Call a function or a method without parentheses at the start of a statement on a line of its own whose value is dropped (`write_group writer, item, indent`, `xs.push x`), wherever the language allows it (see [calls](syntax.md#calls)).
 - Keep them on a call whose value is the result of its function: the last statement of the body, or of an arm of one that is (`parse(text)`), but not of a function of no value, which drops it. Keep them too on the element of a comprehension with its `for` first, the last value of its block, or of an arm of one that is, which is a value. So a call without them never gives a value that is used. In a program that does not check, whose results are not known, `lerta fmt` keeps them as written on a call where a result may be, and takes them off the others at the start of a statement, which give no result.
-- On the line of an arm or of a function literal, keep the parentheses (`when Call then generate_call(g, expression)`, `-> Group(fields)`).
+- On the line of an arm, keep the parentheses (`when Call then generate_call(g, expression)`), and so on that of a function literal, for a call whose value is its result (`-> Group(fields)`) or that takes more than one argument, whose arguments after the first could be taken for those of a call around the literal (`each xs, (x) -> write(out, x)`); not for one of one argument whose value is dropped and after which nothing of the statement follows but a postfix form, on whatever lines the statement takes (`test 'empty', -> assert xs.is_empty()`), where nothing else could be taken for its arguments.
 
 ### Shorthand
 

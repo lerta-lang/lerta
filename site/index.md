@@ -72,7 +72,7 @@ class Node
     weak parent: Node?
   children: Node[] = []
 
-  deinit := -> print("freed #{@name}")
+  deinit := -> print "freed #{@name}"
 
 build := ->
   root := Node('root')

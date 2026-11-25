@@ -5,7 +5,7 @@
 # their lines keeps its gaps as written, and so does one that only a rewrite of its tokens would lay
 # out, as one of the commas between items: the rewrite is found as an edit (see
 # lines_edits.lerta), and the statement laid out once it is applied.
-import Token from '../lexer/tokens'
+import Token, TokenKind from '../lexer/tokens'
 import
   BRANCHES, COMMENTS, LAYOUT, LINE_LENGTH, LONG_CHAINS, LONG_LISTS, LONG_OPERATIONS,
   MULTI_LINE_LITERALS, POSTFIX_FORMS, SPACING, StyleRule, TWO_WAY_VALUES, VALUE_LINES
@@ -111,14 +111,18 @@ export class Breaker
     # The closing brackets of the lists decided.
     closes := Set<Int>()
 
-  # Whether the statement being decided keeps its gaps as written, whether it has a rewrite to
-  # apply, and whether it is the body on the line of `->`, `then` or `else`.
+  # Whether the statement being decided keeps its gaps as written, and whether it has a rewrite to
+  # apply.
   var keeps = false
   var rewritten = false
-  private var joined = false
 
-  # The first token of the statement on a line of its own being decided.
+  # The head, `->`, `then` or `else`, of the body on whose line the statement being decided is, if
+  # it is one.
+  private var joined: TokenKind?
+
+  # The first token of the statement on a line of its own being decided, and the token after it.
   var start = 0
+  private var end = 0
 
   edits: Edit[] = []
 
@@ -129,19 +133,23 @@ export class Breaker
       @statement_on_line statement for statement in block.statements
 
     statement_on_line := (statement: StatementShape) ->
-      outer := [@keeps, @rewritten, @joined]
+      outer := [@keeps, @rewritten]
+      outer_joined := @joined
       outer_start := @start
+      outer_end := @end
       @keeps = false
       @rewritten = false
-      @joined = false
+      @joined = nil
       @start = statement.start
+      @end = statement.end
       @prepare statement.shapes
       @decide statement.shapes
       @keep statement if @keeps or not @ends_lines_at_comments(statement)
       @keeps = outer[0]
       @rewritten = outer[1]
-      @joined = outer[2]
+      @joined = outer_joined
       @start = outer_start
+      @end = outer_end
 
     # The statement keeps its gaps as written, but for the lines that blocks inside it, written
     # below their heads, start, and the tokens after them, whose statements decide their own gaps.
@@ -578,11 +586,16 @@ export class Breaker
         else false
 
     # A call at the start of a statement takes its arguments without parentheses where it can, but
-    # on the line of `->`, `then` or `else`, which holds it with them (see Calls without
-    # parentheses).
+    # on the line of `then` or `else`, which holds it with them, and on that of `->` where it gives
+    # the function's result, has more than one argument, which could be taken for arguments of a
+    # call around the function, or is followed by more of the line than a postfix form, which would
+    # be taken for its arguments (see Calls without parentheses).
     call := (call: CallShape) ->
       args := call.shapes.last() as ListShape!
-      if @joined or @start in @thened or args.takes_parentheses
+      ends_statement := @ends_statement_after(args.bracketed then args.close else args.close - 1)
+      arrow_held := args.items.length > 1 or not ends_statement
+      held := @joined == 'then' or @joined == 'else' or (@joined == '->' and arrow_held)
+      if held or @start in @thened or args.takes_parentheses
         @parenthesize args
       else if @start in @line_starts and args.goes_on_line
         # One that the source has on the line of `->`, `then` or `else` takes them until the layout
@@ -599,6 +612,11 @@ export class Breaker
         else if not breaks
           @unparenthesize args, ' '
       @decide call.shapes
+
+    # Whether the statement on a line of its own ends after the token at `at`, or goes on with a
+    # postfix form alone, whatever lines the source puts it on.
+    ends_statement_after := (at: Int) ->
+      at + 1 == @end or @code[at + 1].kind in ['if', 'unless', 'while', 'until', 'for']
 
     # Arguments without parentheses: on the line of the callee if they fit there, or if the last is
     # a function, whose body takes the lines below, or a literal that breaks after its opening
@@ -676,7 +694,7 @@ export class Breaker
       if closer := @closers[body.head]
         @flatten closer.at, body.rule if closer.at == statement.end
       outer := @joined
-      @joined = true
+      @joined = @code[body.head].kind
       @decide statement.shapes
       @joined = outer
 

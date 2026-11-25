@@ -218,7 +218,7 @@ An arithmetic or bitwise operator on a value of a type it does not otherwise app
 class File
   args
     path: String
-  deinit := -> print("closing #{@path}")
+  deinit := -> print "closing #{@path}"
 ```
 
 - A class's `deinit` runs when its object is released, as the last reference to it goes, before the references its fields hold are released.
@@ -306,7 +306,7 @@ struct Square
   name := 'square'
   area := -> @side * @side
 
-describe := <T: Shape>(shape: T) -> print("#{shape.name}: #{shape.area()}")
+describe := <T: Shape>(shape: T) -> print "#{shape.name}: #{shape.area()}"
 
 describe Square(side: 3)
 describe { name: 'dot', area: -> 0 }

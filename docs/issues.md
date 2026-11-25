@@ -73,3 +73,9 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: not located; the layout of a call whose arguments are in a block (`compiler/format/`), when a member line follows that block.
 - How to see it: `y := make` over a block of `5` and `'f'`, then `.count()` on a line of its own at the indentation of `y`: the program runs, but `lerta fmt` says its rewrites would not parse, as it puts the arguments on the line of `make` and leaves `.count()` alone.
 - How to fix it: keep the arguments in their block when a member line follows it, or join the member to the call in parentheses.
+
+## fmt takes the parentheses off a call that ends a branch of an `if` that is a value
+
+- Where: `result_calls` and `possible_result_calls` in `compiler/format/typed.lerta`, which find the calls that give a function's result, but not those that give the value of an `if` or a `try` in a declaration.
+- How to see it: `n :=` over an `if` whose branches end with `make(1)` and `make(2)`, too long for `c then a else b`: `lerta fmt` asks for `make 1` and `make 2`, which no longer give the value; so does it for a `try` whose block ends with a call.
+- How to fix it: count the last values of an `if`, a `case` or a `try` that is a value among the results, as `add_result_calls` does for the arms of one that gives a function's result.
