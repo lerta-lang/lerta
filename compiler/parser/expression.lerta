@@ -5,12 +5,14 @@ import
   Expression, FloatLiteral, Identifier, If, Index, IsTest, Member, NamedValue, nil_safe_object,
   NilLiteral, Position, Range, Statement, TupleItem, TypeName, UnaryOperation, Unwrap
 from '../ast'
-import TokenKind from '../lexer/tokens'
+import Token, TokenKind from '../lexer/tokens'
 import at_block, parse_block_literal, starts_member from './block_literal'
 import integer_literal, parse_primary from './primary'
 import parse_element, spread_of from './compound'
 import TokenStream from './token_stream'
-import at_type_arguments, parse_cast_type, parse_tested_type, parse_type_arguments from './type'
+import
+  at_type_arguments, parse_cast_type, parse_tested_type, parse_type_arguments, type_arguments_end
+from './type'
 
 # Arithmetic and bitwise operators by precedence, weakest first. Comparisons are weaker than all of
 # them. `<<` and `>>` bind as `*` does, each two tokens (see shift_at). `**` binds more tightly
@@ -48,7 +50,8 @@ export parse_value := (tokens: TokenStream): Expression ->
 # An expression, which is a call when it is a callee followed by its arguments in an indented block;
 # the operand of `return`, `throw` or `yield` is one too.
 parse_call_value := (tokens: TokenStream): Expression ->
-  expression := parse_expression(tokens)
+  expression :=
+    at_block_callee(tokens) then parse_command_call(tokens) else parse_expression(tokens)
   return expression unless at_block_arguments(tokens, expression)
   parse_block_arguments(tokens, expression)
 
@@ -456,6 +459,61 @@ extend_by_postfix := (tokens: TokenStream, expression: Expression): Expression? 
     when '(' then call_of(expression, parse_parenthesized_arguments(tokens), [])
     when '[' then parse_index(tokens, expression, position)
     else Member(position, object: expression, name: parse_identifier(tokens))
+
+# The number of tokens of the callee of a call without parentheses at the next token: a name or
+# `@name`, followed by any number of `.name`, all without spaces; 0 if there is none. The tokens
+# are walked by their index, as a peek at each offset would walk from the start each time.
+command_callee_length := (tokens: TokenStream) ->
+  var index = tokens.index_at(0)
+  token := -> tokens.tokens[index]
+  advance := -> index = tokens.index_after(index)
+  var length = 1
+  if token().kind == '@'
+    advance()
+    return 0 unless is_attached_name(token())
+    length = 2
+  else if token().kind != IDENTIFIER
+    return 0
+  advance()
+  while token().kind == '.' and not token().spaced
+    advance()
+    return 0 unless is_attached_name(token())
+    advance()
+    length += 2
+  length
+
+is_attached_name := (token: Token) -> token.kind == IDENTIFIER and not token.spaced
+
+# The offset past the callee of a call without parentheses at the next token and its type arguments,
+# if any, as in `xs.push` or `f<Int>`; 0 if there is none. Comparisons do not chain, so `a<b> c` and
+# `a<b>` before a block cannot be read otherwise.
+export command_callee_end := (tokens: TokenStream) ->
+  callee_length := command_callee_length(tokens)
+  return 0 if callee_length == 0
+  type_arguments_end(tokens, callee_length) else callee_length
+
+# Whether the callee of a call without parentheses comes before a block of its arguments.
+export at_block_callee := (tokens: TokenStream) ->
+  end := command_callee_end(tokens)
+  end > 0 and at_block(tokens, end)
+
+# `f x, y` or `f<Int> x, y`, whose arguments run to the end of the line, or `f` or `f<Int>` before a
+# block of them, which the caller parses after it.
+export parse_command_call := (tokens: TokenStream) ->
+  var callee = parse_primary(tokens)
+  position := callee.position
+  nesting := tokens.nesting
+  while tokens.accept('.')
+    tokens.deepen()
+    callee = Member(position, object: callee, name: parse_identifier(tokens))
+  tokens.nesting = nesting
+  type_args: TypeName[] = tokens.peek().kind == '<' then parse_type_arguments(tokens) else []
+  arguments :=
+    if at_block(tokens)
+      Arguments args: [], named_args: []
+    else
+      parse_arguments tokens
+  call_of(callee, arguments, type_args)
 
 # The index after `[`, and the default of a map's value after it, `m[k, default: d]`, through `]`;
 # a line end before `default` separates the two as a comma does, as a list's items are.

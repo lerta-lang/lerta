@@ -166,17 +166,23 @@ export parse_type_arguments := (tokens: TokenStream) ->
   tokens.expect '>'
   args
 
-# Whether type arguments follow, written without a space and followed by `(`, as in `f<Int>(x)`.
-# Comparisons do not chain, so `a<b>(c)` cannot be read otherwise; `a<<b>>(c)` is two shifts, as
-# no type argument starts with `<`.
-export at_type_arguments := (tokens: TokenStream) ->
-  open := tokens.peek()
-  return false if open.kind != '<' or open.spaced
-  second := tokens.peek_at(1)
-  return false if second.kind == '<' and not second.spaced
+# The offset past the type arguments that may start at `start`, written without a space before
+# them, as in `f<Int>`; nil if none can. Whether they are depends on what follows them: `a<<b>>(c)`
+# is two shifts, as no type argument starts with `<`.
+export type_arguments_end := (tokens: TokenStream, start = 0) ->
+  open := tokens.peek_at(start)
+  return nil if open.kind != '<' or open.spaced
+  second := tokens.peek_at(start + 1)
+  return nil if second.kind == '<' and not second.spaced
   is_type_token := (kind: TokenKind) -> kind in TYPE_TOKEN_KINDS
-  close := tokens.closing_offset('<', '>', is_type_token) else return false
-  next := tokens.peek_at(close + 1)
+  close := tokens.closing_offset('<', '>', is_type_token, start) else return nil
+  close + 1
+
+# Whether type arguments follow, followed by `(` without a space, as in `f<Int>(x)`. Comparisons do
+# not chain, so `a<b>(c)` cannot be read otherwise.
+export at_type_arguments := (tokens: TokenStream) ->
+  end := type_arguments_end(tokens) else return false
+  next := tokens.peek_at(end)
   next.kind == '(' and not next.spaced
 
 # `: Type`, if it follows.

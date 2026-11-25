@@ -183,7 +183,7 @@ After a trailing `=` or `:=` (of a declaration, a destructuring one among them, 
 
 ### Arguments in a block
 
-A callee followed by an indented block gives the block as the call's arguments, after those on its line: `draw` above is `draw('p', x: 10, y: 20, label: ...)`, and `draw 'p'` followed by a block of `x: 10` and `y: 20` is `draw('p', x: 10, y: 20)`. The callee is the name, `@name` or member of a [call without parentheses](#calls), or a call.
+A callee followed by an indented block gives the block as the call's arguments, after those on its line: `draw` above is `draw('p', x: 10, y: 20, label: ...)`, and `draw 'p'` followed by a block of `x: 10` and `y: 20` is `draw('p', x: 10, y: 20)`. The callee is the name, `@name` or member of a [call without parentheses](#calls), with its type arguments if any, as in `decode<Point>`, or a call.
 
 - It is written as a statement, or as a whole value where a block literal may be: after `=`, `key:` or a `return`, and as the operand of `throw` or `yield`.
 - A callee inside an operation, as in `1 + f` or `await f`, takes no block.
@@ -290,7 +290,7 @@ text :=
 
 ### Calls without parentheses
 
-`f x, y` (the Nim command syntax approach). The callee is a name or `@name`, followed by any number of `.name`, all without spaces: `xs.push x`, `@lines.push line`.
+`f x, y` (the Nim command syntax approach). The callee is a name or `@name`, followed by any number of `.name`, all without spaces, and then by type arguments if any, with no space before their `<`: `xs.push x`, `@lines.push line`, `show<Int> 1` (see [angle brackets](#angle-brackets)).
 
 1. Allowed **only at the start of a statement**. In the middle of an expression (`g(f x)`), parentheses are required.
 2. Arguments are taken **greedily to the end of the line**, or to a postfix `if`, `unless`, `while`, `until` or `for`, which applies to the whole call: `print x if done` is `(print x) if done`, while `f a then b else c` passes `a then b else c`.
@@ -344,7 +344,7 @@ From weakest to strongest:
 ### Angle brackets
 
 - `<<` and `>>` are each two `<` or `>` with no space between them, so that `Map<String, Set<Int>>` ends with two closing brackets.
-- A `<` right after a name, without a space, starts type arguments where a `>` right before a `(` closes a list of types: `f<Int>(x)` is a call with type arguments, and so is `a<b, c>(d)` in `f(a<b, c>(d))`, which passes one argument.
+- A `<` right after a name, without a space, starts type arguments where a `>` right before a `(` closes a list of types: `f<Int>(x)` is a call with type arguments, and so is `a<b, c>(d)` in `f(a<b, c>(d))`, which passes one argument. So it does where the `>` closes the callee of a call without parentheses, `f<Int> x`, or one before a block of arguments: comparisons do not chain, so neither can be read otherwise.
 - Two comparisons are written with spaces: `f(a < b, c > d)`.
 
 ### in

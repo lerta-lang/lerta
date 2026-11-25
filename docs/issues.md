@@ -67,3 +67,9 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: not located; one of the rewrites that `lerta fmt` makes of a long line (`compiler/format/`).
 - How to see it: a declaration whose value, on the next line, is a list of strings that `.join("\n")` follows and that is longer than the line, as `X :=` over `  ['usage: plain <command> [<argument>...]', '', 'commands:', '  one', '  two', ''].join("\n")`: `lerta fmt` says that its rewrites would not parse, for an indentation that matches no outer block.
 - How to fix it: find the rewrite that the line takes, and write the items of the list on lines of their own with the call after them, or report the line as one to shorten by hand.
+
+## fmt fails on a call with its arguments in a block that a member line follows
+
+- Where: not located; the layout of a call whose arguments are in a block (`compiler/format/`), when a member line follows that block.
+- How to see it: `y := make` over a block of `5` and `'f'`, then `.count()` on a line of its own at the indentation of `y`: the program runs, but `lerta fmt` says its rewrites would not parse, as it puts the arguments on the line of `make` and leaves `.count()` alone.
+- How to fix it: keep the arguments in their block when a member line follows it, or join the member to the call in parentheses.

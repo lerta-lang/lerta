@@ -6,20 +6,20 @@ import
   NamedType, NilLiteral, OMITTED_VALUES, Return, Statement, Throw, TypeName, UnaryOperation, While,
   Yield
 from '../ast'
+import at_block from './block_literal'
 import accept_pass_block, at_weak_function_literal from './compound'
 import
   at_type_alias, parse_enum, parse_export, parse_extend, parse_extern, parse_import,
   parse_intrinsic, parse_interface, parse_type_alias, parse_type_declaration
 from './declaration'
 import
-  at_block_arguments, call_of, COMPARISON_WORDS, continue_with_members, operator_at,
-  parse_arguments, parse_block_arguments, parse_expression, parse_identifier, parse_loop_header,
+  at_block_arguments, command_callee_end, COMPARISON_WORDS, continue_with_members, operator_at,
+  parse_block_arguments, parse_command_call, parse_expression, parse_identifier, parse_loop_header,
   at_destructuring_names, destructured_holder, parse_destructuring_names, parse_value,
   take_apart_held, take_apart_item
 from './expression'
 import compile_errors, CompileError, Located from '../errors'
 import Token, TokenKind from '../lexer/tokens'
-import parse_primary from './primary'
 import TokenStream from './token_stream'
 import parse_type_annotation from './type'
 
@@ -173,7 +173,7 @@ export parse_simple_statement := (tokens: TokenStream): Statement ->
     parse_destructuring tokens
     tokens.fail position, 'a destructuring declaration must be on a line of its own'
   return parse_declaration(tokens) if at_declaration(tokens)
-  is_command_call := at_command_argument(tokens)
+  is_command_call := at_command_call(tokens)
   line_expression: Expression =
     is_command_call then parse_command_call(tokens) else parse_expression(tokens)
   expression :=
@@ -329,11 +329,12 @@ parse_assignment := (tokens: TokenStream, target: Expression, operator: String) 
 assignment_target := (expression: Expression): AssignmentTarget? ->
   expression is Identifier | Index | Member then expression
 
-# `weak ->` starts a weak function literal, not a call of `weak`.
-at_command_argument := (tokens: TokenStream) ->
+# Whether a call without parentheses starts here: a callee followed by its arguments on its line or
+# in a block. `weak ->` starts a weak function literal, not a call of `weak`.
+at_command_call := (tokens: TokenStream) ->
   return false if at_weak_function_literal(tokens)
-  callee_length := command_callee_length(tokens)
-  callee_length > 0 and at_spaced_operand(tokens, callee_length)
+  end := command_callee_end(tokens)
+  end > 0 and (at_spaced_operand(tokens, end) or at_block(tokens, end))
 
 # Whether the token at the offset, after a word, starts an operand of it rather than continuing an
 # expression with the word: spaced from it, and no binary operator.
@@ -347,41 +348,6 @@ at_spaced_operand := (tokens: TokenStream, offset: Int) ->
   return false if token.kind == 'not' and tokens.peek_at(offset + 1).is_word('in')
 
   token.kind in COMMAND_ARGUMENT_STARTS
-
-# The number of tokens of the callee of a call without parentheses at the next token: a name or
-# `@name`, followed by any number of `.name`, all without spaces; 0 if there is none. The tokens
-# are walked by their index, as a peek at each offset would walk from the start each time.
-command_callee_length := (tokens: TokenStream) ->
-  var index = tokens.index_at(0)
-  token := -> tokens.tokens[index]
-  advance := -> index = tokens.index_after(index)
-  var length = 1
-  if token().kind == '@'
-    advance()
-    return 0 unless is_attached_name(token())
-    length = 2
-  else if token().kind != IDENTIFIER
-    return 0
-  advance()
-  while token().kind == '.' and not token().spaced
-    advance()
-    return 0 unless is_attached_name(token())
-    advance()
-    length += 2
-  length
-
-is_attached_name := (token: Token) -> token.kind == IDENTIFIER and not token.spaced
-
-# `f x, y`: the arguments run to the end of the line.
-parse_command_call := (tokens: TokenStream) ->
-  var callee = parse_primary(tokens)
-  position := callee.position
-  nesting := tokens.nesting
-  while tokens.accept('.')
-    tokens.deepen()
-    callee = Member(position, object: callee, name: parse_identifier(tokens))
-  tokens.nesting = nesting
-  call_of(callee, parse_arguments(tokens), [])
 
 # `for` and its loop header (see LoopHeader), followed by an indented block.
 parse_for := (tokens: TokenStream) ->

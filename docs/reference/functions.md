@@ -309,7 +309,7 @@ Type arguments are inferred from the arguments, matched against the parameters' 
 - The first type given decides a type argument; the others are checked against it: `pair(1, 'a')` is an error at `'a'`.
 - The exception: `X?` after `X` makes it `X?`, unless the receiver of a generic method gave `X` (`[1].contains(m[k])` with `m[k]` an `Int?` is an error).
 - `nil`, a `throw` and similar values give no type. A type argument that nothing gives must be written.
-- Written type arguments come between the name and the parentheses, which are then required: `empty<String>()`, or for a [generic method](objects.md#generic-methods) its own, `xs.map<String>(...)`.
+- Written type arguments come right after the name: `empty<String>()`, or for a [generic method](objects.md#generic-methods) its own, `xs.map<String>(...)`. A call with arguments may then go without parentheses where any call may (see [calls without parentheses](syntax.md#calls-without-parentheses)), as `decode<Config> reader`.
   - The first ones may be written alone, and the others are inferred: `decode<Config>(reader)` of `decode<T, D>(decoder: D)` takes `D` from `reader`.
 - The types that the type arguments make in the parameters and the result must be valid where the call is. `Set<T>` with `T = Int?`, a set that cannot hold its items, or `Map<K, V>` with a key type that a [map](types.md#map) cannot have, is an error at the call.
 - A type parameter cannot stand for a union member so far.
