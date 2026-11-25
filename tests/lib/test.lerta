@@ -1,8 +1,90 @@
-# Runs a test at once. One that throws is reported on stderr, which fails the run test, and the
-# tests after it still run.
-export test := (name: String, body: () -> void) ->
+# Tests of values. `test` adds a test, which `describe` puts in a group, and `run_tests` runs them
+# in the order they were added. One that throws is reported on stderr, under the names of its
+# groups and its own, and the tests after it still run; the program then exits with 1.
+import make_dir, stat from 'std:io'
+import exit from 'std:process'
+
+struct Test
+  name: String
+  body: () -> Promise
+
+# The tests added, the groups that the tests being added go in, and how the run goes.
+class Registry
+  groups: String[] = []
+  tests: Test[] = []
+  var ran = false
+
+  # The name of the test that runs, and whether it and any test have failed.
+  var running = ''
+  var running_failed = false
+  var failed = false
+
+  # A program that adds tests and ends without running them would pass without testing anything.
+  deinit := ->
+    return if @ran or @tests.is_empty()
+    panic 'the tests were added but not run: end with `await run_tests()`'
+
+  # Writes the name of the test that runs to stderr, once, before what it reports of its failure.
+  report_failure := ->
+    print_error "#{@running}:" unless @running_failed
+    @running_failed = true
+    @failed = true
+
+registry := Registry()
+
+export describe := (name: String, body: () -> void) ->
+  registry.groups.push name
+  body()
+  registry.groups.pop()
+
+export test := (name: String, body: () -> Promise) ->
+  panic 'a test was added after `run_tests()`, which would not run it' if registry.ran
+  registry.tests.push { body, name: [registry.groups..., name].join(' > ') }
+
+export run_tests := ->
+  panic '`run_tests()` was called again, which would run the tests twice' if registry.ran
+  registry.ran = true
+  for added in registry.tests
+    registry.running = added.name
+    registry.running_failed = false
+    try
+      await added.body()
+    catch error
+      registry.report_failure()
+      print_trace error
+  exit 1 if registry.failed
+
+# The exception of type `E` that the body throws; it fails if the body throws another or none.
+export assert_throws := <E: Error, T>(body: () -> T): E ->
   try
     body()
   catch error
-    print_error "#{name}:"
-    print_trace error
+    return expected<E>(error)
+  throw AssertionError(message: 'nothing was thrown')
+
+# The exception of type `E` that the promise is rejected with; it fails if it is rejected with
+# another or fulfilled.
+export assert_rejects := <E: Error, T>(promise: Promise<T>): Promise<E> ->
+  try
+    await promise
+  catch error
+    return expected<E>(error)
+  throw AssertionError(message: 'the promise was not rejected')
+
+# The trace of another error tells where it was thrown, which only its catch can write.
+expected := <E: Error>(error: Error): E ->
+  return wanted if wanted := error as E?
+  registry.report_failure()
+  print_trace error
+  throw AssertionError(message: 'another error was thrown, as above')
+
+var dirs_made = 0
+
+# A new empty directory in the working directory, for a test that writes files apart from the
+# others, named apart from those there.
+export new_dir := ->
+  dirs_made += 1
+  dirs_made += 1 while stat("test_#{dirs_made}")
+  path := "test_#{dirs_made}"
+  make_dir path
+  path

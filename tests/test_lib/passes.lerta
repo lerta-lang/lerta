@@ -1,0 +1,51 @@
+# Tests that pass report nothing, in groups or not, and may await.
+import list_dir, make_dir, write_file from 'std:io'
+import sleep from 'std:time'
+import assert_rejects, assert_throws, describe, new_dir, run_tests, test from '../lib/test'
+
+fails_later := (): Promise<Int> ->
+  await sleep(0)
+  throw ValueError('later')
+
+test 'a test alone', -> assert [1, 2, 3].length == 3
+
+describe 'a group', ->
+  numbers := -> [1, 2]
+
+  test 'reads what the group gives', -> assert numbers().length == 2
+
+  test 'changes its own value alone', ->
+    changed := numbers()
+    changed.push 3
+    assert numbers().length == 2
+
+  describe 'a group in a group', -> test('reads it too', -> assert(numbers()[0] == 1))
+
+test 'awaits', ->
+  await sleep(0)
+  assert [1].length == 1
+
+describe 'assert_throws', ->
+  test 'gives the exception of the type', ->
+    error := assert_throws<IndexError>(-> [1][5])
+    assert error.message == 'index out of range'
+
+  test 'takes a body of no value', -> assert_throws<ValueError> -> [1].truncate(-1)
+
+describe 'assert_rejects', ->
+  test 'gives the exception of the type', ->
+    error := await assert_rejects<ValueError>(fails_later())
+    assert error.message == 'later'
+
+  test 'takes a promise of no value', -> await assert_rejects<IOError>(write_file('', 'a'))
+
+# A directory and a file there already, whose names new_dir must not give.
+make_dir 'test_1'
+await write_file('test_1/a', 'a')
+await write_file('test_2', 'b')
+
+describe 'new_dir', ->
+  test 'makes an empty directory', -> assert list_dir(new_dir()).is_empty()
+  test 'makes another each time', -> assert new_dir() != new_dir()
+
+await run_tests()
