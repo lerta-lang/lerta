@@ -22,7 +22,7 @@ class Registry
   # A program that adds tests and ends without running them would pass without testing anything.
   deinit := ->
     return if @ran or @tests.is_empty()
-    panic 'the tests were added but not run: end with `await run_tests()`'
+    stop 'the tests were added but not run: end with `await run_tests()`'
 
   # Writes the name of the test that runs to stderr, once, before what it reports of its failure.
   report_failure := ->
@@ -38,11 +38,11 @@ export describe := (name: String, body: () -> void) ->
   registry.groups.pop()
 
 export test := (name: String, body: () -> Promise) ->
-  panic 'a test was added after `run_tests()`, which would not run it' if registry.ran
+  stop 'a test was added after `run_tests()`, which would not run it' if registry.ran
   registry.tests.push { body, name: [registry.groups..., name].join(' > ') }
 
 export run_tests := ->
-  panic '`run_tests()` was called again, which would run the tests twice' if registry.ran
+  stop '`run_tests()` was called again, which would run the tests twice' if registry.ran
   registry.ran = true
   for added in registry.tests
     registry.running = added.name
@@ -88,3 +88,9 @@ export new_dir := ->
   path := "test_#{dirs_made}"
   make_dir path
   path
+
+# Ends the program with the message, for a use that would test less than it seems to. It does not
+# throw, so that a deinit can call it and a catch in a test cannot take it.
+stop := (message: String) ->
+  print_error message
+  exit 1

@@ -63,7 +63,7 @@ find_ir_type := (program: ProgramWide, type: Type): String ->
       'ptr'
     # The data, a reference, and the itab (see interface).
     when INTERFACE then INTERFACE_IR_TYPE
-    else panic("no IR type for #{kind_of(type)}")
+    else unreachable()
 
 export ir_return_type := (program: ProgramWide, type: Type) ->
   returns_nothing(type) then 'void' else ir_type(program, type)
@@ -295,7 +295,7 @@ export emit_release_as := (ir: IrBuilder, operand: String, owned: Ownership) ->
   case owned
     when COROUTINE then call_void_runtime(ir, 'void @llvm.coro.destroy(ptr)', "ptr #{operand}")
     when TRACE then call_void_runtime(ir, 'void @lerta_trace_free(ptr)', "ptr #{operand}")
-    when VALUE then panic('a value is released by its type')
+    when VALUE then unreachable()
     else emit_release(ir, reference) if reference := reference_of(ir, operand, owned)
 
 # Whether the value holds references that are counted, as a COROUTINE or a TRACE does not.
@@ -312,9 +312,8 @@ reference_of := (ir: IrBuilder, operand: String, owned: Ownership) ->
     when NONE then nil
     when REFERENCE then operand
     when INTERFACE then emit_interface_data(ir, operand)
-    when VALUE then panic('a value holds its references in its parts')
-    when COROUTINE then panic('a coroutine is not reference counted')
-    when TRACE then panic('a trace is not reference counted')
+    # A value holds its references in its parts, and a coroutine or a trace is not counted.
+    when VALUE, COROUTINE, TRACE then unreachable()
 
 # The data of an interface value, null for nil.
 export emit_interface_data := (ir: IrBuilder, value: String) ->

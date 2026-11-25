@@ -59,7 +59,8 @@ lerta --version
 
 ```
 lerta build <source> [<file>...] [-o <output>] [-O] [--memory-checks] [--werror] [--no-trace]
-            [--source-lines] [--eager-nan-checks] [--target <target>] [--linker-flag <flag>...]
+            [--source-lines] [--eager-nan-checks] [--panic-on-assert] [--target <target>]
+            [--linker-flag <flag>...]
 ```
 
 Builds an executable.
@@ -80,6 +81,7 @@ Usage errors:
 | [`--no-trace`](#--no-trace) | Leaves out the trace of an uncaught exception. |
 | [`--source-lines`](#--source-lines) | Adds debug information of source positions. |
 | [`--eager-nan-checks`](#--eager-nan-checks) | Checks each float operation for NaN. |
+| [`--panic-on-assert`](#--panic-on-assert) | Panics where an assert fails or `unreachable()` is called, rather than throw. |
 | [`--target <target>`](#--target-target) | Builds for another target. |
 | [`--linker-flag <flag>`](#--linker-flag-flag) | Passes a flag to the linker. |
 
@@ -176,6 +178,11 @@ Without `-O`, or with `--memory-checks`, the program checks its memory.
 - The program is slower, as it checks more.
 - It is there for finding where a NaN comes from. Without it, a `not a number` that a check throws and nothing catches ends the program with a hint at it after its trace.
 
+#### `--panic-on-assert`
+
+- Has a failed [`assert`](errors.md#assert), and a call of [`unreachable()`](errors.md#unreachable), panic with its message where it is, rather than throw an `AssertionError`, even where a `catch` would take it (see [panics](errors.md#panics)).
+- It is there for a debugger or a core dump. Why: an exception leaves each frame as it goes, so neither sees the frames where it was thrown; and a breakpoint on the throw stops at the exceptions that are caught too.
+
 #### `--target <target>`
 
 - Has clang build the executable for that target. Without it, the executable is for the host. The host's own triple, as `clang -print-target-triple` prints it, counts as no target, so that the build shares the runtime of a build without one; a short name never does, since its triple may differ from the host's, as in the minimum macOS version or the C library.
@@ -223,7 +230,7 @@ Without `-O`, or with `--memory-checks`, the program checks its memory.
 
 ```
 lerta run <source> [<file>...] [-O] [--memory-checks] [--werror] [--no-trace] [--source-lines]
-          [--eager-nan-checks] [--linker-flag <flag>...] [-- <arg>...]
+          [--eager-nan-checks] [--panic-on-assert] [--linker-flag <flag>...] [-- <arg>...]
 ```
 
 - It is provisional, until it runs the program directly with JIT (see [the roadmap](../roadmap/programs.md#tools)).

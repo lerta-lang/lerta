@@ -48,8 +48,6 @@ What is implemented, `throw` of `Error` values and `try`/`catch`/`finally`, is i
 - No `try` is attached to calls (as in Swift).
 - **No `throws` annotation.** Why: an overflow or an index out of range throws, so nearly every function may throw, and an annotation would say little.
 - **`catch` without a type does not take a `CancelledError`.** A `catch` that should, as for cleanup, names it: `catch e: CancelledError`. Why: a loop that retries, or that logs an error and goes on, would otherwise keep `timeout` and Ctrl-C from ending its work.
-- **`unreachable()` in place of `panic`.** `unreachable()`, an intrinsic of `std:builtins` of type `never`, throws an `AssertionError` whose message tells where the call is and quotes it, as [`assert`](../reference/errors.md#assert)'s does, without a message of its own: `when VALUE then unreachable()`. `panic` leaves `std:builtins`, so only the runtime panics; the compiler's calls of it become `assert`, `x!` or `unreachable()`. Why: only the runtime has failures that cannot be thrown, as running out of memory; a broken invariant of a program can be an exception, as a failed `assert` already is.
-  - **`--abort-on-assert`**, an option of `lerta build` and `lerta run`, makes a failed `assert` or a call of `unreachable()` panic with its message where it is, rather than throw. Why: an exception leaves each frame as it goes, so a debugger or a core dump sees none of the frames where it was thrown; a breakpoint on the throw stops at caught exceptions too.
 
 ## Memory management
 

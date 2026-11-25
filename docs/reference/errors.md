@@ -42,7 +42,7 @@ The runtime's errors are exceptions too, of types that `std:builtins` exports, e
 | `ValueError` | an argument of a value that a function does not take, as `split('')`, `exit(256)`, `sleep(-1)`; a negative count, length or limit (`repeat(-1)`, `truncate(-1)`; 0 is taken); `zip` of Iterables of different lengths; `c + n` or `c - n` of a `Char` past the Unicode scalar values |
 | `InitError` | a top-level value used before it is initialized (see [top-level values](functions.md#top-level-values)) |
 | `CancelledError` | the `await` of a promise that is cancelled (see [functions that await](functions.md#functions-that-await)) |
-| `AssertionError` | a failed [`assert`](#assert) |
+| `AssertionError` | a failed [`assert`](#assert), a call of [`unreachable()`](#unreachable) |
 
 ### assert
 
@@ -59,6 +59,22 @@ print value.to_upper()
   - none for a value whose type has no `to_literal`, as an object of a class, or an array, map or set of them.
 - Each operand is evaluated once, before the comparison: the message gives the value that was compared. An operand that takes its type from the other, as `1` in `small == 1` of an `Int8`, is typed as it is in the comparison.
 - `assert` can only be called, not used as a value. A name of the program's own hides it, as it hides any builtin.
+- A program built with [`--panic-on-assert`](compiler.md#--panic-on-assert) panics with the message instead.
+
+### unreachable
+
+```lerta
+name := (color: Color) ->
+  case color
+    when RED then 'red'
+    when GREEN then 'green'
+    else unreachable()
+```
+
+- `unreachable()` throws an `AssertionError`, for where the program never gets. Its message tells where the call is and quotes it, as `colors.lerta:5:10: unreachable()`.
+- It is of type `never`, as `throw` is, so it stands wherever a value is expected.
+- It takes no arguments: where it is says what went wrong. It can only be called, and a name of the program's own hides it, as with `assert`.
+- A program built with [`--panic-on-assert`](compiler.md#--panic-on-assert) panics with the message instead.
 
 ### try and catch
 
@@ -129,7 +145,7 @@ A function throws instead where nil would not do:
 
 - A panic prints its message and a newline to stderr, after flushing stdout, and aborts the program. It cannot be caught.
 - It ends the program as C's `abort` does: by SIGABRT on POSIX systems, which shells report as status 134, and with exit code 3 on Windows.
-- `panic(message)`, of `std:builtins`, panics. It is for a bug that no caller could handle, such as a broken invariant, where an exception could be caught by mistake.
+- Only the runtime panics, and a program built with [`--panic-on-assert`](compiler.md#--panic-on-assert). A broken invariant of the program throws, by `assert` or `unreachable()`. Why: only the runtime has failures that cannot be thrown, as running out of memory.
 
 The runtime panics:
 

@@ -9,8 +9,8 @@
 
 | Function | |
 |---|---|
-| `panic(message: String): never` | Stops the program at once (see [panics](errors.md#panics)). |
 | `assert condition` | Throws an `AssertionError` unless the condition holds (see [assert](errors.md#assert)). |
+| `unreachable(): never` | Throws an `AssertionError`, for where the program never gets (see [unreachable](errors.md#unreachable)). |
 | `dbg(x)` | Writes `x` to stderr, where the call is and its code, and gives `x` (below). |
 | `print<T: Stringable>(x: T)` | Writes `x.to_string()` and a newline to stdout. |
 | `print_error<T: Stringable>(x: T)` | Likewise, to stderr. |
