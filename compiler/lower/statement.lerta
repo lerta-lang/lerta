@@ -1,13 +1,15 @@
-# Lowers blocks and statements, and `if`, which is a statement or a value.
+# Lowers blocks and statements, `if`, which is a statement or a value, and the names that `if` and
+# `while` bind.
 import
-  Assignment, Declaration, EnumDeclaration, Expression, Extend, Extern, For, If, Import, Index,
-  InterfaceDeclaration, Intrinsic, Member, NilLiteral, Pass, Statement, statement_else_body,
+  Assignment, Binding, Declaration, EnumDeclaration, Expression, Extend, Extern, For, If, Import,
+  Index, InterfaceDeclaration, Intrinsic, Member, NilLiteral, Pass, Statement, statement_else_body,
   TypeAlias, TypeDeclaration, While
 from '../ast'
 import '../core/core' as core
+import boolean, bound, empty_block, ending, negation from './nodes'
 import lower_expression from './expression'
 import Lowering, type_of, unsupported, variable_of from './lower'
-import bool_type, is_float, is_kind, OptionalType, Type, void_type from '../types'
+import bool_type, is_float, is_kind, never_type, OptionalType, Type, void_type from '../types'
 
 # The statements as a block that gives a value of the type, or none for void.
 export lower_body := (l: Lowering, statements: Statement[], type: Type) ->
@@ -22,7 +24,7 @@ lower_block := (l: Lowering, statements: Statement[]) ->
 
 # The statements as a block whose last, if an expression, gives its value.
 lower_block_value := (l: Lowering, statements: Statement[]) ->
-  last := statements.last() else return core.Block(statements: [], value: nil)
+  last := statements.last() else return empty_block()
   expression := last as Expression else return lower_block(l, statements)
   core.Block(
     statements: lower_statements(l, statements.all_but_last())
@@ -41,13 +43,7 @@ lower_statement := (l: Lowering, statement: Statement): core.Statement? ->
   case statement
     when Declaration then lower_declaration(l, statement)
     when Assignment then lower_assignment(l, statement)
-    when While
-      condition := statement.condition as Expression else unsupported('while binding')
-      core.While(
-        position
-        condition: lower_condition(l, condition)
-        body: lower_block(l, statement.body)
-      )
+    when While then lower_while(l, statement)
     when If then core.Discard(position, value: lower_if(l, statement, void_type))
     when TypeDeclaration, EnumDeclaration, InterfaceDeclaration, TypeAlias then nil
     when Import, Extern, Intrinsic, Extend, Pass then nil
@@ -78,25 +74,57 @@ lower_assignment := (l: Lowering, assignment: Assignment) ->
   value := lower_expression(l, assignment.value)
   core.Assign(value, target: read, operator: assignment.operator, position: assignment.position)
 
-# The `if` as an expression of the type: one that gives no value is void.
-export lower_if := (l: Lowering, statement: If, type: Type) ->
-  condition := statement.condition as Expression else unsupported('if binding')
+# A loop whose condition binds a name runs while the name's value is not nil, which the loop's body
+# binds as it starts: plain nodes rather than a condition node of its own, as core-design.md's
+# `Binding` would be, so that emit and the passes meet no other kind of condition.
+lower_while := (l: Lowering, statement: While) ->
+  condition := statement.condition
+  position := statement.position
+  unless condition is Binding
+    return core.While
+      position
+      condition: lower_condition(l, condition)
+      body: lower_block(l, statement.body)
+  (binding, present) := lower_binding(l, condition)
+  absent := negation(present)
+  break_out :=
+    core.Block(statements: [core.Discard(core.Jump(kind: BREAK, type: never_type))], value: nil)
+  leaves :=
+    core.If(type: void_type, condition: absent, then_block: break_out, else_block: empty_block())
+  body := [binding, core.Discard(leaves), lower_statements(l, statement.body)...]
+  core.While(position, condition: boolean(true), body: core.Block(statements: body, value: nil))
+
+# The `if` as an expression of the type: one that gives no value is void. One whose condition binds
+# a name declares it first, with the value that may be nil, which its then block reads narrowed, in
+# a `Do` that both branches are in, rather than with a `Binding` condition (see lower_while).
+export lower_if := (l: Lowering, statement: If, type: Type): core.Expr ->
   lower_branch := (statements: Statement[]) -> lower_body(l, statements, type)
-  core.If(
-    type
-    condition: lower_condition(l, condition)
-    then_block: lower_branch(statement.then_body)
-    else_block: lower_branch(
-      is_kind(type, 'void') then statement_else_body(statement) else statement.else_body
+  lowered := (condition: core.Expr) ->
+    core.If(
+      type
+      condition
+      then_block: lower_branch(statement.then_body)
+      else_block: lower_branch(
+        is_kind(type, 'void') then statement_else_body(statement) else statement.else_body
+      )
+      position: statement.position
     )
-    position: statement.position
-  )
+  written := statement.condition
+  unless written is Binding
+    return lowered(lower_condition(l, written))
+  (binding, present) := lower_binding(l, written)
+  core.Do(type, block: ending([binding], lowered(present)), position: statement.position)
+
+# The declaration of the name that the binding binds, with its value, which may be nil, and whether
+# the value is not nil.
+lower_binding := (l: Lowering, binding: Binding): (core.Statement, core.Expr) ->
+  value := lower_expression(l, binding.value)
+  (variable, declaration, present) := bound(binding.name.name, value, binding.position)
+  l.variables[binding.name] = variable
+  (declaration, present)
 
 # A Bool: the condition's value, or whether an optional one is not nil.
 export lower_condition := (l: Lowering, condition: Expression): core.Expr ->
   value := lower_expression(l, condition)
   return value unless value.type is OptionalType
   core.Present(value, type: bool_type, position: condition.position)
-
-# A block of no statements that gives the value.
-export value_block := (value: core.Expr) -> core.Block(value, statements: [])

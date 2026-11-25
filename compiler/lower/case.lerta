@@ -1,0 +1,72 @@
+# Lowers `case` to its subject, held by a variable, and a chain of `if`s, one per arm.
+import Case, CaseArm, Expression, NilLiteral from '../ast'
+import is_value_type as has_value_patterns from '../checker/case_patterns'
+import '../core/core' as core
+import lower_expression from './expression'
+import Lowering, type_of from './lower'
+import boolean, ending, negation, value_block from './nodes'
+import lower_body, lower_condition from './statement'
+import bool_type, inner_of, OptionalType, Type from '../types'
+
+# The arms are tested in order. One that has no `else` arm covers every case, as the checker
+# requires, so its last arm is taken where none before it is, untested.
+export lower_case := (l: Lowering, expression: Case, type: Type): core.Expr ->
+  statements: core.Statement[]
+  var subject: core.Var?
+  if written := expression.subject
+    value := lower_expression(l, written)
+    variable := core.Var(name: '(subject)', type: value.type)
+    statements.push core.Let(variable, value, position: written.position)
+    subject = variable
+  { arms, otherwise } := expression
+  var rest = lower_body(l, otherwise else arms.last()!.body, type)
+  tested := otherwise then arms else arms.all_but_last()
+  for arm in tested.reversed()
+    body := lower_body(l, arm.body, type)
+    test := arm_test(l, arm, subject)
+    rest = ending([], core.If(type, condition: test, then_block: body, else_block: rest))
+  core.Do(
+    type
+    block: ending(statements + rest.statements, rest.value)
+    position: expression.position
+  )
+
+# Whether any of the arm's patterns matches the subject, or, without a subject, the arm's condition.
+arm_test := (l: Lowering, arm: CaseArm, subject: core.Var?): core.Expr ->
+  variable := subject else return lower_condition(l, arm.patterns[0])
+  tests := [
+    for pattern in arm.patterns
+      pattern_test(l, variable, pattern)
+  ]
+  tests.all_but_last().reversed().fold(tests.last()!, (any, test) -> either(test, any))
+
+# The first test, or else the second, evaluated only where the first does not hold.
+either := (first: core.Expr, second: core.Expr) ->
+  core.If(
+    type: bool_type
+    condition: first
+    then_block: value_block(boolean(true))
+    else_block: value_block(second)
+  )
+
+# Whether the pattern matches the subject: nil, a type, which an optional subject holds only where
+# present (see Holds), or a value equal to the subject's, which an optional subject is only where
+# present, as its value narrowed. Patterns are values or types as the checker takes them.
+pattern_test := (l: Lowering, subject: core.Var, pattern: Expression): core.Expr ->
+  type := subject.type
+  read := core.Read(type, variable: subject)
+  present := core.Present(type: bool_type, value: read)
+  return negation(present) if pattern is NilLiteral
+  unless has_value_patterns(inner_of(type))
+    return core.Holds(type: bool_type, value: read, tested: type_of(l, pattern))
+  value := lower_expression(l, pattern)
+  unless type is OptionalType
+    return core.Operate(type: bool_type, operator: '==', left: read, right: value)
+  narrowed := core.Read(variable: subject, type: type.inner)
+  equal := core.Operate(type: bool_type, operator: '==', left: narrowed, right: value)
+  core.If(
+    type: bool_type
+    condition: present
+    then_block: value_block(equal)
+    else_block: value_block(boolean(false))
+  )

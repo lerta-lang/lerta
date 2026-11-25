@@ -1,0 +1,490 @@
+# The Core of the tests of nil and of types that dump-core prints (see
+# tests/cli/dump_core_optional.args), which run as written.
+interface Shape
+  sides: Int
+
+class Square: Shape
+  args
+    side: Int
+  sides := 4
+
+class Circle: Shape
+  args
+    radius: Int
+  sides := 0
+
+struct Point
+  x: Int
+  y: Int
+
+struct Label
+  text: String
+
+interface Labelled
+  text: String
+
+struct Tag: Labelled
+  text: String
+
+class Note: Labelled
+  args
+    text: String
+
+type PointOrLabel = Point | Label
+
+class Link
+  args
+    name: String
+    next: Link?
+  named := (word: String) -> word == @name then word
+
+struct Dot
+  x: Int
+
+struct Halt: Error
+  message: String
+
+enum Color
+  RED
+  GREEN
+  BLUE
+
+# `else` whose fallback jumps, and `!` of a String.
+first_length := (word: String?) ->
+  found := word else return 0
+  found.byte_count()
+
+skipped := (items: Iter<String?>) ->
+  var total = 0
+  while items.has_next()
+    word := items.next() else continue
+    total += word.byte_count()
+  total
+
+shouted := (word: String?) -> word! + '!'
+
+noted := (word: String) ->
+  print word
+  word
+
+# `else` evaluates its fallback only where the value is nil; `!` throws there.
+fallback := (word: String?) -> word else noted('fallback')
+
+unwrapped := (n: Int?) -> n! + 1
+
+# `is` of a union of classes, of a union with a struct in a box, of an interface value, of an
+# optional union, and of a value narrowed to one member.
+is_square := (shape: Square | Circle) -> shape is Square
+
+is_label := (value: Point | Label) -> value is Label
+
+is_circle := (any: Shape) -> any is Circle
+
+maybe_circle := (maybe: (Square | Circle)?) -> maybe is Circle
+
+# Casts to a member, nil where it is none, or throwing; out of a box; and out of an interface value.
+as_square := (shape: Square | Circle) -> (shape as Square?) != nil
+
+as_label := (value: Point | Label) -> (value as Label?) != nil
+
+as_circle := (any: Shape) -> (any as Circle?) != nil
+
+point_x := (value: Point | Label) -> (value as Point!).x
+
+thrown := (shape: Square | Circle) -> (shape as Circle!).radius
+
+# A struct cast out of an interface value, `is` and a cast of an optional interface value, and a
+# cast to an array.
+is_tag := (any: Labelled) -> (any as Tag?) != nil
+
+tag_text := (any: Labelled) -> (any as Tag!).text
+
+maybe_tag := (any: Labelled?) -> any is Tag
+
+maybe_tag_cast := (any: Labelled?) -> (any as Tag?) != nil
+
+# Casts of a value narrowed to an optional member.
+narrowed_side := (shape: (Square | Circle)?) ->
+  return 0 if shape is Circle
+  (shape as Square!).side
+
+narrowed_maybe := (shape: (Square | Circle)?) ->
+  return false if shape is Circle
+  (shape as Square?) != nil
+
+# `!` and `else` of an optional struct, held in a box.
+struct_x := (point: Point?) -> point!.x
+
+struct_y := (point: Point?, other: Point) -> (point else other).y
+
+# An `else if` chain whose conditions both bind a name.
+chained := (first: String?, second: String?) ->
+  if found := first
+    found
+  else if other := second
+    other + '!'
+  else
+    'none'
+
+strings := (value: String[] | Int) -> (value as String[]?) != nil
+
+# A name bound by `if`, and `?.`, as a value and as a statement.
+bound := (word: String?) ->
+  if found := word
+    found.byte_count()
+  else
+    -1
+
+boxed_bound := (n: Int?): Int | String ->
+  if found := n
+    found
+  else
+    'none'
+
+safe_length := (word: String?) -> word?.byte_count()
+
+safe_print := (word: String?) ->
+  word?.byte_count()
+  true
+
+# A loop that binds a name, which ends where its value is nil.
+next_of := (items: Iter<Int>) -> items.has_next() then items.next()
+
+counted := (items: Iter<Int>) ->
+  var total = 0
+  while item := next_of(items)
+    continue if item == 2
+    total += item
+  total
+
+# A loop that binds a name and breaks.
+until_stop := (items: Iter<String>) ->
+  var count = 0
+  while word := next_word(items)
+    break if word == 'stop'
+    count += 1
+  count
+
+# A loop that binds Strings, and continues.
+next_word := (items: Iter<String>) -> items.has_next() then items.next()
+
+lengths := (items: Iter<String>) ->
+  var total = 0
+  while word := next_word(items)
+    continue if word == 'b'
+    total += word.byte_count()
+  total
+
+# `case` of a String in a loop, whose arms continue and break.
+scanned := (items: Iter<String>) ->
+  var count = 0
+  while items.has_next()
+    case items.next()
+      when 'skip' then continue
+      when 'stop' then break
+      else count += 1
+  count
+
+# A pattern that names an alias of a union, of a subject narrowed to one member of the union. The
+# style would write the case as an `is` test.
+# fmt: off
+aliased := (shape: Square | Point | Label) ->
+  return 'no point' unless shape is Point
+  case shape
+    when PointOrLabel then 'point or label'
+    else 'other'
+
+# fmt: on
+
+# An arm with several type patterns, a pattern and an `is` that name an alias of a union, of a
+# subject that is not narrowed.
+# The style would write these cases as two-way values.
+# fmt: off
+kind_of := (shape: Square | Point | Label) ->
+  case shape
+    when Point, Label then 'value'
+    else 'object'
+
+alias_case := (shape: Square | Point | Label) ->
+  case shape
+    when PointOrLabel then 'point or label'
+    else 'square'
+
+# fmt: on
+
+alias_is := (shape: Square | Point | Label) -> shape is PointOrLabel
+
+# Conditions of a case with no subject, evaluated in order and only until one holds; a value of
+# `else` converted as a whole; `is` of an optional interface value against its interface; a case on
+# a Byte; and casts to an alias of a union.
+ordered := ->
+  case
+    when noted('a') == 'b' then 1
+    when noted('c') == 'c' then 2
+    when noted('d') == 'd' then 3
+    else 4
+
+whole_union := (n: Int?): Int | String -> n else 7
+
+whole_shape := (square: Square?): Shape -> square else Square(1)
+
+present_shape := (any: Shape?) -> any is Shape
+
+# The style would write this case as a two-way value.
+# fmt: off
+byte_name := (byte: Byte) ->
+  case byte
+    when 1 then 'one'
+    else 'other'
+
+# fmt: on
+
+alias_maybe := (shape: Square | Point | Label) -> (shape as PointOrLabel?) != nil
+
+alias_cast := (shape: Square | Point | Label) -> (shape as PointOrLabel!) is Point
+
+# `case` with no subject, of the types of a union, of an optional subject with nil, of enum members,
+# of Strings with several patterns, of a union of structs, and as a statement.
+graded := (n: Int) ->
+  case
+    when n < 0 then 'negative'
+    when n == 0 then 'zero'
+    else 'positive'
+
+sides := (shape: Square | Circle) ->
+  case shape
+    when Square then shape.side
+    when Circle then shape.radius
+
+maybe_sides := (shape: (Square | Circle)?) ->
+  case shape
+    when nil then -1
+    when Square then 4
+    else 0
+
+named := (color: Color) ->
+  case color
+    when RED then 'red'
+    when GREEN, BLUE then 'cool'
+
+greeting := (word: String) ->
+  case word
+    when 'hi', 'hello' then 1
+    when 'bye' then 2
+    else 0
+
+pointed := (value: Point | Label) ->
+  case value
+    when Point then 'point'
+    when Label then 'label'
+
+# An optional subject with value patterns, several in an arm.
+maybe_greeting := (word: String?) ->
+  case word
+    when nil then 'nil'
+    when 'a', 'b' then 'ab'
+    else word
+
+# A case on types as a statement, with no `else` arm.
+side_of := (shape: Square | Circle) ->
+  var side = 0
+  case shape
+    when Square then side = shape.side
+    when Circle then side = shape.radius
+  side
+
+# Throws that leave a block holding a String: a case's subject, a name bound by a loop and by an
+# `if`, and the value of `else` with a fallback that throws.
+halt := -> throw Halt('halt')
+
+case_throws := (word: String) ->
+  case word + '!'
+    when 'x!' then halt()
+    else 0
+
+loop_throws := (items: Iter<String>) ->
+  var count = 0
+  while word := next_word(items)
+    halt() if word == 'b'
+    count += 1
+  count
+
+bind_throws := (word: String?) ->
+  if found := word
+    halt() if found == 'x'
+  0
+
+fallback_throws := (word: String?) -> (word else halt()) + '!'
+
+# `as` with `else`, `is` of a union written in place, a case whose last arm is nil, `!` of an
+# optional union and of an optional interface value, a fallback converted to an interface, and a
+# throwing cast of an optional interface value.
+cast_else := (shape: Square | Circle) -> (shape as Square else Square(9)).side
+
+is_shape := (value: Square | Circle | String) -> value is Square | Circle
+
+nil_last := (shape: (Square | Circle)?) ->
+  case shape
+    when Square then 1
+    when Circle then 2
+    when nil then 0
+
+union_unwrap := (shape: (Square | Circle)?) -> shape! is Square
+
+interface_unwrap := (any: Shape?) -> any!.sides
+
+fallback_shape := (any: Shape?) -> (any else Circle(1)).sides
+
+cast_nil := (any: Shape?) -> (any as Circle!).radius
+
+# Casts of a nil optional interface value, or nil and throwing, to a class.
+note_text := (any: Labelled?) -> (any as Note!).text
+
+# An optional enum subject with nil between value arms.
+maybe_named := (color: Color?) ->
+  case color
+    when RED then 'red'
+    when nil then 'nil'
+    else 'other'
+
+# `?.` chained, and of a method that gives an optional value.
+linked := (link: Link?) -> link?.next?.next?.name
+
+method_link := (link: Link?) -> link?.named('a')
+
+# A loop binding a name of a union, read narrowed.
+next_shape := (items: Iter<Square | Dot>) -> items.has_next() then items.next()
+
+shape_sides := (items: Iter<Square | Dot>) ->
+  var total = 0
+  while shape := next_shape(items)
+    total += shape is Square then shape.side else shape.x
+  total
+
+# A statement case whose arms give values of different types, and a case on a subject narrowed to
+# the value member of a union.
+mixed := (n: Int) ->
+  case n
+    when 1 then noted('one')
+    when 2 then print('two')
+    else pass
+  n
+
+# The style would write this case as a two-way value.
+# fmt: off
+narrowed_value := (value: Int | String) ->
+  return 'string' unless value is Int
+  case value
+    when 1 then 'one'
+    else 'other'
+
+# fmt: on
+
+# An optional enum subject with no `else` arm and nil before its last arm, cases on a Char and on a
+# Bool, and `!` of a value narrowed to an optional member.
+every_color := (color: Color?) ->
+  case color
+    when RED then 'red'
+    when nil then 'nil'
+    when GREEN then 'green'
+    when BLUE then 'blue'
+
+# The style would write these cases as two-way values.
+# fmt: off
+lettered := (letter: Char) ->
+  case letter
+    when 'a', 'b' then 1
+    else 0
+
+flagged := (flag: Bool) ->
+  case flag
+    when true then 'yes'
+    else 'no'
+
+# fmt: on
+
+narrowed_unwrap := (shape: (Square | Circle)?) ->
+  return 0 if shape is Circle
+  shape!.side
+
+stated := (n: Int) ->
+  case n
+    when 1 then print('one')
+    when 2 then print('two')
+    else pass
+  n
+
+print "#{fallback('w')} #{fallback(nil)}"
+print unwrapped(1)
+try
+  print unwrapped(nil)
+catch error
+  print error.message
+print "#{is_square(Square(1))} #{is_label(Label('l'))} #{is_circle(Circle(2))} #{maybe_circle(nil)}"
+print "#{as_square(Square(1))} #{as_label(Point(x: 3, y: 4))} #{as_circle(Square(2))}"
+print point_x(Point(x: 3, y: 4))
+try
+  print thrown(Square(1))
+catch error
+  print error.message
+print "#{bound('ab')} #{bound(nil)} #{safe_print(nil)}"
+print "#{safe_length('abc') else -1} #{safe_length(nil) else -1}"
+print counted([1, 2, 3].iter())
+print "#{graded(-1)} #{graded(0)} #{graded(5)}"
+print "#{sides(Circle(3))} #{maybe_sides(nil)} #{maybe_sides(Square(1))}"
+print "#{named(GREEN)} #{greeting('hello')} #{greeting('x')} #{pointed(Label('l'))}"
+print stated(2)
+words: String?[] = [nil, 'ab', nil, 'c']
+print "#{first_length('abc')} #{first_length(nil)} #{skipped(words.iter())}"
+print shouted('hey')
+try
+  print shouted(nil)
+catch error
+  print error.message
+print "#{is_tag(Tag('t'))} #{is_tag(Note('n'))} #{maybe_tag(nil)} #{maybe_tag_cast(Tag('t'))}"
+print "#{tag_text(Tag('t'))} #{strings(['a'])} #{strings(1)}"
+try
+  print tag_text(Note('n'))
+catch error
+  print error.message
+print boxed_bound(nil) is String
+print "#{lengths(['a', 'b', 'cd'].iter())} #{scanned(['x', 'skip', 'y', 'stop', 'z'].iter())}"
+print aliased(Point(x: 1, y: 2))
+print "#{maybe_greeting(nil)} #{maybe_greeting('b')} #{maybe_greeting('c')} #{side_of(Circle(5))}"
+print "#{until_stop(['a', 'b', 'stop', 'c'].iter())} #{narrowed_side(Square(3))}"
+print "#{narrowed_maybe(nil)} #{narrowed_maybe(Square(1))}"
+print "#{struct_x(Point(x: 7, y: 8))} #{struct_y(nil, Point(x: 1, y: 9))}"
+print "#{chained('a', nil)} #{chained(nil, 'b')} #{chained(nil, nil)}"
+try
+  print narrowed_side(nil)
+catch error
+  print error.message
+print "#{cast_else(Circle(1))} #{is_shape('s')} #{is_shape(Circle(1))} #{nil_last(nil)}"
+print "#{union_unwrap(Square(1))} #{interface_unwrap(Square(1))} #{fallback_shape(nil)}"
+print "#{case_throws('y')} #{loop_throws(['a'].iter())} #{bind_throws('y')} #{fallback_throws('w')}"
+print "#{maybe_tag_cast(nil)} #{note_text(Note('n'))} #{maybe_named(nil)} #{maybe_named(RED)}"
+chain := Link(name: 'a', next: Link(name: 'b', next: Link(name: 'c', next: nil)))
+print "#{linked(chain) else '-'} #{linked(nil) else '-'} #{method_link(chain) else '-'}"
+shapes: (Square | Dot)[] = [Square(2), Dot(3)]
+print "#{shape_sides(shapes.iter())} #{mixed(1)}"
+print "#{narrowed_value(1)} #{narrowed_value('s')}"
+print "#{every_color(nil)} #{every_color(BLUE)} #{lettered('b')} #{lettered('z')} #{flagged(true)}"
+print narrowed_unwrap(Square(6))
+print "#{kind_of(Label('l'))} #{kind_of(Square(1))} #{alias_case(Point(x: 1, y: 2))}"
+print "#{alias_case(Square(1))} #{alias_is(Label('l'))} #{alias_is(Square(1))}"
+print ordered()
+print "#{whole_union(nil) is Int} #{whole_shape(nil).sides} #{present_shape(nil)} #{byte_name(1)}"
+print "#{alias_maybe(Square(1))} #{alias_maybe(Label('l'))} #{alias_cast(Point(x: 1, y: 2))}"
+for attempt in 0..8
+  try
+    case attempt
+      when 0 then print(case_throws('x'))
+      when 1 then print(loop_throws(['a', 'b'].iter()))
+      when 2 then print(bind_throws('x'))
+      when 3 then print(fallback_throws(nil))
+      when 4 then print(cast_nil(nil))
+      when 5 then print(note_text(nil))
+      when 6 then print(note_text(Tag('t')))
+      else print(alias_cast(Square(1)))
+  catch error
+    print error.message

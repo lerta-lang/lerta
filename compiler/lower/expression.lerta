@@ -1,4 +1,5 @@
-# Lowers expressions: literals, names, operators and conversions.
+# Lowers expressions: literals, names, operators, conversions, and the tests of nil and of types
+# (`else`, `!`, `is` and casts).
 import
   ArrayLiteral, Await, binary_literal_bytes, BinaryOperation, BooleanLiteral, Call, Case, Cast,
   Coalesce, Comprehension, Conditional, Expression, FloatLiteral, FunctionLiteral, Identifier, If,
@@ -14,7 +15,9 @@ import '../core/core' as core
 import lower_call, lower_member from './call'
 import Lowering, type_of, unsupported, variable_of from './lower'
 import literal_text from '../scalar_literals'
-import lower_condition, lower_if, value_block from './statement'
+import lower_case from './case'
+import boolean, bound, negation, value_block from './nodes'
+import lower_condition, lower_if from './statement'
 import TextPart from '../lexer/string_literal'
 import
   bool_type, inner_of, IterType, is_float, is_kind, never_type, OptionalType, settles_into, Type,
@@ -99,6 +102,15 @@ lower_value := (l: Lowering, written: Expression): core.Expr ->
       kind: core.JumpKind = expression.kind == 'break' then BREAK else CONTINUE
       core.Jump(kind, position, type: never_type)
     when UnaryOperation then lower_unary(l, expression, type)
+    when Coalesce then lower_coalesce(l, expression, type)
+    when Unwrap then core.Unwrap(type, position, value: lower_expression(l, expression.operand))
+    when IsTest
+      tested := l.facts.types[expression.type]!
+      core.Holds(type, position, tested, value: lower_expression(l, expression.value))
+    when Cast
+      value := lower_expression(l, expression.value)
+      core.Cast(type, position, value, throws: expression.throws)
+    when Case then lower_case(l, expression, type)
     else unsupported(kind_name(expression))
 
 # What lowering does not lower yet, by its kind.
@@ -114,14 +126,23 @@ kind_name := (expression: Expression) ->
     when RegexLiteral then 'regex'
     when Throw then 'throw'
     when Try then 'try'
-    when Case then 'case'
-    when IsTest then 'is'
-    when Cast then 'cast'
-    when Coalesce then 'else'
-    when Unwrap then '!'
     when Yield then 'yield'
     when Await then 'await'
     else 'expression'
+
+# `x else y`: the value, held by a variable, where it is not nil, read narrowed, and otherwise the
+# fallback, evaluated only then.
+lower_coalesce := (l: Lowering, coalesce: Coalesce, type: Type): core.Expr ->
+  value := lower_expression(l, coalesce.value)
+  optional := value.type as OptionalType!
+  (variable, declaration, present) := bound('(value)', value, nil)
+  chosen := core.If
+    type
+    condition: present
+    then_block: value_block(core.Read(variable, type: optional.inner))
+    else_block: value_block(lower_expression(l, coalesce.fallback))
+  block := core.Block(statements: [declaration], value: chosen)
+  core.Do(type, block, position: coalesce.position)
 
 lower_unary := (l: Lowering, unary: UnaryOperation, type: Type): core.Expr ->
   unsupported 'operator method' if unary in l.facts.operator_calls
@@ -181,23 +202,18 @@ lower_binary := (l: Lowering, binary: BinaryOperation, type: Type): core.Expr ->
   if operator in ['and', 'or']
     left := lower_condition(l, binary.left)
     right := value_block(lower_condition(l, binary.right))
-    decided := value_block(core.Constant(type, text: operator == 'and' then 'false' else 'true'))
+    decided := value_block(boolean(operator == 'or'))
     is_and := operator == 'and'
-    return core.If(
+    return core.If
       type
       position
       condition: left
       then_block: is_and then right else decided
       else_block: is_and then decided else right
-    )
   if is_nil_test(binary)
     value := binary.left is NilLiteral then binary.right else binary.left
     present := core.Present(position, value: lower_expression(l, value), type: bool_type)
-    return
-      if operator == '!='
-        present
-      else
-        core.Unary(type, position, operator: 'not', operand: present)
+    return operator == '!=' then present else negation(present)
   unsupported 'float arithmetic' if operator in FLOAT_ARITHMETIC and is_float(type)
   left := lower_expression(l, binary.left)
   right := lower_expression(l, binary.right)

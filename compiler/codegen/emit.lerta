@@ -2,13 +2,14 @@
 # written: every node gives its value owned, and every operand that a node only reads is held while
 # the later ones are evaluated and released after the node.
 import
-  Assign, Block, BuiltinProperty, Call, Constant, Construct, Convert, Discard, Expr, Field,
-  Function, If, InterfaceRead, Jump, Let, Nil, Operate, Present, Property, Read, Return, Statement,
-  Text, Unary, Var, While
+  Assign, Block, BuiltinProperty, Call, Cast, Constant, Construct, Convert, Discard, Do, Expr,
+  Field, Function, Holds, If, InterfaceRead, Jump, Let, Nil, Operate, Present, Property, Read,
+  Return, Statement, Text, Unary, Unwrap, Var, While
 from '../core/core'
 import Position from '../ast'
 import emit_length from './array'
 import combine from './assignment'
+import emit_cast, emit_member_test from './cast'
 import emit_call, emit_construct from './emit_call'
 import read_any_field from './field'
 import branch_values, merge from './case'
@@ -25,8 +26,9 @@ import binary_constant, emit_release_value, ir_type, ownership from './lerta_ir'
 import emit_box_value, emit_narrowed_owned, read_local, slot_pointer, slot_tag from './local'
 import emit_map_length from './map'
 import apply_binary, invert, negate from './operator'
-import emit_is_present, emit_wrap, nil_constant from './optional'
+import emit_is_nil, emit_is_present, emit_unwrap, emit_wrap, nil_constant from './optional'
 import referred_local from './references'
+import throw_if, UNWRAPPED_NIL from './runtime_errors'
 import release_scope, store_in_slot from './statement'
 import emit_binary_length, emit_extend from './string'
 import scalar_operand from './scalar'
@@ -184,6 +186,22 @@ emit_node := (e: Emitter, expression: Expr): String ->
       present := emit_is_present(ir, operand, value.type)
       emit_release_value ir, operand, value.type
       present
+    when Holds
+      { value } := expression
+      operand := emit(e, value)
+      holds := emit_member_test(g, operand, value.type, expression.tested)
+      emit_release_value ir, operand, value.type
+      holds
+    when Cast
+      { value, type, throws } := expression
+      target := throws then type else inner_of(type)
+      emit_cast(g, emit(e, value), value.type, target, throws)
+    when Unwrap
+      { value } := expression
+      operand := emit(e, value)
+      throw_if g, emit_is_nil(ir, operand, value.type), UNWRAPPED_NIL
+      emit_unwrap(ir, operand, value.type)
+    when Do then emit_block(e, expression.block)
     when Operate then emit_operate(e, expression)
     when Unary
       operand := emit(e, expression.operand)
