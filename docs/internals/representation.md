@@ -101,6 +101,7 @@ What `std:builtins`, in the files of `std/builtins/`, cannot write in Lerta (see
 - An enum's `to_string` and `to_literal` (since an enum cannot be extended) index a constant array of the members' texts, or of the members as declared, that the compiler generates for the enum, by the value, zero-extended to an `i64`.
 - `parse<E>` of std:enums has the runtime's `lerta_enum_parse` compare its argument with each text in turn, allocating nothing.
 - A `Float`'s `to_float32` and a `Float32`'s `to_float` are an `fptrunc` and an `fpext`.
+- A `Binary`'s `uint32_at` compares its index once, unsigned, with the number of whole `UInt32`s, and reads the four bytes by one load (`emit_uint32_at` in `compiler/codegen/collection.lerta`). Written in Lerta, inlined, the path that reads would still check for a pending exception, as LLVM does not see there that none is; so it is built in, and throws by unwinding at once, as an index does, which the caller need not check.
 - The checker resolves the name of such a method once, to a member of `BuiltinMember` (`compiler/checker/builtins.lerta`). Codegen generates it by a `case` on that member with no `else`, so that a member that codegen does not handle is a compile error.
 - **Slices.** An index by a range is no method, so that the program cannot call it by name:
   - `b[start..end]` of a `Binary` is a call of the runtime's `lerta_binary_slice` (`emit_binary_slice`), which copies the bytes at once, as no Lerta code can;

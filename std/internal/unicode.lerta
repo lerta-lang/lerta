@@ -196,5 +196,19 @@ first_row_from := (table: Binary, width: Int, code: Int) ->
   before := row_at_or_before(table, width, code - 1) else return 0
   before + 1
 
-# The value at the index, counted in values, of the table.
-export value_at := (table: Binary, i: Int) -> table.uint32_at(i).to_int()
+# The value at the index, counted in values, of the table: its bytes read as a little-endian
+# UInt32.
+# Until the seed, which has no Binary.uint32_at, is refreshed, it is read here. The last
+# byte is checked against the length, rather than `i` against `table.length / 4`, from which LLVM
+# does not see the bytes in range and keeps a check for each. The reads are at constant steps from
+# `start`, which LLVM merges into one load (see emit_binary_get).
+export value_at := (table: Binary, i: Int) ->
+  index_out_of_range() if i < 0 or i * 4 + 3 >= table.length
+  start := i * 4
+  table[start].to_int() |
+    table[start + 1].to_int() << 8 |
+    table[start + 2].to_int() << 16 |
+    table[start + 3].to_int() << 24
+
+# Throws an IndexError, out of value_at, so that it stays short enough for LLVM to inline it.
+index_out_of_range := -> throw IndexError('index out of range')

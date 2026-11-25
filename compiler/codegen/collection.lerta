@@ -21,7 +21,8 @@ import
   emit_set_at
 from './map'
 import
-  emit_binary_get_unless, emit_binary_length, emit_binary_out_of_range, emit_binary_slice
+  emit_binary_get_unless, emit_binary_length, emit_binary_out_of_range, emit_binary_slice,
+  emit_binary_uint32
 from './string'
 import ArrayType, int_type, is_kind, MapType, Type from '../types'
 
@@ -193,6 +194,16 @@ binary_item := (
   outside := emit_binary_out_of_range(g.ir, binary, position)
   item := emit_binary_get_unless(g.ir, binary, base, step, outside)
   (item, -> throw_if(g, outside, INDEX_OUT_OF_RANGE))
+
+# `binary.uint32_at(index)`, whose index is compared once, unsigned, with the number of whole
+# UInt32s, which covers a negative one too. Written in Lerta, inlined, the path that reads would
+# still check for a pending exception, as LLVM does not see there that none is; so it is built in,
+# and throws by unwinding at once, as an index does, which the caller need not check.
+export emit_uint32_at := (g: Generator, binary: String, index: String) ->
+  ir := g.ir
+  count := ir.assign("lshr i64 #{emit_binary_length(ir, binary)}, 2")
+  throw_if g, ir.assign("icmp uge i64 #{index}, #{count}"), INDEX_OUT_OF_RANGE
+  emit_binary_uint32(ir, binary, index)
 
 # The runtime has raised an index out of range where the array's items tell.
 array_item := (
