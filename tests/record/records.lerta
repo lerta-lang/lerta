@@ -1,0 +1,206 @@
+# Anonymous structs: made, with the shorthand of a name too, returned, nested and held, taken apart
+# into names, in a condition and as a parameter, of no fields, and a member of a union; and the
+# objects that destructuring takes apart.
+import make_pair, Pair from './lib/pairs'
+import describe, run_tests, test from '../lib/test'
+
+struct Point
+  x: Int
+  y: Int
+
+struct Size
+  width: Int
+  height: Int
+
+struct Defaults
+  size := 1
+
+class Account
+  args
+    owner: String
+  balance := 0
+
+divide := (a: Int, b: Int): { quotient: Int, remainder: Int } ->
+  { quotient: a / b, remainder: a % b }
+
+name_and_age := (): { name: String, age: Int? } -> { name: 'ann', age: nil }
+
+nothing := (r: {}) -> r
+
+area := (p: Point) ->
+  { x, y } := p
+  x * y
+
+point_of := (n: Int): Point? -> n > 0 then { x: n, y: n * 2 }  # fmt: skip
+
+pair_of := (n: Int) -> n > 0 then (n, "#{n}")
+
+x_of := ({ x }: Point) -> x
+
+second := ((_, b): (Int, Int), scale: Int) -> b * scale
+
+sum := ({ x, y }: Point): Int? -> x + y
+
+mixed := ((a, b): (Int, Int), { y }: Point, c: Int) -> a + b + y + c
+
+adder := (p: Point) -> ({ x }: Point) -> x + p.y
+
+# Top-level code, which makes anonymous structs and takes them and objects apart into globals.
+
+# fmt: skip
+point :=
+  x: 1
+  y: 2
+
+offset := { dx: 10 }
+
+shift := (x: Int) -> x + offset.dx
+
+{ quotient, remainder } := divide(9, 4)
+
+{ owner, balance } := Account('ann')
+
+var { width, height } = Size(width: 1, height: 2)
+
+width += 10
+
+var top_level: String[]
+
+top_level.push "#{x + y}" if { x, y } := point_of(3)
+
+var left_at_top = 2
+
+take_at_top := ->
+  left_at_top -= 1
+  left_at_top >= 0 then (left_at_top, 'taken')
+
+top_level.push text while (_, text) := take_at_top()
+
+for item in [{ n: 1, m: 2 }, { m: 3, n: 4 }]
+  { n, m } := item
+  top_level.push "#{n * m}"
+
+member: { a: Int } | Int = { a: 1 }
+
+top_level.push "#{member.a}" if member is { a: Int }
+
+describe 'an anonymous struct', ->
+  test 'is returned and read', ->
+    result := divide(17, 5)
+    assert result.quotient == 3
+    assert result.remainder == 2
+    person := name_and_age()
+    assert person.name == 'ann'
+    assert person.age else -1 == -1
+
+  test 'is made with the shorthand of a name, and on lines of its own', ->
+    first := 3
+    last := 4
+    pair := { last, first }
+    same: { first: Int, last: Int } = pair  # fmt: skip
+    assert same.first * 10 + same.last == 34
+    assert point.x + point.y == 3
+
+  test 'is nested and held by an array, a map and an optional', ->
+    nested := { inner: { text: 'deep' }, items: [1, 2] }
+    assert nested.inner.text == 'deep'
+    assert nested.items.length == 2
+    records := [{ n: 1 }, { n: 2 }]
+    var total = 0
+    total += record.n for record in records
+    assert total == 3
+    by_name: Map<String, { age: Int }> = { 'ann': { age: 31 } }
+    assert by_name['ann']!.age == 31
+    maybe: { a: Int? }? = { a: nil }
+    assert (maybe then (maybe.a else 0) else -1) == 0
+    ordered: { outer: { b: Int, c: Int } } = { outer: { c: 3, b: 2 } }
+    assert ordered.outer.b * 10 + ordered.outer.c == 23
+
+  test 'is a global that a function reads, a type of another module and a field that is called', ->
+    assert shift(1) == 11
+    pair: Pair = make_pair(4)
+    assert pair.first + pair.second == 9
+    calc := { twice: (x: Int) -> x * 2 }
+    assert calc.twice(21) == 42
+
+  # Where a struct whose fields all have defaults is expected, {} makes one.
+  test 'of no fields is {}', ->
+    empty := {}
+    assert empty == {}
+    typed: {} = {}
+    assert nothing(typed) == empty
+    assert [{}, {}].length == 2
+    maybe: {}? = nil
+    assert maybe == nil
+    spread := { empty..., size: 2 }
+    assert spread.size == 2
+    either: Map<String, Int> | {} = {}
+    assert either is {}
+    defaults: Defaults = {}
+    assert defaults.size == 1
+
+  test 'is a member of a union, which a test tells from the others', ->
+    r: { a: Int } | Int = { a: 1 }
+    assert r is not Int
+    var a = 0
+    a = r.a if r is { a: Int }
+    assert a == 1
+
+describe 'destructuring', ->
+  test 'takes an anonymous struct and objects apart into globals', ->
+    assert quotient + remainder == 3
+    assert owner == 'ann'
+    assert balance == 0
+    assert width + height == 13
+
+  test 'at the top level takes values apart in conditions and loops into globals', ->
+    assert top_level == ['9', 'taken', 'taken', '2', '12', '1']
+
+  test 'takes a struct apart into locals, in a loop too', ->
+    assert area({ x: 3, y: 4 }) == 12
+    var total = 0
+    for item in [{ n: 1, m: 2 }, { m: 3, n: 4 }]
+      { n, m } := item
+      total += n * m
+    assert total == 14
+
+  test 'in a condition of an if takes the value apart when it is not nil', ->
+    seen: String[]
+    seen.push "#{x + y}" if { x, y } := point_of(3)
+    if { x } := point_of(0)
+      seen.push "#{x}"
+    else
+      seen.push 'no point'
+    seen.push "#{count} #{text}" if (count, text) := pair_of(4)
+    seen.push "#{y}" if { y } := point_of(5)
+    assert seen == ['9', 'no point', '4 4', '10']
+
+  test 'in a condition of a while takes each value apart until nil', ->
+    seen: String[]
+    var n = 2
+    while (_, text) := pair_of(n)
+      seen.push text
+      n -= 1
+    var left = 2
+    take := ->
+      left -= 1
+      left >= 0 then (left, 'taken')
+    seen.push text while (_, text) := take()
+    pairs := [(1, 2), (3, 4)]
+    var i = 0
+    while (first, last) := pairs.get(i)
+      seen.push "#{first + last}"
+      i += 1
+    assert seen == ['2', '1', 'taken', 'taken', '3', '7']
+
+  test 'takes a parameter apart', ->
+    points: Point[] = [{ x: 1, y: 2 }, { x: 3, y: 4 }]
+    assert points.map(({ x, y }) -> x * y).to_array() == [2, 12]
+    assert [(1, 'a'), (2, 'b')].map(((k, v)) -> "#{v}#{k}").to_array() == ['a1', 'b2']
+    assert x_of({ x: 9, y: 0 }) == 9
+    assert second((1, 2), 10) == 20
+    assert sum({ x: 1, y: 2 })! == 3
+    assert mixed((1, 2), { x: 0, y: 3 }, 4) == 10
+    assert adder({ x: 0, y: 5 })({ x: 1, y: 0 }) == 6
+
+await run_tests()
