@@ -1,5 +1,5 @@
-# The Core of the assignments to fields that dump-core prints (see
-# tests/cli/dump_core_assignments.args), which the tests below run.
+# The Core of the assignments to fields, to items of arrays and to values of maps that dump-core
+# prints (see tests/cli/dump_core_assignments.args), which the tests below run.
 import assert_throws, describe, run_tests, test from '../lib/test'
 
 boom := (n: Int) -> n + 9223372036854775807
@@ -214,7 +214,141 @@ class Wide
 
 overflowing_union := (shape: Circle | Wide) -> shape.size += 1
 
-# What is not lowered yet: an assignment to a weak field.
+# Items of arrays assigned by `=` and by an operator, a String grown, a reference replaced, and
+# indexes out of range, which throw once the value is evaluated.
+set_items := (items: Int[], at: Int, n: Int) ->
+  items[at] = n
+  items[at + 1] += n
+  items
+
+grown_words := (words: String[], word: String) ->
+  words[0] += word
+  words[1] += word
+  words
+
+retagged := (tags: Tag[], name: String) ->
+  tags[0] = Tag(name)
+  tags[0].name
+
+outside := (items: Int[], at: Int) -> items[at] = noted('value', 1)
+
+outside_combined := (items: Int[], at: Int) -> items[at] += noted('value', 1)
+
+# Items of an array in an array and of one in a field, a value of a map in a field, items and values
+# converted into optionals and unions, and Strings made for an index out of range and for a key
+# whose default throws, which are released.
+class Holder
+  var items = [0]
+  var counts = Map<String, Int>()
+
+nested_items := (grid: Int[][], holder: Holder) ->
+  grid[1][0] = 5
+  grid[1][0] += 1
+  holder.items[0] += 2
+  holder.counts['a', default: 1] += 2
+  "#{grid[1][0]} #{holder.items[0]} #{holder.counts['a']!}"
+
+converted_items := (maybe: Int?[], either: (Int | String)[], values: Map<String, Int | String>) ->
+  maybe[0] = 1
+  maybe[1] = nil
+  either[0] = 'a'
+  values['k'] = 2
+
+outside_word := (words: String[], word: String) -> words[5] = word + word
+
+outside_grown := (words: String[], word: String) -> words[5] += word + word
+
+# An index and a key that throw while a new array or map is held, and a value that empties the array
+# before its index is checked.
+throwing_index := (n: Int) -> ['x'][boom(n)] = 'y'
+
+throwing_key := (word: String) -> { 'a': 'b' }["#{boom(1)}"] = word + word
+
+emptied := (items: Int[]) ->
+  items.clear()
+  1
+
+shrunk := (items: Int[]) -> items[0] += emptied(items)
+
+failing_word_default := (counts: Map<String, String>, key: String) ->
+  counts[key + key, default: "#{boom(1)}"] += key
+
+# A map's key evaluated before the value, and its default after it.
+ordered_value := (map: Map<String, Int>) ->
+  map[noted('key', 'a'), default: noted('default', 1)] += noted('value', 2)
+  map['a']!
+
+# The array, the index and the value evaluated in order, the old item read after the value, which
+# sees what the value did to it, and a value or an operator that throws while a new array is held.
+ordered_item := (items: Int[]) ->
+  noted('array', items)[noted('index', 0)] = noted('value', 5)
+  items
+
+reset_item := (items: Int[]) ->
+  items[0] = 10
+  1
+
+seen_item := (items: Int[]) ->
+  items[0] += reset_item(items)
+  items[0]
+
+throwing_item := (n: Int) -> [0][0] = boom(n)
+
+overflowing_item := -> [9223372036854775807][0] += 1
+
+# Values of maps set by `=`, for a key there and for one that is not, and updated by an operator
+# through a default, which is evaluated only where the key is not there, and which the map holds
+# only once the value is written.
+set_values := (map: Map<String, Int>) ->
+  map['a'] = 1
+  map['b'] = 2
+  map['a'] = 3
+  map
+
+counted_words := (counts: Map<String, Int>, words: String[]) ->
+  for word in words
+    counts[word, default: noted(word, 0)] += 1
+  counts
+
+grown_values := (map: Map<String, String>, key: String) ->
+  map[key, default: 'new'] += '!'
+  map[key]!
+
+overflowing_value := (map: Map<String, Int8>) -> map['a', default: 100] += 100
+
+failing_default := (map: Map<String, Int>) -> map['z', default: boom(1)] += 1
+
+throwing_map_value := (map: Map<String, Int>) -> map['z'] = boom(1)
+
+# A value that changes the map, and a default that does, before the value is written.
+cleared_map := (map: Map<String, Int>) ->
+  map.remove key for key in map.keys()
+  1
+
+changed_map := (map: Map<String, Int>) ->
+  map['a', default: 0] += cleared_map(map)
+  map['b'] = cleared_map(map)
+  map
+
+added := (map: Map<String, Int>) ->
+  map['other'] = 5
+  0
+
+default_changing := (map: Map<String, Int>) ->
+  map['a', default: added(map)] += 1
+  map
+
+# What is not lowered yet: an assignment to a weak field, and an update through the method that
+# an operator calls.
+struct Money
+  cents: Int
+
+  add := (other: Money) -> Money(@cents + other.cents)
+
+paid := (wallets: Map<String, Money>) ->
+  wallets['a', default: Money(0)] += Money(5)
+  wallets['a']!.cents
+
 class Node
   weak var parent: Node?
 
@@ -296,9 +430,84 @@ describe 'assignments to fields in init and deinit', ->
   test 'release the object when the operator throws through a union', ->
     assert_throws overflow, -> overflowing_union Wide()
 
+describe 'assignments to items of arrays', ->
+  test 'by = and by an operator', -> assert set_items([0, 1, 2], 1, 5) == [0, 5, 7]
+
+  test 'that grow a String or replace a reference', ->
+    assert grown_words(['a', 'b'], '!') == ['a!', 'b!']
+    assert retagged([Tag('x')], 'y') == 'y'
+
+  test 'out of range, which throw once the value is evaluated', ->
+    notes.clear()
+    assert_throws IndexError('index out of range'), -> outside([0], 2)
+    assert_throws IndexError('index out of range'), -> outside_combined([0], -1)
+    assert taken_notes() == ['value', 'value']
+
+  test 'evaluate the array, the index and the value in order', ->
+    notes.clear()
+    assert ordered_item([0]) == [5]
+    assert taken_notes() == ['array', 'index', 'value']
+
+  test 'read the old item after the value', -> assert seen_item([0]) == 11
+
+  test 'nested, in a field, and converted', ->
+    assert nested_items([[0], [0]], Holder()) == '6 2 3'
+    maybe: Int?[] = [0, 0]
+    either: (Int | String)[] = [0]
+    values: Map<String, Int | String>
+    converted_items maybe, either, values
+    assert maybe == [1, nil]
+    assert either == ['a']
+    assert values == { 'k': 2 }
+
+  test 'release the Strings made when an index is out of range or a default throws', ->
+    assert_throws IndexError('index out of range'), -> outside_word(['a'], 'b')
+    assert_throws IndexError('index out of range'), -> outside_grown(['a'], 'b')
+    assert_throws overflow, -> failing_word_default(Map(), 'k')
+
+  test 'release a new array or map when the index or the key throws', ->
+    assert_throws overflow, -> throwing_index 1
+    assert_throws overflow, -> throwing_key 'w'
+
+  test 'check the index once the value is evaluated', ->
+    assert_throws IndexError('index out of range'), -> shrunk [0]
+
+  test 'release the array when the value or the operator throws', ->
+    assert_throws overflow, -> throwing_item 1
+    assert_throws overflow, overflowing_item
+
+describe 'assignments to values of maps', ->
+  test 'by =, for keys there and not', -> assert set_values({ 'a': 0 }) == { 'a': 3, 'b': 2 }
+
+  test 'by an operator, through a default evaluated only where the key is not there', ->
+    notes.clear()
+    assert counted_words(Map(), ['x', 'y', 'x']) == { 'x': 2, 'y': 1 }
+    assert taken_notes() == ['x', 'y']
+    assert grown_values({ 'k': 'v' }, 'k') == 'v!'
+    assert grown_values({ 'k': 'v' }, 'n') == 'new!'
+
+  test 'that leave the map as it was when the value, the default or the operator throws', ->
+    small: Map<String, Int8>
+    assert_throws ArithmeticError('integer overflow'), -> overflowing_value small
+    assert small.is_empty()
+    counts := { 'a': 1 }
+    assert_throws overflow, -> failing_default counts
+    assert_throws overflow, -> throwing_map_value counts
+    assert counts == { 'a': 1 }
+
+  test 'evaluate the key, the value and then the default', ->
+    notes.clear()
+    assert ordered_value(Map()) == 3
+    assert taken_notes() == ['key', 'value', 'default']
+
+  test 'whose value or default changes the map', ->
+    assert changed_map({ 'a': 7, 'c': 1 }) == { 'b': 1 }
+    assert default_changing(Map()) == { 'other': 5, 'a': 1 }
+
 describe 'what is not lowered yet', ->
   test 'runs as before', ->
     assert attached(Node(), Node())
     assert orphaned()
+    assert paid(Map()) == 5
 
 await run_tests()

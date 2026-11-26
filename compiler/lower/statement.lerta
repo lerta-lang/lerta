@@ -8,11 +8,12 @@ from '../ast'
 import '../core/core' as core
 import boolean, bound, empty_block, ending, negation from './nodes'
 import conversion_of, lower_expression from './expression'
+import lower_optional from './values'
 import field_of, Lowering, type_of, unsupported, variable_of from './lower'
 import lower_local_function from './closure'
 import is_fused, lower_for from './loop'
 import
-  bool_type, is_float, is_kind, never_type, ObjectType, OptionalType, Type, void_type
+  bool_type, is_float, is_kind, MapType, never_type, ObjectType, OptionalType, Type, void_type
 from '../types'
 
 # The statements as a block that gives a value of the type, or none for void.
@@ -85,12 +86,19 @@ lower_assignment := (l: Lowering, assignment: Assignment) ->
   value := lower_expression(l, assignment.value)
   core.Assign(value, target, operator: assignment.operator, position: assignment.position)
 
-# A variable of the function, or a field of an object of a class or of a union of classes, of the
-# type that the checker gives the field (see field_target).
-lower_target := (l: Lowering, target: Expression): core.Read | core.Field ->
+# A variable of the function, a field of an object of a class or of a union of classes, of the type
+# that the checker gives the field (see field_target), or an item of an array or a value of a map,
+# whose default a map's `+=` and so on read.
+lower_target := (l: Lowering, target: Expression): core.Read | core.Field | core.Item ->
   position := target.position
   case target
-    when Index then unsupported('assignment of an item')
+    when Index
+      object := lower_expression(l, target.object)
+      index := lower_expression(l, target.index)
+      default := lower_optional(l, target.default_value)
+      object_type := object.type
+      type := object_type is MapType then object_type.value else type_of(l, target)
+      core.Item(type, position, object, index, default)
     when Member
       object := lower_expression(l, target.object)
       name := target.name.name

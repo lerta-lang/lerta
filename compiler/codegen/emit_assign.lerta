@@ -1,0 +1,114 @@
+# Emits assignments in Core (see emit): to variables, to fields, to items of arrays and to values of
+# maps.
+import Assign, Field, Item, Read from '../core/core'
+import field_tag from './alias_tags'
+import emit_checked_items, emit_get_from, emit_is_out_of_range, emit_set_in from './array'
+import combine, field_place from './assignment'
+import Emitter, emit, local_of, reading_all from './emit'
+import emit_exception_check_if, holding, while_holding from './exceptions'
+import SlotLocal from './generator'
+import emit_branch from './ir_builder'
+import emit_release, emit_release_value, ir_type, ownership from './lerta_ir'
+import slot_pointer, slot_tag from './local'
+import emit_find, emit_held_at, emit_map_set, emit_place, emit_set_at from './map'
+import MapType, Type from '../types'
+
+# What a target's object and index are evaluated to is held while the value is evaluated and
+# stored, and released after.
+export emit_assign := (e: Emitter, statement: Assign): void ->
+  g := e.g
+  ir := g.ir
+  { target } := statement
+  case target
+    when Read
+      slot := local_of(e, target.variable) as SlotLocal!
+      assign_at e, statement, slot_pointer(g, slot), slot.type, slot_tag(ir, slot)
+    when Field
+      { object, name, type } := target
+      operand := emit(e, object)
+      object_type := object.type
+      pointer := field_place(g, operand, object_type, name)
+      while_holding g, operand, object_type, ->
+        assign_at e, statement, pointer, type, field_tag(ir, type)
+      emit_release ir, operand
+    when Item
+      reading_all e, [target.object, target.index], (operands) ->
+        (object, index) := (operands[0], operands[1])
+        if map_type := target.object.type as MapType?
+          assign_value e, statement, target, object, index, map_type
+        else
+          assign_item e, statement, object, index, target.type
+        ''
+
+# The value is evaluated first, and then, for `+=` and so on, the old value is loaded, which sees
+# what the value did to the target. The target's reference to the old value passes to `combine`,
+# which consumes it, so that a String or a Binary that nothing else holds grows in place; `=`
+# releases the old value once the new one is stored.
+assign_at := (e: Emitter, statement: Assign, pointer: String, type: Type, tag: String) ->
+  g := e.g
+  ir := g.ir
+  { operator } := statement
+  load := -> ir.load(ir_type(ir.program, type), pointer, tag)
+  value := emit(e, statement.value)
+  is_plain := operator == '='
+  old := is_plain then '' else load()
+  result := combine(g, operator, old, value, type, statement.value.type)
+  replaced :=
+    if is_plain and ownership(ir.program, type) != NONE
+      load()
+    else
+      ''
+  ir.store ir_type(ir.program, type), result, pointer, tag
+  unless replaced.is_empty()
+    emit_release_value ir, replaced, type
+
+# The index is checked once the value is evaluated: one out of range throws, before the old item is
+# read for `+=` and so on. The old item is read retained, unlike a variable's or a field's (see
+# assign_at), so that a String grows by a copy, as codegen's does, until ownership is a pass.
+assign_item := (e: Emitter, statement: Assign, array: String, index: String, element: Type) ->
+  g := e.g
+  ir := g.ir
+  { operator } := statement
+  value_type := statement.value.type
+  value := emit(e, statement.value)
+  items := emit_checked_items(ir, array, index)
+  while_holding g, value, value_type, -> emit_exception_check_if(g, emit_is_out_of_range(ir, items))
+  old :=
+    if operator == '='
+      ''
+    else
+      emit_get_from ir, items, index, element
+  result := combine(g, operator, old, value, element, value_type)
+  emit_set_in ir, items, index, result, element
+  emit_release_value ir, result, element
+
+# `=` sets the key's value. `+=` and so on read it, or else evaluate the default, once the value is
+# evaluated; the map holds the key only once the result is written, so that one that throws, as an
+# overflow, leaves the map as it was. The default may change the map, so that the key's place is
+# found anew where it runs. The old value is read retained, as an array's old item is (see
+# assign_item).
+assign_value := (
+  e: Emitter, statement: Assign, target: Item, map: String, key: String, type: MapType
+) ->
+  g := e.g
+  ir := g.ir
+  { operator } := statement
+  value_type := statement.value.type
+  value := emit(e, statement.value)
+  if operator == '='
+    emit_map_set ir, map, key, value, type
+    emit_release_value ir, value, value_type
+    return
+  place := emit_find(ir, map, key, type)
+  found := ir.is_not_null(place)
+  missing := ir.negate(found)
+  held := emit_held_at(ir, place, found, type)
+  default := target.default!
+  value_ir_type := ir_type(ir.program, type.value)
+  old := holding(g, value, value_type, ->
+    emit_branch(ir, value_ir_type, missing, -> emit(e, default), held)
+  )
+  result := combine(g, operator, old, value, type.value, value_type)
+  written := emit_branch(ir, 'ptr', missing, -> emit_place(ir, map, key, type), place)
+  emit_set_at ir, written, result, type
+  emit_release_value ir, result, type.value
