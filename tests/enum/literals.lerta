@@ -1,0 +1,115 @@
+# The members of an enum written as string literals: where the enum is expected, compared, as
+# patterns, keys and items, parsed, optional, and empty; and string literals that stay Strings.
+import parse from 'std:enums'
+import describe, run_tests, test from '../lib/test'
+
+enum TokenKind
+  IDENTIFIER
+  INTEGER
+  '('
+  ')'
+  "->"  # fmt: skip
+  'const'
+  "\t"
+
+enum Command
+  RUN
+  'parse'
+  ''
+
+struct Token
+  kind: TokenKind
+  text: String
+
+# The second of the two, of the type that both take.
+pick := <T>(first: T, second: T): T -> second
+
+# What kind of token it is.
+described := (kind: TokenKind) ->
+  case kind
+    when IDENTIFIER then 'a name'
+    when INTEGER then 'an integer'
+    when '(', ')' then 'a parenthesis'
+    when '->' then 'an arrow'
+    when 'const' then 'a keyword'
+    when "\t" then 'a tab'
+
+# The command's name, or 'none'.
+shown := (command: Command?) ->
+  present := command else return 'none'
+  case present
+    when '' then 'empty'
+    when 'parse' then 'parse'
+    when RUN then 'run'
+
+describe 'a literal member', ->
+  annotated := (): TokenKind -> '('
+  token := -> Token(kind: ')', text: ')')
+  kinds := (): TokenKind[] -> ['(', INTEGER, ')']
+
+  test 'is written as a string literal where the enum is expected', ->
+    optional: TokenKind? = 'const'
+    var assigned = TokenKind.IDENTIFIER
+    assigned = '->'
+    assert "#{annotated()}" == '('
+    assert "#{optional!}" == 'const'
+    assert "#{assigned}" == '->'
+    assert "#{token().kind}" == ')'
+
+  test 'is a result, an item and a key', ->
+    closing := (kind: TokenKind): TokenKind -> kind == '(' then ')' else kind
+    counts: Map<TokenKind, Int> = { '(': 1, (IDENTIFIER): 2 }
+    counts[')'] = 3
+    assert closing('(') == ')'
+    assert kinds()[2] == ')'
+    assert counts['('] == 1
+    assert counts[')'] == 3
+    assert '->' not in counts
+
+  test 'compares with a string literal on either side', ->
+    assert annotated() == '('
+    assert '(' == annotated()
+    assert annotated() != ')'
+    assert pick(annotated(), ')') == ')'
+
+  test 'is a pattern of a case', ->
+    assert [described(kind) for kind in kinds()] == ['a parenthesis', 'an integer', 'a parenthesis']
+    assert described("\t") == 'a tab'
+
+  test 'is shown by its text', ->
+    assigned: TokenKind = '->'
+    assert
+      "[#{TokenKind.INTEGER}] [#{token().kind}] [#{assigned.to_string()}]" == '[INTEGER] [)] [->]'
+
+  test 'of an optional enum compares with nil, members and literals', ->
+    compared := (k: TokenKind?) ->
+      [k == '(', '(' == k, k != IDENTIFIER, IDENTIFIER == k, k == TokenKind.IDENTIFIER]  # fmt: skip
+    assert compared(nil) == [false, false, true, false, false]
+    assert compared(IDENTIFIER) == [false, false, false, true, true]
+    assert compared('(') == [true, true, true, false, false]
+    assert compared(')') == [false, false, true, false, false]
+
+  test 'may be empty', ->
+    optional: Command? = ''
+    assert optional! == ''
+    assert optional! != 'parse'
+    assert "[#{optional!}]" == '[]'
+
+  test 'is a pattern among others, parsed and optional', ->
+    first := (commands: Command[]): Command? -> not commands.is_empty() then ''
+    assert shown('') == 'empty'
+    assert shown('parse') == 'parse'
+    assert shown(parse<Command>('parse')) == 'parse'
+    assert shown(parse<Command>('RUN')) == 'run'
+    assert shown(nil) == 'none'
+    assert shown(first([RUN])) == 'empty'
+
+describe 'a string literal', ->
+  # Its binary, which no member of an enum has, shows it.
+  test 'is a String where a String or nothing is expected', ->
+    text := '('
+    assert text == '('
+    assert "#{text}" == '('
+    assert text.binary.length == 1
+
+await run_tests()
