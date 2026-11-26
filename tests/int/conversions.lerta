@@ -1,0 +1,164 @@
+# The conversions of the integer types between each other, to Float, Byte and Char, and to text:
+# decimal, hexadecimal and as bits.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+# A conversion that every value fits gives the type itself, with no nil to take apart: to more bits
+# of the same sign, or from unsigned to more bits; one of equal bits across signs does not.
+describe 'a conversion', ->
+  test 'of a Byte to text and to an Int, and of an Int through Float, gives their values', ->
+    byte: Byte = 200
+    assert byte.to_string() == '200'
+    assert (-7).to_string() == '-7'  # fmt: skip
+    assert byte.to_int() == 200
+    assert 3.to_float().to_int()! == 3
+    assert "#{3.to_float()}" == '3.0'
+
+  test 'that every value fits gives the type itself', ->
+    small: Int8 = -1
+    unsigned_half: UInt16 = 40000
+    wide: UInt32 = 4294967295
+    byte: Byte = 255
+    # fmt: off
+    as_int32: Int32 = small.to_int32()
+    as_int: Int = wide.to_int()
+    as_uint64: UInt64 = byte.to_uint64()
+    from_uint16: Int32 = unsigned_half.to_int32()
+    as_char: Char = byte.to_char()
+
+    # fmt: on
+    assert as_int32.to_int() == -1
+    assert as_int == 4294967295
+    assert as_uint64.to_int()! == 255
+    assert from_uint16.to_int() == 40000
+    assert as_char.to_int() == 255
+
+  test 'of equal bits across signs gives nil where the value does not fit', ->
+    wide: UInt32 = 4294967295
+    minus_one: Int32 = -1
+    assert wide.to_int32() == nil
+    assert minus_one.to_uint32() == nil
+
+  # Only a Byte is always a Char: a UInt16 may be a surrogate.
+  test 'to Char gives nil for a surrogate, of a UInt16', ->
+    unsigned_half: UInt16 = 40000
+    assert unsigned_half.to_char()?.to_int() == 40000
+    assert 0xD800.to_uint16()!.to_char() == nil
+
+  test 'that narrows gives nil for a value that does not fit the target', ->
+    big: UInt64 = 9223372036854775807
+    minus_one_int8: Int8 = -1
+    minus_one_int32: Int32 = -1
+    byte: Byte = 200
+    narrow := 70000
+    max_uint32: UInt32 = 4294967295
+    uint16: UInt16 = 40000
+    assert (big + big).to_uint32() == nil
+    assert minus_one_int8.to_uint32() == nil
+    assert minus_one_int32.to_uint32() == nil
+    assert byte.to_int8() == nil
+    assert narrow.to_uint16() == nil
+    assert minus_one_int8.to_uint64() == nil
+    assert max_uint32.to_int32() == nil
+    assert (big + 1).to_int() == nil
+    assert uint16.to_int16() == nil
+    assert -1.to_byte() == nil
+
+  test 'that narrows gives the largest value of the target, which just fits', ->
+    big: UInt64 = 9223372036854775807
+    assert big.to_int() == INT_MAX
+    assert 255.to_byte() == 255
+
+describe 'to_byte', ->
+  test 'gives the Byte of an Int that fits', ->
+    n := 65
+    assert 0.to_byte()! == 0
+    assert [n.to_byte()!].to_binary().text()! == 'A'
+
+  test 'gives nil for an Int that does not', -> assert 256.to_byte() == nil
+
+# An Int's bits as a UInt64, and a UInt64 in hexadecimal, which shows them.
+describe 'to_bits', ->
+  test "gives an Int's bits as a UInt64", ->
+    assert "#{0.to_bits()}" == '0'
+    assert "#{255.to_bits()}" == '255'
+    assert "#{0x7FFFFFFFFFFFFFFF.to_bits()}" == '9223372036854775807'
+    assert "#{-1.to_bits()}" == '18446744073709551615'
+    assert "#{(-9223372036854775807 - 1).to_bits()}" == '9223372036854775808'
+
+  test 'gives the bits that a UInt64 in hexadecimal shows', ->
+    assert -1.to_bits().to_hex() == 'ffffffffffffffff'
+    assert -2.to_bits().to_hex(20) == '0000fffffffffffffffe'
+    assert 0x123456789.to_bits().to_hex(16) == '0000000123456789'
+    assert 0.to_uint64()!.to_hex() == '0'
+    assert 255.to_uint64()!.to_hex(4) == '00ff'
+    assert 0x123.to_uint64()!.to_hex(1) == '123'
+
+# An Int or a Byte in lower-case hexadecimal, with zeros before it to a width, and the value of a
+# hex digit.
+describe 'to_hex', ->
+  test 'writes an Int in lower case, with zeros before it to a width', ->
+    assert 255.to_hex() == 'ff'
+    assert 0.to_hex() == '0'
+    assert 10.to_hex(4) == '000a'
+    assert 0x1F600.to_hex().to_upper() == '1F600'
+    assert 4096.to_hex(2) == '1000'
+    assert 9223372036854775807.to_hex() == '7fffffffffffffff'
+    assert 5.to_hex(-1) == '5'
+    assert 0.to_hex(3) == '000'
+    assert 255.to_hex(2) == 'ff'
+
+  test 'writes each count of digits', ->
+    assert 9.to_hex() == '9'
+    assert 10.to_hex() == 'a'
+    assert 15.to_hex() == 'f'
+    assert 16.to_hex() == '10'
+    assert 0xABCDEF.to_hex() == 'abcdef'
+    assert 0x9A.to_hex() == '9a'
+    assert 4095.to_hex() == 'fff'
+    assert 65536.to_hex() == '10000'
+
+  test 'writes a Byte, with zeros before it to a width', ->
+    bytes: Byte[] = [0, 10, 255]
+    assert [b.to_hex() for b in bytes] == ['0', 'a', 'ff']
+    assert [b.to_hex(2) for b in bytes] == ['00', '0a', 'ff']
+    assert bytes[1].to_hex(4) == '000a'
+
+describe 'hex_value', ->
+  test 'gives the value of a hex digit, or nil', ->
+    digits := b'09afAFg/G@`:'
+    assert
+      [digit.hex_value() else -1 for digit in digits] ==
+        [0, 9, 10, 15, 10, 15, -1, -1, -1, -1, -1, -1]
+    assert 0xC0.to_byte()!.hex_value() == nil
+    assert 0xFF.to_byte()!.hex_value() == nil
+
+describe 'to_string', ->
+  test 'writes each count of digits, with and without a sign', ->
+    assert 0.to_string() == '0'
+    assert 9.to_string() == '9'
+    assert -9.to_string() == '-9'
+    assert 10.to_string() == '10'
+    assert -10.to_string() == '-10'
+    assert 99.to_string() == '99'
+    assert 100.to_string() == '100'
+    assert -100.to_string() == '-100'
+    assert 1234567890.to_string() == '1234567890'
+
+  test 'writes the ends of Int and of UInt64', ->
+    assert INT_MAX.to_string() == '9223372036854775807'
+    assert INT_MIN.to_string() == '-9223372036854775808'
+    assert (INT_MIN + 1).to_string() == '-9223372036854775807'
+    assert -1.to_string() == '-1'
+    assert (INT_MAX.to_uint64()! * 2 + 1).to_string() == '18446744073709551615'
+    assert 0.to_uint64()!.to_string() == '0'
+
+  test 'is what an interpolation writes', -> assert "w#{42}" == 'w42'
+
+test 'to_hex of a negative Int throws, the least one too', ->
+  minus_one := -1
+  least := -9223372036854775807 - 1
+  assert_throws ValueError('to_hex of -1, a negative number'), -> minus_one.to_hex()
+  message := 'to_hex of -9223372036854775808, a negative number'
+  assert_throws ValueError(message), -> least.to_hex()
+
+await run_tests()

@@ -1,18 +1,329 @@
-print 42
-print 1_000_000
-print 0
-print -7
-print 1 + 2 * 3
-print (1 + 2) * 3
-print 10 - 4 - 3
-print 7 / 2
-print -7 / 2
-print -7 % 2
-print 7 % -2
-print -(-5)
-print(9223372036854775807)  # fmt: skip
-print -9223372036854775807 - 1
-print 1 -1  # fmt: skip
-print -(1)
-print --5
-print -9223372036854775808
+# Int literals, decimal and hexadecimal, and the operators of Ints: arithmetic, `**`, bitwise and
+# shifts, with their precedence, and where they throw; the limits INT_MIN and INT_MAX, abs, and the
+# wrapping methods.
+import below_max, LOWEST from './lib/limits'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+describe 'an Int literal', ->
+  test 'is decimal, with underscores, and negated', ->
+    assert 1_000_000 == 1000000
+    assert -7 + 7 == 0
+    assert -(-5) == 5
+    assert -(1) == -1
+    assert --5 == 5
+
+  test 'reaches the ends of Int', ->
+    assert 9223372036854775807 == INT_MAX
+    assert -9223372036854775807 - 1 == INT_MIN
+    assert -9223372036854775808 == INT_MIN
+
+  test 'is hexadecimal, of either case', ->
+    assert 0x0 == 0
+    assert 0xff == 255
+    assert 0xFF == 255
+    assert 0xaBc == 2748
+    assert 0x7fffffffffffffff == INT_MAX
+    assert -0x8000000000000000 == INT_MIN
+    assert -0x1 + 0x10 == 15
+
+  test 'that is hexadecimal is a Byte where one is expected', ->
+    byte: Byte = 0xFF
+    bytes: Byte[] = [0x41, 0x7a]
+    assert byte == 255
+    assert byte == 0xff
+    assert bytes[0] + bytes[1] == 187
+
+describe 'the arithmetic of Ints', ->
+  test 'multiplies before it adds, and subtracts from the left', ->
+    assert 1 + 2 * 3 == 7
+    assert (1 + 2) * 3 == 9
+    assert 10 - 4 - 3 == 3
+
+  test 'divides toward zero, with the remainder of the sign of the dividend', ->
+    assert 7 / 2 == 3
+    assert -7 / 2 == -3
+    assert -7 % 2 == -1
+    assert 7 % -2 == 1
+
+  test 'divides toward zero at run time too, with the sign of the dividend', ->
+    divide := (a: Int, b: Int) -> a / b
+    remainder := (a: Int, b: Int) -> a % b
+    assert divide(7, 2) == 3
+    assert divide(-7, 2) == -3
+    assert remainder(-7, 2) == -1
+    assert remainder(7, -2) == 1
+
+  test 'subtracts where a minus follows a space', -> assert 1 -1 == 0  # fmt: skip
+
+describe 'INT_MIN and INT_MAX', ->
+  test 'are the ends of Int', ->
+    assert INT_MIN == -0x8000000000000000
+    assert INT_MAX == -(INT_MIN + 1)
+
+  test 'start a fold and a loop for the greatest and the least', ->
+    greatest := (values: Int[]) -> values.fold(INT_MIN, (a, b) -> max(a, b))
+    smallest := (values: Int[]) ->
+      var least = INT_MAX
+      for value in values
+        least = min(least, value)
+      least
+    assert greatest([3, -5, 7]) == 7
+    assert smallest([3, -5, 7]) == -5
+
+  test 'are read by another module', ->
+    assert LOWEST == INT_MIN
+    assert below_max(7) == 9223372036854775800
+
+test 'abs is the magnitude of an Int', ->
+  assert -5.abs() == 5
+  assert 0.abs() == 0
+  assert INT_MAX.abs() == INT_MAX
+  assert (INT_MIN + 1).abs() == INT_MAX
+
+power := (base: Int, exponent: Int) -> base ** exponent
+
+describe '** of Ints', ->
+  test 'is exact', ->
+    assert 2 ** 10 == 1024
+    assert 3 ** 0 == 1
+    assert 0 ** 0 == 1
+    assert 0 ** 5 == 0
+    assert (-3) ** 3 == -27
+    assert (-1) ** INT_MAX == -1
+
+  test 'is exact up to the edges of Int, the least a power of -2', ->
+    assert 2 ** 62 == 4611686018427387904
+    assert (-2) ** 63 == INT_MIN
+    assert INT_MAX ** 1 == INT_MAX
+    assert INT_MIN ** 1 == INT_MIN
+    assert 1 ** INT_MAX == 1
+    assert 0 ** INT_MAX == 0
+
+  test 'groups to the right and binds tighter than *', ->
+    assert 2 ** 3 ** 2 == 512
+    assert (2 ** 3) ** 2 == 64
+    assert 2 * 3 ** 2 == 18
+    assert -(2 ** 2) == -4
+
+  test 'is an operator assignment', ->
+    var x = 3
+    x **= 2
+    assert x == 9
+
+  test 'is of values known as the program runs', ->
+    assert power(3, 4) == 81
+    assert power(-2, 63) == INT_MIN
+    assert power(7, 0) == 1
+
+class Mask
+  var bits = 6
+
+describe 'the bitwise operators', ->
+  test 'and, or and xor the bits', ->
+    assert 12 & 10 == 8
+    assert 12 | 10 == 14
+    assert 12 ^ 10 == 6
+    assert 12 ^ -1 == -13
+
+  test 'and, or and xor the bits at run time too', ->
+    both := (a: Int, b: Int) -> a & b
+    either := (a: Int, b: Int) -> a | b
+    differ := (a: Int, b: Int) -> a ^ b
+    assert both(12, 10) == 8
+    assert either(12, 10) == 14
+    assert differ(12, -1) == -13
+
+  test 'shift left and right, the sign kept', ->
+    assert 1 << 4 == 16
+    assert 256 >> 4 == 16
+    assert -16 >> 2 == -4
+    assert -1 >> 63 == -1
+    assert -1 << 63 == INT_MIN
+
+  test 'shift at run time too, the sign kept', ->
+    left := (a: Int, n: Int) -> a << n
+    right := (a: Int, n: Int) -> a >> n
+    assert right(-16, 2) == -4
+    assert right(-1, 63) == -1
+    assert left(-1, 63) == INT_MIN
+
+  # `&`, `<<` and `>>` bind as `*` does, and `|` and `^` as `+` does, both tighter than comparisons.
+  test 'bind as * and + do, tighter than comparisons', ->
+    assert 3 + 4 & 1 == 3
+    assert 1 << 2 + 1 == 5
+    assert 2 * 3 << 1 == 12
+    assert 1 | 2 ^ 3 == 0
+    assert 6 & 3 == 2
+    assert 0xF0 >> 4 == 15
+
+  test 'are operator assignments of locals, items and fields', ->
+    var x = 1
+    items := [1, 2]
+    mask := Mask()
+    x <<= 3
+    x |= 1
+    x &= 0xF
+    x ^= 2
+    x >>= 1
+    items[0] <<= 3
+    items[1] &= 3
+    mask.bits >>= 1
+    mask.bits |= 8
+    mask.bits &= 0xA
+    mask.bits ^= 4
+    assert x == 5
+    assert items == [8, 2]
+    assert mask.bits == 14
+
+  test 'apply to items', ->
+    flags := [1, 2, 4]
+    assert flags[1] << 1 == 4
+    assert (flags[0] | flags[2]) & 5 == 5
+
+  # A shift may continue on the next line inside brackets, and `>>` may end type arguments.
+  test 'continue a line inside brackets, and leave >> to end type arguments', ->
+    continued := (1 <<  # fmt: skip
+      2)
+    sets := Map<String, Set<Int>>()  # fmt: skip
+    assert continued == 4
+    assert sets.is_empty()
+
+  test 'of names followed by ( are no type arguments', ->
+    one := 1
+    two := 2
+    assert one<<two>>(one) == 2  # fmt: skip
+
+MASK := ~0xFF
+
+# `~` inverts the bits of each integer type, of the type that the context gives a literal, and is a
+# prefix operator, which a call without parentheses takes.
+describe '~', ->
+  sized := (a: Int16, b: Int32, c: UInt16, d: UInt32) -> "#{~a} #{~b} #{~c} #{~d}"
+
+  test 'inverts the bits of an Int', ->
+    assert ~5 == -6
+    assert ~0 == -1
+    assert ~-1 == 0
+    assert ~INT_MIN == INT_MAX
+    assert -~1 == 2
+
+  test 'inverts the bits of each sized type', ->
+    b: Byte = 0x0F
+    small: Int8 = 5
+    wide: UInt64 = 0
+    assert (~b).to_int() == 240
+    assert (~small).to_int() == -6
+    assert ~b.to_int() == -16
+    assert "#{~wide}" == '18446744073709551615'
+    assert sized(1, -2, 0, 1) == '-2 1 65535 4294967294'
+
+  test 'of a literal is of the type that the context gives it', ->
+    mask: Byte = ~0x80
+    assert mask == 127
+    assert MASK == -256
+
+# The wrapping methods wrap around where the operators throw.
+describe 'the wrapping methods', ->
+  test 'of Ints wrap around at the ends', ->
+    largest := 9223372036854775807
+    assert largest.wrapping_add(1) == INT_MIN
+    assert (-largest - 1).wrapping_sub(1) == INT_MAX
+    assert largest.wrapping_mul(2) == -2
+    assert (-largest - 1).wrapping_mul(-1) == INT_MIN
+
+  test 'of Ints give what the operators give within them', ->
+    assert 3.wrapping_add(4) == 7
+    assert 3.wrapping_sub(4) == -1
+    assert 3.wrapping_mul(4) == 12
+
+  test 'of Bytes wrap around at theirs', ->
+    b: Byte = 250
+    small: Byte = 3
+    assert b.wrapping_add(10) == 4
+    assert b.wrapping_sub(251) == 255
+    assert b.wrapping_mul(2) == 244
+    assert small.wrapping_add(4) == 7
+    assert small.wrapping_sub(1) == 2
+    assert small.wrapping_mul(4) == 12
+
+  test 'are called through optional chaining and given to map', ->
+    maybe: Int? = 3
+    bytes: Byte[] = [1, 255]
+    assert maybe?.wrapping_add(1) == 4
+    assert bytes.iter().map((x) -> x.wrapping_add(255)).to_array() == [0, 254]
+
+OVERFLOW := ArithmeticError('integer overflow')
+BY_ZERO := ArithmeticError('division by zero')
+SHIFT := ArithmeticError('shift out of range')
+
+# Each takes a value of a local or a parameter, which is no constant expression, so that the
+# program, not the checker, does the operation.
+describe 'among the operations of Ints', ->
+  test '+ throws past the largest Int', ->
+    most := 9223372036854775807
+    limit := INT_MAX
+    assert_throws OVERFLOW, -> most + 1
+    assert_throws OVERFLOW, -> limit + 1
+
+  test '- throws past the least Int', ->
+    least := -9223372036854775807
+    assert_throws OVERFLOW, -> least - 2
+
+  test '* throws past the largest Int', ->
+    half := 4294967296
+    assert_throws OVERFLOW, -> half * half
+
+  test 'negating the least Int throws', ->
+    least := -9223372036854775807 - 1
+    assert_throws OVERFLOW, -> -least
+
+  test '/ and % throw for zero', ->
+    zero := 0
+    assert_throws BY_ZERO, -> 1 / zero
+    assert_throws BY_ZERO, -> 1 % zero
+
+  test '/ and % of the least Int by -1 throw', ->
+    least := -9223372036854775807 - 1
+    assert_throws OVERFLOW, -> least / -1
+    assert_throws OVERFLOW, -> least % -1
+
+  test 'abs of the least Int throws, as no Int holds its magnitude', ->
+    least := INT_MIN
+    assert_throws OVERFLOW, -> least.abs()
+
+  test '** throws past the edges of Int, of a negative base too', ->
+    assert_throws OVERFLOW, -> power(2, 63)
+    assert_throws OVERFLOW, -> power(-3, 40)
+
+  test '** throws for a negative exponent', ->
+    assert_throws ArithmeticError('negative exponent'), -> power(2, -1)
+
+describe 'a shift of Ints', ->
+  test 'left throws where it changes the sign', ->
+    one := 1
+    minus_two := -2
+    assert_throws OVERFLOW, -> one << 63
+    assert_throws OVERFLOW, -> minus_two << 63
+
+  test 'left throws as an operator assignment', ->
+    var x = 1
+    assert_throws OVERFLOW, ->
+      x <<= 63
+      x
+
+  test 'throws for a count of the bits or more', ->
+    n := 64
+    assert_throws SHIFT, -> 1 << n
+    assert_throws SHIFT, -> 8 >> n
+
+  test 'right throws as an operator assignment of a count past the bits', ->
+    var x = 8
+    assert_throws SHIFT, ->
+      x >>= 70
+      x
+
+  test 'throws for a negative count', ->
+    n := -1
+    assert_throws SHIFT, -> 8 >> n
+
+await run_tests()

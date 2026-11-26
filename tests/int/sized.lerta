@@ -1,107 +1,314 @@
-# The sized integer types: literals of the type that is expected, at their limits.
-i8: Int8 = -128
-i16: Int16 = 32767
-i32: Int32 = -2147483648
-u16: UInt16 = 65535
-u32: UInt32 = 4294967295
-u64: UInt64 = 9223372036854775807
-print [i8.to_string(), i16.to_string(), i32.to_string()]
-print [u16.to_string(), u32.to_string(), u64.to_string()]
+# The sized integer types: literals of the type that is expected, at their limits, and beyond Int
+# where a UInt64 is; their arithmetic, comparison, bitwise operators, wrapping methods and
+# conversions by each type's bits and sign, in constant expressions too, and where they throw; and
+# their values as map keys, set and array items, case patterns, optionals and struct fields.
+import assert_throws, describe, run_tests, test from '../lib/test'
 
-# Arithmetic, division and comparison by the type's sign.
-small: Int8 = 100
-print [
-  (small + 27).to_int()
-  (small - 127 - 100).to_int()
-  (small / -3).to_int()
-  (small % 7).to_int()
-]
-half: UInt32 = 2147483648
-print (half + (half - 1)).to_uint64().to_string()
-print [(half / 3).to_int(), (half % 10).to_int()]
-print [half > 1, i8 < 0, u16 >= 65535, i32 < -1]
+# Constant expressions of the sized types, which the checker evaluates by its own arithmetic, where
+# the program would at run time.
+SMALL: Int8 = 100
+LEAST: Int8 = -128
+HALF: UInt32 = 2147483648
+TOP: UInt64 = 9223372036854775807
+BITS: UInt16 = 0xF00F
+small_quotient := SMALL / -3
+small_remainder := SMALL % 7
+least_shifted := LEAST >> 7
+inverted_small := ~SMALL
+half_quotient := HALF / 3
+half_remainder := HALF % 10
+half_top := HALF >> 31
+above := TOP + TOP
+above_quotient := above / TOP
+above_remainder := above % TOP
+above_top := above >> 63
+inverted_top := ~TOP
+bits_xor := BITS ^ 0xFFFF
+bits_shifted := BITS << 4
 
-# Bitwise operators by the type's bits and sign.
-bits: UInt16 = 0xF00F
-print [(bits & 0xFF).to_int(), (bits | 0xF0).to_int(), (bits ^ 0xFFFF).to_int()]
-print [(bits << 4).to_int(), (bits >> 12).to_int(), (i8 >> 7).to_int(), (i16 << 0).to_int()]
+describe 'a constant expression of a sized type', ->
+  test 'of a signed type divides and takes the remainder by its sign', ->
+    assert small_quotient.to_int() == -33
+    assert small_remainder.to_int() == 2
 
-# Wrapping methods, by the type's bits.
-print [i8.wrapping_sub(1).to_int(), u16.wrapping_add(1).to_int(), u32.wrapping_mul(2).to_int()]
-print u64.wrapping_add(u64).wrapping_add(1).to_string()
+  test 'of a signed type shifts right with the sign, and inverts', ->
+    assert least_shifted.to_int() == -1
+    assert inverted_small.to_int() == -101
 
-# Conversions between any two integer types, and to Float.
-print [i8.to_int(), i8.to_int16().to_int(), u16.to_int32().to_int(), u32.to_uint64().to_int()!]
-print [u64.to_int()!, 255.to_byte()!.to_uint16().to_int()]
-print [i16.to_float(), u32.to_float()]
+  test 'of an unsigned type divides, takes the remainder and shifts its top bit', ->
+    assert half_quotient.to_int() == 715827882
+    assert half_remainder.to_int() == 8
+    assert half_top.to_int() == 1
 
-# As map keys, set items, array items and case patterns.
-by_size: Map<UInt32, String>
-by_size[u32] = 'largest'
-print by_size[u32] else '-'
-print Set<Int16>([1, 2, 1]).length
-print [u16, 0]
-print [i8, -1]
-describe := (n: Int8) ->
-  case n
-    when -128 then 'least'
-    when 0 then 'zero'
-    else 'other'
-print [describe(i8), describe(0), describe(1)]
+  test 'of a UInt64 above the largest Int divides and shifts unsigned', ->
+    assert above_quotient.to_int()! == 2
+    assert above_remainder.to_int()! == 0
+    assert above_top.to_int()! == 1
+    assert "#{inverted_top}" == '9223372036854775808'
 
-# A value above the largest Int as a UInt64, and the top bits of unsigned types in `>>`.
-top: UInt64 = 9223372036854775807
-above := top + top
-print above.to_float() > 1e19
-print [(above >> 63).to_int()!, (half >> 31).to_int()]
+  test 'of an unsigned type takes the bitwise operators by its bits', ->
+    assert bits_xor.to_int() == 4080
+    assert bits_shifted.to_int() == 240
 
-# Negative keys and items, hashed as their values.
-by_offset: Map<Int8, String>
-by_offset[-5] = 'back'
-print [by_offset[-5] else '-', by_offset[5] else '-']
-print Set<Int16>([-1, -1, 1]).length
+interface ToInt
+  to_int: () -> Int
 
-# An extend of a sized type, an optional one, and a struct of them as a map key.
+as_int := <T: ToInt>(n: T) -> n.to_int()
+
 extend Int16
   doubled := -> @ * 2
-print i16.wrapping_sub(16384).doubled().to_int()
-maybe: UInt16? = nil
-some: UInt16? = 7
-print [maybe == nil, some == 7]
-print (some else 0).to_int()
+
 struct Pixel
   x: Int16
   level: UInt32
-levels: Map<Pixel, String>
-levels[{ x: -1, level: 3 }] = 'dim'
-print levels[{ x: -1, level: 3 }] else '-'
-print Pixel(x: 2, level: 1) == { x: 2, level: 1 }
 
-# The unsigned order of a UInt64 above the largest Int.
-print [above > top, top < above]
-print [(above / top).to_int()!, (above % top).to_int()!]
+describe 'a sized integer', ->
+  i8 := (): Int8 -> -128
+  i16 := (): Int16 -> 32767
+  i32 := (): Int32 -> -2147483648
+  u16 := (): UInt16 -> 65535
+  u32 := (): UInt32 -> 4294967295
+  u64 := (): UInt64 -> 9223372036854775807
+  half := (): UInt32 -> 2147483648
+  above := -> u64() + u64()
 
-# A conversion to the type itself is the value, as in generic code over integer types.
-interface ToInt
-  to_int: () -> Int
-as_int := <T: ToInt>(n: T) -> n.to_int()
-print [5.to_int(), as_int(i16), as_int(u32), u16.to_uint16().to_int()]
+  test 'is a literal of each type at its least and its largest, written as text', ->
+    int8_largest: Int8 = 127
+    int16_least: Int16 = -32768
+    int32_largest: Int32 = 2147483647
+    byte_least: Byte = 0
+    byte_largest: Byte = 255
+    uint64_least: UInt64 = 0
+    assert i8().to_string() == '-128'
+    assert int8_largest.to_string() == '127'
+    assert int16_least.to_string() == '-32768'
+    assert i16().to_string() == '32767'
+    assert i32().to_string() == '-2147483648'
+    assert int32_largest.to_string() == '2147483647'
+    assert byte_least.to_string() == '0'
+    assert byte_largest.to_string() == '255'
+    assert u16().to_string() == '65535'
+    assert u32().to_string() == '4294967295'
+    assert uint64_least.to_string() == '0'
+    assert u64().to_string() == '9223372036854775807'
 
-# Byte has the builtin to_float and wrapping methods too.
-byte: Byte = 200
-print [byte.to_float(), byte.wrapping_add(100).to_float()]
+  test 'adds, subtracts, divides and takes the remainder by its sign', ->
+    small: Int8 = 100
+    assert (small + 27).to_int() == 127
+    assert (small - 127 - 100).to_int() == -127
+    assert (small / -3).to_int() == -33
+    assert (small % 7).to_int() == 2
+    assert (half() + (half() - 1)).to_uint64().to_string() == '4294967295'
+    assert (half() / 3).to_int() == 715827882
+    assert (half() % 10).to_int() == 8
 
-# Interpolation and an array's text, of a UInt64 above the largest Int too.
-print "#{i8} #{u32} #{above}"
-print [above, 1]
+  test 'is compared by its sign', ->
+    assert half() > 1
+    assert i8() < 0
+    assert u16() > 1
+    assert i32() < 1
 
-# Compound assignments of the sized types.
-var counter: UInt32 = 4000000000
-counter /= 3
-counter %= 1000
-counter <<= 2
-counter >>= 1
-var signed: Int8 = -100
-signed >>= 1
-signed <<= 1
-print [counter.to_int(), signed.to_int()]
+  test 'takes the bitwise operators by its bits and sign', ->
+    bits: UInt16 = 0xF00F
+    assert (bits & 0xFF).to_int() == 15
+    assert (bits | 0xF0).to_int() == 61695
+    assert (bits ^ 0xFFFF).to_int() == 4080
+    assert (bits << 4).to_int() == 240
+    assert (bits >> 12).to_int() == 15
+    assert (i8() >> 7).to_int() == -1
+    assert (i16() << 0).to_int() == 32767
+
+  test 'wraps around by its bits', ->
+    assert i8().wrapping_sub(1).to_int() == 127
+    assert u16().wrapping_add(1).to_int() == 0
+    assert u32().wrapping_mul(2).to_int() == 4294967294
+    assert u64().wrapping_add(u64()).wrapping_add(1).to_string() == '18446744073709551615'
+
+  test 'converts to any other integer type, and to Float', ->
+    assert i8().to_int() == -128
+    assert i8().to_int16().to_int() == -128
+    assert u16().to_int32().to_int() == 65535
+    assert u32().to_uint64().to_int()! == 4294967295
+    assert u64().to_int()! == INT_MAX
+    assert 255.to_byte()!.to_uint16().to_int() == 255
+    assert i16().to_float() == 32767.0
+    assert u32().to_float() == 4294967295.0
+
+  test 'is a map key, a set item and an array item', ->
+    by_size: Map<UInt32, String>
+    by_size[u32()] = 'largest'
+    assert by_size[u32()] == 'largest'
+    assert Set<Int16>([1, 2, 1]).length == 2
+    assert "#{[u16(), 0]}" == '[65535, 0]'
+    assert "#{[i8(), -1]}" == '[-128, -1]'
+
+  test 'is matched by a case pattern', ->
+    kind := (n: Int8) ->
+      case n
+        when -128 then 'least'
+        when 0 then 'zero'
+        else 'other'
+    assert kind(i8()) == 'least'
+    assert kind(0) == 'zero'
+    assert kind(1) == 'other'
+
+  test 'that is a UInt64 above the largest Int keeps its top bit', ->
+    assert above().to_float() > 1e19
+    assert (above() >> 63).to_int()! == 1
+    assert (half() >> 31).to_int() == 1
+
+  test 'that is negative keys a map and is a set item by its value', ->
+    by_offset: Map<Int8, String>
+    by_offset[-5] = 'back'
+    assert by_offset[-5] == 'back'
+    assert by_offset[5] == nil
+    assert Set<Int16>([-1, -1, 1]).length == 2
+
+  test 'is extended', -> assert i16().wrapping_sub(16384).doubled().to_int() == 32766
+
+  test 'is optional', ->
+    maybe: UInt16? = nil
+    some: UInt16? = 7
+    assert maybe == nil
+
+    # Before the comparison with 7, which narrows the optional.
+    assert (some else 0).to_int() == 7
+    assert some == 7
+
+  test 'is a field of a struct that keys a map and is compared', ->
+    levels: Map<Pixel, String>
+    levels[{ x: -1, level: 3 }] = 'dim'
+    assert levels[{ x: -1, level: 3 }] == 'dim'
+    assert Pixel(x: 2, level: 1) == { x: 2, level: 1 }
+
+  test 'that is a UInt64 above the largest Int is ordered and divided unsigned', ->
+    top := u64()
+    assert above() > top
+    assert top < above()
+    assert (above() / top).to_int()! == 2
+    assert (above() % top).to_int()! == 0
+
+  # As in generic code over integer types.
+  test 'converts to its own type as the value', ->
+    assert 5.to_int() == 5
+    assert as_int(i16()) == 32767
+    assert as_int(u32()) == 4294967295
+    assert u16().to_uint16().to_int() == 65535
+
+  test 'that is a Byte has the builtin to_float and wrapping methods', ->
+    byte: Byte = 200
+    assert byte.to_float() == 200.0
+    assert byte.wrapping_add(100).to_float() == 44.0
+
+  test 'is written by an interpolation and in the text of an array', ->
+    assert "#{i8()} #{u32()} #{above()}" == '-128 4294967295 18446744073709551614'
+    assert "#{[above(), 1]}" == '[18446744073709551614, 1]'
+
+  test 'is changed by operator assignments', ->
+    var counter: UInt32 = 4000000000
+    var signed: Int8 = -100
+    counter /= 3
+    counter %= 1000
+    counter <<= 2
+    counter >>= 1
+    signed >>= 1
+    signed <<= 1
+    assert counter.to_int() == 666
+    assert signed.to_int() == -100
+
+# At the top level, as no local function can have a default so far.
+largest_uint64 := (n: UInt64 = 18446744073709551615) -> n
+
+# Literals beyond Int where a UInt64 is expected: in arithmetic, as an argument, in a comparison, a
+# pattern, a default value, an array and an optional.
+describe 'a literal beyond Int where a UInt64 is expected', ->
+  x := (): UInt64 -> 0xFFFFFFFFFFFFFFFF - 1
+  kind := (n: UInt64) ->
+    case n  # fmt: skip
+      when 18446744073709551615 then 'largest'
+      else 'other'
+
+  test 'is in arithmetic and an argument', ->
+    f := (n: UInt64) -> n ^ 0x8000000000000000
+    assert "#{x()}" == '18446744073709551614'
+    assert "#{f(1)}" == '9223372036854775809'
+
+  test 'is compared', ->
+    assert x() == 18446744073709551614
+    assert x() > 0x8000000000000000
+
+  test 'is a pattern', ->
+    assert kind(x() + 1) == 'largest'
+    assert kind(x()) == 'other'
+
+  test 'is written in decimal, with underscores, and in hexadecimal', ->
+    decimal: UInt64 = 18446744073709551615
+    hexadecimal: UInt64 = 0xFFFFFFFFFFFFFFFF
+    underscored: UInt64 = 18_446_744_073_709_551_615
+    assert "#{decimal}" == '18446744073709551615'
+    assert hexadecimal == decimal
+    assert underscored == decimal
+
+  test 'is a default, an item and an optional', ->
+    values: UInt64[] = [1, 18446744073709551615]
+    maybe: UInt64? = 18446744073709551615
+    assert "#{largest_uint64()}" == '18446744073709551615'
+    assert "#{values}" == '[1, 18446744073709551615]'
+    assert "#{maybe!}" == '18446744073709551615'
+
+OVERFLOW := ArithmeticError('integer overflow')
+BY_ZERO := ArithmeticError('division by zero')
+SHIFT := ArithmeticError('shift out of range')
+
+# Each takes a value of a local or a parameter, which is no constant expression, so that the
+# program, not the checker, does the operation.
+describe 'among the operations of a sized integer', ->
+  test '+ throws past its largest value', ->
+    x: Int8 = 127
+    assert_throws OVERFLOW, -> x + 1
+
+  test '+= throws past its largest value', ->
+    var x: Int8 = 120
+    x += 7
+    assert_throws OVERFLOW, ->
+      x += 1
+      x
+
+  test '- of an unsigned type throws below zero', ->
+    x: UInt32 = 0
+    assert_throws OVERFLOW, -> x - 1
+
+  test '* throws past its largest value', ->
+    x: Int32 = 65536
+    assert_throws OVERFLOW, -> x * 65536
+
+  test 'negating its least value throws', ->
+    x: Int8 = -128
+    assert_throws OVERFLOW, -> -x
+
+  test '/ throws for zero', ->
+    x: UInt16 = 1
+    zero: UInt16 = 0
+    assert_throws BY_ZERO, -> x / zero
+
+  test '/ of its least value by -1 throws', ->
+    x: Int16 = -32768
+    assert_throws OVERFLOW, -> x / -1
+
+  test '<< throws where it changes the sign, of each width', ->
+    x8: Int8 = 64
+    x16: Int16 = 0x4000
+    x32: Int32 = 0x40000000
+    n8: Int8 = 1
+    n16: Int16 = 1
+    n32: Int32 = 1
+    assert_throws OVERFLOW, -> x8 << n8
+    assert_throws OVERFLOW, -> x16 << n16
+    assert_throws OVERFLOW, -> x32 << n32
+
+  test '<< throws for a count of its bits', ->
+    x: Int32 = 1
+    n: Int32 = 32
+    assert_throws SHIFT, -> x << n
+
+await run_tests()
