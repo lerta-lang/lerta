@@ -1,0 +1,158 @@
+# Methods and functions as values: a method bound to its receiver, one named by its type, a field
+# read or called as one, and generic functions, externs and imported functions given as values.
+import sleep from 'std:time'
+import '../../module/lib/shapes' as geo
+import describe, run_tests, test from '../../lib/test'
+import text_of from './lib/externs'
+
+class Doubler
+  double := (n: Int) ->
+    await sleep(0.001)
+    n * 2
+
+class Walker
+  limit := 2
+  reaches := (n: Int) -> n > @limit
+  any_reaches := (xs: Int[]) -> xs.any(@reaches)
+
+class Adder
+  add := (x: Int, y = 10) -> x + y
+  all_added := (xs: Int[]) -> xs.map(@add).to_array()
+
+interface Named
+  name: () -> String
+
+class A
+  name := -> 'a'
+
+class B
+  name := -> 'b'
+
+KEYS := ['b', 'c']
+
+describe 'a method bound to its receiver', ->
+  test 'that awaits gives a Promise', ->
+    doubler := Doubler()
+    double: (Int) -> Promise<Int> = doubler.double
+    assert await double(3) == 6
+
+  test 'of a builtin type is given to a function', ->
+    other := ['b', 'c']
+    name := 'lerta'
+    assert ['a', 'b'].filter(other.contains).to_array() == ['b']
+    assert ['ta', 'x'].map(name.ends_with).to_array() == [true, false]
+
+  test 'is @ of a method', ->
+    assert Walker().any_reaches([1, 3])
+    assert not Walker().any_reaches([1])
+
+  test 'is held by a declaration, optional too', ->
+    other := ['b', 'c']
+    contains: (String) -> Bool = other.contains
+    optional: ((String) -> Bool)? = other.contains
+    assert contains('c')
+    assert not optional!('a')
+
+  test 'with a default takes its own', -> assert Adder().all_added([1, 2]) == [11, 12]
+
+  test 'is of an interface value and of a union', ->
+    named: Named = A()
+    either: A | B = B()
+    of_interface: () -> String = named.name
+    of_union: () -> String = either.name
+    assert of_interface() == 'a'
+    assert of_union() == 'b'
+
+  test 'is a branch of a two-way value', ->
+    other := ['b']
+    pick: (String) -> Bool = not other.is_empty() then other.contains else (_) -> false
+    assert pick('b')
+
+  test 'is of a top-level value', ->
+    pick := (xs: String[]) -> xs.filter(KEYS.contains).to_array()
+    assert pick(['a', 'b']) == ['b']
+
+struct Span
+  start: Int
+  unused: Bool
+
+class Node
+  args
+    name: String
+  var visits = 0
+
+struct Action
+  run: () -> String
+
+struct Handler
+  handle: (Int) -> String
+  fallback: (() -> String)?
+
+type Stepping = (Int) -> Int
+
+struct Stepper
+  step: Stepping
+
+describe 'a method named by its type', ->
+  test 'of a builtin type takes the receiver as its first argument', ->
+    starts: (String, String) -> Bool = String.starts_with
+    assert '123'.all(Char.is_digit)
+    assert not '1a'.all(Char.is_digit)
+    assert ['a', 'b'].map(String.to_upper).to_array() == ['A', 'B']
+    assert starts('lerta', 'le')
+
+  test 'is a field, read for each value', ->
+    spans: Span[] = [{ start: 1, unused: false }, { start: 5, unused: true }]
+    assert spans.find(Span.unused)!.start == 5
+    assert spans.map(Span.start).to_array() == [1, 5]
+    assert spans.any(Span.unused)
+
+  test 'is a field of a class, read as it is when the function is called', ->
+    nodes := [Node('b'), Node('a')]
+    assert nodes.sorted_by(Node.name).map(Node.name).to_array() == ['a', 'b']
+    assert nodes.map(Node.visits).to_array() == [0, 0]
+    nodes[0].visits = 3
+    assert nodes.map(Node.visits).to_array() == [3, 0]
+
+  test 'is a field that holds a function, called as a method is', ->
+    actions: Action[] = [{ run: -> 'ran' }]
+    handle: (Handler, Int) -> String = Handler.handle
+    step: (Stepper, Int) -> Int = Stepper.step
+    assert actions.map(Action.run).to_array() == ['ran']
+    assert handle({ handle: (n) -> "#{n}", fallback: nil }, 7) == '7'
+    assert step(Stepper((n) -> n + 1), 1) == 2
+
+  test 'is a field that holds an optional function, read, as it could not be called', ->
+    handler := Handler(handle: (n) -> "#{n}", fallback: nil)
+    assert [handler].map(Handler.fallback).to_array()[0] == nil
+
+class Step<T>
+  args
+    run: (T) -> T
+
+same := <T>(x: T) -> x
+
+extern lerta_string_equals: (String, String) -> Bool
+
+describe 'a function given as a value', ->
+  test 'that is generic takes the type of a constructor argument', ->
+    step: Step<Int> = Step(same)
+    assert step.run(4) == 4
+
+  test 'that is generic takes the type of an argument', ->
+    apply := (f: (Int) -> Int, x: Int) -> f(x)
+    assert apply(same, 3) == 3
+
+  test 'of another module is held by a declaration', ->
+    larger: (Int, Int) -> Int = geo.largest
+    assert larger(1, 2) == 2
+
+  test 'that is an extern is held by a declaration', ->
+    equals: (String, String) -> Bool = lerta_string_equals
+    assert equals('a', 'a')
+    assert not equals('a', 'b')
+
+  test 'that is an imported extern is given to a function', ->
+    assert [1.5, 2.0].map(text_of).to_array() == ['1.5', '2.0']
+
+await run_tests()

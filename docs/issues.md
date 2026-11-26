@@ -109,3 +109,9 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: `literal_text` in `compiler/checker/intrinsics.lerta` shows each side of a failed comparison by its `to_literal`, which `is_literal` allows on such a union, but `to_literal` of an array or a map is generic, and the checker calls no generic method on a union (`generic_problem` in `compiler/checker/member.lerta`).
 - How to see it: `u: Int[] | String = [1]` then `assert u == [1]` fails to compile: "'to_literal' is a generic method, or one of a generic type, of Int[], a member of Int[] | String".
 - How to fix it: show a side of such a union by a `case` over its members, each by its own `to_literal`, or leave its value out of the message.
+
+## A literal argument decides the type parameter of an interface's extend over the receiver
+
+- Where: `infer_type_arguments` in `compiler/checker/type_argument_inference.lerta` binds only `Self` from the receiver of a method of an extend of an interface; the extend's own type parameters are bound through its bound by `bind_from_bounds`, after the literal arguments are checked, so a literal's type comes first.
+- How to see it: with `extend<T: Add<T, T>> Iterable<T>` giving `added := (zero: T = 0): T`, and `small: Int8[] = [1, 2]`, `print small.added(10)` fails to compile: "Int8[] does not satisfy Iterable<Int>". It compiles where the call's expected type is Int8, as in `n: Int8 = small.added(10)`.
+- How to fix it: bind the extend's type parameters through the receiver's bound before the arguments are checked, as `receiver_type_arguments` does with `infer_through_members`.

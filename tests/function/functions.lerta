@@ -1,0 +1,206 @@
+# Functions: declared and called, before their declaration too, with no parameters, in one line with
+# a postfix statement, called where written, recursive, giving Strings from loops, shadowed by a
+# local of a loop, and of results discarded.
+import describe, run_tests, test from '../lib/test'
+
+# Top-level code that calls a function before its declaration, as top-level functions are visible
+# everywhere; no test can, as a test is a function.
+squared_early := square(7)
+
+square := (x: Int) -> x * x
+
+# What greet did: it gives no value.
+greeted: String[]
+
+greet := -> greeted.push 'hello'
+
+describe 'a function', ->
+  test 'at the top level is called before its declaration', -> assert squared_early == 49
+
+  test 'of no value is called', ->
+    greet()
+    assert greeted == ['hello']
+
+  test 'gives a Bool', ->
+    even := (n: Int) -> n % 2 == 0
+    assert even(4)
+    assert not even(7)
+
+  test 'gives a local that holds its parameter', ->
+    twice := (s: String) ->
+      copy := s
+      copy
+    assert twice('kept') == 'kept'
+
+  test 'gives a String that a const holds', ->
+    name := (n: Int) -> n.to_string()
+    label := name(42)
+    assert label == '42'
+    assert name(-1) == '-1'
+
+  # It passes once the call returns.
+  test 'of void, whose body is a return alone, is called', ->
+    nothing := (): void -> return
+    nothing()
+
+  # The leak checks, made as the program ends, fail it if the String leaks.
+  test 'gives a String that a caller discards, which is released', ->
+    h := (n: Int) -> n.to_string()
+    h 3
+
+  test 'without parameters may be written with empty parentheses', ->
+    one := () -> 1  # fmt: skip
+    two := -> 2
+    call := (f: () -> Int) -> f()
+    assert one() + two() == 3
+    assert call(() -> 3) == 3  # fmt: skip
+
+# The Set that mark adds to.
+seen_names: Set<String>
+
+mark := (name: String) -> seen_names.add name if not seen_names.contains(name)  # fmt: skip
+
+describe 'a function of one line', ->
+  test 'ends with a postfix if', ->
+    mark 'a'
+    mark 'a'
+    mark 'b'
+    assert seen_names.length == 2
+
+  test 'ends with a postfix for', ->
+    total := (xs: Int[]) ->
+      var sum = 0
+      add := (x: Int) -> sum += x for _ in 0..2
+      add x for x in xs
+      sum
+    assert total([1, 2]) == 6
+
+  test 'in brackets leaves the for to the comprehension', ->
+    fs := [
+      for _ in 0..3
+        (x: Int) -> x + 1
+    ]
+    assert fs.length == 3
+
+  test 'ends with a postfix while', ->
+    var n = 0
+    grow := -> n += 1 while n < 3
+    grow()
+    assert n == 3
+
+  test 'ends with a postfix if that binds', ->
+    m := { 'a': 1 }
+    shown: Int[]
+    show := (key: String) -> shown.push v if v := m[key]  # fmt: skip
+    show 'a'
+    show 'b'
+    assert shown == [1]
+
+  test 'is the arm of a case with a postfix while', ->
+    var n = 3
+    case  # fmt: skip
+      when n > 0 then n -= 1 while n > 1
+      else pass
+    assert n == 1
+
+describe 'a function literal called where it is written', ->
+  test 'takes the types of the parameters that leave them out from its arguments', ->
+    assert ((x) -> x * 2)(3) == 6
+    assert ((a: String, b) -> "#{a}-#{b}")('x', 4) == 'x-4'
+    assert ((xs) -> xs.map((s) -> s.count()).to_array())(['ab', 'cde']) == [2, 3]
+    assert ((x: Float, y) -> x + y)(1, 2.5) == 3.5
+    assert ((xs: Int[], n) -> xs.length + n)([], 1) == 1
+    assert ((f: (Int) -> Int, n) -> f(n))((y) -> y + 1, 2) == 3
+    assert ((o: Int?, y) -> o else y)(nil, 3) == 3
+    assert ((x: Float) -> x)(1) == 1.0
+    assert ((f, n) -> f(n))((y: Int) -> y * 3, 2) == 6
+
+  test 'takes the type expected of the call as that of its result', ->
+    x: Float = ((n) -> 1)(1)
+    o: Float? = ((n) -> 1)(1)
+    halved := (xs: Float[]) -> xs.map((x) -> x / 2).to_array()
+    given := (): Float -> ((n) -> 1)(1)
+    taken := (x: Float) -> x
+    assert "#{x}" == '1.0'
+    assert "#{o else 0.0}" == '1.0'
+    assert halved(((n) -> [1])(1)) == [0.5]
+    assert "#{given()}" == '1.0'
+    passed := taken(((n) -> 1)(1))
+    assert "#{passed}" == '1.0'
+
+  # An Iter comprehension with its `for` first and statements is such a call (see prefix_iter).
+  test 'is an Iter comprehension with statements, run as it is read', ->
+    ran: Int[]
+    ys: Iter<Float> = (
+      for n in 0..2
+        ran.push n
+        1
+    )
+    assert ran.is_empty()
+    assert "#{ys.to_array()}" == '[1.0, 1.0]'
+    assert ran == [0, 1]
+
+is_odd := (n: Int): Bool -> n != 0 and is_even(n - 1)
+is_even := (n: Int): Bool -> n == 0 or is_odd(n - 1)
+
+describe 'a recursive function', ->
+  test 'calls another that calls it', ->
+    assert is_even(10)
+    assert is_odd(7)
+
+  test 'of void calls itself', ->
+    counted: Int[]
+    count_down := (n: Int): void ->
+      return if n < 0
+      counted.push n
+      count_down n - 1
+    count_down 2
+    assert counted == [2, 1, 0]
+
+# Strings returned early or from loops release everything they leave behind.
+test 'a String returned from a loop or after it is the one that it gave', ->
+  find := (limit: Int) ->
+    var best = 'none'
+    for i in 0..limit
+      text := i.to_string()
+      return text if i == 3
+      best = text
+    best
+  assert find(10) == '3'
+  assert find(2) == '1'
+
+# A top-level function shadowed by a local of a loop, in top-level code, which no test can be.
+f := -> 1
+
+shadowed: Int[]
+
+for i in 0..1
+  f := i
+  shadowed.push f
+
+test 'a top-level function is shadowed by a local of a loop and stays after it', ->
+  assert shadowed == [0]
+  assert f() == 1
+
+describe 'a function whose return alone makes its result void', ->
+  test 'discards the value that it ends with', ->
+    seen := Set([1])
+    forget := (x: Int) ->
+      return if x < 0
+      seen.remove x
+    forget 1
+    assert seen.is_empty()
+
+  # The String that an arm gives is released, as the leak checks made as the program ends tell.
+  test 'discards the value of a case whose arms have no type in common', ->
+    seen: Set<Int>
+    label := (x: Int) ->
+      return if x < 0
+      case x  # fmt: skip
+        when 0 then seen.add(x)
+        else "#{x}".to_upper()
+    label 0
+    label 7
+    assert seen.length == 1
+
+await run_tests()

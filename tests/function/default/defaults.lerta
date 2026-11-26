@@ -1,0 +1,197 @@
+# The defaults of parameters: of each type, of earlier parameters, of generic functions and methods,
+# where they are checked, and the values that they make, released where a later one throws.
+import describe, run_tests, test from '../../lib/test'
+
+greet := (name: String, greeting = 'hello', mark: String = '!'): String ->  # fmt: skip
+  "#{greeting}, #{name}#{mark}"
+
+range_sum := (start: Int, end: Int = start + 3) -> [i for i in start..end].length
+
+count_from := (start = 1, step: Int = 1): Int -> start + step  # fmt: skip
+
+describe 'a default', ->
+  test 'is taken for each argument left out', ->
+    assert greet('a') == 'hello, a!'
+    assert greet('b', 'hi') == 'hi, b!'
+    assert greet('c', 'yo', '?') == 'yo, c?'
+
+  test 'reads an earlier parameter', ->
+    assert range_sum(1) == 3
+    assert range_sum(1, 2) == 1
+
+  test 'leaves the type of the function that of all its parameters', ->
+    as_value: (String, String, String) -> String = greet  # fmt: skip
+    assert as_value('d', 'hey', '.') == 'hey, d.'
+
+  test 'of each parameter is taken where all are left out', ->
+    assert count_from() == 2
+    assert count_from(5, 10) == 15
+
+draw := (label: String, at: { x: Int, y: Int } = { x: 0, y: 0 }) -> "#{label} #{at.x} #{at.y}"
+
+scaled := (x: Int, scale: (Int) -> Int = (v) -> v * x) -> scale(10)
+
+sum := (n: Int, total = 0): Int ->
+  if n == 0
+    total
+  else
+    sum(n - 1, total + n)
+
+describe 'a default of another type', ->
+  test 'is a record, which named arguments give too', ->
+    assert draw('origin') == 'origin 0 0'
+    assert draw('point', x: 1, y: 2) == 'point 1 2'
+
+  test 'is a function literal that captures an earlier parameter', ->
+    assert scaled(3) == 30
+    assert scaled(3, (v) -> v + 1) == 11
+
+  test 'is taken by a recursive call', -> assert sum(4) == 10
+
+half := (x = 0.5) -> x / 2.0
+thousand := (x = 1e3) -> x
+
+test 'a default of a Float literal makes a parameter of Float, which an Int converts to', ->
+  assert half() == 0.25
+  assert half(3.0) == 1.5
+  assert half(3) == 1.5
+  assert "#{thousand()}" == '1000.0'
+
+repeat := <T>(item: T, count = 2): T[] -> [item for _ in 0..count]
+
+extend<T> T[]
+  first_or := (fallback: T? = nil): T? -> @length > 0 then @[0] else fallback
+
+describe 'a default of a generic function', ->
+  test 'is taken for each instance', ->
+    assert repeat('x').join(',') == 'x,x'
+    assert repeat(1, 3).length == 3
+
+  test 'of a generic extend is nil of the type parameter', ->
+    empty: Int[]
+    assert [1].first_or() == 1
+    assert empty.first_or(7) == 7
+    assert empty.first_or() == nil
+
+total := <T: Add<T, T>>(xs: T[], zero: T = 0): T ->
+  var sum = zero
+  sum += x for x in xs
+  sum
+
+extend<T: Add<T, T>> Iterable<T>
+  added := (zero: T = 0): T ->
+    var sum = zero
+    sum += x for x in @
+    sum
+
+later := <T>(x: T, d: () -> T = -> x): T -> d()
+copies := <T>(x: T, n = 2, d: T[] = [x for _ in 0..n]): Int -> d.length
+
+class Box<T>
+  args
+    v: T
+
+extend<T> Box<T>
+  get := (d: T = @v): T -> d
+
+# A default of a generic function or method is checked for an instance only where a call leaves it
+# out, so that it need not fit every type argument: `zero = 0` serves the numbers, and other types
+# give their zero.
+describe 'a default of a generic function, checked only where it is left out', ->
+  test 'serves the numbers, and other types give their own', ->
+    assert total([1, 2, 3]) == 6
+    assert total([1.5, 2.0]) == 3.5
+    assert total(['a', 'b'], '') == 'ab'
+
+  test 'of a generic extend serves the numbers, and is given for another type', ->
+    small: Int8[] = [1, 2]
+    assert small.added() == 3
+
+    # Of a declared type, as the literal argument would decide the type parameter otherwise (see
+    # docs/issues.md).
+    with_zero: Int8 = small.added(10)
+    assert with_zero == 13
+    assert ['x', 'y'].added('>') == '>xy'
+
+  test 'of one instance is left out and given', ->
+    assert total([4]) == 4
+    assert total([4], 1) == 5
+
+  test 'uses an earlier parameter, or captures one, with explicit type arguments too', ->
+    assert later(5) == 5
+    assert copies('a') == 2
+    assert copies('a', 3) == 3
+    assert later<String>('s') == 's'
+
+  test 'reads @, of an extend of a generic class', ->
+    assert Box(3).get() == 3
+    assert Box(3).get(4) == 4
+
+late := (x: Int, y: Int = z) -> x + y
+z := 1
+
+test 'a default reads a top-level value declared after the function', -> assert late(1) == 2
+
+class Counter
+  var count = 0
+  add := (by = 1, times: Int = @count + 1) ->
+    @count += by * times
+    @count
+
+struct Kept<T>
+  value: T
+  get := (fallback: T? = nil): T -> @value
+
+extend Int
+  clamp := (low = 0, high = 9) -> @ < low then low else @ > high then high else @  # fmt: skip
+
+describe 'a default of a method', ->
+  test 'reads @ as the call is made', ->
+    counter := Counter()
+    assert counter.add() == 1
+    assert counter.add(2) == 5
+    assert counter.add(1, 10) == 15
+
+  test 'of a generic struct is nil of the type parameter', -> assert Kept(3).get() == 3
+
+  test 'of an extend of Int is taken', ->
+    assert 12.clamp() == 9
+    assert 12.clamp(0, 20) == 12
+
+# A tag that writes its name to the log of its test as it is released.
+class Tag
+  args
+    name: String
+    log: String[]
+  deinit := -> @log.push @name
+
+fail := (): Tag -> throw IndexError('no tag')
+
+shown := (
+  first: Tag
+  second: Tag = Tag(name: "#{first.name}2", log: first.log)
+  third: Tag = fail()
+) -> "#{first.name} #{second.name} #{third.name}"
+
+describe 'the values that defaults make', ->
+  test 'are released after the call', ->
+    dropped: String[]
+    assert
+      shown(
+        Tag(name: 'a', log: dropped)
+        Tag(name: 'b', log: dropped)
+        Tag(name: 'c', log: dropped)
+      ) == 'a b c'
+    assert dropped == ['a', 'b', 'c']
+
+  test 'are released where a later default throws, as the arguments are', ->
+    dropped: String[]
+    caught: String[]
+    try
+      caught.push shown(Tag(name: 'x', log: dropped))
+    catch e: IndexError
+      # Before the catch, as the values were released as the call threw.
+      caught.push "#{e.message} #{dropped}"
+    assert caught == ["no tag ['x2', 'x']"]
+
+await run_tests()

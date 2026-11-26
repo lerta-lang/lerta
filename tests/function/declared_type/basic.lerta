@@ -3,10 +3,13 @@
 # gives, wider than its results, and whose Promise it settles. It can be used before its
 # declaration and call itself, as any top-level function.
 import square from './lib/declared'
+import describe, run_tests, test from '../../lib/test'
 
 type Handler = (String) -> Promise<String>
 
-print await greet('you')
+# Top-level code that awaits the function before its declaration, which no test can, as a test is a
+# function.
+greeted_early := await greet('you')
 
 greet: Handler = (name) -> "hello, #{name}"
 
@@ -14,21 +17,33 @@ find: (Int) -> Int? = (n) -> n > 0 then n
 
 countdown: (Int) -> Int = (n) -> n == 0 then 0 else countdown(n - 1)
 
-var found = find(1)
-print found else 0
-found = nil
-print found else 0
-print countdown(3)
-handlers := [greet]
-print await handlers[0]('all')
-
 written: () -> Promise<Int> = (): Promise<Int> -> 1
-print await written()
-print square(4)
 
-# Some parameter types written and others left out, and two functions that call each other.
 add: (Int, Int) -> Int = (x, y) -> x + y
-print add(1, 2)
+
 is_even: (Int) -> Bool = (n) -> n == 0 then true else is_odd(n - 1)
+
 is_odd: (Int) -> Bool = (n) -> n == 0 then false else is_even(n - 1)
-print is_even(4)
+
+describe 'a top-level function of a written type', ->
+  test 'is awaited before its declaration, its Promise settled', ->
+    assert greeted_early == 'hello, you'
+
+  test 'gives a value of a type wider than its results', ->
+    var found = find(1)
+    assert found == 1
+    found = nil
+    assert found == nil
+
+  test 'calls itself', -> assert countdown(3) == 0
+
+  test 'is an item of an array', ->
+    handlers := [greet]
+    assert await handlers[0]('all') == 'hello, all'
+
+  test 'is a literal that writes the type too', -> assert await written() == 1
+  test 'is imported', -> assert square(4) == 16
+  test 'leaves out some types of its parameters', -> assert add(1, 2) == 3
+  test 'calls another that calls it', -> assert is_even(4)
+
+await run_tests()

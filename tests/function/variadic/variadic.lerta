@@ -1,0 +1,83 @@
+# A variadic parameter takes the arguments after the others as an array, none or many, and a spread
+# among them gives the items of what it spreads, copied; so do those of a generic function and of a
+# method. As a value, a variadic function takes its array.
+import describe, run_tests, test from '../../lib/test'
+
+# Variadic functions at the top level, as no local function can be variadic so far.
+sum := (first: Int, rest: Int...) ->
+  var total = first
+  total += x for x in rest
+  total
+
+smallest := <T: Comparable>(first: T, rest: T...): T ->
+  var best = first
+  for x in rest
+    best = x if x < best
+  best
+
+clear := (items: Int...) ->
+  items.pop() until items.is_empty()
+  items.length
+
+struct Logger
+  prefix: String
+  line := (parts: String...) -> "#{@prefix}#{parts.join(' ')}"
+
+describe 'a variadic parameter', ->
+  test 'takes no argument, or many', ->
+    assert sum(1) == 1
+    assert sum(1, 2, 3) == 6
+
+  test 'takes the items of a spread, among other arguments', ->
+    xs := [4, 5]
+    assert sum(1, xs...) == 10
+    assert sum(1, xs..., 10, xs...) == 29
+
+  test 'is a copy of the array spread', ->
+    xs := [4, 5]
+    assert clear(xs...) == 0
+    assert xs.length == 2
+
+  test 'is of a generic function', ->
+    assert smallest(3, 1, 2) == 1
+    assert smallest('b', 'a') == 'a'
+    assert smallest(2.5) == 2.5
+
+  test 'is of a method', ->
+    logger := Logger('> ')
+    assert logger.line('a', 'b') == '> a b'
+    assert logger.line() == '> '
+
+count := <T>(x: T) -> counted(x, x)
+counted := <T>(items: T...) -> items.length
+
+class Box<T>
+  items: T[] = []
+  add := (more: T...) -> @items.append(more)
+
+interface Totals
+  total: (Int[]) -> Int
+
+class Adder
+  total := (values: Int...) -> values.length
+
+describe 'a variadic function', ->
+  test 'as a value takes its array', ->
+    add := sum
+    assert add(1, [2, 3]) == 6
+
+  test 'called by a generic function has instances that share it', ->
+    assert count(1) == 2
+    assert count('a') == 2
+
+  test 'is a method of a generic class', ->
+    box := Box<String>()
+    box.add 'a', 'b'
+    box.add()
+    assert box.items.length == 2
+
+  test 'is read by an interface as the function of an array', ->
+    totals: Totals = Adder()
+    assert totals.total([1, 2]) == 2
+
+await run_tests()
