@@ -1,0 +1,458 @@
+# Closures: function literals that capture values, vars, narrowed vars, @ and weak locals; that are
+# only called or read as values, returned, held by Iters and Promises; and the paths of a captured
+# var's cell.
+import sleep from 'std:time'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+struct Leaf
+  name: String
+
+struct Pair
+  left: Int
+  right: Int
+
+type Node = Leaf | Pair
+
+class Registry
+  handlers: ((String) -> String)[] = []
+
+class Labeled
+  args
+    label: String
+
+class WeakCounter
+  var count = 0
+  bump_twice := ->
+    bump := weak -> @count += 1
+    bump()
+    bump()
+    @count
+
+class StepCounter
+  var count = 0
+  items := [1, 2, 3]
+  step := 10
+
+  add_all := ->
+    add := (x: Int) -> @count += x * @step
+    add x for x in @items
+
+  doubler := (): ((Int) -> Int) -> (x) -> x * @step
+
+  nested := (): (() -> String) ->
+    label := 'n'
+    read := -> @count
+    -> label + [read() for _ in 0..1][0].to_string()
+
+struct Bumped
+  n: Int
+  bump := -> @n + 1
+  get := (): (() -> Int) -> -> @bump() * 10
+
+apply := (f: (Int) -> Int, x: Int) -> f(x)
+
+map := (xs: Int[], f: (Int) -> Int) ->
+  result: Int[]
+  result.push f(x) for x in xs
+  result
+
+make_adder := (n: Int): ((Int) -> Int) -> (x) -> x + n
+
+make_greeter := (greeting: String): ((String) -> String) ->
+  suffix := '!'
+  (name) -> "#{greeting}, #{name}#{suffix}"
+
+twice := (f: (Int) -> Int): ((Int) -> Int) -> (x) -> f(f(x))
+
+# The sum of the three, through two levels of closures.
+three_levels := (a: Int) ->
+  outer := (b: Int) ->
+    inner := (c: Int) -> a + b + c
+    inner(3)
+  outer(2)
+
+# A closure that shows a local, returned after it is called.
+compute := ->
+  label := 'computed'
+  show := -> label
+  (show(), show)
+
+make_counter := (): (() -> Int) ->
+  var count = 0
+  ->
+    count += 1
+    count
+
+sum_with := (xs: Int[]) ->
+  var total = 0
+  add := (x: Int) -> total += x
+  add x for x in xs
+  total
+
+collect := ->
+  var names: String[]
+  var last = 'none'
+  remember := (name: String) ->
+    names.push name
+    last = name
+  remember 'a' + 'b'
+  remember 'c'
+  names.push last
+  names
+
+# A var multiplied by a closure inside another.
+times_hundred := ->
+  var n = 1
+  outer := ->
+    inner := -> n *= 10
+    inner()
+    inner()
+  outer()
+  n
+
+captures_values := (n: Int, box: Labeled) ->
+  offset := n * 10
+  add := (x: Int) -> x + offset + n
+  show := (x: Int) -> "#{box.label} #{add(x)}"
+  [show(1), show(2)]
+
+captures_a_var := ->
+  var count = 0
+  bump := (by: Int) -> count += by
+  bump 1
+  bump 2
+  count
+
+in_a_loop := ->
+  shown: String[]
+  var total = 0
+  for i in 0..3
+    label := "item #{i}"
+    describe_item := -> "#{label}: #{i * i}"
+    shown.push describe_item()
+    total += i
+  (shown, total)
+
+throws := (n: Int) ->
+  check := (x: Int) ->
+    throw ValueError("too large: #{x}") if x > n
+    x
+  check(1) + check(n + 1)
+
+read_as_a_value := (n: Int) ->
+  triple := (x: Int) -> x * 3 + n
+  kept := triple
+  [apply(triple, 2), kept(3)]
+
+called_by_another := (box: Labeled) ->
+  name := -> box.label
+  greet := -> "hello #{name()}"
+  greet()
+
+returned := (n: Int) ->
+  add := (x: Int) -> x + n
+  add
+
+yields_items := (n: Int) ->
+  items := -> yield i * n for i in 0..3
+  items()
+
+awaits_later := (n: Int) ->
+  later := ->
+    await sleep(0.001)
+    n + 1
+  later()
+
+calls_across_yields := (n: Int) ->
+  scale := (x: Int) -> x * n
+  yield scale(i) for i in 0..3
+
+calls_across_awaits := (n: Int) ->
+  add := (x: Int) -> x + n
+  first := add(1)
+  await sleep(0.001)
+  first + add(2)
+
+captures_a_weak_local := ->
+  box := Labeled('weakly held')
+  weak held := box
+  show := -> held?.label else 'gone'
+  show()
+
+lazy_items := (n: Int) ->
+  scale := (x: Int) -> x * n
+  eager := [scale(i) for i in 0..3]
+  (eager, (scale(i) for i in 0..3))
+
+var calls = 0
+
+counted := (s: String) ->
+  count_call := -> calls += 1
+  count_call()
+  s
+
+describers := (node: Node): (() -> String) ->
+  case node
+    when Leaf then -> 'leaf ' + node.name
+    when Pair then -> "pair #{node.left + node.right}"
+
+optional_greeting := (name: String?): (() -> String) ->
+  if name
+    return -> 'hi ' + name
+  -> 'nobody'
+
+make_registry := ->
+  registry := Registry()
+  prefix := '> '
+  registry.handlers.push (s) -> prefix + s
+  registry.handlers.push (s) -> counted(s)
+  registry
+
+shadowing := (x: Int) ->
+  f := (x: Int) -> x * 100
+  f(x + 1)
+
+mixed := (f: (Int, String) -> String) -> f(2, 'b')
+
+fails := (f: (Int) -> Int) -> f(1)
+
+first_above_one := (xs: Int[]) ->
+  check := (x: Int) ->
+    return true if x > 1
+    false
+  for x in xs
+    return x if check(x)
+  0
+
+# A var narrowed where a closure captures it, as an optional, a union, in a comprehension and in a
+# closure nested in another, which assigns it.
+narrowed_optional := ->
+  var x: Int? = 5
+  if x != nil
+    f := -> x else 0
+    return f()
+  -1
+
+narrowed_union := ->
+  var x: Int | String = 1
+  if x is Int
+    f := -> x is Int
+    return f()
+  false
+
+narrowed_comprehension := ->
+  var x: Int? = 2
+  if x != nil
+    doubled := (
+      for item in [1, 2]
+        item * (x else 0)
+    )
+    return doubled.to_array()
+  none: Int[]
+  none
+
+narrowed_nested := ->
+  seen: Int[]
+  var x: Int? = 5
+  if x != nil
+    outer := ->
+      inner := -> x else 0
+      seen.push inner()
+      x = nil
+      seen.push inner()
+    outer()
+  seen
+
+var global_count = 0
+
+bump_global := -> global_count += 1
+
+early := (stop: Bool) ->
+  var n = 1
+  read := -> n
+  return 0 if stop
+  read()
+
+loop_cells := ->
+  var total = 0
+  for i in 0..5
+    var seen = i
+    add := -> total += seen
+    continue if i == 1
+    break if i == 4
+    add()
+  total
+
+never_called := ->
+  var unused_by_call = 5
+  _later := -> unused_by_call
+  unused_by_call
+
+optional_var := ->
+  var maybe: Int?
+  set := (x: Int) -> maybe = x
+  set 7
+  maybe else -1
+
+text_after := ->
+  var text = 'a'
+  append := (s: String) -> text = text + s
+  append 'b' + 'c'
+  append 'd'
+  text
+
+while_rounds := ->
+  var made: (() -> Int)[]
+  var i = 0
+  while i < 3
+    var value = i * 2
+    made.push -> value
+    i += 1
+  var sum = 0
+  sum += f() for f in made
+  sum
+
+# Top-level code, whose closures capture globals: a narrowed value and a var of each round of a
+# loop, beside a function literal passed to a top-level loop.
+base: Int? = 7
+
+var base_sum = 0
+
+if base
+  add_base := (x: Int) -> x + base
+  base_sum = add_base(1)
+
+var global_total = 0
+
+global_total += x for x in map([1, 2], (x) -> x + 1)
+
+var handlers: (() -> Int)[]
+
+for i in 0..3
+  var seen = i * 10
+  bump := ->
+    seen += 1
+    seen
+  handlers.push bump
+
+describe 'a function literal', ->
+  test 'is passed, returned and composed', ->
+    assert apply((x) -> x * 10, 4) == 40
+    assert map([1, 2, 3], (x) -> x * x)[2] == 9
+    add5 := make_adder(5)
+    assert add5(1) == 6
+    assert make_greeter('hello')('ann') == 'hello, ann!'
+    assert twice(make_adder(3))(1) == 7
+
+  test 'captures a narrowed global, and nests', ->
+    assert base_sum == 8
+    assert three_levels(1) == 6
+    assert global_total == 5
+
+  test 'is called and returned', ->
+    (shown, show) := compute()
+    assert shown == 'computed'
+    assert show() == 'computed'
+
+  test 'may shadow a parameter, take mixed types and return from itself', ->
+    assert shadowing(1) == 200
+    assert mixed((n, s: String) -> s + n.to_string()) == 'b2'  # fmt: skip
+    assert first_above_one([1, 2, 3]) == 2
+
+  test 'that throws throws through the call', ->
+    assert_throws ValueError('boom'), -> fails((x) -> throw ValueError('boom'))
+
+  test 'is held by an object and made in a case and an if', ->
+    registry := make_registry()
+    assert [handler('text') for handler in registry.handlers] == ['> text', 'text']
+    assert calls == 1
+    assert describers(Leaf('x'))() == 'leaf x'
+    assert describers(Pair(left: 1, right: 2))() == 'pair 3'
+    assert optional_greeting('ann')() == 'hi ann'
+    assert optional_greeting(nil)() == 'nobody'
+
+describe 'a captured var', ->
+  test 'is shared by the calls of the closure', ->
+    counter := make_counter()
+    counter()
+    counter()
+    assert counter() == 3
+    other := make_counter()
+    assert other() == 1
+
+  test 'is assigned by the closure for its function', ->
+    assert sum_with([1, 2, 3]) == 6
+    assert collect() == ['ab', 'c', 'c']
+    assert times_hundred() == 100
+
+  test 'of each round of a loop at the top level is its own', ->
+    assert [handler() for handler in handlers] == [1, 11, 21]
+    assert handlers[1]() + handlers[1]() == 25
+
+  test 'that is narrowed stays narrowed in a closure, until assigned', ->
+    assert narrowed_optional() == 5
+    assert narrowed_union()
+    assert narrowed_comprehension() == [2, 4]
+    assert narrowed_nested() == [5, 0]
+
+# Those only called never outlive the call that makes them, beside those read as values, returned,
+# or held by the Iters and Promises of yield and await, which do.
+describe 'a local function literal', ->
+  test 'captures values and a var', ->
+    assert captures_values(4, Labeled('box')) == ['box 45', 'box 46']
+    assert captures_a_var() == 3
+
+  test 'is made in each round of a loop', ->
+    (shown, total) := in_a_loop()
+    assert shown == ['item 0: 0', 'item 1: 1', 'item 2: 4']
+    assert total == 3
+
+  test 'throws through its function', -> assert_throws(ValueError('too large: 6'), -> throws(5))
+
+  test 'is read as a value, called by another and returned', ->
+    assert read_as_a_value(1) == [7, 10]
+    assert called_by_another(Labeled('world')) == 'hello world'
+    assert returned(5)(6) == 11
+
+  test 'that yields or awaits outlives the call', ->
+    assert [x for x in yields_items(2)] == [0, 2, 4]
+    assert await awaits_later(1) == 2
+    assert [x for x in calls_across_yields(3)] == [0, 3, 6]
+    assert await calls_across_awaits(10) == 23
+
+  test 'captures a weak local and @ weakly', ->
+    assert captures_a_weak_local() == 'weakly held'
+    assert WeakCounter().bump_twice() == 2
+
+  test 'is called by a comprehension and a lazy one', ->
+    (eager, lazy) := lazy_items(4)
+    assert eager == [0, 4, 8]
+    assert [x for x in lazy] == [0, 4, 8]
+
+describe '@ captured', ->
+  test 'reads and writes the fields of a class', ->
+    counter := StepCounter()
+    counter.add_all()
+    assert counter.count == 60
+    double := counter.doubler()
+    assert double(3) == 30
+    assert counter.nested()() == 'n60'
+
+  test 'calls a method of a struct', -> assert Bumped(4).get()() == 50
+
+describe 'the cell of a captured var', ->
+  test 'of a global is assigned', ->
+    bump_global()
+    bump_global()
+    assert global_count == 2
+
+  test 'is made on each path out of the function', ->
+    assert early(true) == 0
+    assert early(false) == 1
+    assert loop_cells() == 5
+    assert never_called() == 5
+    assert optional_var() == 7
+    assert text_after() == 'abcd'
+    assert while_rounds() == 6
+
+await run_tests()
