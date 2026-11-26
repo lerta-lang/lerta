@@ -10,6 +10,7 @@ import arguments_of from '../checker/shared'
 import '../core/core' as core
 import lower_expression from './expression'
 import lower_local_function from './closure'
+import lower_collection from './collection'
 import field_of, Lowering, type_of, unsupported from './lower'
 import ObjectType, RecordType, Type from '../types'
 
@@ -23,6 +24,8 @@ export lower_call := (l: Lowering, call: Call, type: Type): core.Expr ->
     reference := l.facts.references[callee]
     if reference is Constructor
       return lower_construction(l, call, reference.type)
+    if reference is CollectionMaker
+      return lower_collection(l, call, reference.type)
   (values, target) := callee_of(l, call)
   lowered := [
     for argument in arguments_of(l.facts, call)
@@ -47,7 +50,7 @@ callee_of := (l: Lowering, call: Call): (core.Expr[], core.Callee) ->
       when LocalFunction
         closure := lower_local_function(l, reference.literal)
         return ([closure], core.ValueCallee(closure.type))
-      when CollectionMaker, CodableConversion, EnumQuery
+      when CodableConversion, EnumQuery
         unsupported called_name(reference)
       else pass
   closure := lower_expression(l, callee)
@@ -70,9 +73,8 @@ export member_callee := (l: Lowering, call: Call, member: Member): (core.Expr[],
   ([object], core.MethodCallee(source, type, name, instance))
 
 # What a call that lowering does not lower yet calls, by its kind.
-called_name := (reference: CollectionMaker | CodableConversion | EnumQuery) ->
+called_name := (reference: CodableConversion | EnumQuery) ->
   case reference
-    when CollectionMaker then 'collection maker'
     when CodableConversion then 'codable conversion'
     when EnumQuery then 'enum query'
 

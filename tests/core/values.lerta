@@ -1,5 +1,6 @@
-# The Core of interpolations, of the literals of arrays, maps, anonymous structs and tuples, and of
-# indexes, that dump-core prints (see tests/cli/dump_core_values.args), which the tests below run.
+# The Core of interpolations, of the literals of arrays, maps, anonymous structs and tuples, of the
+# collections that Map, Set and Array make, and of indexes, that dump-core prints (see
+# tests/cli/dump_core_values.args), which the tests below run.
 import assert_throws, describe, run_tests, test from '../lib/test'
 
 # The words noted so far, in the order their values were evaluated.
@@ -45,6 +46,65 @@ first := (pair: (String, Int)) ->
 array_item := (items: String[], n: Int) -> items[n]
 
 binary_item := (data: Binary, n: Int) -> data[n]
+
+# Empty maps and sets of the expected type, sets of an array, a range, a String and an Iter, which
+# keep one of each item, a map of entries whose last of a key wins, arrays of a value, and what
+# throws: a length below 0, and an item whose evaluation throws while a set is filled.
+empty_map := (): Map<String, Int> -> Map()
+
+empty_set := (): Set<Int> -> Set()
+
+set_of_items := (items: Int[]) -> Set(items)
+
+set_of_range := (n: Int) -> Set(0..n)
+
+set_of_chars := (text: String) -> Set(text)
+
+set_of_iter := (items: Int[]) -> Set(items.iter())
+
+map_of_entries := (entries: (String, Int)[]) -> Map(entries)
+
+filled_words := (n: Int, word: String) -> Array(n, word + '!')
+
+throwing_set := (n: Int) -> Set([n, boom(n)].iter())
+
+# Maps of a map and of a comprehension's entries, a set of a map's keys, arrays whose value is
+# converted or that are empty, and what throws while an array's value or a map's entries are made.
+map_of_map := (map: Map<String, Int>) -> Map(map)
+
+map_of_comprehension := (n: Int) -> Map([("#{i}", i) for i in 0..n])
+
+set_of_keys := (map: Map<String, Int>) -> Set(map.keys())
+
+filled_floats := (n: Int): Float[] -> Array(n, 0)
+
+filled_maybe := (n: Int): Int?[] -> Array(n, nil)
+
+filled_either := (n: Int): (Int | String)[] -> Array(n, 5)
+
+# Sets of a set, of a stepped and reversed range and of a guarded comprehension, a map whose values
+# are structs, and an array of a struct.
+struct Spot
+  name: String
+
+set_of_set := (items: Int[]) -> Set(Set(items))
+
+set_of_steps := (n: Int) -> Set(0..n by 2 reversed)
+
+set_of_guarded := (items: Int[]) -> Set([item for item in items when item > 1])
+
+map_of_spots := (names: String[]) ->
+  spots := [
+    for name in names
+      (name, Spot(name + '!'))
+  ]
+  Map(spots)
+
+filled_spots := (n: Int) -> Array(n, Spot('s'))
+
+throwing_fill := (n: Int) -> Array(n, "#{boom(n)}")
+
+throwing_entries := (n: Int) -> Map([('a', n), ('b', boom(n))].iter())
 
 # A Binary's items at an index plus or minus a constant, as code that reads a word reads them.
 binary_word := (data: Binary, at: Int) -> data[at + 1].to_int() << 8 | data[at - 1].to_int()
@@ -284,5 +344,47 @@ describe 'an else', ->
   test 'takes the value of an optional type argument, or the fallback', ->
     assert fallback<Int?>(nil, 2) == nil
     assert fallback<String?>('s', nil) == 's'
+
+describe 'collections that Map, Set and Array make', ->
+  test 'empty, of the expected type', ->
+    assert empty_map().is_empty()
+    assert empty_set().is_empty()
+
+  test 'sets of an array, a range, a String and an Iter, of one of each item', ->
+    assert set_of_items([2, 1, 2]) == Set([1, 2])
+    assert set_of_range(3) == Set([0, 1, 2])
+    assert set_of_chars('aba').length == 2
+    assert set_of_iter([5, 5]) == Set([5])
+
+  test 'a map of entries, whose last of a key wins', ->
+    assert map_of_entries([('a', 1), ('b', 2), ('a', 3)]) == { 'a': 3, 'b': 2 }
+
+  test 'an array of a value', -> assert filled_words(2, 'w') == ['w!', 'w!']
+
+  test 'maps of a map and of a comprehension, and a set of keys', ->
+    assert map_of_map({ 'a': 1 }) == { 'a': 1 }
+    assert map_of_comprehension(2) == { '0': 0, '1': 1 }
+    assert set_of_keys({ 'a': 1, 'b': 2 }) == Set(['a', 'b'])
+
+  test 'sets of a set, of a stepped range and of a guarded comprehension', ->
+    assert set_of_set([1, 1, 2]) == Set([1, 2])
+    assert set_of_steps(5) == Set([4, 2, 0])
+    assert set_of_guarded([1, 2, 3, 2]) == Set([2, 3])
+
+  test 'a map of structs, and an array of a struct', ->
+    assert map_of_spots(['a'])['a']!.name == 'a!'
+    assert filled_spots(2)[1].name == 's'
+
+  test 'arrays whose value is converted, and an empty one', ->
+    assert filled_floats(2) == [0.0, 0.0]
+    assert filled_maybe(1) == [nil]
+    assert filled_either(1) == [5]
+    assert filled_words(0, 'w').is_empty()
+
+  test 'what throws: a length below 0, a value, and an item while a set or a map is filled', ->
+    assert_throws ValueError('an array of a negative length'), -> filled_words(-1, 'w')
+    assert_throws ArithmeticError('integer overflow'), -> throwing_set(1)
+    assert_throws ArithmeticError('integer overflow'), -> throwing_fill(1)
+    assert_throws ArithmeticError('integer overflow'), -> throwing_entries(1)
 
 await run_tests()

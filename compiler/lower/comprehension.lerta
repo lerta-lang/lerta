@@ -1,12 +1,11 @@
 # Lowers the comprehensions that make arrays, and the array literals that spread items, to a new
 # array, which a loop pushes each element to (see core-design.md, 3.3).
-import ArrayLiteral, Comprehension, Expression, is_nested, is_spread, Position from '../ast'
-import builtin_method from '../checker/builtins'
+import ArrayLiteral, Comprehension, Expression, is_nested, is_spread from '../ast'
 import '../core/core' as core
 import lower_expression from './expression'
 import Lowering, unsupported from './lower'
 import lower_loop from './loop'
-import empty_block, held from './nodes'
+import added, empty_block, filled from './nodes'
 import lower_condition, lower_statements from './statement'
 import Type, void_type from '../types'
 
@@ -14,30 +13,26 @@ import Type, void_type from '../types'
 # which the guard, if any, holds.
 export lower_comprehension := (l: Lowering, comprehension: Comprehension, type: Type): core.Expr ->
   unsupported 'lazy comprehension' if comprehension.lazy != nil
-  filled(type, comprehension.position, (result) -> [lower_pushes(l, comprehension, result)])
+  empty := core.MakeArray(type, position: comprehension.position, items: [])
+  filled(empty, (result) -> [lower_pushes(l, comprehension, result)])
 
 # An array literal that spreads items: a new array, which takes each item, and each of the items
 # that a spread gives, in order.
 export lower_spreading := (l: Lowering, array: ArrayLiteral, type: Type): core.Expr ->
-  filled(type, array.position, (result) ->
+  empty := core.MakeArray(type, position: array.position, items: [])
+  filled(empty, (result) ->
     [
       for element in array.elements
         pushed(l, element, result)
     ]
   )
 
-# A new array, of the type, which `fill` gives the statements that push to.
-filled := (type: Type, position: Position, fill: (core.Var) -> core.Statement[]): core.Expr ->
-  (result, declaration) := held('(result)', core.MakeArray(type, position, items: []), position)
-  value := core.Read(type, variable: result)
-  core.Do(type, position, block: core.Block(value, statements: [declaration, fill(result)...]))
-
 # What pushes an item of an array literal, or the items that a spread or a nested comprehension
 # gives.
 pushed := (l: Lowering, element: Expression, result: core.Var): core.Statement ->
   if is_spread(element) or is_nested(element)
     return lower_pushes(l, element as Comprehension!, result)
-  push(l, result, lower_expression(l, element))
+  added(l, result, 'push', lower_expression(l, element))
 
 # The loop over the comprehension's source that pushes its elements to the result: the parts that
 # take the item apart, then, where the guard holds, the statements of a body written `for` first and
@@ -62,14 +57,3 @@ lower_pushes := (l: Lowering, comprehension: Comprehension, result: core.Var): c
       statements.append lower_element()
     core.Block(statements, value: nil)
   lower_loop(l, variable, index, iterable, position, lower_iteration)
-
-# The value is evaluated before the result is read, as an element may skip its item by `continue`,
-# which would leave the read of the result held.
-push := (l: Lowering, result: core.Var, value: core.Expr): core.Statement ->
-  (element, declaration) := held('(element)', value, nil)
-  method := builtin_method(l.program, result.type, 'push')!
-  callee := core.BuiltinCallee(source: method, name: 'push', type: method.type)
-  read := (variable: core.Var) -> core.Read(variable, type: variable.type)
-  call := core.Call(callee, type: void_type, arguments: [read(result), read(element)])
-  block := core.Block(statements: [declaration, core.Discard(call)], value: nil)
-  core.Discard(core.Do(block, type: void_type))

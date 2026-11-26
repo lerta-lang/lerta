@@ -1,7 +1,9 @@
 # Builds the small Core nodes that the lowering modules share.
 import Position from '../ast'
+import builtin_method from '../checker/builtins'
 import '../core/core' as core
-import bool_type, is_kind from '../types'
+import Lowering from './lower'
+import bool_type, is_kind, void_type from '../types'
 
 # A variable of the name, its declaration with the value, which may be nil, and whether its value is
 # not nil.
@@ -16,6 +18,13 @@ export bound := (
 export held := (name: String, value: core.Expr, position: Position?): (core.Var, core.Statement) ->
   variable := core.Var(name, type: value.type)
   (variable, core.Let(variable, value, position))
+
+# The collection that `fill` gives the statements that put items into, which starts as `empty`.
+export filled := (empty: core.Expr, fill: (core.Var) -> core.Statement[]): core.Expr ->
+  { type, position } := empty
+  (result, declaration) := held('(result)', empty, position)
+  value := core.Read(type, variable: result)
+  core.Do(type, position, block: core.Block(value, statements: [declaration, fill(result)...]))
 
 # The statements followed by the expression: the block's value, or, if void, its last statement.
 export ending := (statements: core.Statement[], last: core.Expr?) ->
@@ -32,3 +41,17 @@ export value_block := (value: core.Expr) -> core.Block(value, statements: [])
 export boolean := (value: Bool) -> core.Constant(type: bool_type, text: "#{value}")
 
 export negation := (operand: core.Expr) -> core.Unary(operand, type: bool_type, operator: 'not')
+
+# The call of the builtin method of the name, as `push` or a set's `add`, on the result, with the
+# value. The value is evaluated before the result is read, as an element may skip its item by
+# `continue`, which would leave the read of the result held.
+export added := (l: Lowering, result: core.Var, name: String, value: core.Expr): core.Statement ->
+  (element, declaration) := held('(element)', value, nil)
+  method := builtin_method(l.program, result.type, name)!
+  callee := core.BuiltinCallee(name, source: method, type: method.type)
+  call := core.Call(callee, type: void_type, arguments: [read(result), read(element)])
+  block := core.Block(statements: [declaration, core.Discard(call)], value: nil)
+  core.Discard(core.Do(block, type: void_type))
+
+# The variable's value.
+export read := (variable: core.Var) -> core.Read(variable, type: variable.type)

@@ -1,8 +1,8 @@
 # Emits what makes values of the builtin types and reads their items, in Core (see emit).
-import Concat, Expr, Item, MakeArray, MakeMap, MakeValues, Slice from '../core/core'
+import Concat, Expr, FilledArray, Item, MakeArray, MakeMap, MakeValues, Slice from '../core/core'
 import
-  emit_array_new, emit_array_slice, emit_checked_items, emit_get_from, emit_is_out_of_range,
-  emit_length, emit_push
+  emit_array_filled, emit_array_new, emit_array_slice, emit_assume_length, emit_checked_items,
+  emit_get_from, emit_is_out_of_range, emit_length, emit_push
 from './array'
 import emit_put_default, past_end from './collection'
 import Emitter, emit, reading_all, taking_all from './emit'
@@ -55,6 +55,20 @@ export emit_make_map := (e: Emitter, make: MakeMap) ->
       emit_release_value ir, value_operand, value.type
   while_holding g, map, type, set_all
   map
+
+# The runtime fills the array, and throws where the length is below 0, which gives no array.
+export emit_filled_array := (e: Emitter, filled: FilledArray) ->
+  g := e.g
+  element := (filled.type as ArrayType!).element
+  reading_all(e, [filled.length, filled.value], (operands) ->
+    array := emit_array_filled(g.ir, operands[0], operands[1], element)
+
+    # After the check: a length below 0 throws and gives no array, which the assumption would then
+    # not hold of.
+    emit_exception_check g
+    emit_assume_length g.ir, array, operands[0]
+    array
+  )
 
 # The values, taken over, laid out as the type's: an anonymous struct's by their names, a tuple's in
 # order.

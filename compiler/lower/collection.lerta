@@ -1,0 +1,38 @@
+# Lowers the calls of the builtin Map, Set and Array that make collections (see CollectionMaker):
+# a map or a set that a loop over the items puts each into, and an array filled with one value.
+import Call, Identifier from '../ast'
+import '../core/core' as core
+import lower_expression from './expression'
+import Lowering from './lower'
+import lower_loop from './loop'
+import added, filled, read from './nodes'
+import ArrayType, is_set, MapType, Type from '../types'
+
+export lower_collection := (l: Lowering, call: Call, type: MapType | ArrayType): core.Expr ->
+  position := call.position
+  if type is ArrayType
+    length := lower_expression(l, call.args[0])
+    value := lower_expression(l, call.args[1])
+    return core.FilledArray(type, position, length, value)
+  empty := core.MakeMap(type, position, entries: [])
+  items := call.args.first() else return empty
+  name := Identifier(position, name: '(item)')
+  filled(empty, (result) ->
+    # The loop declares the item's variable by the name before it lowers the body.
+    lower_put := ->
+      item := l.variables[name]!
+      put :=
+        if is_set(type)
+          added l, result, 'add', read(item)
+        else
+          entry_put result, item, type
+      core.Block(statements: [put], value: nil)
+    [lower_loop(l, name, nil, items, position, lower_put)]
+  )
+
+# `map[entry.0] = entry.1`, of an entry of the items, so that the last of a key wins.
+entry_put := (map: core.Var, entry: core.Var, type: MapType): core.Statement ->
+  part := (place: String, part_type: Type) ->
+    core.Field(type: part_type, object: read(entry), name: place, declared: part_type)
+  target := core.Item(type: type.value, object: read(map), index: part('0', type.key), default: nil)
+  core.Assign(target, operator: '=', value: part('1', type.value))
