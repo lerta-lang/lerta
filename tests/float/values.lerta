@@ -1,0 +1,261 @@
+# Floats: literals with a fraction or an exponent, integer literals where a Float is expected, -0.0,
+# the edges of doubles, arithmetic as IEEE doubles give it, which throws rather than give a NaN and
+# overflows to an infinity, the conversions to Ints and Float32s, and Floats through the ways values
+# go.
+import INFINITY from 'std:math'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+NOT_A_NUMBER := ArithmeticError('not a number')
+
+struct Point
+  x: Float
+  y: Float
+
+interface Measured
+  size: Float
+
+struct Box
+  size: Float
+
+extend Float
+  is_positive := -> @ > 0.0
+
+# Its argument, by default -0.
+by_default := (x: Float = -0) -> x
+
+# The greatest of the items, by the comparison.
+largest := <T>(xs: T[], bigger: (T, T) -> Bool): T ->
+  var best = xs[0]
+  for x in xs
+    best = x if bigger(x, best)
+  best
+
+describe 'a Float', ->
+  test 'is written with a fraction, an exponent or underscores', ->
+    assert 1e3 == 1000.0 and 2.5e-1 == 0.25 and 1_000.000_1 > 1000.0
+
+  test 'takes an integer literal where a Float is expected', ->
+    half := 0.5
+    three: Float = 3
+    assert three * half == 1.5
+    assert -three < 0.0 and -three == 0 - three
+    assert 7.0 / 2.0 == 3.5 and 1.0 - 4 == -3.0
+    assert three >= 3 and three <= 3 and three != 3.000_000_001  # fmt: skip
+
+  test 'adds as an IEEE double', ->
+    assert 0.1 + 0.2 != 0.3
+    assert 0.1 + 0.2 > 0.3
+
+  test 'is assigned by compound assignments', ->
+    var total = 0.0
+    total += 1.5
+    total *= 4
+    total -= 1
+    total /= 2
+    assert total == 2.5
+
+  test 'is a field, and optional', ->
+    p := Point(x: 1.5, y: -2)
+    assert p.y == -2.0 and p == { x: 1.5, y: -2.0 }
+    maybe: Float? = 2.0
+    none: Float? = nil
+    assert maybe == 2.0 and none != maybe
+
+  test 'that is a negative literal takes a member as a positive one does', ->
+    assert -1.5.is_positive() == false and -1.5 == -(1.5)
+
+  test 'is an item of an array', ->
+    xs := [1.5, 2.5, -0.5]
+    assert xs[1] - xs[0] == 1.0 and -0.5 in xs
+
+describe 'a Float through the ways values go', ->
+  test 'goes through a generic function', ->
+    assert largest([1.5, 3.5, 2.5], (a, b) -> a > b) == 3.5
+
+  test 'is the member of an interface', ->
+    total := (items: Measured[]) ->
+      var sum = 0.0
+      sum += item.size for item in items
+      sum
+    assert total([Box(1.5), Box(2)]) == 3.5
+
+  test 'is made by an Iter', ->
+    doubled := (x * 2 for x in [0.25, 0.5])
+    assert doubled.to_array() == [0.5, 1.0]
+
+  test 'is extended', -> assert 0.5.is_positive() and not -0.5.is_positive()
+
+describe '-0.0', ->
+  # As `-(0)` is; as an Int it is 0.
+  test 'is what -0 is where a Float is expected', ->
+    c: Float = -0
+    hex: Float = -0x0
+    parenthesized: Float = -(0)
+    xs: Float[] = [-0, 0]
+    product: Float = -0 * 1.0
+    assert
+      [c, hex, parenthesized, by_default(), xs[0], product].map((x) -> "#{x}").to_array() ==
+        ['-0.0', '-0.0', '-0.0', '-0.0', '-0.0', '-0.0']
+    assert "#{xs[1]}" == '0.0'
+    i := -0
+    assert "#{i}" == '0'
+
+  test 'that is optional equals 0.0', ->
+    optional_zero: Float? = -0.0
+    assert optional_zero == 0.0
+
+  # As they are equal; the key is kept as 0.0.
+  test 'is the key 0.0 of a map, in a struct too', ->
+    names: Map<Float, String>
+    names[-0.0] = 'zero'
+    names[0.5] = 'half'
+    assert names[0.0] == 'zero'
+    assert names.length == 2
+    assert "#{names.keys().to_array()[0]}" == '0.0'
+    by_point: Map<Point, Int>
+    by_point[{ x: 0.0, y: 1 }] = 1
+    assert by_point[{ x: -0.0, y: 1 }] == 1
+
+  test 'is read back as the key 0.0 after another', ->
+    halves: Map<Float, Int>
+    halves[0.5] = 1
+    halves[-0.0] = 2
+    assert halves.keys().to_array() == [0.5, 0.0]
+
+  test 'equals 0.0 as an item of an array and of a tuple key', ->
+    assert [-0.0, 1.5] == [0.0, 1.5]
+    by_pair: Map<(Float, Int), String>
+    by_pair[(-0.0, 1)] = 'pair'
+    assert by_pair[(0.0, 1)] == 'pair'
+
+describe 'an integer literal as a Float', ->
+  test 'beyond Int is a Float', ->
+    x: Float = 18446744073709551616
+    assert x == 1.8446744073709552e19
+    assert x == 2.0 * 9223372036854775807
+    y: Float? = -1_000_000_000_000_000_000_000
+    assert y == -1e21
+    half := (a: Float) -> a / 2
+    assert half(-99999999999999999999) == -5e19
+    assert 9223372036854775808 + 1.0 == 9.223372036854776e18
+    z: Float = 2 * 9223372036854775808
+    assert z == 1.8446744073709552e19
+
+  test 'that is the least Int is read as an Int where no Float is expected', ->
+    assert "#{-9223372036854775808}" == '-9223372036854775808'
+
+  # Which rounds to a power of two.
+  test 'at the limits of Int, decimal or hexadecimal', ->
+    lowest: Float = -9223372036854775808
+    highest: Float = 9223372036854775807
+    assert lowest == -9.223_372_036_854_775_808e18 and highest == 9.223_372_036_854_775_808e18
+    x: Float = -0x8000000000000000
+    y: Float = 0x7fffffffffffffff
+    assert x == -9.223372036854776e18
+    assert y == 9.223372036854776e18
+
+  # Through an argument or an array's other items too, or where the exponent is one.
+  test 'is the base of ** where a Float is expected', ->
+    half := (x: Float) -> x / 2.0
+    n := 0.5
+    assert [half(2 ** 3), 4 ** n] == [4.0, 2.0]
+    assert [2 ** 3, 1.5] == [8.0, 1.5]
+
+describe 'the edges of doubles', ->
+  # And a literal so small that it rounds to zero.
+  test 'hold the smallest positive double', ->
+    tiny := 5e-324
+    assert tiny > 0.0 and tiny / 2 == 0.0
+    assert 1e-400 == 0.0 and -1e-400 == 0.0
+
+  test 'hold the largest double, which overflows to an infinity by addition too', ->
+    largest_double := 1.797_693_134_862_315_7e308
+    assert largest_double + largest_double == INFINITY
+    assert largest_double + 1.0 == largest_double
+
+describe 'the arithmetic of Floats', ->
+  test 'gives an infinity for a result too large', ->
+    big := 1e308
+    assert big * 10.0 == INFINITY
+    assert -big - big == -INFINITY
+    assert INFINITY + big == INFINITY
+
+  test 'gives an infinity of the sign of the two for a nonzero number divided by zero', ->
+    zero := 0.0
+    assert 1.0 / zero == INFINITY
+    assert 1.0 / -zero == -INFINITY
+
+  test 'gives a number for a number by infinity, or a result in range', ->
+    big := 1e308
+    assert "#{1.0 / INFINITY}" == '0.0'
+    assert big / 10.0 == 1e307
+
+  test 'throws for what would be a NaN', ->
+    zero := 0.0
+    assert_throws NOT_A_NUMBER, -> zero / zero
+    assert_throws NOT_A_NUMBER, -> INFINITY - INFINITY
+    assert_throws NOT_A_NUMBER, -> INFINITY + -INFINITY
+    assert_throws NOT_A_NUMBER, -> zero * INFINITY
+    assert_throws NOT_A_NUMBER, -> INFINITY / INFINITY
+
+describe 'an infinity', ->
+  test 'is a key of a map and an item of a set', ->
+    counts: Map<Float, Int>
+    for value in [INFINITY, -INFINITY, INFINITY, 1.5]
+      counts[value, default: 0] += 1
+    assert counts[INFINITY] == 2
+    assert counts[-INFINITY] == 1
+    assert counts.length == 3
+    seen := Set([INFINITY, -INFINITY, INFINITY])
+    assert seen.length == 2
+    assert seen.contains(-INFINITY)
+
+  test 'is added to an item by a compound assignment', ->
+    items := [1.0]
+    items[0] += INFINITY
+    assert items[0] == INFINITY
+
+  # Which leaves the variable as it was.
+  test 'less itself by a compound assignment throws', ->
+    var total = INFINITY
+    assert_throws NOT_A_NUMBER, ->
+      total -= INFINITY
+      total
+    assert total == INFINITY
+
+  test 'of a Float32 from a call throws less itself and adds to itself', ->
+    big := -> INFINITY.to_float32()
+    assert_throws NOT_A_NUMBER, -> big() - big()
+    assert big() + big() == INFINITY.to_float32()
+
+describe 'the conversions of a Float to an Int', ->
+  test 'truncate toward zero', ->
+    assert 3.7.to_int() == 3
+    assert -3.7.to_int() == -3
+    assert -0.0.to_int() == 0
+    assert 9223372036854774784.0.to_int() == 9223372036854774784
+
+  test 'are nil beyond its range', ->
+    big := 9223372036854775808.0
+    below := -9223372036854777856.0
+    assert big.to_int() == nil
+    assert below.to_int() == nil
+    assert INFINITY.to_int() == nil
+    assert (-big).to_int() == INT_MIN
+
+describe 'the conversions of an Int to a Float', ->
+  test 'give the Float of the Int, of the least Int too', ->
+    assert 7.to_float() == 7.0
+    assert -9223372036854775808.to_float().to_int() == INT_MIN
+
+describe 'the conversions of a Float to a Float32', ->
+  # Halfway past the largest Float32 rounds to infinity.
+  test 'are an infinity beyond the largest', ->
+    assert
+      [3.5e38.to_float32(), -3.5e38.to_float32()] == [INFINITY.to_float32(), -INFINITY.to_float32()]
+    assert 3.4028235677973366e38.to_float32() == INFINITY.to_float32()
+
+  test 'keep the largest Float32 as it is', ->
+    assert 3.4028234663852886e38.to_float32().to_float() == 3.4028234663852886e38
+
+await run_tests()

@@ -1,47 +1,132 @@
-# A Float's text is the fewest digits that read back as it: positional from 1e-4 up to 1e16, with
-# `.0` for a whole number, and scientific beyond.
-print 1.5
-print 1.0
-print -0.0
-print 0.1 + 0.2
-print 123456789.125
-print 9999999999999998.0
-print 1e16
-print 0.0001
-print 0.000_099
-print 5e-324
-print 1.797_693_134_862_315_7e308
-print 1e15 + 0.5
-print 1e15
-print 0.0001
-print 0.00009999999999999999
-print 9999999999999999.0
-print -1e16
-print -1e-5
-print 9223372036854775807.to_float()
-print 123456789012345.67
-print "#{0.5} and #{-2.0}"
-values := [0.1, 1 / 3.0, 2e-300, 6.02e23]
-print [value.to_string() for value in values].join(' ')
-print values.iter().all((value) -> value.to_string().parse_float() == value)
+# The text of a Float: the fewest digits that read back as it, and a fixed count of digits by
+# to_fixed; and parsing a Float from a text.
+import INFINITY from 'std:math'
+import assert_throws, describe, run_tests, test from '../lib/test'
 
-# Conversions, truncated toward zero, and parsing, of a decimal number that a Float holds.
-print 3.7.to_int()!
-print (-3.7).to_int()!  # fmt: skip
-print 7.to_float()
-print -9223372036854775808.to_float().to_int()!
-print (-0.0).to_int()!  # fmt: skip
-print 9223372036854774784.0.to_int()!
-print '1e-999'.parse_float() else -1.0
-print '-1e-999'.parse_float() else -1.0
-print '0.1000000000000000055511151231257827'.parse_float() == 0.1
-for text in ['1.5', '-2', '3E-4', '1e+2', '0.5e1', '-0', '00001.5', '-1.5e-3', '0e99999', '1.5e+3']
-  print text.parse_float() else -1.0
-for text in [
-  '', '-', '1.', '.5', '+1', 'nan', 'Infinity', 'inf ', '1e', '1e+', '1e-', '-e5', '1e999',
-  '-1e999', ' 1', '1_0', '0x10'
-]
-  print "#{text}: #{text.parse_float() == nil}"
+# The digits of the largest Float, which is whole.
+LARGEST_DIGITS :=
+  '17976931348623157081452742373170435679807056752584499659891747680315726078002853' +
+    '87605895586327668781715404589535143824642343213268894641827684675467035375169860' +
+    '49910576551282076245490090389328944075868508455133942304583236903222948165808559' +
+    '332123348274797826204144723168738177180919299881250404026184124858368'
 
-# An infinity reads back as to_string writes it.
-print ['inf'.parse_float()!, '-inf'.parse_float()!]
+describe 'the text of a Float', ->
+  # With `.0` for a whole number.
+  test 'is positional from 1e-4 up to 1e16', ->
+    assert 1.5.to_string() == '1.5'
+    assert 1.0.to_string() == '1.0'
+    assert -0.0.to_string() == '-0.0'
+    assert (0.1 + 0.2).to_string() == '0.30000000000000004'
+    assert 123456789.125.to_string() == '123456789.125'
+    assert 9999999999999998.0.to_string() == '9999999999999998.0'
+    assert 0.0001.to_string() == '0.0001'
+    assert (1e15 + 0.5).to_string() == '1000000000000000.5'
+    assert 1e15.to_string() == '1000000000000000.0'
+    assert 123456789012345.67.to_string() == '123456789012345.67'
+
+  test 'is scientific beyond', ->
+    assert 1e16.to_string() == '1e+16'
+    assert 0.000_099.to_string() == '9.9e-05'
+    assert 5e-324.to_string() == '5e-324'
+    assert 1.797_693_134_862_315_7e308.to_string() == '1.7976931348623157e+308'
+    assert 0.00009999999999999999.to_string() == '9.999999999999999e-05'
+    assert 9999999999999999.0.to_string() == '1e+16'
+    assert -1e16.to_string() == '-1e+16'
+    assert -1e-5.to_string() == '-1e-05'
+    assert 9223372036854775807.to_float().to_string() == '9.223372036854776e+18'
+
+  test 'is that of an interpolation', -> assert "#{0.5} and #{-2.0}" == '0.5 and -2.0'
+
+  test 'reads back as the Float', ->
+    values := [0.1, 1 / 3.0, 2e-300, 6.02e23]
+    assert
+      [value.to_string() for value in values] == ['0.1', '0.3333333333333333', '2e-300', '6.02e+23']
+    assert values.iter().all((value) -> value.to_string().parse_float() == value)
+
+describe 'parse_float', ->
+  test 'reads a decimal number, with an exponent or a sign', ->
+    texts := ['1.5', '-2', '3E-4', '1e+2', '0.5e1', '00001.5', '-1.5e-3', '1.5e+3']
+    assert
+      [text.parse_float() else -1.0 for text in texts] ==
+        [1.5, -2.0, 0.0003, 100.0, 5.0, 1.5, -0.0015, 1500.0]
+
+  test 'reads a zero, and a number too small for a double, as a zero of its sign', ->
+    assert "#{'1e-999'.parse_float()!}" == '0.0'
+    assert "#{'0e99999'.parse_float()!}" == '0.0'
+    assert "#{'-1e-999'.parse_float()!}" == '-0.0'
+    assert "#{'-0'.parse_float()!}" == '-0.0'
+
+  test 'reads the nearest double', ->
+    assert '0.1000000000000000055511151231257827'.parse_float() == 0.1
+
+  test 'is nil for anything else', ->
+    texts :=
+      '', '-', '1.', '.5', '+1', 'nan', 'Infinity', 'inf ', '1e', '1e+', '1e-', '-e5', '1e999',
+      '-1e999', ' 1', '1_0', '0x10'
+    assert [text for text in texts when text.parse_float() != nil].is_empty()
+
+  test 'reads an infinity as to_string writes it', ->
+    assert ['inf'.parse_float()!, '-inf'.parse_float()!] == [INFINITY, -INFINITY]
+
+describe 'to_fixed', ->
+  # Rounded half away from zero.
+  test 'gives the text with a fixed count of digits after the point', ->
+    assert
+      [3.14159.to_fixed(2), 2.5.to_fixed(0), 0.125.to_fixed(2), 1.0.to_fixed(3), 7.0.to_fixed(0)] ==
+        ['3.14', '3', '0.13', '1.000', '7']
+    assert
+      [-2.5.to_fixed(0), -0.001.to_fixed(2), -1.25.to_fixed(1), 0.0.to_fixed(1)] ==
+        ['-3', '0.00', '-1.3', '0.0']
+    assert
+      [0.000123.to_fixed(5), 123456.789.to_fixed(1), 1.5.to_fixed(18), 9.0.to_fixed(18)] ==
+        ['0.00012', '123456.8', '1.500000000000000000', '9.000000000000000000']
+
+  # Just below one half, and an odd whole number above 2 to the 52nd.
+  test 'rounds values that adding 0.5 would round wrongly', ->
+    assert
+      [0.49999999999999994.to_fixed(0), 4503599627370497.0.to_fixed(0), -0.0.to_fixed(1)] ==
+        ['0', '4503599627370497', '0.0']
+
+  # 2 to the 63rd, a negative one, one whose digits have a limb of zeros, one whose product would
+  # have rounded, and the largest Float.
+  test 'writes a whole value of 2 to the 53rd or more exactly', ->
+    assert
+      [9223372036854775808.0.to_fixed(0), -1e20.to_fixed(0), -1e20.to_fixed(2), 1e27.to_fixed(0)] ==
+        [
+          '9223372036854775808'
+          '-100000000000000000000'
+          '-100000000000000000000.00'
+          '1000000000000000013287555072'
+        ]
+    assert
+      [1e22.to_fixed(3), 9007199254740993.0.to_fixed(1)] ==
+        ['10000000000000000000000.000', '9007199254740992.0']
+    assert 1.7976931348623157e308.to_fixed(0) == LARGEST_DIGITS
+
+  # However many digits there are; a fraction may round up into it, or up for the rounding of its
+  # product.
+  test 'writes the whole part exactly', ->
+    assert
+      [10.0.to_fixed(18), 1e5.to_fixed(15), 922337203.6854776.to_fixed(10)] ==
+        ['10.000000000000000000', '100000.000000000000000', '922337203.6854776144']
+    assert
+      [9007199254740991.0.to_fixed(18), 9.9999.to_fixed(2), 0.995.to_fixed(2), 1.005.to_fixed(2)] ==
+        ['9007199254740991.000000000000000000', '10.00', '1.00', '1.00']
+
+  # One whose fraction carries, one that rounds to 0, a carry from 0, and 2 to the 53rd less 1 with
+  # no digits.
+  test 'rounds negative values and carries', ->
+    assert
+      [-9.9999.to_fixed(2), -0.5.to_fixed(0), -1e-20.to_fixed(2), 0.5.to_fixed(0)] ==
+        ['-10.00', '-1', '0.00', '1']
+    assert 9007199254740991.0.to_fixed(0) == '9007199254740991'
+
+  test 'throws for a count of digits out of 0 to 18', ->
+    assert_throws ValueError('to_fixed of -1 digits, not 0 to 18'), -> 1.5.to_fixed(-1)
+    assert_throws ValueError('to_fixed of 19 digits, not 0 to 18'), -> 1.5.to_fixed(19)
+
+  test 'throws for an infinity', ->
+    assert_throws ValueError('to_fixed of an infinity'), -> INFINITY.to_fixed(2)
+    assert_throws ValueError('to_fixed of an infinity'), -> (-INFINITY).to_fixed(2)
+
+await run_tests()
