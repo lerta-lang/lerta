@@ -1,0 +1,196 @@
+# A Pipe that run is given before anything has used it is a system pipe, which the programs share,
+# and which this program may read or write at an end that no program takes.
+import all from 'std:async'
+import Buffer, Pipe from 'std:io'
+import run from 'std:process'
+import assert_rejects, describe, run_tests, test from '../lib/test'
+
+ENDED := IOError('cannot write to a pipe that has ended')
+
+NOT_STARTED := IOError('cannot run: no-such-command')
+
+# The lines of the text, past the spaces around them.
+lines_of := (text: Binary) -> text.text()!.trim().split("\n")
+
+describe 'a system pipe', ->
+  test 'takes what one program writes to another', ->
+    shared := Pipe()
+    writing := run('repeat', '3', 'line', stdout: shared)
+    reading_output := Buffer()
+    reading := run('echo_input', stdin: shared, stdout: reading_output)
+    await all([writing, reading])
+    assert lines_of(reading_output.binary) == ['line', 'line', 'line']
+
+  test 'is read here as a program writes it', ->
+    read_here := Pipe()
+    writes_there := run('repeat', '2', 'read here', stdout: read_here)
+    assert lines_of(await read_here.reader.read_all()) == ['read here', 'read here']
+    await writes_there
+
+  test 'is written here as a program reads it', ->
+    written_here := Pipe()
+    reads_there_output := Buffer()
+    reads_there := run('echo_input', stdin: written_here, stdout: reads_there_output)
+    await written_here.writer.write('written here')
+    await written_here.writer.end()
+    await reads_there
+    assert reads_there_output.text() == 'written here'
+
+  test 'takes both outputs of a program, as one end', ->
+    both := Pipe()
+    both_run := run('echo_input', 'to stderr', stdin: b"to stdout\n", stdout: both, stderr: both)
+    both_lines := lines_of(await both.reader.read_all())
+    await both_run
+    assert both_lines.sorted() == ['to stderr', 'to stdout']
+
+  test 'is given as stderr alone', ->
+    errors_only := Pipe()
+    errors_run := run('echo_input', 'to stderr', stdin: b'', stderr: errors_only)
+    assert lines_of(await errors_only.reader.read_all()) == ['to stderr']
+    await errors_run
+
+  # As a run that writes to it does, and the reads read nil.
+  test 'whose end a program has taken fails the writes', ->
+    taken := Pipe()
+    await run('exit_with', '0', stdout: taken, stdin: taken)
+    await assert_rejects(ENDED, taken.writer.write('late'))
+    await assert_rejects(ENDED, run('repeat', '1', 'late', stdout: taken))
+    assert await taken.reader.read_chunk() == nil
+
+  test 'fails a write once the program that reads has ended, as no end that reads is left', ->
+    closed := Pipe()
+    await run('exit_with', '0', stdin: closed)
+    await assert_rejects(IOError('cannot write to a pipe'), closed.writer.write('nobody reads'))
+
+  test 'gives a program that reads the end of the writer that has ended as its end', ->
+    ended := Pipe()
+    ended_run_output := Buffer()
+    ended_run := run('echo_input', stdin: ended, stdout: ended_run_output)
+    await ended.writer.end()
+    await ended_run
+    assert ended_run_output.binary.is_empty()
+
+  test 'is left for the next run by a run that cannot start', ->
+    unstarted := Pipe()
+    await assert_rejects(NOT_STARTED, run('no-such-command', stdout: unstarted))
+    after_failure := run('repeat', '1', 'after a failure', stdout: unstarted)
+    assert lines_of(await unstarted.reader.read_all()) == ['after a failure']
+    await after_failure
+
+  test 'that a run that could not start has made is used by this program alone', ->
+    alone := Pipe()
+    await assert_rejects(NOT_STARTED, run('no-such-command', stdout: alone))
+    _alone_write := alone.writer.write('alone')
+    await alone.writer.end()
+    assert (await alone.reader.read_all()).text() == 'alone'
+
+  test 'closed a second time by its reader is closed once', ->
+    long_read := Pipe()
+    long_read_run := run('repeat', '1', 'once', stdout: long_read)
+    assert lines_of((await long_read.reader.read_chunk())!) == ['once']
+    long_read.reader.close()
+    long_read.reader.close()
+    await long_read_run
+
+describe 'a Pipe used already', ->
+  # As its Reader and Writer are.
+  test 'is copied through', ->
+    used := Pipe()
+    _early := used.writer.write('copied through')
+    await used.writer.end()
+    through_output := Buffer()
+    await run('echo_input', stdin: used, stdout: through_output)
+    assert through_output.text() == 'copied through'
+
+  test 'read here already is copied through, as one written here is', ->
+    read_first := Pipe()
+    pending_read := read_first.reader.read_chunk()
+    await run('repeat', '1', 'copied', stdout: read_first)
+    assert lines_of((await pending_read)!) == ['copied']
+
+  test 'written here already is copied into by a run, which ends it', ->
+    joined := Pipe()
+    joined_run_output := Buffer()
+    joined_run := run('echo_input', stdin: joined, stdout: joined_run_output)
+    await joined.writer.write('from here, ')
+    await run('repeat', '1', 'from a program', stdout: joined)
+    await joined_run
+    assert lines_of(joined_run_output.binary) == ['from here, from a program']
+
+describe 'the end of a system pipe', ->
+  # And a second end, as a second close, does nothing.
+  test 'lets the writes under way finish', ->
+    long := Pipe()
+    long_run_output := Buffer()
+    long_run := run('echo_input', stdin: long, stdout: long_run_output)
+    long_write := long.writer.write('x'.repeat(1000000))
+    await long.writer.end()
+    await long.writer.end()
+    await long_write
+    await long_run
+    assert long_run_output.binary.length == 1000000
+    await assert_rejects(ENDED, long.writer.write(''))
+
+  test 'fails a later write while an earlier one is under way, which it lets finish', ->
+    late := Pipe()
+    late_run_output := Buffer()
+    late_run := run('echo_input', stdin: late, stdout: late_run_output)
+    earlier := late.writer.write('y'.repeat(1000000))
+    await late.writer.end()
+    await assert_rejects(ENDED, late.writer.write('too late'))
+    await earlier
+    await late_run
+    assert late_run_output.binary.length == 1000000
+
+  test 'that fails is the end a program reading it reads', ->
+    failing := Pipe()
+    failing_run_output := Buffer()
+    failing_run := run('echo_input', stdin: failing, stdout: failing_run_output)
+    await failing.writer.write('cut short')
+    failing.writer.fail IOError('the writer fails')
+    failing.writer.fail IOError('a second failure')
+    await failing_run
+    assert failing_run_output.text() == 'cut short'
+
+  # As it has ended here.
+  test 'that a program has taken does not fail', ->
+    taken_writer := Pipe()
+    taken_run := run('repeat', '1', 'whole', stdout: taken_writer)
+    taken_writer.writer.fail IOError('not this stream')
+    assert lines_of(await taken_writer.reader.read_all()) == ['whole']
+    await taken_run
+
+describe 'reads of a system pipe that wait at once', ->
+  test 'each read in turn', ->
+    turns := Pipe()
+    turns_run := run('repeat', '2', 'turn', stdout: turns)
+    first_turn := turns.reader.read_chunk()
+    second_turn := turns.reader.read_chunk()
+    taken_turns := [await first_turn else b'', await second_turn else b'']
+    rest := await turns.reader.read_all()
+    await turns_run
+    assert taken_turns.map((chunk) -> chunk.length).sum() + rest.length == 10
+
+  test 'may be cancelled, and the one waiting after still takes its turn', ->
+    closing := Pipe()
+    closing_run := run('repeat', '1', 'kept', stdout: closing)
+    under_way := closing.reader.read_chunk()
+    cancelled_turn := closing.reader.read_chunk()
+    next_turn := closing.reader.read_chunk()
+    cancelled_turn.cancel()
+    await assert_rejects(CancelledError('cancelled'), cancelled_turn)
+    assert lines_of((await under_way)!) == ['kept']
+    assert await next_turn == nil
+    await closing_run
+
+  test 'read nil when the reader is closed', ->
+    silent := Pipe()
+    silent_run := run('print_after', '0.5', 'too late', stdout: silent)
+    first_read := silent.reader.read_chunk()
+    second_read := silent.reader.read_chunk()
+    silent.reader.close()
+    assert await first_read == nil
+    assert await second_read == nil
+    await silent_run
+
+await run_tests()

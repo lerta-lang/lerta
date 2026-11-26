@@ -1,0 +1,123 @@
+# Writers: that of a file that create makes, which writes in order, once flushed or ended, beyond
+# its buffer too, and ends; and a Buffer, which keeps what is written up to its limit.
+import all from 'std:async'
+import Buffer, create, read_file, read_text, write_file from 'std:io'
+import assert_rejects, assert_throws, describe, new_dir, run_tests, test from '../lib/test'
+
+ENDED := IOError('cannot write to a file that has ended')
+
+describe 'a file that create makes', ->
+  # Strings and Binarys are written alike.
+  test 'is emptied first, and gets what is written, in order, once flushed, beyond its buffer', ->
+    path := "#{new_dir()}/out.txt"
+    await write_file(path, b'old contents')
+    file := create(path)
+    await file.write('first ')
+    await file.write('x'.repeat(70000).binary)
+    await file.write(' last')
+    await file.flush()
+    text := (await read_text(path))!
+    assert text.binary.length == 70011
+    assert text.starts_with('first x')
+    assert text.ends_with('x last')
+
+    # A flush with nothing more to write waits for nothing.
+    await file.flush()
+    assert (await read_file(path)).length == 70011
+
+  test 'gets what its writer holds once nothing holds the writer', ->
+    path := "#{new_dir()}/dropped.txt"
+    write_some := ->
+      file := create(path)
+      await file.write('kept')
+    await write_some()
+    assert await read_text(path) == 'kept'
+
+  test 'gets what the buffer holds by the time an end resolves, with no flush before it', ->
+    path := "#{new_dir()}/out.txt"
+    file := create(path)
+    await file.write('held in the buffer')
+    await file.end()
+    assert await read_text(path) == 'held in the buffer'
+
+  test 'gets writes that wait together, each filling the buffer, in their order', ->
+    path := "#{new_dir()}/together.txt"
+    writer := create(path)
+    parts := [c.to_string().repeat(70000) for c in 'abc']
+    await all([writer.write(part) for part in parts])
+    await writer.flush()
+    await writer.end()
+    assert await read_text(path) == parts.join()
+
+  # The path that holds a NUL byte is in the test's directory, where a file cut there would stay.
+  test 'cannot be made in a missing directory or at a path that holds a NUL byte', ->
+    path := "#{new_dir()}/a\0"
+    assert_throws IOError('cannot create file: missing/out.txt'), -> create('missing/out.txt')
+    assert_throws IOError("cannot create file: #{path}"), -> create(path)
+
+describe 'the end of a file writer', ->
+  test 'a second time does nothing, and later writes and flushes fail', ->
+    writer := create("#{new_dir()}/ended.txt")
+    await writer.write('a')
+    await writer.end()
+    await writer.end()
+    await assert_rejects(ENDED, writer.write('more'))
+    await assert_rejects(ENDED, writer.flush())
+
+  # A write made then is rejected.
+  test 'made while the first is under way resolves once the first has closed the file', ->
+    writer := create("#{new_dir()}/out.txt")
+    await writer.write('held in the buffer')
+    resolved: String[]
+    ended := (name: String) ->
+      await writer.end()
+      resolved.push name
+    first := ended('first')
+    second := ended('second')
+    await assert_rejects(ENDED, writer.write('more'))
+    assert resolved.is_empty()
+    await first
+    await second
+    assert resolved == ['first', 'second']
+
+describe 'a Buffer', ->
+  test 'keeps what is written, as text or bytes, until its end', ->
+    buffer := Buffer()
+    assert buffer.binary.is_empty()
+    await buffer.write('text, ')
+    await buffer.write(b'bytes')
+    assert buffer.text() == 'text, bytes'
+    await buffer.end()
+    await buffer.end()
+    await assert_rejects(
+      IOError('cannot write to a buffer that has ended')
+      buffer.write('after the end')
+    )
+    assert buffer.text() == 'text, bytes'
+
+  test 'has no text for bytes that are not UTF-8', ->
+    assert Buffer().text() == ''
+    not_text := Buffer()
+    await not_text.write(b"\xff")
+    assert not_text.text() == nil
+
+  # A write that would pass the limit adds nothing; one up to it does. At its limit, a Buffer takes
+  # empty writes and refuses any other.
+  test 'keeps what is written up to its limit', ->
+    limited := Buffer(limit: 3)
+    beyond := IOError('more than 3 bytes written to a buffer')
+    await limited.write('ab')
+    await assert_rejects(beyond, limited.write('cd'))
+    await limited.write('c')
+    assert limited.text() == 'abc'
+    await limited.write('')
+    await assert_rejects(beyond, limited.write('d'))
+    assert limited.text() == 'abc'
+    nothing := Buffer(limit: 0)
+    await nothing.write(b'')
+    assert nothing.binary.is_empty()
+
+  test 'refuses a negative limit', ->
+    assert_throws ValueError('a negative limit of a buffer: -1'), -> Buffer(limit: -1)
+
+await run_tests()

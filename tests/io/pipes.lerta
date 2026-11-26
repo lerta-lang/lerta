@@ -1,0 +1,270 @@
+# A Pipe's reader reads what its writer writes, in order, and nil once the writer has ended; a write
+# is resolved once its chunk is taken, and one that is cancelled before writes nothing, and one
+# cancelled after is done. A writer that fails is read to its end, after which every read throws.
+import all from 'std:async'
+import Buffer, Pipe from 'std:io'
+import run from 'std:process'
+import sleep from 'std:time'
+import assert_rejects, describe, run_tests, test from '../lib/test'
+
+ENDED := IOError('cannot write to a pipe that has ended')
+
+CLOSED := IOError('cannot write to a pipe whose reader has closed')
+
+CANCELLED := CancelledError('cancelled')
+
+describe 'a write to a Pipe', ->
+  test 'is read in order, and resolved once its chunk is taken', ->
+    pipe := Pipe()
+    var taken = false
+    resolved_after_read: Bool[]
+    first := pipe.writer.write('one')
+    second := pipe.writer.write(b'two')
+    waited := ->
+      await first
+      resolved_after_read.push taken
+    watching := waited()
+    await sleep(0.05)
+    taken = true
+    assert (await pipe.reader.read_chunk())!.text() == 'one'
+    assert (await pipe.reader.read_chunk())!.text() == 'two'
+    await second
+    await watching
+    assert resolved_after_read == [true]
+
+  test 'after the end is rejected, and the reader reads nil', ->
+    pipe := Pipe()
+    await pipe.writer.end()
+    await pipe.writer.end()
+    assert await pipe.reader.read_chunk() == nil
+    await assert_rejects(ENDED, pipe.writer.write('late'))
+
+  test 'of an empty chunk is resolved at once, and is not read as the end', ->
+    empty := Pipe()
+    await empty.writer.write('')
+    after := empty.writer.write('after')
+    assert (await empty.reader.read_chunk())!.text() == 'after'
+    await after
+
+  test 'cancelled is not read', ->
+    cancelled := Pipe()
+    dropped := cancelled.writer.write('dropped')
+    kept := cancelled.writer.write('kept')
+    dropped.cancel()
+    await assert_rejects(CANCELLED, dropped)
+    assert (await cancelled.reader.read_chunk())!.text() == 'kept'
+    await kept
+
+  # The pipe goes on, with nothing of that write left.
+  test 'cancelled once its chunk is taken, before it goes on, is done', ->
+    late := Pipe()
+    late_write := late.writer.write('taken')
+    reading_late := late.reader.read_chunk()
+    late_write.cancel()
+    await late_write
+    assert (await reading_late)!.text() == 'taken'
+    next_write := late.writer.write('next')
+    assert (await late.reader.read_chunk())!.text() == 'next'
+    await next_write
+
+  test
+    'whose chunk the close of the reader rejects, cancelled before it goes on, fails as cancelled'
+    ->
+      closing_late := Pipe()
+      rejected := closing_late.writer.write('rejected')
+      closing_late.reader.close()
+      rejected.cancel()
+      await assert_rejects(CANCELLED, rejected)
+
+  # And their writes are resolved then.
+  test 'before the end is read before it', ->
+    ended := Pipe()
+    before_end := ended.writer.write("a line\nsplit ")
+    ended_after := ended.writer.write("across chunks\n")
+    await ended.writer.end()
+    assert await ended.reader.read_line() == 'a line'
+    assert await ended.reader.read_line() == 'split across chunks'
+    await before_end
+    await ended_after
+    assert await ended.reader.read_line() == nil
+
+describe 'a read of a Pipe', ->
+  test 'that waits is woken by a write, and by the end', ->
+    waiting := Pipe()
+    reading := waiting.reader.read_chunk()
+    await sleep(0.05)
+    _writing := waiting.writer.write('woken')
+    assert (await reading)!.text() == 'woken'
+    ending := waiting.reader.read_chunk()
+    await sleep(0.05)
+    await waiting.writer.end()
+    assert await ending == nil
+
+  test 'that waits with another is woken, as the other is', ->
+    shared := Pipe()
+    one_read := shared.reader.read_chunk()
+    other_read := shared.reader.read_chunk()
+    await sleep(0.05)
+    _shared_x := shared.writer.write('x')
+    _shared_y := shared.writer.write('y')
+    assert (await one_read)!.text() == 'x'
+    assert (await other_read)!.text() == 'y'
+
+  test 'that waits may be cancelled, and the one waiting with it is still woken', ->
+    left_waiting := Pipe()
+    cancelled_read := left_waiting.reader.read_chunk()
+    still_waiting := left_waiting.reader.read_chunk()
+    await sleep(0.05)
+    cancelled_read.cancel()
+    _left_write := left_waiting.writer.write('still woken')
+    assert (await still_waiting)!.text() == 'still woken'
+
+  test 'cancelled while it waits leaves the next read to take the next write', ->
+    given_up := Pipe()
+    gone := given_up.reader.read_chunk()
+    await sleep(0.05)
+    gone.cancel()
+    await assert_rejects(CANCELLED, gone)
+    _after_cancel := given_up.writer.write('ü and more')
+    assert (await given_up.reader.read(2))!.text() == 'ü'
+
+describe 'a closed reader of a Pipe', ->
+  test 'fails the writes that wait, and later ones, and reads nil', ->
+    closed := Pipe()
+    waiting_write := closed.writer.write('never read')
+    closed.reader.close()
+    await assert_rejects(CLOSED, waiting_write)
+    await assert_rejects(CLOSED, closed.writer.write('later'))
+    assert await closed.reader.read_chunk() == nil
+
+  test 'gives a read that waits what is left', ->
+    closing := Pipe()
+    _closing_write := closing.writer.write('taken before')
+    all_read := closing.reader.read_all()
+    await sleep(0.05)
+    closing.reader.close()
+    assert (await all_read).text() == 'taken before'
+
+describe 'a Pipe given to programs', ->
+  test 'takes what one program writes to another', ->
+    between := Pipe()
+    first_program := run('echo_input', stdin: b'through a pipe', stdout: between.writer)
+    second_program_output := Buffer()
+    second_program := run('echo_input', stdin: between.reader, stdout: second_program_output)
+    await all([first_program, second_program])
+    assert second_program_output.text() == 'through a pipe'
+
+  test 'takes both outputs of a program', ->
+    both := Pipe()
+    both_run := run
+      'echo_input'
+      'to stderr'
+      stdin: b"to stdout\n"
+      stdout: both.writer
+      stderr: both.writer
+    both_text := both.reader.read_all()
+    await both_run
+    lines := (await both_text).text()!.trim().split("\n")
+    assert lines.sorted() == ['to stderr', 'to stdout']
+
+  # As it would by SIGPIPE, rather than waiting for ever.
+  test 'whose reader a program ends without reading fails the program that writes', ->
+    unread := Pipe()
+    writer_run := run('repeat', '100000', 'line', stdout: unread.writer)
+    assert (await run('exit_with', '0', stdin: unread.reader)).code == 0
+    await assert_rejects(CLOSED, writer_run)
+
+  test 'is left as it was by a program that cannot start', ->
+    not_started := Pipe()
+    await assert_rejects(
+      IOError('cannot run: no-such-command')
+      run('no-such-command', stdin: not_started.reader)
+    )
+    _still_open := not_started.writer.write('still read')
+    assert (await not_started.reader.read_chunk())!.text() == 'still read'
+
+  # The program is stopped.
+  test 'whose writer fails rejects the run of a program that reads it with the error', ->
+    # A run of a program that reads a line from a Pipe whose writer then fails with the error.
+    run_failing := (failure: Error) ->
+      failing_input := Pipe()
+      _input := failing_input.writer.write("a line\n")
+      failing_input.writer.fail failure
+      run('echo_input', stdin: failing_input.reader)
+
+    await assert_rejects(IOError('the input failed'), run_failing(IOError('the input failed')))
+    await assert_rejects(
+      ValueError('the input was wrong')
+      run_failing(ValueError('the input was wrong'))
+    )
+
+describe 'a failed writer of a Pipe', ->
+  test 'is read to its end, after which every read throws its error', ->
+    failed := Pipe()
+    _before_failure := failed.writer.write('before the failure')
+    assert (await failed.reader.read_chunk())!.text() == 'before the failure'
+    waiting_for_failure := failed.reader.read_chunk()
+    await sleep(0.05)
+    failed.writer.fail ValueError('the source failed')
+    await assert_rejects(ValueError('the source failed'), waiting_for_failure)
+    await assert_rejects(ValueError('the source failed'), failed.reader.read_chunk())
+
+  test 'is not changed by an end or a second fail after it', ->
+    failed := Pipe()
+    failed.writer.fail ValueError('the source failed')
+    await failed.writer.end()
+    failed.writer.fail ValueError('a second failure')
+    await assert_rejects(ValueError('the source failed'), failed.reader.read_chunk())
+
+  test 'rejects a write after it', ->
+    failed := Pipe()
+    failed.writer.fail ValueError('the source failed')
+    await assert_rejects(ENDED, failed.writer.write('late'))
+
+  test 'after the end, or once the reader has closed, leaves the reader reading nil', ->
+    ended_first := Pipe()
+    await ended_first.writer.end()
+    ended_first.writer.fail ValueError('too late')
+    assert await ended_first.reader.read_chunk() == nil
+    closed_first := Pipe()
+    closed_first.reader.close()
+    closed_first.writer.fail ValueError('unread')
+    assert await closed_first.reader.read_chunk() == nil
+
+  # However much the Reader has buffered.
+  test 'gives a chunk queued before it first, then the error to a read that reaches it', ->
+    queued_first := Pipe()
+    queued_write := queued_first.writer.write("a line\nand a part")
+    queued_first.writer.fail ValueError('cut short')
+    assert await queued_first.reader.read_line() == 'a line'
+    await queued_write
+    await assert_rejects(ValueError('cut short'), queued_first.reader.read_line())
+    await assert_rejects(ValueError('cut short'), queued_first.reader.read_all())
+
+  test 'leaves the takes other than one cancelled before to throw its error', ->
+    takes := Pipe()
+    cancelled_take := takes.reader.read_chunk()
+    other_take := takes.reader.read_chunk()
+    await sleep(0.05)
+    cancelled_take.cancel()
+    takes.writer.fail ValueError('failed after a cancel')
+    await assert_rejects(ValueError('failed after a cancel'), other_take)
+
+  test 'with a write pending, cancelled before it is taken, writes nothing', ->
+    cancelled_before := Pipe()
+    pending_write := cancelled_before.writer.write('never taken')
+    cancelled_before.writer.fail ValueError('failed with a write pending')
+    pending_write.cancel()
+    await assert_rejects(CANCELLED, pending_write)
+    await assert_rejects(
+      ValueError('failed with a write pending')
+      cancelled_before.reader.read_chunk()
+    )
+
+  test 'rejects a write once the reader has closed, as one after an end is', ->
+    closed_then_failed := Pipe()
+    closed_then_failed.reader.close()
+    closed_then_failed.writer.fail ValueError('unread')
+    await assert_rejects(ENDED, closed_then_failed.writer.write('late'))
+
+await run_tests()

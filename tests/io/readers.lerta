@@ -1,0 +1,272 @@
+# Readers of chunks: of a function and of a file that open opens, read by lines, by counts, whole
+# and by what there is, cancelled and timed out.
+import Deferred, timeout, TimeoutError from 'std:async'
+import LineTooLongError, open, Reader, write_file from 'std:io'
+import sleep from 'std:time'
+import assert_rejects, assert_throws, describe, new_dir, run_tests, test from '../lib/test'
+
+# A Reader of the chunks, each a String's bytes or a Binary.
+reader_of := (chunks: (String | Binary)[]) ->
+  var next = 0
+  Reader(->
+    return nil if next == chunks.length
+    next += 1
+    chunk := chunks[next - 1]
+    chunk is String then chunk.binary else chunk
+  )
+
+# A Reader of the Strings' bytes, which waits a turn of the event loop before each.
+slow_reader_of := (chunks: String[]) ->
+  var next = 0
+  Reader(->
+    await sleep(0)
+    return nil if next == chunks.length
+    next += 1
+    chunks[next - 1].binary
+  )
+
+# The literal of the next line, 'end' at the end, or the message of the error the read throws. At
+# the top level, as no local function can have a default so far.
+line_of := (reader: Reader, crlf = true, max: Int = INT_MAX) ->
+  try
+    line := await reader.read_line(max, crlf)
+    line?.to_literal() else 'end'
+  catch error: ValueError | LineTooLongError
+    error.message
+
+describe 'a Reader', ->
+  # A read gives what there is of the chunk it is in, at most the count, or of the next that is not
+  # empty, and does not wait for more.
+  test 'gathers a line and an exact count from the chunks they cross', ->
+    reader := slow_reader_of(['', 'ab', 'cd', 'e', "f\ngh", 'ij', 'kl', '', 'mno', 'pq', ''])
+    assert await reader.read_line() == 'abcdef'
+    assert (await reader.read_exactly(5))!.text() == 'ghijk'
+    assert (await reader.read(5))!.text() == 'l'
+    assert (await reader.read(1))!.text() == 'm'
+    assert (await reader.read(9))!.text() == 'no'
+    await assert_rejects(IOError('the end came after 2 of 3 bytes'), reader.read_exactly(3))
+    assert (await reader.read(9))!.text() == 'pq'
+    assert await reader.read(9) == nil
+    assert await reader.read_exactly(3) == nil
+
+  test 'of empty chunks alone gives nil for an exact count', ->
+    assert await reader_of(['', '']).read_exactly(3) == nil
+
+  test 'gives a count that ends with the last chunk, with no error', ->
+    exact := reader_of(['abc'])
+    assert (await exact.read_exactly(3))!.text() == 'abc'
+    assert await exact.read_exactly(1) == nil
+
+  # Taking nothing, past empty chunks.
+  test 'gives an empty Binary for a read of 0 bytes, or nil at the end', ->
+    reader := reader_of(['', 'ab', ''])
+    assert (await reader.read(0))!.is_empty()
+    assert (await reader.read_exactly(0))!.is_empty()
+    assert (await reader.read(5))!.text() == 'ab'
+    assert await reader.read(0) == nil
+    assert await reader.read_exactly(0) == nil
+
+  test 'refuses a negative count', ->
+    reader := reader_of(['ab'])
+    negative := ValueError('read a negative count of bytes: -1')
+    await assert_rejects(negative, reader.read(-1))
+    await assert_rejects(negative, reader.read_exactly(-1))
+    line := ValueError('read a line of a negative count of bytes: -1')
+    await assert_rejects(line, reader.read_line(-1))
+
+  test 'gives no read of its own for an empty chunk', ->
+    reader := reader_of(['a', ''])
+    assert (await reader.read(10))?.length == 1
+    assert await reader.read(10) == nil
+
+  test 'with nothing to tell closes without a word', -> Reader(-> nil).close()
+
+# A longer one throws a LineTooLongError, which leaves its bytes for the next read, whether the
+# chunk that goes beyond the count holds the "\n" or not.
+describe 'a line of at most a count of bytes', ->
+  test 'is read across chunks', ->
+    reader := slow_reader_of(['abc', "d\r\n", 'efg', "hij\nk", "\n", "\n", 'lm', 'no', "\n"])
+    assert await reader.read_line(5) == 'abcd'
+    await assert_rejects(LineTooLongError('a line is longer than 5 bytes'), reader.read_line(5))
+    assert await reader.read_line() == 'efghij'
+    assert await reader.read_line(1) == 'k'
+    assert await reader.read_line(0) == ''
+    await assert_rejects(LineTooLongError('a line is longer than 2 bytes'), reader.read_line(2))
+    assert await reader.read_line() == 'lmno'
+    assert await reader.read_line() == nil
+
+# The "\r" before the "\n" counts toward the limit.
+describe 'a line read with crlf', ->
+  LONE := 'a line holds a \r or a \n alone'
+
+  # A line whose "\n" has no "\r" before it, or that holds a "\r" that no "\n" follows, throws, and
+  # the next read goes on after it.
+  test 'ends with "\r\n" alone', ->
+    reader := reader_of(["a\r\nb\nc\rd\r\ne\r", "\r\nf\r\r\ng\r\n\r\nh"])
+    assert await line_of(reader) == "'a'"
+    assert await line_of(reader) == LONE
+    assert await line_of(reader) == LONE
+    assert await line_of(reader) == LONE
+    assert await line_of(reader) == LONE
+    assert await line_of(reader) == "'g'"
+    assert await line_of(reader) == "''"
+    assert await line_of(reader) == "'h'"
+    assert await line_of(reader) == 'end'
+
+  test 'ends with a "\r\n" across chunks, and past an empty one', ->
+    split := reader_of(["a\r", "\nb\r", '', "\n"])
+    assert await line_of(split) == "'a'"
+    assert await line_of(split) == "'b'"
+    assert await line_of(split) == 'end'
+
+  test 'that is the last, with a lone "\r", throws', ->
+    assert await line_of(reader_of(["i\r"])) == LONE
+
+  test 'without crlf ends with a lone "\n"', ->
+    lenient := reader_of(["a\nb\r\n"])
+    assert await line_of(lenient, false) == "'a'"
+    assert await line_of(lenient, false) == "'b'"
+
+  # Its lone line end is told first.
+  test 'that is not UTF-8 is taken too', ->
+    NOT_UTF8: Byte[] = [0xFF]
+    not_utf8 := NOT_UTF8.to_binary()
+    not_valid := 'a line is not valid UTF-8'
+    strict := reader_of([not_utf8 + b"\r\nok\r\n", not_utf8 + b"\r\r\n"])
+    assert await line_of(strict) == not_valid
+    assert await line_of(strict) == "'ok'"
+    assert await line_of(strict) == LONE
+    loose := reader_of([not_utf8 + b"\nok\n"])
+    assert await line_of(loose, false) == not_valid
+    assert await line_of(loose, false) == "'ok'"
+
+  test 'counts its "\r" toward the limit', ->
+    limited := reader_of(["abc\r\n"])
+    assert await line_of(limited, true, 3) == 'a line is longer than 3 bytes'
+    assert await line_of(limited, true, 4) == "'abc'"
+
+describe 'a cancelled read', ->
+  CANCELLED := CancelledError('cancelled')
+
+  # A Reader of the chunks that give gives, one each time the reader asks for one, and fail, which
+  # rejects the one asked for.
+  given_chunks := ->
+    var requested = Deferred<Binary?>()
+    reader := Reader(->
+      requested = Deferred<Binary?>()
+      await requested.promise()
+    )
+
+    # Gives the chunk that the reader asked for last, and lets the read take it.
+    give := (chunk: Binary?) ->
+      requested.resolve chunk
+      await sleep(0)
+
+    fail := (error: Error) -> requested.reject error
+    (reader, give, fail)
+
+  test 'of what there is takes nothing before a chunk comes', ->
+    (reader, give, _) := given_chunks()
+    waiting := (-> (await reader.read(4))?.text())()
+    await sleep(0)
+    waiting.cancel()
+    await assert_rejects(CANCELLED, waiting)
+    next := reader.read(4)
+    await give(b'ab')
+    assert (await next)?.text() == 'ab'
+
+  test 'of a line leaves what it took for the next read', ->
+    (reader, give, _) := given_chunks()
+    line := reader.read_line()
+    await give(b'ab')
+    line.cancel()
+    await assert_rejects(CANCELLED, line)
+    next_line := reader.read_line()
+    await give(b"cd\nef")
+    assert await next_line == 'abcd'
+
+  test 'of an exact count leaves what it took for the next read', ->
+    (reader, give, _) := given_chunks()
+    bytes := -> (await reader.read_exactly(4))?.text()
+    four := bytes()
+    await give(b'g')
+    four.cancel()
+    await assert_rejects(CANCELLED, four)
+    next_four := bytes()
+    await give(b'hij')
+    assert await next_four == 'ghij'
+
+  # A read of what there is gives it first, at most its count.
+  test 'of all that is left leaves what it took for the next read', ->
+    (reader, give, _) := given_chunks()
+    all := (-> (await reader.read_all()).text())()
+    await give(b'k')
+    await give(b'lmn')
+    all.cancel()
+    await assert_rejects(CANCELLED, all)
+    assert (await reader.read(3))!.text() == 'klm'
+
+  test 'that the error of a chunk rejects leaves what it took for the next read', ->
+    (reader, give, fail) := given_chunks()
+    failing_line := reader.read_line()
+    await give(b'm')
+    fail IOError('broken')
+    await assert_rejects(IOError('broken'), failing_line)
+    recovered := (-> (await reader.read_all()).text())()
+    await give(b'n')
+    await give(nil)
+    assert await recovered == 'mn'
+
+  # So that the next read may start right after it.
+  test 'that timeout ends has ended once the TimeoutError comes', ->
+    reader := Reader(->
+      await sleep(0.05)
+      b'ab'
+    )
+    await assert_rejects(
+      TimeoutError('timed out after 0.01 seconds')
+      timeout(reader.read(10), 0.01)
+    )
+    assert (await reader.read(10))?.length == 2
+
+describe 'open', ->
+  test 'gives a Reader of a file, read by lines', ->
+    path := "#{new_dir()}/lines.txt"
+    await write_file(path, "first\nsecond\r\nlast")
+    lines := open(path)
+    assert await lines.read_line() == 'first'
+    assert await lines.read_line() == 'second'
+    assert await lines.read_line() == 'last'
+    assert await lines.read_line() == nil
+
+  test 'gives a Reader of a file, read whole and by counts past the size of a chunk', ->
+    path := "#{new_dir()}/big.txt"
+    await write_file(path, 'x'.repeat(200000) + 'end')
+    whole := await open(path).read_all()
+    assert whole.length == 200003
+    assert whole.text()!.ends_with('end')
+    counted := open(path)
+    assert (await counted.read_exactly(3))!.text() == 'xxx'
+    assert (await counted.read(70000))!.length == 65533
+
+  test 'gives the end of an empty file at once', ->
+    path := "#{new_dir()}/empty.txt"
+    await write_file(path, '')
+    assert await open(path).read_chunk() == nil
+
+  test 'fails for a missing file, a NUL byte after a file and a directory', ->
+    dir := new_dir()
+    file := "#{dir}/a.txt"
+    await write_file(file, b'a')
+    assert_throws IOError('cannot open file: missing.txt'), -> open('missing.txt')
+    assert_throws IOError("cannot open file: #{file}\0"), -> open("#{file}\0")
+    assert_throws IOError("cannot open file: #{dir}"), -> open(dir)
+
+  test 'gives a Reader that gives its end once closed', ->
+    path := "#{new_dir()}/closed.txt"
+    await write_file(path, 'unread')
+    closed := open(path)
+    closed.close()
+    assert (await closed.read_all()).is_empty()
+
+await run_tests()

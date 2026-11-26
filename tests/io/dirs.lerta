@@ -1,43 +1,237 @@
-import is_file, make_dir, read_file, real_path, rename, write_file from 'std:io'
+# Directories and paths: made, renamed, listed, told apart from files, resolved, made as temporary
+# ones and removed with what they hold, and the errors of each.
+import
+  is_dir, is_file, list_dir, list_tree, make_dir, make_temp_dir, read_file, real_path, remove_tree,
+  rename, write_file
+from 'std:io'
+import assert_rejects, assert_throws, describe, new_dir, run_tests, test from '../lib/test'
 
-fails := (f: () -> void) ->
-  try
-    f()
-    'no failure'
-  catch error
-    error.message
+describe 'make_dir', ->
+  test 'makes the directories of a path, past doubled and trailing separators', ->
+    dir := new_dir()
+    make_dir "#{dir}/a/b//c/"
+    await write_file("#{dir}/a/b/c/f.txt", b'f')
+    assert is_file("#{dir}/a/b/c/f.txt")
 
-make_dir 'a/b//c/'
-await write_file('a/b/c/f.txt', b'f')
-print is_file('a/b/c/f.txt')
+  test 'takes a directory that is there already', ->
+    dir := new_dir()
+    make_dir "#{dir}/a/b/c"
+    make_dir "#{dir}/a/b"
+    make_dir "#{dir}/a/b/c/"
+    assert is_dir("#{dir}/a/b/c")
 
-# A directory that is there already is no failure.
-make_dir 'a/b'
-make_dir 'a/b/c/'
-print fails(-> make_dir('a/b/c/f.txt'))
-print fails(-> make_dir('a/b/c/f.txt/d'))
-print fails(-> make_dir(''))
-absolute := "#{real_path('.')}/abs/dir"
-make_dir absolute
-await write_file("#{absolute}/f.txt", b'f')
-print is_file('abs/dir/f.txt')
-print fails(-> make_dir("a\0"))
+  test 'makes the directories of an absolute path', ->
+    absolute := "#{real_path(new_dir())}/abs/dir"
+    make_dir absolute
+    await write_file("#{absolute}/f.txt", b'f')
+    assert is_file("#{absolute}/f.txt")
 
-rename 'a/b/c/f.txt', 'g.txt'
-print "#{is_file('a/b/c/f.txt')} #{is_file('g.txt')}"
-await write_file('h.txt', b'h')
+  test 'fails at a file, below a file, for an empty path and a NUL byte', ->
+    file := "#{new_dir()}/f.txt"
+    await write_file(file, b'f')
+    assert_throws IOError("cannot make directory: #{file}"), -> make_dir file
+    assert_throws IOError("cannot make directory: #{file}/d"), -> make_dir "#{file}/d"
+    assert_throws IOError('cannot make directory: '), -> make_dir ''
+    assert_throws IOError("cannot make directory: #{file}.d\0"), -> make_dir "#{file}.d\0"
 
-# A file at the destination is replaced.
-rename 'h.txt', 'g.txt'
-print "#{(await read_file('g.txt')).text()!} #{is_file('h.txt')}"
-await write_file('a/b/c/k.txt', b'k')
-rename 'a/b', 'moved'
-print "#{is_file('a/b/c/k.txt')} #{is_file('moved/c/k.txt')}"
-print fails(-> rename('missing.txt', 'other.txt'))
-print fails(-> rename('g.txt', "other\0"))
-print fails(-> rename("g\0.txt", 'other.txt'))
-make_dir 'full'
-await write_file('full/x.txt', b'x')
-print fails(-> rename('moved', 'full'))
+describe 'rename', ->
+  test 'moves a file into another directory', ->
+    dir := new_dir()
+    make_dir "#{dir}/a"
+    await write_file("#{dir}/a/f.txt", b'f')
+    rename "#{dir}/a/f.txt", "#{dir}/g.txt"
+    assert not is_file("#{dir}/a/f.txt")
+    assert is_file("#{dir}/g.txt")
 
-print fails(-> rename('missing.txt', 'other.txt'))
+  test 'replaces a file at the destination', ->
+    dir := new_dir()
+    await write_file("#{dir}/g.txt", b'g')
+    await write_file("#{dir}/h.txt", b'h')
+    rename "#{dir}/h.txt", "#{dir}/g.txt"
+    assert (await read_file("#{dir}/g.txt")).text() == 'h'
+    assert not is_file("#{dir}/h.txt")
+
+  test 'moves a directory with what it holds', ->
+    dir := new_dir()
+    make_dir "#{dir}/a/b/c"
+    await write_file("#{dir}/a/b/c/k.txt", b'k')
+    rename "#{dir}/a/b", "#{dir}/moved"
+    assert not is_file("#{dir}/a/b/c/k.txt")
+    assert is_file("#{dir}/moved/c/k.txt")
+
+  # Each path that holds a NUL byte is in the test's directory, and one that is read names a file
+  # before the NUL, so that only the NUL fails it, and a write cut there stays in the directory.
+  test 'fails for nothing, a NUL byte on either side and onto a directory that holds files', ->
+    dir := new_dir()
+    await write_file("#{dir}/g.txt", b'g')
+    make_dir "#{dir}/moved"
+    make_dir "#{dir}/full"
+    await write_file("#{dir}/full/x.txt", b'x')
+    missing := "#{dir}/missing.txt"
+    assert_throws IOError("cannot rename: #{missing}"), -> rename(missing, "#{dir}/other.txt")
+    assert_throws IOError("cannot rename: #{dir}/g.txt"), ->
+      rename "#{dir}/g.txt", "#{dir}/other\0"
+    assert_throws IOError("cannot rename: #{dir}/g.txt\0"), ->
+      rename "#{dir}/g.txt\0", "#{dir}/other.txt"
+    assert_throws IOError("cannot rename: #{dir}/moved"), -> rename("#{dir}/moved", "#{dir}/full")
+
+describe 'list_dir', ->
+  test 'gives the names of what a directory holds, sorted by their bytes', ->
+    top := new_dir()
+    make_dir "#{top}/sub"
+    make_dir "#{top}/empty"
+    await write_file("#{top}/b.txt", b'b')
+    await write_file("#{top}/a.txt", b'a')
+    await write_file("#{top}/a", b'a')
+    await write_file("#{top}/Z.txt", b'Z')
+    names := ['Z.txt', 'a', 'a.txt', 'b.txt', 'empty', 'sub']
+    assert list_dir(top) == names
+    assert list_dir("#{top}/") == names
+    assert list_dir("#{top}/empty").is_empty()
+
+  test 'fails for nothing, a file, an empty path and a NUL byte', ->
+    file := "#{new_dir()}/a.txt"
+    await write_file(file, b'a')
+    assert_throws IOError('cannot list directory: missing'), -> list_dir('missing')
+    assert_throws IOError("cannot list directory: #{file}"), -> list_dir(file)
+    assert_throws IOError('cannot list directory: '), -> list_dir('')
+    dir := new_dir()
+    assert_throws IOError("cannot list directory: #{dir}\0"), -> list_dir("#{dir}\0")
+
+describe 'list_tree', ->
+  make_tree := ->
+    top := new_dir()
+    make_dir "#{top}/sub/deeper"
+    make_dir "#{top}/sub/.cache"
+    make_dir "#{top}/.hidden"
+    make_dir "#{top}/empty"
+    await write_file("#{top}/b.txt", 'b')
+    await write_file("#{top}/a.txt", 'a')
+    await write_file("#{top}/.f.txt", 'f')
+    await write_file("#{top}/sub/c.txt", 'c')
+    await write_file("#{top}/sub/deeper/d.txt", 'd')
+    await write_file("#{top}/sub/.cache/g.txt", 'g')
+    await write_file("#{top}/.hidden/e.txt", 'e')
+    top
+
+  test 'gives the paths of the files under a directory, sorted', ->
+    top := await make_tree()
+    paths :=
+      '.f.txt'
+      '.hidden/e.txt'
+      'a.txt'
+      'b.txt'
+      'sub/.cache/g.txt'
+      'sub/c.txt'
+      'sub/deeper/d.txt'
+    assert list_tree(top) == paths
+    assert list_tree("#{top}/") == paths
+    assert list_tree("#{top}/empty").is_empty()
+
+  # `enters` takes the names of the directories under the path, not the path itself or its files.
+  test 'enters only the directories that enters takes', ->
+    top := await make_tree()
+    not_hidden := (name: String) -> not name.starts_with('.')
+    assert
+      list_tree(top, not_hidden) == ['.f.txt', 'a.txt', 'b.txt', 'sub/c.txt', 'sub/deeper/d.txt']
+    assert list_tree("#{top}/.hidden", not_hidden) == ['e.txt']
+
+  test 'fails for nothing', ->
+    assert_throws IOError('cannot list directory: missing'), -> list_tree('missing')
+
+describe 'is_file and is_dir', ->
+  test 'tell files and directories apart', ->
+    dir := new_dir()
+    make_dir "#{dir}/sub"
+    await write_file("#{dir}/a.txt", b'a')
+    assert is_file("#{dir}/a.txt")
+    assert is_dir(dir)
+    assert is_dir("#{dir}/sub")
+    assert not is_dir("#{dir}/a.txt")
+    assert not is_file("#{dir}/sub")
+    assert not is_file('.')
+
+  test 'are false for nothing, an empty path and a NUL byte', ->
+    file := "#{new_dir()}/a.txt"
+    await write_file(file, b'a')
+    assert not is_file('missing.txt')
+    assert not is_dir('missing')
+    assert not is_dir('')
+    assert not is_file("#{file}\0")
+    assert not is_dir(".\0")
+
+  # NUL on Windows, /dev/null on POSIX.
+  test 'are false for a device', -> assert not (is_file('NUL') or is_file('/dev/null'))
+
+describe 'real_path', ->
+  test 'gives the absolute path of a file, past dots', ->
+    dir := new_dir()
+    await write_file("#{dir}/a.txt", b'a')
+    absolute := real_path("#{dir}/a.txt")
+    parent := real_path(dir)
+
+    # Windows separates with a backslash, as in C:\dir\a.txt.
+    assert absolute == "#{parent}/a.txt" or absolute == "#{parent}\\a.txt"
+    assert real_path("./././#{dir}/a.txt") == absolute
+
+  # The test runs in a directory inside another.
+  test 'gives a shorter path for ..', ->
+    assert real_path('./..').byte_count() < real_path('.').byte_count()
+
+  test 'fails for nothing and a NUL byte after a file', ->
+    file := "#{new_dir()}/a.txt"
+    await write_file(file, b'a')
+    assert_throws IOError('cannot resolve path: missing.txt'), -> real_path('missing.txt')
+    assert_throws IOError("cannot resolve path: #{file}\0b"), -> real_path("#{file}\0b")
+
+describe 'remove_tree', ->
+  test 'removes a directory with the directories and files in it', ->
+    top := new_dir()
+    make_dir "#{top}/a/b"
+    await write_file("#{top}/a/b/f.txt", b'f')
+    await write_file("#{top}/g.txt", b'g')
+    await remove_tree(top)
+    assert not is_dir(top)
+
+  test 'removes a file alone', ->
+    path := "#{new_dir()}/b.txt"
+    await write_file(path, b'')
+    await remove_tree(path)
+    assert not is_file(path)
+
+  # Before anything is removed, past the separators at its end.
+  test 'rejects a path whose last part is . or ..', ->
+    dir := new_dir()
+    make_dir "#{dir}/a/b"
+    for path in ["#{dir}/a/b/..", "#{dir}/a/.", "#{dir}/a/b/../", '.', '..', '../']
+      await assert_rejects(IOError("cannot remove: #{path}"), remove_tree(path))
+    assert is_dir("#{dir}/a/b")
+
+  test 'removes a path whose last part only starts with dots', ->
+    dir := new_dir()
+    make_dir "#{dir}/..b"
+    make_dir "#{dir}/.x"
+    await remove_tree("#{dir}/..b")
+    await remove_tree("#{dir}/.x")
+    assert not is_dir("#{dir}/..b")
+    assert not is_dir("#{dir}/.x")
+
+  test 'fails for nothing and a NUL byte after a directory, which stays', ->
+    dir := new_dir()
+    await assert_rejects(IOError('cannot remove: missing'), remove_tree('missing'))
+    await assert_rejects(IOError("cannot remove: #{dir}\0x"), remove_tree("#{dir}\0x"))
+    assert is_dir(dir)
+
+describe 'make_temp_dir', ->
+  test 'makes a new directory each time, which remove_tree removes with its files', ->
+    dir := make_temp_dir()
+    other := make_temp_dir()
+    assert dir != other
+    file := "#{dir}/a.txt"
+    await write_file(file, b'a')
+    assert is_file(file)
+    await remove_tree(dir)
+    assert not is_file(file)
+    await remove_tree(other)
+
+await run_tests()
