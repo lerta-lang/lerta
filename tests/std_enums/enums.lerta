@@ -1,0 +1,87 @@
+# std:enums: parse gives the member of an enum by its text, or nil; members gives them all, in
+# order; and Enum bounds a type parameter, which then compares, satisfies Equatable and Enum where
+# it is passed on, in a generic class and a closure too.
+import Enum, members, parse from 'std:enums'
+import describe, run_tests, test from '../lib/test'
+
+enum Kind
+  IDENTIFIER
+  '('
+  '->'
+  ''
+
+enum Light
+  ON
+  OFF
+
+type Order = Ordering
+
+show := (kind: Kind?) -> kind then kind.to_string() else 'nil'
+
+texts := <E: Enum>() -> [member.to_string() for member in members<E>()]
+
+same := <E: Enum>(a: E, b: E) -> a == b
+
+same_by_method := <E: Enum>(a: E, b: E) -> a.equals(b)
+
+place := <E: Enum>(member: E) -> members<E>().index_of(member)!
+
+first := <E: Enum>(text: String) -> parse<E>(text) else members<E>()[0]
+
+class Choices<E: Enum>
+  all := -> members<E>()
+  find := (text: String) -> parse<E>(text)
+
+parser := <E: Enum>() -> (text: String) -> parse<E>(text) else members<E>()[0]
+
+all_of := <E: Enum>() -> members<E>()
+
+count := <F: Enum>() -> all_of<F>().length
+
+describe 'parse', ->
+  test 'gives the member of the text, or nil', ->
+    assert show(parse<Kind>('(')) == '('
+    assert show(parse<Kind>('IDENTIFIER')) == 'IDENTIFIER'
+    assert show(parse<Kind>('')).is_empty()
+    assert show(parse<Kind>('->')) == '->'
+    assert show(parse<Kind>('-')) == 'nil'
+    assert show(parse<Kind>('identifier')) == 'nil'
+    text := 'IDENTIFIER'
+    assert parse<Kind>(text)! == IDENTIFIER
+
+describe 'members', ->
+  test 'gives the members in order, of an alias too', ->
+    assert texts<Kind>() == ['IDENTIFIER', '(', '->', '']
+
+    # As text, which quotes the members that are not names.
+    assert members<Kind>().to_string() == "[IDENTIFIER, '(', '->', '']"
+    assert members<Ordering>() == [LESS, EQUAL, GREATER]
+    assert members<Order>() == [LESS, EQUAL, GREATER]
+
+describe 'a parameter that Enum bounds', ->
+  test 'compares and satisfies Equatable, as every enum does', ->
+    assert not same(Light.ON, Light.OFF)
+    assert same(Light.OFF, Light.OFF)
+    assert same_by_method(Light.ON, Light.ON)
+    assert place(Light.OFF) == 1
+
+  test 'gives the members and their texts', ->
+    assert texts<Light>() == ['ON', 'OFF']
+    assert first<Light>('OFF') == OFF
+    assert first<Light>('OFF').to_string() == 'OFF'
+    assert first<Light>('x') == ON
+
+  test 'gives the members in a generic class', ->
+    choices := Choices<Light>()
+    assert choices.all() == [ON, OFF]
+    assert choices.find('OFF')! == OFF
+    assert choices.find('x') == nil
+
+  test 'gives the members in a closure', ->
+    parse_light := parser<Light>()
+    assert parse_light('OFF') == OFF
+    assert parse_light('x') == ON
+
+  test 'satisfies Enum where it is passed on', -> assert count<Light>() == 2
+
+await run_tests()
