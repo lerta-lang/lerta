@@ -1,0 +1,263 @@
+# The methods that extends give: to builtin types, structs, classes and enums of the same module,
+# generic extends instantiated per receiver, extends of generic types with their type arguments
+# written or bounded, generic methods, extends of interfaces, and those of maps and sets apart.
+import describe, run_tests, test from '../lib/test'
+
+enum Direction
+  NORTH
+  EAST
+  SOUTH
+  WEST
+
+struct Point
+  x: Int
+  y: Int
+
+class Counter
+  var count = 0
+  increment := -> @count += 1
+
+# A class or struct with its own compare satisfies a bound of Comparable.
+struct Version
+  number: Int
+  compare := (other: Version) -> @number.compare(other.number)
+
+interface Labeled
+  label: () -> String
+
+extend String
+  shout := -> @ + '!'
+  twice := -> @shout() + ' ' + @shout()
+
+extend Int
+  doubled := -> @ * 2
+  adder := (): ((Int) -> Int) -> (n) -> n + @
+  describe_doubled := -> "#{@} doubled is #{@doubled().to_string()}"
+  times := <T>(x: T): T[] -> [x for _ in 0..@]
+  labeled := <T: Stringable>(x: T): String -> "#{@}: #{x}"
+
+extend Point
+  sum := -> @x + @y
+  moved := (dx: Int) -> Point(x: @x + dx, y: @y)
+
+extend Counter
+  increment_twice := ->
+    @increment()
+    @increment()
+
+extend Direction
+  is_vertical := -> @ in [NORTH, SOUTH]
+  opposite := (): Direction ->
+    case @
+      when NORTH then SOUTH
+      when EAST then WEST
+      when SOUTH then NORTH
+      when WEST then EAST
+
+extend Direction
+  label := -> "#{@to_string().to_lower()}#{@is_vertical() then ' |' else ' -'}"
+
+extend<T> T[]
+  second := (): T -> @[1]
+  count_where := (keep: (T) -> Bool): Int ->
+    var count = 0
+    for x in @
+      count += 1 if keep(x)
+    count
+  paired := <U>(others: U[]): { left: T, right: U }[] ->
+    [
+      for i in 0..@length
+        { left: @[i], right: others[i] }
+    ]
+
+extend<K, V> Map<K, V>
+  get_or := (key: K, fallback: V): V -> @[key] else fallback
+
+extend<T> Iter<T>
+  size := (): Int ->
+    var count = 0
+    count += 1 for _ in @
+    count
+
+extend Int[]
+  total := ->
+    var sum = 0
+    sum += x for x in @
+    sum
+
+extend<T> T[][]
+  flattened := (): T[] ->
+    items: T[]
+    for xs in @
+      items.push x for x in xs
+    items
+
+extend<V> Map<String, V>
+  key_kind := (): String -> 'String'
+
+extend<V> Map<Int, V>
+  key_kind := (): String -> 'Int'
+
+extend<T: Comparable> Iterable<T>
+  least := (): T? ->
+    var found: T?
+    for x in @
+      found = x if found == nil or x < found
+    found
+
+extend<T: Comparable> T[]
+  greatest := (): T? ->
+    var found: T?
+    for x in @
+      found = x if found == nil or x > found
+    found
+
+# A second bounded extend of the same type, in the same module.
+extend<T: Comparable> T[]
+  least_with := <U>(label: U): (T?, U) -> (@first(), label)
+
+extend<K, V: Comparable> Map<K, V>
+  key_of_least := (): K? ->
+    var found: K?
+    var least: V?
+    for (key, value) in @
+      if least == nil or value < least
+        found = key
+        least = value
+    found
+
+# Checked at the definition, where Self has the members of the interface alone: compare gives `>`
+# and `!=`.
+extend Comparable
+  above := (other: Self) -> @ > other and @ != other
+
+# A method of an extend of maps and one of the same name of an extend of sets do not overlap, as a
+# set is no map that an extend of maps applies to, whether the types are generic or not.
+extend<K, V> Map<K, V>
+  kind := -> 'map'
+  size_text := -> "#{@length} entries"
+
+extend<T> Set<T>
+  kind := -> 'set'
+
+# A second generic extend of sets, in the same module.
+extend<T> Set<T>
+  first_text := -> 'a set'
+
+extend Set<Int>
+  size_text := -> "#{@length} numbers"
+
+extend Map<Int, Int>
+  first_text := -> 'a map of numbers'
+
+# The label of the item, through the bound, at the top level as a generic function must be.
+label_of := <T: Labeled>(item: T) -> item.label()
+
+describe 'an extend of a builtin type', ->
+  test 'gives String methods that call each other', -> assert 'hi'.twice() == 'hi! hi!'
+
+  test 'gives a method to a value unwrapped by !', ->
+    s: String? = 'hey'
+    assert s!.shout() == 'hey!'
+    assert '12'.parse_int()!.to_string() == '12'
+
+  test 'gives Int methods, which give a closure too', ->
+    assert 21.doubled() == 42
+    assert 3.adder()(4) == 7
+    assert 5.describe_doubled() == '5 doubled is 10'
+
+describe 'an extend of a struct or a class', ->
+  test 'gives methods that make another', -> assert Point(x: 1, y: 2).moved(10).sum() == 13
+
+  test 'gives methods that call those of the class', ->
+    counter := Counter()
+    counter.increment_twice()
+    assert counter.count == 2
+
+describe 'an extend of an enum', ->
+  # With `@` as the member.
+  test 'gives methods to its members', ->
+    assert Direction.NORTH.is_vertical()
+    assert Direction.EAST.opposite() == WEST
+    directions: Direction[] = [NORTH, WEST]
+    assert [d for d in directions when not d.is_vertical()] == [WEST]
+
+  test 'may be split, and satisfies an interface', ->
+    assert Direction.SOUTH.label() == 'south |'
+    assert label_of(Direction.EAST) == 'east -'
+
+describe 'a generic extend', ->
+  test 'is instantiated per receiver type', ->
+    assert [1, 2, 3].second() == 2
+    assert ['a', 'b'].second() == 'b'
+    assert [1, 2, 3, 4].count_where((x) -> x % 2 == 0) == 2
+
+  test 'gives a generic method', ->
+    pairs := [1, 2].paired(['one', 'two'])
+    assert pairs[1].left == 2
+    assert pairs[1].right == 'two'
+
+  test 'of maps and of Iters gives methods to each', ->
+    ages := { 'ann': 31 }
+    assert ages.get_or('ann', 0) == 31
+    assert ages.get_or('bob', 0) == 0
+    names := { 1: 'one' }
+    assert names.get_or(2, 'none') == 'none'
+    assert (x for x in 0..5 when x > 1).size() == 3
+
+describe 'an extend of a generic type with its type arguments written', ->
+  # Or a pattern of them; it gives the methods to the types that it matches only.
+  test 'gives the methods to the types it matches', ->
+    assert [1, 2, 3].total() == 6
+    assert [[1], [2, 3]].flattened().length == 3
+    assert [['a', 'b'], ['c']].flattened()[2] == 'c'
+    by_name := { 'a': 1 }
+    by_number := { 1: 'a' }
+    assert by_name.key_kind() == 'String'
+    assert by_number.key_kind() == 'Int'
+
+describe 'a bounded extend', ->
+  # Which the type argument that the receiver gives must satisfy where a method of it is used.
+  test 'gives its methods to the types that satisfy the bound', ->
+    assert [3, 1, 2].least() == 1
+    assert [3, 1, 2].least() else 0 == 1
+    assert [3, 1, 2].greatest() == 3
+    assert Set([5, 4]).least() == 4
+    assert ['b', 'a'].least() == 'a'
+    none: Int[]
+    assert none.least() == nil
+
+  test 'takes a struct with its own compare', ->
+    assert [Version(3), Version(2)].least()?.number == 2
+
+  test 'takes a bound that names another type parameter', ->
+    assert { 'a': 3, 'b': 1 }.key_of_least() == 'b'
+
+  test 'gives a generic method with a type parameter of its own', ->
+    (least, label) := [2, 9].least_with('two')
+    assert least == 2
+    assert label == 'two'
+
+describe 'a generic method of an extend', ->
+  test 'takes its type arguments from its arguments', ->
+    assert 3.times('a').join() == 'aaa'
+    assert 2.times(true).length == 2
+    assert 1.labeled('one') == '1: one'
+
+describe 'an extend of an interface', ->
+  test 'compares through Self', ->
+    assert 2.above(1)
+    assert not 1.above(1)
+
+describe 'extends of maps and of sets', ->
+  test 'give methods of the same name apart', ->
+    m: Map<String, Int>
+    assert m.kind() == 'map'
+    assert Set([1]).kind() == 'set'
+    assert m.size_text() == '0 entries'
+    assert Set([1, 2]).size_text() == '2 numbers'
+    numbers: Map<Int, Int>
+    assert numbers.first_text() == 'a map of numbers'
+    assert Set(['a']).first_text() == 'a set'
+
+await run_tests()
