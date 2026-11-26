@@ -1,22 +1,172 @@
-# Datagrams between two sockets on the loopback, over IPv4 and IPv6, by a numeric address and by
-# a name, which the sends after the first take from the cache; a String, a Binary and an empty one.
+# UDP: datagrams between two sockets on the loopback, over IPv4 and IPv6, by a numeric address and
+# by a name; cancels; and failures, which throw or reject with an IOError that names the operation
+# and the address, or a ValueError for a port out of range.
 import bind_udp from 'std:net'
+import sleep from 'std:time'
+import describe, run_tests, test from '../lib/test'
 
-for host in ['127.0.0.1', '::1']
-  a := bind_udp(host)
-  b := bind_udp(host)
-  await a.send('hello', host, b.port)
-  datagram := await b.receive()
-  print "#{datagram.data.text()!} #{datagram.host} #{datagram.port == a.port}"
-  await b.send(b'bytes', host, a.port)
-  print (await a.receive()).data.text()!
-  await a.send('', host, b.port)
-  print (await b.receive()).data.length
-  a.close()
-  b.close()
+outcome := <T>(promise: Promise<T>) ->
+  try
+    await promise
+    'done'
+  catch error: CancelledError
+    error.message
 
-a := bind_udp('localhost')
-b := bind_udp('localhost')
-for i in 0..=3
-  await a.send("#{i}", 'localhost', b.port)
-print (await b.receive()).data.text()! for _ in 0..=3
+# The message of the failure, with the port that the system chose, which changes from run to run,
+# written as PORT, and a NUL byte as \0.
+shown := (error: IOError | ValueError, port: Int) ->
+  error.message.replace(":#{port}", ':PORT').replace("\0", '\0')
+
+failure := <T>(attempt: () -> Promise<T>, port: Int) ->
+  try
+    await attempt()
+    'no failure'
+  catch error: IOError | ValueError
+    shown error, port
+
+bind_failure := (host: String, port: Int) ->
+  try
+    bind_udp host, port
+    'no failure'
+  catch error: IOError | ValueError
+    shown(error, port)
+
+# Left open after a send to a name and a cancelled receive, which does not keep the program running.
+left_open := bind_udp('127.0.0.1')
+
+await left_open.send('to itself', 'localhost', left_open.port)
+
+received_by_left_open := (await left_open.receive()).data.text()!
+
+cancelled_receive := left_open.receive()
+
+cancelled_receive.cancel()
+
+left_open_outcome := await outcome(cancelled_receive)
+
+# Released as the function returns.
+bind_one := -> bind_udp('127.0.0.1').port
+
+describe 'datagrams', ->
+  test 'go to a socket left open at the top level, whose receive is cancelled', ->
+    assert received_by_left_open == 'to itself'
+    assert left_open_outcome == 'cancelled'
+
+  test 'go between two sockets, as a String, a Binary and an empty one, over IPv4 and IPv6', ->
+    for host in ['127.0.0.1', '::1']
+      a := bind_udp(host)
+      b := bind_udp(host)
+      await a.send('hello', host, b.port)
+      datagram := await b.receive()
+      assert datagram.data.text()! == 'hello'
+      assert datagram.host == host
+      assert datagram.port == a.port
+      await b.send(b'bytes', host, a.port)
+      assert (await a.receive()).data.text()! == 'bytes'
+      await a.send('', host, b.port)
+      assert (await b.receive()).data.is_empty()
+      a.close()
+      b.close()
+
+  test 'go to a name, which the sends after the first take from the cache', ->
+    a := bind_udp('localhost')
+    b := bind_udp('localhost')
+    for i in 0..=3
+      await a.send("#{i}", 'localhost', b.port)
+    assert [(await b.receive()).data.text()! for _ in 0..=3] == ['0', '1', '2', '3']
+
+describe 'a cancel', ->
+  test 'of a receive loses nothing that comes after it', ->
+    a := bind_udp('127.0.0.1')
+    b := bind_udp('127.0.0.1')
+    receiving := b.receive()
+    await sleep(0)
+    receiving.cancel()
+    assert await outcome(receiving) == 'cancelled'
+    await a.send('after', '127.0.0.1', b.port)
+    assert (await b.receive()).data.text()! == 'after'
+
+  test 'of a send to a name that is being resolved gives it up', ->
+    a := bind_udp('127.0.0.1')
+    b := bind_udp('127.0.0.1')
+    sending := a.send('given up', 'localhost', b.port)
+    sending.cancel()
+    assert await outcome(sending) == 'cancelled'
+    await a.send('sent', '127.0.0.1', b.port)
+    assert (await b.receive()).data.text()! == 'sent'
+
+  test 'of a send that has been handed to the system lets it go on', ->
+    a := bind_udp('127.0.0.1')
+    b := bind_udp('127.0.0.1')
+    handed := a.send('handed', '127.0.0.1', b.port)
+    handed.cancel()
+    assert await outcome(handed) == 'cancelled'
+    assert (await b.receive()).data.text()! == 'handed'
+
+describe 'a close', ->
+  test 'while a send resolves its name fails the send', ->
+    receiver := bind_udp('127.0.0.1')
+    closed := bind_udp('127.0.0.1')
+    resolving := closed.send('late', 'localhost', receiver.port)
+    closed.close()
+    assert await failure(-> await resolving, receiver.port) == 'cannot send to localhost:PORT'
+
+  test 'fails the receive that waits, and a receive and a send after it', ->
+    socket := bind_udp('127.0.0.1')
+    port := socket.port
+    first := socket.receive()
+    await sleep(0)
+    socket.close()
+    assert await failure(-> await first, port) == 'cannot receive at 127.0.0.1:PORT'
+    assert await failure(-> await socket.receive(), port) == 'cannot receive at 127.0.0.1:PORT'
+    assert
+      await failure(-> await socket.send('late', '127.0.0.1', port), port) ==
+        'cannot send to 127.0.0.1:PORT'
+    socket.close()
+
+  # What it checks is that the program still ends.
+  test 'is not needed for a socket released', -> assert bind_one() > 0
+
+describe 'a failure', ->
+  test 'to bind names the address', ->
+    assert bind_failure('no-such-host.invalid', 0) == 'cannot bind at no-such-host.invalid:PORT'
+    assert bind_failure("local\0host", 0) == 'cannot bind at local\0host:PORT'
+    socket := bind_udp('127.0.0.1')
+    port := socket.port
+    assert bind_failure('127.0.0.1', port) == 'cannot bind at 127.0.0.1:PORT'
+
+  test 'of a port out of range is a ValueError', ->
+    assert bind_failure('127.0.0.1', -1) == 'port out of range (0 to 65535): -1'
+    assert bind_failure('127.0.0.1', 65536) == 'port out of range (0 to 65535): 65536'
+    socket := bind_udp('127.0.0.1')
+    assert
+      await failure(-> await socket.send('x', '127.0.0.1', 65536), 0) ==
+        'port out of range (0 to 65535): 65536'
+
+  test 'to send names the address', ->
+    socket := bind_udp('127.0.0.1')
+    port := socket.port
+    assert
+      await failure(-> await socket.send('x', 'no-such-host.invalid', 80), 0) ==
+        'cannot send to no-such-host.invalid:80'
+    assert
+      await failure(-> await socket.send('x', "local\0host", 80), 0) ==
+        'cannot send to local\0host:80'
+
+    # Of the other family than the socket's.
+    assert await failure(-> await socket.send('x', '::1', 80), 0) == 'cannot send to [::1]:80'
+
+    # Larger than a datagram can be.
+    assert
+      await failure(-> await socket.send('x'.repeat(70000), '127.0.0.1', port), port) ==
+        'cannot send to 127.0.0.1:PORT'
+
+  test 'to receive while another receive waits names that one', ->
+    socket := bind_udp('127.0.0.1')
+    first := socket.receive()
+    assert
+      await failure(-> await socket.receive(), socket.port) ==
+        'a UdpSocket is received by another receive that has not ended'
+    first.cancel()
+
+await run_tests()

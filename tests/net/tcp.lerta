@@ -1,0 +1,247 @@
+# TCP: a server and a client on the loopback, over IPv4 and IPv6; a connect that tries each address
+# of the host; a server that serves each connection at once; ends, closes, cancels and failures.
+import all, spawn from 'std:async'
+import Writer from 'std:io'
+import connect_tcp, Listener, listen_tcp, Socket from 'std:net'
+import sleep from 'std:time'
+import describe, run_tests, test from '../lib/test'
+
+outcome := <T>(promise: Promise<T>) ->
+  try
+    await promise
+    'done'
+  catch error: CancelledError
+    error.message
+
+# The message of the failure, with the port that the system chose, which changes from run to run,
+# written as PORT, and a NUL byte as \0.
+shown := (error: IOError | ValueError, port: Int) ->
+  error.message.replace(":#{port}", ':PORT').replace("\0", '\0')
+
+failure := <T>(attempt: () -> Promise<T>, port: Int) ->
+  try
+    await attempt()
+    'no failure'
+  catch error: IOError | ValueError
+    shown error, port
+
+listen_failure := (host: String, port: Int) ->
+  try
+    listen_tcp host, port
+    'no failure'
+  catch error: IOError | ValueError
+    shown(error, port)
+
+# Echoes each line, in capitals, until the client ends.
+serve_capitals := (socket: Socket) ->
+  await socket.write("#{line.to_upper()}\n") while line := await socket.reader.read_line()
+  socket.close()
+
+greet := (socket: Socket) ->
+  try
+    name := await socket.reader.read_line() else ''
+    await socket.write("hello, #{name}\n")
+  finally
+    socket.close()
+
+run_server := (listener: Listener, count: Int) ->
+  spawn greet(await listener.accept()) for _ in 0..count
+
+# Each client waits to send its name until all are connected, so the server must hold them all.
+ask := (client: Socket, name: String) ->
+  await client.write("#{name}\n")
+  await client.reader.read_line() else 'end'
+
+# Writes through a Writer, ends it twice, and tells whether a write after the end fails.
+send := (writer: Writer) ->
+  await writer.write('through ')
+  await writer.write(b"a Writer\n")
+  await writer.end()
+  await writer.end()
+  try
+    await writer.write('late')
+    false
+  catch _: IOError
+    true
+
+# A listener, and a client and a server socket connected through it.
+connected := (host: String) ->
+  listener := listen_tcp(host)
+  connecting := connect_tcp(host, listener.port)
+  server := await listener.accept()
+  (listener, await connecting, server)
+
+describe 'a server and a client', ->
+  # The server starts serving before the client's connect is awaited, and the client reads the end
+  # of the writing side as the end.
+  test 'send lines both ways, as a String or a Binary, over IPv4 and IPv6', ->
+    for host in ['127.0.0.1', '::1']
+      listener := listen_tcp(host)
+      connecting := connect_tcp(host, listener.port)
+      served := serve_capitals(await listener.accept())
+      client := await connecting
+      await client.write('hello')
+      await client.write(b" world\nbytes\n")
+      assert await client.reader.read_line() else 'end' == 'HELLO WORLD'
+      assert await client.reader.read_line() else 'end' == 'BYTES'
+      await client.end()
+      assert await client.reader.read_line() else 'end' == 'end'
+      await served
+      listener.close()
+
+  # localhost, which may give ::1 first, reaches a listener of 127.0.0.1 alone.
+  test 'connect through each address of the host in turn', ->
+    listener := listen_tcp('127.0.0.1')
+    connecting := connect_tcp('localhost', listener.port)
+    server := await listener.accept()
+    client := await connecting
+    await client.write("through localhost\n")
+    assert await server.reader.read_line() else 'end' == 'through localhost'
+
+  # In a function of its own for each, which it does not await.
+  test 'serve the clients at once', ->
+    listener := listen_tcp('localhost')
+    names := ['a', 'b', 'c']
+    server := run_server(listener, names.length)
+    connecting := [
+      for _ in names
+        connect_tcp('localhost', listener.port)
+    ]
+    clients := await all(connecting)
+    asking := [
+      for (client, name) in clients.zip(names)
+        ask(client, name)
+    ]
+    assert await all(asking) == ['hello, a', 'hello, b', 'hello, c']
+    await server
+
+describe 'a Socket', ->
+  test 'reads the end again after it has been read once, and fails a write after `end`', ->
+    (listener, client, server) := await connected('127.0.0.1')
+    await client.end()
+    assert await server.reader.read_line() else 'end' == 'end'
+    assert await server.reader.read_line() else 'end' == 'end'
+    assert
+      await failure(-> await client.write('late'), listener.port) ==
+        'cannot write to 127.0.0.1:PORT'
+
+  test 'is a Writer, whose end its peer reads as the end, and which fails a write after it', ->
+    (_listener, client, server) := await connected('127.0.0.1')
+    assert await send(client)
+    assert await server.reader.read_line() else 'end' == 'through a Writer'
+    assert await server.reader.read_line() else 'end' == 'end'
+
+  test 'closed fails the read that waits, and what comes after it', ->
+    (listener, client, _server) := await connected('127.0.0.1')
+    port := listener.port
+    reading := client.reader.read_line()
+    await sleep(0)
+    client.close()
+    assert await failure(-> await reading, port) == 'cannot read from 127.0.0.1:PORT'
+    assert
+      await failure(-> await client.reader.read_line(), port) == 'cannot read from 127.0.0.1:PORT'
+    assert await failure(-> await client.write('late'), port) == 'cannot write to 127.0.0.1:PORT'
+    client.close()
+
+  # The writes go on until the system has seen that the peer is gone, whose port, which the system
+  # chose too, is left out.
+  test 'fails a write to a peer that is gone, rather than ends the program', ->
+    (listener, client, server) := await connected('127.0.0.1')
+    client.close()
+    writes := -> await server.write('ab') while true
+    assert (await failure(writes, listener.port)).split(':')[0] == 'cannot write to 127.0.0.1'
+
+describe 'a Listener', ->
+  test 'closed fails the accept that waits', ->
+    listener := listen_tcp('127.0.0.1')
+    port := listener.port
+    waiting := listener.accept()
+    listener.close()
+    assert await failure(-> await waiting, port) == 'cannot accept at 127.0.0.1:PORT'
+
+describe 'a cancel', ->
+  test 'of an accept leaves the connection for the next', ->
+    listener := listen_tcp('127.0.0.1')
+    waiting := listener.accept()
+    waiting.cancel()
+    assert await outcome(waiting) == 'cancelled'
+    client := await connect_tcp('127.0.0.1', listener.port)
+    server := await listener.accept()
+    await server.write("after\n")
+    assert await client.reader.read_line() else 'end' == 'after'
+
+  test 'of a read loses nothing that comes after it', ->
+    (_listener, client, server) := await connected('127.0.0.1')
+    line := client.reader.read_line()
+    await sleep(0)
+    line.cancel()
+    assert await outcome(line) == 'cancelled'
+    await server.write("after\n")
+    assert await client.reader.read_line() else 'end' == 'after'
+
+  test 'of a connect rejects it', ->
+    listener := listen_tcp('127.0.0.1')
+    cancelled := connect_tcp('127.0.0.1', listener.port)
+    cancelled.cancel()
+    assert await outcome(cancelled) == 'cancelled'
+
+  # Of an address that never answers, from RFC 5737's range for documentation; a system with no
+  # route to it fails the attempt at once instead.
+  test 'of a connect that waits for an address gives it up', ->
+    unanswered := connect_tcp('192.0.2.1', 80)
+    await sleep(0.1)
+    unanswered.cancel()
+    var given_up = false
+    try
+      await unanswered
+    catch error: CancelledError | IOError
+      given_up = true
+    assert given_up
+
+describe 'a failure', ->
+  # Nothing listens at a port that a listener has just given back.
+  test 'to connect or accept names the operation and the address', ->
+    listener := listen_tcp('127.0.0.1')
+    free_port := listener.port
+    listener.close()
+    assert
+      await failure(-> await connect_tcp('127.0.0.1', free_port), free_port) ==
+        'cannot connect to 127.0.0.1:PORT'
+    assert await failure(-> await listener.accept(), free_port) == 'cannot accept at 127.0.0.1:PORT'
+    assert
+      await failure(-> await connect_tcp('no-such-host.invalid', 80), 0) ==
+        'cannot connect to no-such-host.invalid:80'
+    assert
+      await failure(-> await connect_tcp("local\0host", 80), 0) ==
+        'cannot connect to local\0host:80'
+    ip6_listener := listen_tcp('::1')
+    ip6_port := ip6_listener.port
+    ip6_listener.close()
+    assert
+      await failure(-> await connect_tcp('::1', ip6_port), ip6_port) ==
+        'cannot connect to [::1]:PORT'
+    assert await failure(-> await connect_tcp("::1\0", 80), 0) == 'cannot connect to [::1\0]:80'
+
+  test 'to listen names the address', ->
+    assert listen_failure('no-such-host.invalid', 0) == 'cannot listen at no-such-host.invalid:PORT'
+    assert listen_failure("local\0host", 0) == 'cannot listen at local\0host:PORT'
+
+    # Of a port that another listener listens at too.
+    busy := listen_tcp('127.0.0.1')
+    assert listen_failure('127.0.0.1', busy.port) == 'cannot listen at 127.0.0.1:PORT'
+
+  test 'of a port out of range is a ValueError', ->
+    assert
+      await failure(-> await connect_tcp('127.0.0.1', 65536), 0) ==
+        'port out of range (0 to 65535): 65536'
+    assert listen_failure('127.0.0.1', -1) == 'port out of range (0 to 65535): -1'
+
+  test 'to accept while another accept waits names that one', ->
+    busy := listen_tcp('127.0.0.1')
+    first := busy.accept()
+    assert
+      await failure(-> await busy.accept(), busy.port) ==
+        'a Listener is accepted by another accept that has not ended'
+    first.cancel()
+
+await run_tests()
