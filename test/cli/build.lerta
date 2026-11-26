@@ -232,15 +232,24 @@ failed_target_check := ->
     ]
   )
 
+# A program that retains the Strings that split gives, as it joins them.
+SPLIT_PIECES := '''
+  show := (s: String, separator: String) ->
+    pieces := s.split(separator)
+    print "#{pieces.length}: [#{pieces.join('|')}]"
+  show 'a,b,c', ','
+  show 'a--b---c', '--'
+  '''
+
 optimized_runtime_check := ->
   Check(name: 'lerta build -O inlines the runtime into the program', run: ->
-    source := "#{root_dir}/tests/string/split.lerta"
     built := await run_in_new_dir(
       compiler
-      ['build', source, '-o', "split#{host_executable_suffix}", '-O']
+      ['build', '-', '-o', "optimized#{host_executable_suffix}", '-O']
+      SPLIT_PIECES.binary
     )
     succeed 'build', built.result
-    executable := "#{built.cwd}/split#{host_executable_suffix}"
+    executable := "#{built.cwd}/optimized#{host_executable_suffix}"
 
     # llvm-mingw has LLVM's objdump but not GNU's.
     disassembler :=
@@ -364,14 +373,21 @@ after_start := (body: String[]) ->
   start := body.find_index((line) -> ASSUME in line) else return body
   body[(start + 1)..]
 
-JOINED_LITERALS := "#{root_dir}/tests/string/joined_literals.lerta"
+# A function that returns literals joined by `+`, split over lines, one with an escape.
+JOINED_LITERALS := '''
+  joined := ->
+    'a text too long for a line of its own, which is split over lines, ' +
+      "with an escape\t" +
+      'and joined by the compiler'
+  print joined()
+  '''
 
 # Literals joined by `+` are one String in the IR, which the runtime does not join.
 dump_joined_literals_check := ->
   Check(name: 'lerta dump-llvm joins String literals joined by +', run: ->
-    dumped := await run_in_new_dir(compiler, ['dump-llvm', JOINED_LITERALS])
-    ir := dumped.result.stdout_text()
-    reasons := expect_status(0, dumped.result.status)
+    dumped := await run_command(compiler, ['dump-llvm', '-'], cli_work_dir, JOINED_LITERALS.binary)
+    ir := dumped.stdout_text()
+    reasons := expect_status(0, dumped.status)
     body := function_body(ir.split("\n"), 'joined') else return [reasons..., 'no function joined']
     reasons.push 'a call in joined' if after_start(body).any((line) -> 'call ' in line)
     joined_text :=

@@ -1,59 +1,133 @@
-# The normal forms of Unicode, by their code points, of texts that show each step: NormalizationTest
-# checks every case it lists (see normalization_test.lerta).
-codes := (text: String) -> [c.to_int().to_hex(4) for c in text].join(' ')
-forms: NormalForm[] = [NFC, NFD, NFKC, NFKD]
-show := (text: String) ->
-  normal := [
-    for form in forms
-      codes(text.normalize(form))
+# The normal forms of Unicode, by their code points, of texts that show each step, and of every
+# line of the Unicode Character Database's NormalizationTest.txt.
+import '../../third_party/ucd/NormalizationTest.txt' as TESTS: String
+import describe, run_tests, test from '../lib/test'
+
+FORMS: NormalForm[] = [NFC, NFD, NFKC, NFKD]
+
+# The code points of the text in each form, in hexadecimal, NFC, NFD, NFKC and NFKD in turn.
+forms_of := (text: String) ->
+  [
+    for form in FORMS
+      [c.to_int().to_hex(4) for c in text.normalize(form)].join(' ')
   ]
-  print normal.join(' | ')
 
-# ASCII and the empty text are normal in every form, and given as they are.
-show 'plain text'
-show ''
+# The text of the code points that the hexadecimal numbers stand for, separated by spaces.
+text_of := (codes: String) ->
+  var text = ''
+  for hex in codes.split_whitespace()
+    var code = 0
+    for byte in hex.binary
+      code = code * 16 + byte.hex_value()!
+    text += code.to_char()!
+  text
 
-# é composed and decomposed; ﬁ, a ligature, decomposed only by compatibility.
-show "e\u{301}"
-show 'é'
-show 'ﬁ'
+# The column of the normal form, in the form, of each column, counted from 0.
+expected_columns := (form: NormalForm) ->
+  case form
+    when NFC then [1, 1, 1, 3, 3]
+    when NFD then [2, 2, 2, 4, 4]
+    when NFKC then [3, 3, 3, 3, 3]
+    when NFKD then [4, 4, 4, 4, 4]
 
-# The combining marks below and above are put in canonical order, by their classes, 220 and 230;
-# the cedilla, of class 202, composes with the a first, and the others follow it.
-show "a\u{301}\u{323}\u{328}"
+describe 'normalize', ->
+  test 'gives ASCII and the empty text as they are, in every form', ->
+    plain := '0070 006c 0061 0069 006e 0020 0074 0065 0078 0074'
+    assert forms_of('plain text') == [plain, plain, plain, plain]
+    assert forms_of('') == ['', '', '', '']
 
-# A mark of the same class as one before it is blocked from the starter: the second acute stays.
-show "e\u{301}\u{301}"
+  # ﬁ, a ligature, is decomposed only by compatibility.
+  test 'composes é and decomposes it', ->
+    assert forms_of("e\u{301}") == ['00e9', '0065 0301', '00e9', '0065 0301']
+    assert forms_of('é') == ['00e9', '0065 0301', '00e9', '0065 0301']
+    assert forms_of('ﬁ') == ['fb01', 'fb01', '0066 0069', '0066 0069']
 
-# A text that starts with a mark composes nothing before it.
-show "\u{301}e"
+  # Below and above, of classes 220 and 230; the cedilla, of class 202, composes with the a first,
+  # and the others follow it.
+  test 'puts the combining marks in canonical order, by their classes', ->
+    assert
+      forms_of("a\u{301}\u{323}\u{328}") ==
+        ['0105 0323 0301', '0061 0328 0323 0301', '0105 0323 0301', '0061 0328 0323 0301']
 
-# Hangul: a syllable of a leading consonant, a vowel and a trailing one, and those composed back.
-show '한'
-show "\u{1112}\u{1161}\u{11AB}"
+  test 'blocks a mark of the same class as one before it from the starter', ->
+    assert
+      forms_of("e\u{301}\u{301}") == ['00e9 0301', '0065 0301 0301', '00e9 0301', '0065 0301 0301']
 
-# A syllable of a consonant and a vowel takes a trailing consonant, and one that has one takes no
-# other; a mark between a leading consonant and a vowel blocks them.
-show "\u{AC00}\u{11A8}"
-show "\u{AC01}\u{11A8}"
-show "\u{1100}\u{301}\u{1161}"
+  test 'composes nothing before a mark that starts the text', ->
+    assert forms_of("\u{301}e") == ['0301 0065', '0301 0065', '0301 0065', '0301 0065']
 
-# A starter composes with a starter after it unless a mark between them blocks it: the Oriya
-# vowel signs U+0B47 and U+0B3E compose, but not past a grave accent.
-show "\u{B47}\u{B3E}"
-show "\u{B47}\u{300}\u{B3E}"
+  test 'decomposes a Hangul syllable, and composes its consonants and vowel back', ->
+    hangul := ['d55c', '1112 1161 11ab', 'd55c', '1112 1161 11ab']
+    assert forms_of('한') == hangul
+    assert forms_of("\u{1112}\u{1161}\u{11AB}") == hangul
 
-# ẛ decomposes canonically to a long s and a dot, and the long s again by compatibility to s.
-show "\u{1E9B}"
+  # A mark between a leading consonant and a vowel blocks them.
+  test 'gives a trailing consonant to a syllable of a consonant and a vowel alone', ->
+    assert forms_of("\u{AC00}\u{11A8}") == ['ac01', '1100 1161 11a8', 'ac01', '1100 1161 11a8']
+    assert
+      forms_of("\u{AC01}\u{11A8}") ==
+        ['ac01 11a8', '1100 1161 11a8 11a8', 'ac01 11a8', '1100 1161 11a8 11a8']
+    assert
+      forms_of("\u{1100}\u{301}\u{1161}") ==
+        ['1100 0301 1161', '1100 0301 1161', '1100 0301 1161', '1100 0301 1161']
 
-# A vowel alone, whose quick check is Maybe, is normal in NFC, as no consonant comes before it.
-show "\u{1161}"
+  # The Oriya vowel signs U+0B47 and U+0B3E compose, but not past a grave accent.
+  test 'composes a starter with a starter after it unless a mark between them blocks it', ->
+    assert forms_of("\u{B47}\u{B3E}") == ['0b4b', '0b47 0b3e', '0b4b', '0b47 0b3e']
+    assert
+      forms_of("\u{B47}\u{300}\u{B3E}") ==
+        ['0b47 0300 0b3e', '0b47 0300 0b3e', '0b47 0300 0b3e', '0b47 0300 0b3e']
 
-# The ohm sign is a singleton, decomposed to omega and never composed back; U+0958, a Devanagari
-# letter excluded from composition, stays decomposed in NFC.
-show "\u{2126}"
-show "\u{958}"
+  # ẛ decomposes canonically to a long s and a dot, and the long s again by compatibility to s.
+  test 'decomposes by compatibility what it decomposed canonically', ->
+    assert forms_of("\u{1E9B}") == ['1e9b', '017f 0307', '1e61', '0073 0307']
 
-# A long run of marks is put in order without taking a time of its square.
-long_run := 'a' + "\u{301}\u{323}".repeat(20000)
-print long_run.normalize(NFD) == 'a' + "\u{323}".repeat(20000) + "\u{301}".repeat(20000)
+  # Its quick check is Maybe.
+  test 'leaves a vowel alone normal in NFC, as no consonant comes before it', ->
+    assert forms_of("\u{1161}") == ['1161', '1161', '1161', '1161']
+
+  # U+0958 is a Devanagari letter excluded from composition.
+  test 'never composes back a singleton or a character excluded from composition', ->
+    assert forms_of("\u{2126}") == ['03a9', '03a9', '03a9', '03a9']
+    assert forms_of("\u{958}") == ['0915 093c', '0915 093c', '0915 093c', '0915 093c']
+
+  test 'puts a long run of marks in order without taking a time of its square', ->
+    long_run := 'a' + "\u{301}\u{323}".repeat(20000)
+    assert long_run.normalize(NFD) == 'a' + "\u{323}".repeat(20000) + "\u{301}".repeat(20000)
+
+describe 'NormalizationTest.txt', ->
+  # As its header says: of the columns c1 to c5, c2 is the NFC of c1, c2 and c3, and c4 that of c4
+  # and c5; c3 is the NFD of c1, c2 and c3, and c5 that of c4 and c5; c4 is the NFKC of all five,
+  # and c5 their NFKD. And every character that its Part 1 does not list is its own normal form in
+  # each: a sample of them, a character of each 97 code points, as all would make the test slow.
+  test 'holds for every line, and for the characters not listed', ->
+    var lines = 0
+    var in_part_1 = false
+    listed: Set<Char>
+    failures: String[]
+    for line in TESTS.lines()
+      continue if line.is_empty() or line.starts_with('#')
+      if line.starts_with('@Part')
+        in_part_1 = line.starts_with('@Part1')
+        continue
+      columns := [text_of(column) for column in line.split(';')[..5]]
+      listed.add columns[0].iter().next() if in_part_1
+      lines += 1
+      for form in FORMS
+        for column at i in columns
+          expected := columns[expected_columns(form)[i]]
+          failures.push "#{form}: #{line}" if column.normalize(form) != expected
+    var unlisted = 0
+    for code in 0..0x110000
+      continue if code % 97 != 0
+      c := code.to_char() else continue
+      continue if c in listed
+      unlisted += 1
+      text := c.to_string()
+      for form in FORMS
+        failures.push "#{form}: U+#{code.to_hex(4)} is not its own" if text.normalize(form) != text
+    assert [failure for failure at i in failures when i < 10] == []
+    assert lines == 20034
+    assert unlisted == 11290
+
+await run_tests()

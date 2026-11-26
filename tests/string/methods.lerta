@@ -1,30 +1,292 @@
-# contains, trim, trim_start, trim_end, replace, repeat and split_once, which take and give no
-# positions.
-print ['o w' in 'hello world', 'z' in 'hello', '' in 'hello', '' in '']
-print ['é' in 'café', 'e' in 'café']
+# The methods of Strings: their ends and parts, trimming, replacing, splitting into parts and lines,
+# padding, parsing, their classes and order, reversing and skipping.
+import assert_throws, describe, run_tests, test from '../lib/test'
 
-print ["  \t padded \r\n".trim(), '   '.trim(), ''.trim(), 'inner  space'.trim(), ' é '.trim()]
-print [
-  "\x0B\x0Cfeeds\x0C".trim()
-  '　 wide é　'.trim()
-  "\u{A0}\u{3000}".trim()
-  "\u{85}x\u{85}".trim_start()
-]
-print ["é\u{2000}".trim_end(), "\u{2000}".trim_end(), 'ア　ア'.trim()]
-print ["\t a b \n".trim_start(), '   '.trim_start(), ''.trim_start(), ' é '.trim_start()]
-print ["\t a b \r\n".trim_end(), '   '.trim_end(), ''.trim_end(), ' é '.trim_end()]
+EMPTY_SEPARATOR := ValueError('split by an empty separator')
 
-print ['a-b-c'.replace('-', '+'), 'aaa'.replace('aa', 'b'), 'none'.replace('x', 'y')]
-print ['ab'.replace('ab', ''), 'é'.replace('é', 'e'), 'aXbX'.replace('X', 'XX')]
+describe 'the ends of a String', ->
+  test 'are compared by starts_with and ends_with', ->
+    assert 'a.lerta'.ends_with('.lerta')
+    assert not 'a'.ends_with('.lerta')
+    assert ''.ends_with('')
+    assert not 'a'.starts_with('abc')
+    assert 'std:io'.starts_with('std:')
+    assert not 'abc'.starts_with('abd')
+    assert 'abc'.starts_with('')
 
-print ['ab'.repeat(3), 'x'.repeat(0), ''.repeat(5)]
+  test 'are taken off by without_prefix and without_suffix, which are nil where they are not', ->
+    assert 'std:io'.without_prefix('std:') == 'io'
+    assert 'x'.without_prefix('std:') == nil
+    assert 'a.lerta'.without_suffix('.lerta') == 'a'
+    assert 'é!'.without_suffix('!') == 'é'
+    assert 'a'.without_suffix('ab') == nil
+    assert 'ab'.without_prefix('') == 'ab'
+    assert 'ab'.without_suffix('ab') == ''
+    assert 'a'.without_prefix('abc') == nil
 
-(key, value) := 'key = value = more'.split_once(' = ')!
-print [key, value]
-print 'no separator'.split_once('=') == nil
-(before, after) := '=edge='.split_once('=')!
-print [before, after]
-(last, empty) := 'a='.split_once('=')!
-(left, right) := 'aéb'.split_once('é')!
-print [last, empty, left, right]
-print ['x  '.trim(), '  x'.trim(), 'a,b,,c'.replace(',', ''), 'ab'.repeat(1)]
+describe 'the parts of a String', ->
+  test 'are found by in', ->
+    assert 'o w' in 'hello world'
+    assert 'z' not in 'hello'
+    assert '' in 'hello'
+    assert '' in ''
+    assert 'é' in 'café'
+    assert 'e' not in 'café'
+
+  # The first occurrence.
+  test 'are before and after a part', ->
+    s := 'café au lait'
+    assert s.before(' ') == 'café'
+    assert s.after(' ') == 'au lait'
+    assert s.before('x') == nil
+    assert 'abc'.after('c') == ''
+    assert 'abc'.before('') == ''
+    assert 'abc'.after('') == 'abc'
+    assert 'naïve café'.before('é') == 'naïve caf'
+    assert 'naïve café'.after('ï') == 've café'
+    assert 'k = v = w'.before(' = ') == 'k'
+    assert 'k = v = w'.after(' = ') == 'v = w'
+
+  test 'are after the first code points that skip skips', ->
+    s := 'café au lait'
+    assert s.skip(3) == 'é au lait'
+    assert s.skip(100).is_empty()
+    assert s.skip(-1) == 'café au lait'
+    assert ''.skip(2).is_empty()
+    assert 'café'.skip(4).is_empty()
+
+  test 'are the first code points that take takes', ->
+    assert 'café au lait'.take(4).join() == 'café'
+
+  test 'are after the code points that skip_while skips', ->
+    s := 'café au lait'
+    assert '  x y'.skip_while((c) -> c == ' ') == 'x y'
+    assert s.skip_while((c) -> c != ' ') == ' au lait'
+    assert 'aaa'.skip_while((c) -> c == 'a').is_empty()
+    assert ''.skip_while((_) -> true).is_empty()
+    assert 'ééx'.skip_while((c) -> c == 'é') == 'x'
+
+  test 'are counted in bytes and in code points', ->
+    s := 'café au lait'
+    assert s.byte_count() == 13
+    assert s.count() == 12
+    assert ''.byte_count() == 0
+
+  test 'are split once at a separator', ->
+    (key, value) := 'key = value = more'.split_once(' = ')!
+    assert [key, value] == ['key', 'value = more']
+    assert 'no separator'.split_once('=') == nil
+    (before, after) := '=edge='.split_once('=')!
+    assert [before, after] == ['', 'edge=']
+    (last, empty) := 'a='.split_once('=')!
+    (left, right) := 'aéb'.split_once('é')!
+    assert [last, empty, left, right] == ['a', '', 'a', 'b']
+
+  test 'split once at an empty separator throw', ->
+    assert_throws EMPTY_SEPARATOR, -> 'abc'.split_once('')
+
+# As those of Strings do.
+describe 'skip and skip_while of an Iter', ->
+  test 'skips as that of a String does', ->
+    assert [1, 2, 3, 4].iter().skip(2).to_array() == [3, 4]
+    assert [c for c in 'café au lait'].iter().skip(5).join() == 'au lait'
+    assert [1, 2].iter().skip(0).to_array() == [1, 2]
+    assert [1, 2].iter().skip(-3).to_array() == [1, 2]
+    assert [1, 2].iter().skip(5).to_array().is_empty()
+
+  test 'skip_while skips as that of a String does, calling the predicate no more after', ->
+    assert [1, 2, 3, 1].iter().skip_while((x) -> x < 3).to_array() == [3, 1]
+    assert [5, 1].iter().skip_while((x) -> x < 3).to_array() == [5, 1]
+    assert [1, 2].iter().skip_while((x) -> x < 3).to_array().is_empty()
+    var calls = 0
+    counted := (x: Int) ->
+      calls += 1
+      x < 2
+    assert [1, 5, 1, 1].iter().skip_while(counted).to_array() == [5, 1, 1]
+    assert calls == 2
+
+describe 'trim', ->
+  test 'takes the spaces off both ends', ->
+    assert "  \t padded \r\n".trim() == 'padded'
+    assert '   '.trim().is_empty()
+    assert ''.trim().is_empty()
+    assert 'inner  space'.trim() == 'inner  space'
+    assert ' é '.trim() == 'é'
+    assert 'x  '.trim() == 'x'
+    assert '  x'.trim() == 'x'
+
+  test 'takes the spaces beyond ASCII and the feeds off', ->
+    assert "\x0B\x0Cfeeds\x0C".trim() == 'feeds'
+    assert '　 wide é　'.trim() == 'wide é'
+    assert "\u{A0}\u{3000}".trim().is_empty()
+    assert 'ア　ア'.trim() == 'ア　ア'
+
+  test 'trim_start and trim_end take them off one end', ->
+    assert "\u{85}x\u{85}".trim_start() == "x\u{85}"
+    assert "é\u{2000}".trim_end() == 'é'
+    assert "\u{2000}".trim_end().is_empty()
+    assert "\t a b \n".trim_start() == "a b \n"
+    assert '   '.trim_start().is_empty()
+    assert ''.trim_start().is_empty()
+    assert ' é '.trim_start() == 'é '
+    assert "\t a b \r\n".trim_end() == "\t a b"
+    assert '   '.trim_end().is_empty()
+    assert ''.trim_end().is_empty()
+    assert ' é '.trim_end() == ' é'
+
+describe 'replace', ->
+  test 'replaces each occurrence of a part', ->
+    assert 'a-b-c'.replace('-', '+') == 'a+b+c'
+    assert 'aaa'.replace('aa', 'b') == 'ba'
+    assert 'none'.replace('x', 'y') == 'none'
+    assert 'ab'.replace('ab', '').is_empty()
+    assert 'é'.replace('é', 'e') == 'e'
+    assert 'aXbX'.replace('X', 'XX') == 'aXXbXX'
+    assert 'a,b,,c'.replace(',', '') == 'abc'
+
+  test 'throws for an empty part', ->
+    assert_throws ValueError('replace of an empty part'), -> 'abc'.replace('', '-')
+
+describe 'split', ->
+  test 'gives the parts between the separators', ->
+    assert 'a,b,c'.split(',') == ['a', 'b', 'c']
+    assert 'a,,b'.split(',') == ['a', '', 'b']
+    assert 'abc'.split(',') == ['abc']
+    assert 'a--b---c'.split('--') == ['a', 'b', '-c']
+    assert 'naïve café'.split('é') == ['naïve caf', '']
+    assert 'ab'.split('abc') == ['ab']
+    assert 'xa'.split('ab') == ['xa']
+    assert 'x y'.split(' ') == ['x', 'y']
+
+  test 'gives empty parts at the ends', ->
+    assert ''.split(',') == ['']
+    assert ','.split(',') == ['', '']
+    assert 'ééa'.split('é') == ['', '', 'a']
+    assert 'a,'.split(',') == ['a', '']
+    assert 'a ab'.split('ab') == ['a ', '']
+    assert '--a'.split('--') == ['', 'a']
+    assert ',a,'.split(',') == ['', 'a', '']
+
+  test 'goes on past each separator found', -> assert 'aaa'.split('aa') == ['', 'a']
+
+  test 'throws for an empty separator', -> assert_throws(EMPTY_SEPARATOR, -> 'a'.split(''))
+
+  test 'split_whitespace gives the parts between runs of spaces, none empty', ->
+    assert "  a b\t\tc\r\nd  ".split_whitespace() == ['a', 'b', 'c', 'd']
+    assert 'one'.split_whitespace() == ['one']
+    assert ''.split_whitespace().is_empty()
+    assert " \t\n".split_whitespace().is_empty()
+    assert 'café été'.split_whitespace() == ['café', 'été']
+
+  test 'split_whitespace takes the spaces beyond ASCII', ->
+    assert "a\x0Bb\x0Cc　d\u{A0}\u{2000}é\u{2029}".split_whitespace() == ['a', 'b', 'c', 'd', 'é']
+    assert '　 　'.split_whitespace().is_empty()
+
+describe 'lines', ->
+  test 'gives the lines without their ends, \n or \r\n, and no empty line after a last', ->
+    assert "a\nb\r\nc".lines() == ['a', 'b', 'c']
+    assert "a\n\nb\n".lines() == ['a', '', 'b']
+    assert "a\r\n".lines() == ['a']
+    assert "\r\n".lines() == ['']
+    assert "a\r\n\r\n".lines() == ['a', '']
+    assert "\n".lines() == ['']
+    assert ''.lines().is_empty()
+
+  # Only the one before \n goes.
+  test 'ends no line at a \r alone', ->
+    assert "a\rb\r\r\n".lines() == ["a\rb\r"]
+    assert "a\r".lines() == ["a\r"]
+    assert "a\nb\r".lines() == ['a', "b\r"]
+    assert "\r".lines() == ["\r"]
+
+describe 'pad_start and pad_end', ->
+  test 'fill a String to a width with spaces or a character', ->
+    assert '7'.pad_start(3) == '  7'
+    assert '7'.pad_start(3, '0') == '007'
+    assert 'ab'.pad_end(4) == 'ab  '
+    assert 'ab'.pad_end(4, '.') == 'ab..'
+
+  test 'leave a String at the width or longer as it is', ->
+    assert 'abc'.pad_start(3) == 'abc'
+    assert 'abcd'.pad_start(2) == 'abcd'
+    assert 'abc'.pad_end(0) == 'abc'
+    assert ''.pad_start(-1).is_empty()
+
+  test 'count code points, of the String and of the fill', ->
+    assert 'é'.pad_start(3, '·') == '··é'
+    assert 'café'.pad_end(6, 'é') == 'cafééé'
+    assert ''.pad_end(2, 'é') == 'éé'
+
+  test 'throw for a fill that is not one code point, used or not', ->
+    not_one := ValueError('a fill that is not one code point')
+    assert_throws not_one, -> 'a'.pad_end(3, '')
+    assert_throws not_one, -> 'a'.pad_start(3, 'xy')
+    assert_throws not_one, -> 'abc'.pad_start(1, 'xy')
+
+describe 'parse_int', ->
+  test 'takes an optional minus and decimal digits, within the range of Int', ->
+    assert '-5'.parse_int() == -5
+    assert '-0'.parse_int() == 0
+    assert '007'.parse_int() == 7
+    assert '9223372036854775807'.parse_int() == 9223372036854775807
+    assert '-9223372036854775808'.parse_int() == -9223372036854775808
+
+  test 'is nil past the range of Int, or for anything else', ->
+    assert '9223372036854775808'.parse_int() == nil
+    assert '-9223372036854775809'.parse_int() == nil
+    assert '+1'.parse_int() == nil
+    assert ' 1'.parse_int() == nil
+    assert ''.parse_int() == nil
+    assert '-'.parse_int() == nil
+    assert '1a'.parse_int() == nil
+
+describe 'the classes of a String', ->
+  # As those of the empty one are.
+  test 'is_ascii tells whether every character is ASCII', ->
+    texts := ['', 'plain text', "\0\x7F", 'café', '　', "\u{80}"]
+    assert [text.is_ascii() for text in texts] == [true, true, true, false, false, false]
+
+  test 'is_digits tells whether it is one or more ASCII digits', ->
+    texts := ['0', '0123456789', '', '12a', '-1', '1.5', ' 1', '１']
+    assert
+      [text.is_digits() for text in texts] == [true, true, false, false, false, false, false, false]
+
+describe 'the order of Strings', ->
+  # A prefix first, and a non-ASCII character after ASCII ones.
+  test 'is by their bytes, as compare tells', ->
+    assert 'abc'.compare('abd') == LESS
+    assert 'ab'.compare('abc') == LESS
+    assert 'abc'.compare('ab') == GREATER
+    assert 'abc'.compare('abc') == EQUAL
+    assert ''.compare('') == EQUAL
+    assert 'é'.compare('z') == GREATER
+    assert ['b', 'é', 'a', 'ab'].sorted() == ['a', 'ab', 'b', 'é']
+
+  test 'is that of the comparison operators', ->
+    assert 'a' < 'b'
+    s := 'ab'
+    assert
+      [s < 'abc', 'abc' <= s, s > 'a', s >= 'ab', 'é' > 'z', '' < s] ==
+        [true, false, true, true, true, true]
+
+  test 'is compared with each operand evaluated once, the left one first', ->
+    var calls = ''
+    named := (name: String) ->
+      calls += name
+      name
+    assert named('x') < named('y')
+    assert calls == 'xy'
+
+  # Which the comparison's operands are typed through twice.
+  test 'is compared of operands that hold function literals', ->
+    assert
+      not ['a', 'c'].map((x) -> x + 'x').to_array()[1] < ['a', 'c'].map((y) -> y).to_array()[0]
+
+describe 'reversed', ->
+  # A character of several bytes stays whole, and a combining mark leaves its base.
+  test 'reverses the code points', ->
+    assert ['abc'.reversed(), ''.reversed(), 'a'.reversed()] == ['cba', '', 'a']
+    assert 'aé日😀'.reversed() == '😀日éa'
+    assert "e\u{301}x".reversed() == "x\u{301}e"
+
+await run_tests()

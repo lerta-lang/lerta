@@ -1,0 +1,410 @@
+# Strings built: appended to with `+=`, a Char or a Byte too, joined by `+`, by interpolation, by
+# add and by join, repeated, joined by the compiler as literals, made from values by to_string, and
+# written with \x escapes.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+class Log
+  args
+    var text: String
+
+  # Assigns the field that `+=` appends to while its value is evaluated, which `+=` then reads.
+  replace := (text: String) ->
+    @text = text
+    '!'
+
+# Globals, which are never borrowed, that the tests of += change.
+var shared_global = 'ab'
+var walked_global = 'cd'
+var alone_global = 'a'
+var counted_global = ''
+
+# Appends to shared_global, and gives the length of the text, which it may hold.
+length_after_append := (text: String) ->
+  shared_global += 'y'.repeat(100)
+  text.binary.length
+
+# Literals joined by `+`, which the compiler joins into one String; the dump-llvm check of joined
+# literals in test/cli/build.lerta has a copy of its own.
+joined := ->
+  'a text too long for a line of its own, which is split over lines, ' +
+    "with an escape\t" +
+    'and joined by the compiler'
+
+describe '+= of a String', ->
+  test 'appends to the String it holds alone, and leaves one that something else holds', ->
+    var s = 'a'
+    kept := s
+    s += 'b'
+    copy := s
+    s += 'c'
+    assert s == 'abc'
+    assert kept == 'a'
+    assert copy == 'ab'
+
+  test 'appends many times', ->
+    var digits = ''
+    digits += i.to_string() for i in 0..1000
+    assert digits.binary.length == 2890
+    assert digits.binary[985..1000].text() == '365366367368369'
+
+  test 'reads a field that its value assigns', ->
+    log := Log('')
+    log.text += 'one'
+    log.text += log.replace('two')
+    assert log.text == 'two!'
+
+  test 'appends to an item, which leaves a copy of it as it was', ->
+    lines := ['x']
+    lines[0] += 'y'
+    line := lines[0]
+    lines[0] += 'z'
+    assert lines[0] == 'xyz'
+    assert line == 'xy'
+
+  test 'appends to a variable that a closure holds', ->
+    var counted = ''
+    add := (part: String) -> counted += part
+    add 'p'
+    add 'q'
+    assert counted == 'pq'
+
+  test 'appends to a global that it holds alone, and leaves a copy of it as it was', ->
+    # The first makes a String that the global alone holds, which the second extends.
+    alone_global += 'b'
+    alone_global += 'c'
+    kept := alone_global
+    alone_global += 'd'
+    assert alone_global == 'abcd'
+    assert kept == 'abc'
+
+  test 'appends to a global through a closure', ->
+    add := (part: String) -> counted_global += part
+    add 'p'
+    add 'q'
+    assert counted_global == 'pq'
+
+  test 'leaves a global that an argument holds as it was', ->
+    assert length_after_append(shared_global) == 2
+
+  test 'leaves a global that a loop goes through as it was', ->
+    seen: Char[]
+    for c in walked_global
+      walked_global += 'z'.repeat(100)
+      seen.push c
+    assert seen == ['c', 'd']
+    assert walked_global.binary.length == 202
+
+  test 'leaves a local that a loop goes through as it was', ->
+    var walked = 'cd'
+    seen: Char[]
+    for c in walked
+      walked += 'z'.repeat(100)
+      seen.push c
+    assert seen == ['c', 'd']
+    assert walked.binary.length == 202
+
+  test 'leaves a String that a map holds as it was', ->
+    var keyed = 'k'
+    by_name: Map<String, String>
+    by_name['k'] = keyed
+    keyed += 'v'
+    assert by_name['k'] == 'k'
+    assert keyed == 'kv'
+
+  test 'of an empty String leaves it as it was', ->
+    var alone = 'x'.repeat(3)
+    alone += ''
+    assert alone == 'xxx'
+
+  test 'appends a Char as its UTF-8', ->
+    var s = 'a'
+    kept := s
+    c: Char = 'é'
+    s += c
+    s += 'b'
+    assert s == 'aéb'
+    assert kept == 'a'
+    assert s + c == 'aébé'
+    var wide = ''
+    wide += ch for ch in 'x€😀'
+    assert wide == 'x€😀'
+
+  test 'appends the Chars where the UTF-8 grows by a byte, and the last', ->
+    var edges = ''
+    edges += code.to_char()! for code in [0x7F, 0x80, 0x7FF, 0x800, 0xFFFF, 0x10000, 0x10FFFF]
+    assert
+      edges.binary.to_array() ==
+        [
+          127, 194, 128, 223, 191, 224, 160, 128, 239, 191, 191, 240, 144, 128, 128, 244, 143, 191,
+          191
+        ]
+
+  test 'appends a Char to a field, an item and a value of a map with a default', ->
+    c: Char = 'é'
+    box := Log('f')
+    box.text += c
+    texts := ['a']
+    texts[0] += c
+    assert box.text == 'fé'
+    assert texts[0] == 'aé'
+    counts := { 'k': 'm' }
+    counts['k', default: ''] += c
+    counts['n', default: 'o'] += c
+    assert counts['k'] == 'mé'
+    assert counts['n'] == 'oé'
+
+  test 'evaluates its Char once', ->
+    var calls = 0
+    next_char := (): Char ->
+      calls += 1
+      'z'
+    var once = 'y'
+    once += next_char()
+    assert once == 'yz'
+    assert calls == 1
+
+describe '+= of a Binary', ->
+  test 'appends to the Binary it holds alone, and leaves one that something else holds', ->
+    var bytes = b'x'
+    held := bytes
+    bytes += b'yz'
+    assert bytes.text() == 'xyz'
+    assert held.text() == 'x'
+    var text = 'ab'
+    var text_bytes = text.binary
+    text_bytes += b'c'
+    assert text == 'ab'
+    assert text_bytes.text() == 'abc'
+
+  test 'appends many times, and an empty one', ->
+    var grown = b''
+    grown += b'abcdefgh' for i in 0..100
+    grown += b''
+    assert grown.length == 800
+
+  test 'appends a Byte to a local, and leaves one that something else holds', ->
+    byte: Byte = 0x41
+    var b = b'x'
+    held := b
+    b += byte
+    assert b.text() == 'xA'
+    assert held.text() == 'x'
+
+  test 'appends a Byte to an item', ->
+    byte: Byte = 0x41
+    binaries := [b'b']
+    binaries[0] += byte
+    assert binaries[0].text() == 'bA'
+
+  test 'appends every Byte', ->
+    var bytes = b''
+    for i in 0..300
+      bytes += i.to_byte()! if i < 256
+    assert bytes.length == 256
+    assert bytes[255] == 255
+
+describe '+ of a Binary and a Byte', ->
+  test 'makes a new Binary', ->
+    byte: Byte = 0x41
+    b := b'xA'
+    assert (b + byte).text() == 'xAA'
+    assert b.text() == 'xA'
+
+describe '+= of a value to itself', ->
+  test 'doubles a String and a Binary', ->
+    var doubled = 'ab'
+    doubled += doubled
+    var doubled_bytes = b'cd'
+    doubled_bytes += doubled_bytes
+    assert doubled == 'abab'
+    assert doubled_bytes.text() == 'cdcd'
+
+describe '+ of Strings', ->
+  test 'joins them into an equal String', ->
+    a := 'ab'
+    b := 'a' + 'b'
+    assert a == b
+    assert not a != b
+    assert a != 'abc'
+    assert 'x' + '' == 'x'
+
+  test 'builds a String in a loop', ->
+    var s = ''
+    s = s + "[#{i}]" for i in 0..3
+    assert s == '[0][1][2]'
+
+  test 'joins a Char, before and after', ->
+    prefixed := (ch: Char) -> 'p' + ch
+    assert prefixed('é') == 'pé'
+    around := (ch: Char) -> "#{'' + ch} #{"#{ch}y" + ch} #{'p' + ch + ch}"
+    assert around('q') == 'q qyq pqq'
+
+  test 'of literals gives their text joined', ->
+    whole := "a text too long for a line of its own, which is split over lines, with an escape\t"
+    assert joined() == whole + 'and joined by the compiler'
+    assert 'x' + 'y' == 'xy'
+    assert 'x' + ('y' + 'z') == 'xyz'
+    name := 'z'
+    assert 'x' + name + 'y' == 'xzy'
+
+describe 'an interpolation', ->
+  test 'of a String alone equals the String', ->
+    a := 'ab'
+    assert "#{a}" == a
+
+  # It may extend a part that nothing else holds where it stands; the debug runtime reports a part
+  # released twice or not at all, which a copy and an extended part alike must not be.
+  test 'takes a part that nothing else holds, first, last or between others', ->
+    shared := 'shared'
+    assert "a#{1.to_string()}" == 'a1'
+    assert "#{12.to_string()}b" == '12b'
+    assert "a#{123.to_string()}b" == 'a123b'
+    assert "#{shared}#{4.to_string()}#{shared}" == 'shared4shared'
+    assert shared == 'shared'
+    assert "#{5.to_string()}#{67.to_string()}" == '567'
+
+  test 'takes a part longer than those before it', -> assert "ab#{'xyz'.repeat(2)}" == 'abxyzxyz'
+
+  # Which the inner interpolation makes exactly, so that it is copied, not extended.
+  test 'takes an empty part that nothing else holds', -> assert "#{"#{''}"}y" == 'y'
+
+  # No part's place has room for the first, and the room for the second depends on how its parts
+  # grew.
+  test 'makes long results', ->
+    long := 'x'.repeat(300)
+    assert b"#{long}#{10.to_string()}#{long}".length == 602
+    assert b"#{long}#{'z'.repeat(400)}".length == 700
+    assert long.binary.length == 300
+
+  test 'takes two parts of different lengths, either of which may have the room', ->
+    assert b"#{14.to_string()}#{'w'.repeat(40)}".length == 42
+
+  test 'of a single part that nothing else holds is the part itself', ->
+    assert "#{5.to_string()}" == '5'
+
+  test 'copies a part that something else holds, which stays as it was', ->
+    held := 9.to_string()
+    assert "a#{held}" == 'a9'
+    assert held == '9'
+    twice := 11.to_string()
+    assert "#{twice}#{twice}" == '1111'
+    assert twice == '11'
+
+describe 'add', ->
+  # Unlike +, it goes through the same concatenation as an interpolation, of operands that something
+  # else holds.
+  test 'joins Strings and Binarys, leaving the operands as they were', ->
+    shared := 'shared'
+    assert shared.add(shared) == 'sharedshared'
+    assert 13.to_string().add(shared) == '13shared'
+    assert shared == 'shared'
+    bytes := b'b'
+    assert b'a'.add(bytes).add(bytes).text() == 'abb'
+    assert bytes.text() == 'b'
+
+describe 'join', ->
+  test 'puts the Strings of an array one after another, with the separator', ->
+    assert ['x', 'y'].join() == 'xy'
+    assert ['x', 'y'].join(', ') == 'x, y'
+    assert ['x', 'y'].map((w) -> w + '!').join(' ') == 'x! y!'
+    assert ['one'].join(', ') == 'one'
+    empty: String[]
+    assert empty.join(', ').is_empty()
+
+  test 'puts the Chars of an array or an Iter one after another', ->
+    text := 'a b c'
+    assert text.filter((c) -> c != ' ').join() == 'abc'
+    assert [c for c in text when c != ' '].join('-') == 'a-b-c'
+    assert 'héllo'.iter().join('.') == 'h.é.l.l.o'
+    assert ['é', '😀'].iter().join('·') == 'é·😀'
+    assert 'ab'.filter((c) -> c != ' ').join(', ') == 'a, b'
+    assert [c for c in ''].join(',').is_empty()
+    assert ''.iter().join(',').is_empty()
+
+  test 'puts the Strings of an Iter one after another', ->
+    assert Set(['p', 'q']).iter().join('|') == 'p|q'
+    no_strings := ['a'].iter().filter((w) -> w == 'b')
+    assert no_strings.join(',').is_empty()
+
+  test 'of Binarys makes a Binary', ->
+    assert [b'a', b'b'].join(b',').text() == 'a,b'
+    assert [b'a', b'b'].join().text() == 'ab'
+    assert [b'a', b'b'].join().length == 2
+    none: Binary[]
+    assert none.join().is_empty()
+
+  test 'builds a new String from parts that are the separator, leaving them', ->
+    s := 'q'
+    assert [s, s].join(s) == 'qqq'
+    assert s == 'q'
+    none: String[]
+    assert none.join(s).is_empty()
+    assert [s].join(',') == 'q'
+    b := b'r'
+    assert [b, b].join(b).text() == 'rrr'
+    assert b.text() == 'r'
+
+describe 'repeat', ->
+  test 'repeats a String a number of times', ->
+    assert 'ab'.repeat(3) == 'ababab'
+    assert 'x'.repeat(0).is_empty()
+    assert ''.repeat(5).is_empty()
+    assert 'ab'.repeat(1) == 'ab'
+
+  test 'builds a new String, leaving the one repeated', ->
+    s := 'q'
+    assert s.repeat(3) == 'qqq'
+    assert s == 'q'
+
+  test 'throws for a negative number of times', ->
+    assert_throws ValueError('repeat a negative number of times'), -> 'ab'.repeat(-1)
+
+describe 'to_string', ->
+  test 'of an Int is its decimal digits, with a minus', ->
+    assert 42.to_string() == '42'
+    assert (-7).to_string() == '-7'  # fmt: skip
+    assert 0.to_string() == '0'
+    assert [n.to_string() for n in [9, 10, 99, 100]] == ['9', '10', '99', '100']
+    assert (-10).to_string() == '-10'  # fmt: skip
+    assert 9223372036854775807.to_string() == '9223372036854775807'
+    assert (-9223372036854775808).to_string() == '-9223372036854775808'  # fmt: skip
+    assert (1 + 2).to_string() == '3'
+
+  test 'of a sized integer is its decimal digits', ->
+    unsigned: UInt64[] = [0, 9, 10]
+    assert [n.to_string() for n in unsigned] == ['0', '9', '10']
+    assert unsigned[0].wrapping_sub(1).to_string() == '18446744073709551615'
+    assert (-128).to_int8()!.to_string() == '-128'  # fmt: skip
+
+  test 'of a Bool and a String', ->
+    assert true.to_string() == 'true'
+    assert (1 > 2).to_string() == 'false'
+    assert 'text'.to_string() == 'text'
+    assert 'chained'.to_string().to_string() == 'chained'
+    assert 12.to_string().to_string() == '12'
+
+  # The debug runtime reports any leak.
+  test 'makes Strings that are released after use', ->
+    3.to_string()
+    var last = ''
+    keep := (text: String) -> last = text
+    for i in 0..1000
+      keep case  # fmt: skip
+        when i < 999 then 'small'
+        else i.to_string()
+    assert last == '999'
+    nested :=
+      case  # fmt: skip
+        when false then 1.to_string()
+        else
+          case
+            when true then 2.to_string()
+            else 'never'
+    assert nested == '2'
+
+describe 'a \x escape', ->
+  test 'gives ASCII characters in a String', ->
+    assert "\x41\x62\x7F".binary.length == 3  # fmt: skip
+    assert "[\x41]" == '[A]'  # fmt: skip
+
+await run_tests()

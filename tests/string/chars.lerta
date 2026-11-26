@@ -1,7 +1,193 @@
-# The Chars of a String, ASCII ones and those of sequences of each length, in any order.
-print [c.to_int() for c in "a\u{e9}b\u{4e2d}c\u{1F600}d"]
-print [c.to_int() for c in "\u{1F600}\u{e9}z"]
-print [c.to_int() for c in '']
+# The Chars of a String: gone through by a for, a comprehension and an Iter, and the cases of a
+# String and of a Char, by Unicode's full and simple mappings.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+# ASCII characters and those of sequences of each length.
+TEXT := "a\u{e9}b\u{4e2d}c\u{1F600}d"
+
+# A global, which is never borrowed, that a loop goes through as its body assigns it.
+var changing_global = "a\u{e9}b"
 
 # The least and the greatest code point of each length of sequence.
-print [c.to_int() for c in "\x7F\u{80}\u{7ff}\u{800}\u{ffff}\u{10000}\u{10ffff}"]
+EDGES := "\x7F\u{80}\u{7ff}\u{800}\u{ffff}\u{10000}\u{10ffff}"
+
+describe 'the Chars of a String', ->
+  test 'are its code points, of sequences of each length, in any order', ->
+    assert [c.to_int() for c in TEXT] == [97, 233, 98, 20013, 99, 128512, 100]
+    assert [c.to_int() for c in "\u{1F600}\u{e9}z"] == [128512, 233, 122]
+    assert [c.to_int() for c in EDGES] == [127, 128, 2047, 2048, 65535, 65536, 1114111]
+
+  test 'of an empty String are none', -> assert [c.to_int() for c in ''].is_empty()
+
+  test 'are gone through by an explicit iter(), lazily too', ->
+    assert [c.to_int() for c in TEXT.iter()] == [97, 233, 98, 20013, 99, 128512, 100]
+    assert (c.to_int() for c in "a\u{e9}b").to_array() == [97, 233, 98]
+    assert [c for c in "a\u{e9}b" when c != 'a'] == ['é', 'b']
+
+  test 'run out, after which next throws', ->
+    it := ''.iter()
+    assert_throws IterError('next past the end of an Iter'), -> it.next()
+
+describe 'a for over a String', ->
+  test 'goes through its Chars', ->
+    seen: Int[]
+    seen.push c.to_int() for c in TEXT
+    assert seen == [97, 233, 98, 20013, 99, 128512, 100]
+
+  test 'gives the place of each Char, counted in Chars', ->
+    places: String[]
+    places.push "#{i}:#{c}" for c at i in TEXT
+    assert places == ['0:a', '1:é', '2:b', '3:中', '4:c', '5:😀', '6:d']
+    places_of_iter: String[]
+    places_of_iter.push "#{i}#{c}" for c at i in "x\u{e9}".iter()
+    assert places_of_iter == ['0x', '1é']
+
+  test 'goes on from the right Char after break and continue', ->
+    seen: Char[]
+    for c in TEXT
+      continue if c == 'b'
+      break if c == 'd'
+      seen.push c
+    assert seen == ['a', 'é', '中', 'c', '😀']
+
+  test 'is left by a return from the body', ->
+    first_wide := (s: String) ->
+      for c in s
+        return c if c.to_int() > 0xFFFF
+      nil
+    assert first_wide(TEXT) == '😀'
+    assert first_wide('plain') == nil
+
+  test 'is left by a throw from the body', ->
+    throws_at_c := ->
+      for c in TEXT
+        throw ValueError("at #{c}") if c == 'c'
+    assert_throws ValueError('at c'), throws_at_c
+
+  test 'evaluates the String that a call gives once', ->
+    var made = 0
+    make := (n: Int) ->
+      made += 1
+      "\u{e9}".repeat(n)
+    assert [c.to_int() for c in make(2)] == [233, 233]
+    assert made == 1
+
+  test 'nested in another has its own continue and break', ->
+    pairs: String[]
+    for outer in "x\u{e9}y"
+      for inner in "1\u{4e2d}2"
+        continue if inner == '1'
+        break if inner == '2'
+        pairs.push "#{outer}#{inner}"
+    assert pairs == ['x中', 'é中', 'y中']
+
+  test 'over a String made at run time is left by a return', ->
+    first_of := (n: Int) ->
+      return c for c in "#{n}\u{e9}"
+      nil
+    assert first_of(42) == '4'
+
+  test 'over a String made at run time is left by a throw', ->
+    throws_at_wide := (n: Int) ->
+      for c in "#{n}\u{1F600}"
+        throw ValueError('out') if c.to_int() > 0xFFFF
+    assert_throws ValueError('out'), -> throws_at_wide 1
+
+  # The loop holds the String it started with.
+  test 'goes on through its String when the global it was read from is assigned', ->
+    seen: Char[]
+    for c in changing_global
+      changing_global = ''
+      seen.push c
+    assert seen == ['a', 'é', 'b']
+
+  test 'goes on through its String when the var it was read from is assigned', ->
+    var changing = "a\u{e9}b"
+    seen: Char[]
+    for c in changing
+      changing = ''
+      seen.push c
+    assert seen == ['a', 'é', 'b']
+
+describe 'to_upper and to_lower of a String', ->
+  # Every other character is left as it is.
+  test 'map each letter by its full case mapping', ->
+    assert 'Hello, World 123!'.to_upper() == 'HELLO, WORLD 123!'
+    assert 'Hello, World 123!'.to_lower() == 'hello, world 123!'
+    assert 'azAZ@[`{'.to_upper() == 'AZAZ@[`{'
+    assert 'azAZ@[`{'.to_lower() == 'azaz@[`{'
+    assert 'café ÉTÉ ß'.to_upper() == 'CAFÉ ÉTÉ SS'
+    assert 'café ÉTÉ ß'.to_lower() == 'café été ß'
+    assert ''.to_upper().is_empty()
+    assert ''.to_lower().is_empty()
+    assert 'a€b😀C'.to_upper() == 'A€B😀C'
+    assert 'a€b😀C'.to_lower() == 'a€b😀c'
+    assert '€a€'.to_upper() == '€A€'
+    assert 'éAé'.to_lower() == 'éaé'
+
+  # ß, ŉ and ﬃ give two or three, and İ lowered is i and a combining dot. ǅ, a title-case letter,
+  # has both cases.
+  test 'may give more than one character, or change the length in bytes', ->
+    assert 'straße ŉ ﬃ'.to_upper() == 'STRASSE ʼN FFI'
+    assert 'İstanbul'.to_lower() == "i\u{307}stanbul"
+    assert 'ǅ'.to_upper() == 'Ǆ'
+    assert 'ǅ'.to_lower() == 'ǆ'
+
+  # Past case-ignorable characters as `'`.
+  test 'lower a capital sigma that ends a word, after a cased letter, to ς', ->
+    assert "ΟΔΟΣ ΟΔΟΣ. ΟΔΟΣ'. ΟΔΟΣ'Α".to_lower() == "οδος οδος. οδος'. οδοσ'α"
+    assert 'Σ ΣΑ ΑΣΑ'.to_lower() == 'σ σα ασα'
+    assert "1Σ \u{301}Σ".to_lower() == "1σ \u{301}σ"
+
+  # Which the search for a cased letter steps over by its bytes.
+  test 'step over a combining accent before or after a sigma', ->
+    assert "Α\u{301}Σ".to_lower() == "α\u{301}ς"
+    assert "ΑΣ\u{301}Α".to_lower() == "ασ\u{301}α"
+
+  # U+0345, both cased and case-ignorable, is stepped over as case-ignorable.
+  test 'follow a sigma before another by a cased letter, and end the word at the last', ->
+    assert 'ΑΣΣ'.to_lower() == 'ασς'
+    assert "Α\u{345}Σ".to_lower() == "α\u{345}ς"
+    assert "ΑΣ\u{345}".to_lower() == "ας\u{345}"
+
+  test 'take a letter of no case before a sigma, as ア, as not cased', ->
+    assert 'アΣ'.to_lower() == 'アσ'
+
+  # ᾈ, whose simple upper case is itself, is uppered to Ἀ and Ι.
+  test 'take a full mapping over the simple one', ->
+    assert "\u{1F88}".to_upper() == 'ἈΙ'
+    assert "\u{1F88}".to_upper().count() == 2
+
+  # ΐ uppered is Ι and two combining marks.
+  test 'map to three characters', ->
+    assert [c.to_int().to_hex(4) for c in 'ΐ'.to_upper()] == ['0399', '0308', '0301']
+
+  # The Kelvin sign is K lowered to k, and the long s is s uppered to S.
+  test 'map characters beyond ASCII to ASCII', ->
+    assert "\u{212A}".to_lower() == 'k'
+    assert 'ſ'.to_upper() == 'S'
+
+describe 'the case of a Char', ->
+  test 'is mapped by its simple mapping', ->
+    assert [c.to_upper() for c in "aZ1\u{e9}"] == ['A', 'Z', '1', 'É']
+    assert [c.to_lower() for c in "Az1\u{c9}"] == ['a', 'z', '1', 'é']
+
+  test 'is told by is_upper and is_lower', ->
+    assert [c.is_upper() for c in "aZ1\u{c9}"] == [false, true, false, true]
+    assert [c.is_lower() for c in "aZ1\u{e9}"] == [true, false, false, true]
+
+  # As ß has none; ǅ is of title case, which is neither.
+  test 'keeps the simple mapping of a letter whose full one is more than one character', ->
+    assert [c.to_upper() for c in 'ßǅﬃ'] + [c.to_lower() for c in 'ǅİ'] == ['ß', 'Ǆ', 'ﬃ', 'ǆ', 'i']
+    assert not 'ǅ'.iter().any((c) -> c.is_upper() or c.is_lower())
+
+  test 'maps characters beyond ASCII to ASCII', ->
+    assert [c.to_lower() for c in "\u{212A}"] + [c.to_upper() for c in 'ſ'] == ['k', 'S']
+
+describe 'hex_value of a Char', ->
+  # None of a Char that is a Byte but not ASCII, nor of one beyond the Bytes.
+  test 'is the value of a hexadecimal digit, or nil', ->
+    digits := "09afAFgG\u{e9}\u{ff}\u{ff10}"
+    assert [c.hex_value() else -1 for c in digits] == [0, 9, 10, 15, 10, 15, -1, -1, -1, -1, -1]
+
+await run_tests()
