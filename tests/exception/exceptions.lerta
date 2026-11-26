@@ -1,0 +1,271 @@
+# Exceptions: throw takes a value of a type that satisfies Error; catch takes it back by its type, a
+# union of types, Error or any; try gives a value; finally runs on every way out of the try, as a
+# scope of its own.
+import sleep from 'std:time'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+struct NotFound
+  message: String
+
+class Fail
+  args
+    message: String
+
+struct Oops: Error
+
+struct Other: Error
+
+find := (key: String) ->
+  throw NotFound("no #{key}") if key != 'a'
+  1
+
+fail := (message: String): never -> throw IndexError(message)  # fmt: skip
+
+pick := (n: Int) -> n > 0 then n else fail('not positive')
+
+call_value := (f: (String) -> never) -> f 'through a value'
+
+throw_from_finally := (): String -> throw Oops('from finally')
+
+may_fail := (fails: Bool) ->
+  throw Oops('oops') if fails
+  1
+
+# What the bodies that the tests run saw, in order.
+var seen: String[]
+
+# Runs the body, and records the exception that leaves it.
+run := (label: String, body: () -> void) ->
+  try
+    body()
+  catch e
+    seen.push "#{label} outside: #{e.message}"
+
+numbers := ->
+  yield 1
+  try
+    seen.push 'generator body'
+  finally
+    note := ['generator done']
+    seen.push note[0]
+  yield 2
+
+later := ->
+  await sleep(0)
+  try
+    seen.push 'async body'
+  finally
+    note := ['async done']
+    seen.push note[0]
+
+# A finally block at the top level is a scope of its own too.
+note := 'outer'
+
+var top_level: String[]
+
+try
+  top_level.push 'top level'
+finally
+  note := ['inner']
+  top_level.push note[0]
+
+describe 'catch', ->
+  test 'takes an exception back by its type, and gives the value of the try', ->
+    var message = ''
+    r :=
+      try
+        find 'b'
+      catch e: NotFound
+        message = e.message
+        0
+    assert r == 0
+    assert message == 'no b'
+
+  test 'takes an exception by a union of types, Error and any', ->
+    var messages: String[]
+    try
+      throw Fail('boom')
+    catch e: NotFound | Fail
+      messages.push "caught #{e.message}"
+    finally
+      messages.push 'finally'
+    try
+      throw Oops('any')
+    catch e: Error
+      messages.push e.message
+    try
+      find 'c'
+    catch e
+      messages.push "any #{e.message}"
+    assert messages == ['caught boom', 'finally', 'any', 'any no c']
+
+  test 'takes what a function that returns never throws, called directly or through a value', ->
+    assert pick(2) == 2
+    assert_throws IndexError('not positive'), -> pick(0)
+
+    # T cannot be inferred from never.
+    assert_throws<IndexError, Int> IndexError('through a value'), -> call_value(fail)
+
+describe 'a try', ->
+  test 'gives a union of the values of its body and its catch', ->
+    var values: String[]
+    for fails in [false, true]
+      x :=
+        try
+          may_fail fails
+        catch e
+          'a'
+      values.push x.to_string()
+    for fails in [false, true]
+      x :=
+        try
+          may_fail(fails) == 1 then 'one'  # fmt: skip
+        catch e
+          2
+      values.push x?.to_string() else 'none'
+    assert values == ['1', 'a', 'one', '2']
+
+  test 'holds its value while its finally block runs, which may throw', ->
+    assert_throws Oops('from finally'), ->
+      v :=
+        try
+          'a' + 'b'
+        finally
+          throw_from_finally()
+      v
+
+describe 'finally', ->
+  test 'runs after the try block, after a catch, and before an exception goes on', ->
+    seen = []
+    run 'plain', ->
+      try
+        seen.push 'body'
+      finally
+        seen.push 'finally'
+    run 'caught', ->
+      try
+        throw Oops('a')
+      catch e: Oops
+        seen.push "caught #{e.message}"
+      finally
+        seen.push 'finally'
+    run 'not caught', ->
+      try
+        throw Other('b')
+      catch e: Oops
+        seen.push 'never'
+      finally
+        seen.push 'finally'
+    run 'from catch', ->
+      try
+        throw Oops('c')
+      catch e: Oops
+        throw Other("again #{e.message}")
+      finally
+        seen.push 'finally'
+    run 'nested', ->
+      try
+        try
+          throw Oops('d')
+        finally
+          seen.push 'inner finally'
+      catch e: Oops
+        seen.push "outer caught #{e.message}"
+    run 'rethrow', ->
+      try
+        throw Oops('e')
+      catch e
+        throw e
+    assert
+      seen ==
+        [
+          'body'
+          'finally'
+          'caught a'
+          'finally'
+          'finally'
+          'not caught outside: b'
+          'finally'
+          'from catch outside: again c'
+          'inner finally'
+          'outer caught d'
+          'rethrow outside: e'
+        ]
+
+  test 'is a scope of its own, whose locals it releases, also as an exception goes on', ->
+    seen = []
+    run 'normal', ->
+      try
+        seen.push 'body'
+      finally
+        note := ['done']
+        seen.push note[0]
+    run 'unwinding', ->
+      try
+        throw Oops('a')
+      finally
+        note := ['unwinding']
+        seen.push note[0]
+    run 'throws', ->
+      try
+        seen.push 'body'
+      finally
+        note := ['thrown']
+        throw Oops(note[0])
+    assert
+      seen ==
+        ['body', 'done', 'unwinding', 'unwinding outside: a', 'body', 'throws outside: thrown']
+
+  test 'holds a closure that captures its var', ->
+    seen = []
+    run 'captured', ->
+      try
+        throw Oops('c')
+      catch e: Oops
+        caught := [e.message]
+        seen.push "caught #{caught[0]}"
+      finally
+        var n = ['n']
+        n = ['m']
+        k := -> n[0]
+        seen.push k()
+    run 'captured unwinding', ->
+      try
+        throw Oops('d')
+      finally
+        var n = ['n']
+        n = ['m']
+        k := -> n[0]
+        seen.push k()
+    assert seen == ['caught c', 'm', 'm', 'captured unwinding outside: d']
+
+  test 'is a scope of its own in a loop and in a try that gives a value', ->
+    seen = []
+    run 'loop', ->
+      for i in 0..2
+        try
+          seen.push "iteration #{i}"
+        finally
+          note := "#{['after'][0]} #{i}"
+          seen.push note
+    run 'value', ->
+      value :=
+        try
+          ['value']
+        finally
+          note := ['kept']
+          seen.push note[0]
+      seen.push value[0]
+    assert seen == ['iteration 0', 'after 0', 'iteration 1', 'after 1', 'kept', 'value']
+
+  test 'is a scope of its own in a function that yields and one that awaits', ->
+    seen = []
+    seen.push "#{n}" for n in numbers()
+    await later()
+    assert seen == ['1', 'generator body', 'generator done', '2', 'async body', 'async done']
+
+  test 'is a scope of its own at the top level', ->
+    assert top_level == ['top level', 'inner']
+    assert note == 'outer'
+
+await run_tests()
