@@ -1,0 +1,152 @@
+# Tuples: made, taken apart by position, in a loop too, compared and ordered by their items, and
+# written as a function literal's return type.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+type Pair = (Int, String)
+
+swap := (t: (String, Int)) ->
+  (s, n) := t
+  (n, s)
+
+first := <T>(t: (T, Int)) ->
+  (item, _) := t
+  item
+
+a := 5
+
+# Its default reads the global a, not the destructured parameter.
+with_default := ((a, b): (Int, Int), y: Int = a) -> y + a + b
+
+class Version
+  args
+    major: Int
+  compare := (other: Version) -> @major.compare(other.major)
+
+largest := <T: Comparable>(xs: T[]) -> xs.max()!
+
+extend Bool
+  compare := (other: Bool) -> (@ then 1 else 0).compare(other then 1 else 0)
+
+first_lower := <T: Comparable>(a: T, b: T) -> (a, 1) < (b, 0)
+
+class Faulty
+  compare := (other: Faulty): Ordering -> throw ValueError('cannot order')
+
+# As a function literal's return type, before the `->` of its body, two or more types in
+# parentheses are a tuple, and a function type is written in parentheses.
+# fmt: off
+twice := (x: Int): (Int, Int) -> (x, x)
+maybe := (x: Int): (Int, String)? ->
+  x > 0 then (x, 'positive') else nil
+
+# fmt: on
+adder := (): ((Int, Int) -> Int) -> (a, b) -> a + b
+
+plus_one := (n: Int): ((Int) -> Int) -> (x) -> x + n
+
+applier := (): (((Int) -> Int) -> Int) -> (f) -> f(5)
+
+# Top-level code, which takes tuples apart into globals.
+pair := ('a', 1)
+
+(n, s) := swap(pair)
+
+var (low, high) = (1, 2)
+
+low += high
+
+(_, second, _) := (true, 'two', 3)
+
+describe 'a tuple', ->
+  test 'is taken apart into globals', ->
+    assert "#{n} #{s}" == '1 a'
+    assert low == 3
+    assert second == 'two'
+
+  test 'is taken apart into locals, nested and with an optional part', ->
+    assert (7) == 7  # fmt: skip
+    (inner, list) := ((1, 2), [3, 4])
+    (one, two) := inner
+    assert one + two + list.length == 5
+    optional: (String, Int?) = ('b', nil)
+    (b, none) := optional
+    assert "#{b} #{none else -1}" == 'b -1'
+    assert first(('z', 9)) == 'z'
+
+  test 'is compared by its items, and keys a map', ->
+    named := (1, 'x')
+    assert named == (1, 'x')
+    absent: (Int, Int)? = nil
+    assert absent == nil
+    assert pair == ('a', 1)
+    assert not pair == ('a', 2)
+    seen: Map<(String, Int), Bool>
+    seen[pair] = true
+    assert seen[('a', 1)] else false
+
+  test 'is taken apart as a parameter, whose default reads a global', ->
+    assert with_default((1, 2)) == 8
+
+describe 'a loop over tuples', ->
+  pairs := [('x', 1), ('y', 2), ('z', 3)]
+
+  # Its parts, like a loop variable, need not be used.
+  test 'takes each apart', ->
+    seen: String[]
+    # fmt: off
+    for (key, value) in pairs
+      seen.push "#{key}=#{value}"
+    for (key, _) at i in pairs
+      seen.push "#{i}: #{key}"
+    seen.push "#{key}" for (key, value) in pairs when value != 2
+
+    # fmt: on
+    assert seen == ['x=1', 'y=2', 'z=3', '0: x', '1: y', '2: z', 'x', 'z']
+
+  test 'takes each apart in a comprehension and a lazy one', ->
+    assert ["#{value * 10}" for (_, value) in pairs] == ['10', '20', '30']
+    assert [key for (key, value) in pairs when value > 1] == ['y', 'z']
+    lazy := ("#{key}#{value}" for (key, value) in pairs when value != 2)
+    assert [each for each in lazy] == ['x1', 'z3']
+
+describe 'tuples', ->
+  test 'order by their items', ->
+    assert (1, 'b') < (1, 'c')
+    assert not (2, 'a') < (1, 'z')
+    assert (1, 'a').compare((1, 'a')) == EQUAL
+    assert (2, 'a').compare((1, 'z')) == GREATER
+    assert (1, 'a') >= (1, 'a')
+    assert min((1, 2), (1, 1)) == (1, 1)
+
+  test 'sort, and sort the keys of sorted_by and max_by', ->
+    pairs := [(2, 'b'), (1, 'z'), (2, 'a'), (1, 'a')]
+    assert pairs.sorted() == [(1, 'a'), (1, 'z'), (2, 'a'), (2, 'b')]
+    assert pairs.sorted_by(((n, s)) -> (-n, s)) == [(2, 'a'), (2, 'b'), (1, 'a'), (1, 'z')]
+    words := ['pear', 'fig', 'apple', 'kiwi']
+    assert words.sorted_by((w) -> (w.count(), w)) == ['fig', 'kiwi', 'pear', 'apple']
+    assert words.max_by((w) -> (w.count(), w))! == 'apple'
+    nested := [((1, 'b'), 2.5), ((1, 'a'), 3.0)]
+    assert nested.sorted() == [((1, 'a'), 3.0), ((1, 'b'), 2.5)]
+
+  test 'order by the compare of a class, an extended type and a bound', ->
+    (_, earliest) := [(Version(2), 1), (Version(1), 2)].sorted()[0]
+    assert earliest == 2
+    assert largest([(1, 'a'), (3, 'b'), (3, 'a')]) == (3, 'b')
+    assert not (true, 1) < (false, 2)
+    assert not first_lower('a', 'a')
+
+  test 'throw what the compare of an item throws', ->
+    assert_throws ValueError('cannot order'), -> (Faulty(), 1) < (Faulty(), 2)
+
+describe 'a function literal', ->
+  test 'returns a tuple, an optional one and a function', ->
+    (x, y) := twice(3)
+    assert x + y == 6
+    assert maybe(-1) == nil
+    (number, sign) := maybe(2)!
+    assert "#{number} #{sign}" == '2 positive'
+    assert adder()(1, 2) == 3
+    assert plus_one(1)(1) == 2
+    assert applier()((x) -> x * 2) == 10
+
+await run_tests()
