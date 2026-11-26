@@ -1,0 +1,232 @@
+# The Core of the comprehensions that make arrays, and of the array literals that spread items, that
+# dump-core prints (see tests/cli/dump_core_comprehensions.args), which the tests below run.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+boom := (n: Int) -> n + 9223372036854775807
+
+# The words noted so far, in the order their values were evaluated.
+notes: String[]
+
+noted := (word: String) ->
+  notes.push word
+  word
+
+taken_notes := ->
+  taken := notes[0..]
+  notes.clear()
+  taken
+
+# Comprehensions over ranges, arrays and Strings, with a guard and an index.
+squares := (n: Int) -> [i * i for i in 0..n]
+
+evens := (items: Int[]) -> [item for item in items when is_even(item)]
+
+is_even := (n: Int) -> n % 2 == 0
+
+placed := (words: String[]) -> ["#{i}#{word}" for word at i in words]
+
+letters := (text: String) -> ["#{char}" for char in text when char != ' ']
+
+# Items taken apart, a comprehension nested in another, and one written `for` first, with
+# statements before its element.
+sums := (pairs: (Int, Int)[]) -> [a + b for (a, b) in pairs]
+
+grid := (n: Int) -> ["#{x}#{y}" for x in 0..n for y in 0..n when x != y]
+
+prefixed := (words: String[]) ->
+  [
+    for word in words
+      loud := word + '!'
+      "#{loud}#{loud.byte_count()}"
+  ]
+
+# An element that skips its item, by `continue`, as a statement of the loop can.
+present := (words: String?[]) ->
+  [
+    for word in words
+      word else continue
+  ]
+
+# Elements converted to the array's items: optionals and interface values.
+interface Named
+  name: String
+
+struct Pet: Named
+  name: String
+
+maybe_items := (items: Int[]): Int?[] -> [item for item in items when item > 0]
+
+named := (names: String[]): Named[] -> [Pet(name) for name in names]
+
+# Spreads in array literals, of arrays, of a range and of a comprehension, with the items around
+# them evaluated in the order they are written.
+spread := (items: Int[]) -> [0, items..., 9]
+
+spread_two := (left: String[], right: String[]) -> [noted('a'), left..., noted('b'), right...]
+
+spread_range := (n: Int) -> [(0..n)..., n]
+
+spread_comprehension := (items: Int[]) -> [-1, [item * 2 for item in items]...]  # fmt: skip
+
+# Spreads of a Set, of a String's Chars and of a Binary's bytes, spreads converted into optionals
+# and into interface values, and a spread in a variadic call, whose arguments the checker gathers
+# into an array literal.
+spread_set := (numbers: Set<Int>): Int[] -> [numbers...]
+
+spread_chars := (text: String): Char[] -> [text...]
+
+spread_bytes := (data: Binary): Byte[] -> [data...]
+
+spread_maybe := (items: Int[]): Int?[] -> [nil, items...]
+
+spread_named := (pets: Pet[]): Named[] -> [Pet('first'), pets...]
+
+counted := (items: Int...) -> items.length
+
+spread_call := (items: Int[]) -> counted(1, items..., 2)
+
+# A comprehension written `for` first whose block returns, which releases the array made so far,
+# or breaks, which ends it with the elements so far; and nested comprehensions that name indexes.
+first_negative := (items: Int[]) ->
+  kept := [
+    for item in items
+      return [item] if item < 0
+      item
+  ]
+  kept
+
+until_zero := (items: Int[]) ->
+  [
+    for item in items
+      break if item == 0
+      item
+  ]
+
+placed_grid := (n: Int) -> ["#{i}#{j}" for x at i in 0..n for y at j in 0..n when x < y]
+
+# A guard of an optional, items taken apart with an index, a spread of an Iter, and a nested
+# comprehension whose elements are converted.
+priced := (names: String[], prices: Map<String, Int>) -> [name for name in names when prices[name]]
+
+placed_sums := (pairs: (Int, Int)[]) ->
+  [
+    for (a, b) at i in pairs
+      a + b + i
+  ]
+
+spread_iter := (items: Iter<Int>) -> [items..., 0]
+
+maybe_grid := (xs: Int[], ys: Int[]): Int?[] -> [x + y for x in xs for y in ys]
+
+# A spread whose source throws after an item is pushed, and a nested element that throws.
+failing_list := (n: Int) -> [boom(n)]
+
+throwing_source := (n: Int) -> ['a', "#{failing_list(n).length}"]
+
+throwing_nested := (items: Int[]) -> ["#{boom(x + y)}" for x in items for y in items]
+
+# Elements evaluated in order, and what throws in an element, a guard and a source, which releases
+# the array made so far.
+ordered := (words: String[]) -> [noted(word) for word in words when asked()]
+
+asked := -> noted('?') == '?'
+
+throwing_element := (items: Int[]) -> ["#{boom(item)}" for item in items]
+
+throwing_guard := (words: String[]) ->
+  [
+    for word in words when boom(word.byte_count()) > 0
+      word + '!'
+  ]
+
+throwing_spread := (words: String[]) -> [words..., "#{boom(1)}"]
+
+# Closures that capture an element's variable.
+readers := (items: Int[]) ->
+  made := [(-> item * 10) for item in items]
+  [reader() for reader in made]
+
+# What is not lowered yet: a lazy comprehension.
+lazily := (items: Int[]) -> (item * 2 for item in items)
+
+describe 'comprehensions', ->
+  test 'over ranges, arrays and Strings, with a guard and an index', ->
+    assert squares(4) == [0, 1, 4, 9]
+    assert evens([1, 2, 3, 4]) == [2, 4]
+    assert placed(['a', 'b']) == ['0a', '1b']
+    assert letters('a b') == ['a', 'b']
+
+  test 'that take items apart, nest, and are written for first', ->
+    assert sums([(1, 2), (3, 4)]) == [3, 7]
+    assert grid(2) == ['01', '10']
+    assert prefixed(['hi']) == ['hi!3']
+
+  test 'whose block returns or breaks', ->
+    assert first_negative([1, -2, 3]) == [-2]
+    assert first_negative([1, 2]) == [1, 2]
+    assert until_zero([1, 2, 0, 3]) == [1, 2]
+
+  test 'nested, naming indexes', -> assert placed_grid(3) == ['01', '02', '12']
+
+  test 'with a guard of an optional, and items taken apart with an index', ->
+    assert priced(['a', 'b'], { 'a': 1 }) == ['a']
+    assert placed_sums([(1, 2), (3, 4)]) == [3, 8]
+
+  test 'nested, whose elements are converted', ->
+    assert maybe_grid([0, 10], [1, 2]) == [1, 2, 11, 12]
+
+  test 'release the array made so far when a nested element throws', ->
+    assert_throws ArithmeticError('integer overflow'), -> throwing_nested([1])
+
+  test 'whose element skips its item', -> assert present(['a', nil, 'b']) == ['a', 'b']
+
+  test 'whose elements are converted', ->
+    assert maybe_items([0, 1, 2]) == [1, 2]
+    assert named(['rex'])[0].name == 'rex'
+
+  test 'evaluate the guard, then the element, for each item', ->
+    notes.clear()
+    assert ordered(['x', 'y']) == ['x', 'y']
+    assert taken_notes() == ['?', 'x', '?', 'y']
+
+  test 'release the array made so far when an element or a guard throws', ->
+    assert_throws ArithmeticError('integer overflow'), -> throwing_element([1])
+    assert_throws ArithmeticError('integer overflow'), -> throwing_guard(['a'])
+
+  test 'with closures that capture the element variable', -> assert readers([1, 2]) == [10, 20]
+
+describe 'spreads', ->
+  test 'of arrays, of a range and of a comprehension', ->
+    assert spread([1, 2]) == [0, 1, 2, 9]
+    assert spread([]) == [0, 9]
+    assert spread_range(3) == [0, 1, 2, 3]
+    assert spread_comprehension([1, 2]) == [-1, 2, 4]
+
+  test 'of a Set, a String and a Binary', ->
+    assert spread_set(Set([2, 1])).sorted() == [1, 2]
+    assert spread_chars('aé') == ['a', 'é']
+    assert spread_bytes(b'xy') == [b'x', b'y']
+
+  test 'of an Iter', -> assert spread_iter([1, 2].iter()) == [1, 2, 0]
+
+  test 'release the array made so far when a source throws', ->
+    assert_throws ArithmeticError('integer overflow'), -> throwing_source(1)
+
+  test 'converted into optionals and interface values', ->
+    assert spread_maybe([1]) == [nil, 1]
+    assert spread_named([Pet('rex')])[1].name == 'rex'
+
+  test 'in a variadic call', -> assert spread_call([5, 6]) == 4
+
+  test 'evaluate the items around them in order', ->
+    notes.clear()
+    assert spread_two(['x'], ['y']) == ['a', 'x', 'b', 'y']
+    assert taken_notes() == ['a', 'b']
+
+  test 'release the array made so far when a later item throws', ->
+    assert_throws ArithmeticError('integer overflow'), -> throwing_spread(['w'])
+
+describe 'what is not lowered yet', ->
+  test 'runs as before', -> assert [x for x in lazily([1, 2])] == [2, 4]
+
+await run_tests()

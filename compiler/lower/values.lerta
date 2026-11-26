@@ -5,8 +5,9 @@ import
   Member, Range, RecordLiteral, TupleItem, TupleLiteral
 from '../ast'
 import '../core/core' as core
+import lower_spreading from './comprehension'
 import lower_expression from './expression'
-import Lowering, type_of, unsupported from './lower'
+import Lowering, type_of from './lower'
 import TextPart from '../lexer/string_literal'
 import is_kind, Type from '../types'
 
@@ -32,17 +33,15 @@ lower_interpolated := (l: Lowering, part: Call) ->
   return lower_expression(l, part) unless is_kind(type_of(l, part), 'Binary')
   lower_expression(l, (part.callee as Member!).object)
 
+# A literal that spreads items pushes each to a new array (see lower_spreading).
 export lower_array := (l: Lowering, array: ArrayLiteral, type: Type): core.Expr ->
+  if array.elements.any(is_spread)
+    return lower_spreading(l, array, type)
   items := [
     for element in array.elements
-      lower_item(l, element)
+      lower_expression(l, element)
   ]
   core.MakeArray(type, items, position: array.position)
-
-# An item of an array literal; a spread, `xs...`, is not lowered yet.
-lower_item := (l: Lowering, element: Expression) ->
-  unsupported 'spread' if is_spread(element)
-  lower_expression(l, element)
 
 export lower_map := (l: Lowering, map: MapLiteral, type: Type): core.Expr ->
   entries := [

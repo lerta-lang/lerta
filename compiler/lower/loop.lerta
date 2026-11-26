@@ -1,6 +1,7 @@
 # Lowers `for`, over a range of Ints, an array, a Binary, a String or an Iter.
 import
-  Call, Comprehension, Declaration, Expression, For, FunctionLiteral, Identifier, Member, Range
+  Call, Comprehension, Declaration, Expression, For, FunctionLiteral, Identifier, Member, Position,
+  Range
 from '../ast'
 import Method from '../checker/member_targets'
 import ExtensionSource from '../checker/methods'
@@ -16,12 +17,19 @@ import char_type, int_type, is_kind, iterable_item, IterType, Type from '../type
 # What the loop goes through is the iterable, or the call of its `iter()` that the checker made (see
 # type_of_iterated). The loop's variable and index are declared for its body.
 export lower_for := (l: Lowering, statement: For): core.Statement ->
-  { variable, index } := statement
-  (source, item_type) := lower_source(l, iterated(l, statement.iterable), index != nil)
+  { variable, index, iterable, position } := statement
+  lower_loop(l, variable, index, iterable, position, -> lower_block(l, statement.body))
+
+# A loop of the variable, and the index, if any, over what the iterable gives, whose body
+# `lower_iteration` lowers once they are declared, as for a comprehension (see lower_pushes).
+export lower_loop := (
+  l: Lowering, variable: Identifier, index: Identifier?, iterable: Expression, position: Position,
+  lower_iteration: () -> core.Block
+): core.Statement ->
+  (source, item_type) := lower_source(l, iterated(l, iterable), index != nil)
   item := declared(l, variable, item_type)
   place := index then declared(l, index, int_type)
-  body := lower_block(l, statement.body)
-  core.For(source, body, variable: item, index: place, position: statement.position)
+  core.For(source, position, variable: item, index: place, body: lower_iteration())
 
 declared := (l: Lowering, name: Identifier, type: Type) ->
   variable := core.Var(type, name: name.name)
