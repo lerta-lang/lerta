@@ -1,0 +1,199 @@
+# The Core of interpolations, of the literals of arrays, maps, anonymous structs and tuples, and of
+# indexes, that dump-core prints (see tests/cli/dump_core_values.args), which run as written.
+noted := (word: String) ->
+  print word
+  word
+
+boom := (n: Int) -> n + 9223372036854775807
+
+# Interpolations of a String and of a Binary, a Binary interpolated as it is, and a Byte's literal.
+greeting := (name: String, n: Int) -> "hi #{name}, #{n}!"
+
+bytes := (word: String, more: Binary) -> b"<#{word}#{more}>"
+
+byte := (): Byte -> b'a'
+
+# Literals of an array, of a map, of an anonymous struct and of a tuple, with their values evaluated
+# in the order they are written.
+listed := (word: String) -> [noted(word), noted('second'), word + '!']
+
+mapped := (word: String) -> { noted('a'): noted(word), 'b': noted('value'), 'a': word + '!' }
+
+recorded := (word: String) -> { y: noted('y'), x: noted(word) }
+
+paired := (word: String) -> (noted(word), noted('item'), 3)
+
+# Items of a tuple, of an array, of a Binary and of a map, a map's default, and slices.
+second := (pair: (String, Int)) ->
+  (_, n) := pair
+  n
+
+first := (pair: (String, Int)) ->
+  (word, _) := pair
+  word
+
+array_item := (items: String[], n: Int) -> items[n]
+
+binary_item := (data: Binary, n: Int) -> data[n]
+
+# A Binary's items at an index and a constant step on from it, as code that reads a word reads them.
+binary_word := (data: Binary, at: Int) -> data[at + 1].to_int() << 8 | data[at - 1].to_int()
+
+map_item := (map: Map<String, Int>, key: String) -> map[key] else -1
+
+defaulted := (map: Map<String, String[]>, key: String) ->
+  map[key, default: [noted('made')]].push('x')
+  (map[key] else []).length
+
+sliced := (items: String[], data: Binary) ->
+  [items[1..].length, items[..1].length, items[..=1].length, data[1..2].length, data[1..].length]
+
+binary_until := (data: Binary) -> data[..=1].length
+
+between := (items: String[]) -> [items[1..2].length, items[1..=2].length]
+
+binary_from := (data: Binary) -> data[2..].length
+
+until_largest := (items: String[]) -> items[..=9223372036854775807].length
+
+# A map's default where the map is a temporary, which is held while the default is evaluated.
+made := -> { 'k': [1] }
+
+temporary_default := (key: String, n: Int) ->
+  made()[key, default: [boom(n)]].push(n)
+  key
+
+# An array literal with a spread is not lowered yet.
+spread_items := (items: Int[]) -> [items..., 1]
+
+# What throws while values are held: an item out of range, a slice out of range, and an item of a
+# literal whose evaluation throws.
+throwing_literal := (word: String) -> [word + '!', "#{boom(1)}"]
+
+throwing_values := (word: String) -> (word + '!', boom(1))
+
+throwing_concat := (word: String) -> "#{word}!#{boom(1)}"
+
+throwing_map := (word: String) -> { 'a': 1, word + '!': boom(1) }
+
+throwing_record := (word: String) -> { a: word + '!', b: boom(1) }
+
+throwing_default := (map: Map<String, Int[]>, word: String) ->
+  map[word + '!', default: [boom(1)]].push(1)
+  map.length
+
+# Items that are converted: nil and Ints into an optional array's items, and a struct into an
+# interface value.
+interface Named
+  name: String
+
+struct Pet: Named
+  name: String
+
+optional_items := (n: Int): Int?[] -> [nil, n, n + 1]
+
+named_items := (word: String): Named[] -> [Pet(word)]
+
+named_values := (word: String): Map<String, Named> -> { 'a': Pet(word) }
+
+converted_parts := (n: Int): (Int?, Named) -> (n, Pet('q'))
+
+# A map whose keys are a union, which each key is boxed into.
+union_keys := (n: Int): Map<Int | String, Int[]> -> { 'b': [2], n * 1: [1] }
+
+union_key := (n: Int) ->
+  map := union_keys(n)
+  map[n, default: []].push(3)
+  "#{(map[n] else []).length} #{map['b']?.length else 0}"
+
+# Items of temporaries, and items of items.
+boxes := (n: Int) -> [Pet("#{n}"), Pet("#{n + 1}")]
+
+temporary_items := (n: Int) -> "#{boxes(n)[1].name} #{[n, n + 1][1]} #{{ 'a': n }['a'] else 0}"
+
+# An item of a map of optional values, and a fallback of a type argument that may be optional.
+optional_values := (map: Map<String, Int?>, key: String) -> map[key] else -1
+
+fallback := <T>(x: T, y: T): T ->
+  held: T? = x
+  held else y
+
+# A Binary's index plus a negative constant, which is not a step.
+binary_back := (data: Binary, at: Int) -> data[at + -1]
+
+binary_before := (data: Binary, at: Int) -> data[at - 1]
+
+# Literals within literals, and an empty array.
+nested_literals := (word: String) -> ((word, (1, word)), { a: { b: [word] } })
+
+nested_text := (word: String) ->
+  (outer, record) := nested_literals(word)
+  (_, inner) := outer
+  (n, last) := inner
+  "#{n}#{last} #{record.a.b}"
+
+empty_items := (): Int[] -> []
+
+# Items and slices of a temporary whose index or bound throws.
+temporary_index := (word: String) -> [word][boom(1)]
+
+temporary_bound := (word: String) -> [word][..boom(1)].length
+
+nested_items := (rows: Int[][], data: Binary[], i: Int) -> rows[i][i] + data[i][i + 1].to_int()
+
+# A record that spreads another, which the checker makes of the fields it reads.
+spread := (record: { x: Int, y: String }) -> { record..., z: 1 }
+
+# A map whose keys find themselves by their own hash and equality.
+struct Key
+  id: Int
+  equals := (other: Key) -> @id == other.id
+  hash := -> @id
+
+keyed := (map: Map<Key, String>, id: Int) -> map[{ id }] else '-'
+
+print "#{greeting('ann', 3)} #{bytes('w', b'xy').length} #{byte()}"
+print listed('first')
+print mapped('w')
+print recorded('x')
+print paired('w')
+print "#{second(('a', 7))} #{array_item(['a', 'b'], 1)} #{binary_item(b'xyz', 2)}"
+print "#{map_item({ 'k': 5 }, 'k')} #{defaulted(Map(), 'k')} #{defaulted({ 'k': ['a', 'b'] }, 'k')}"
+print sliced(['a', 'b', 'c'], b'xyz')
+print binary_until(b'xyz')
+print "#{first(('a', 7))} #{binary_word(b'xyz', 1)} #{between(['a', 'b', 'c'])}"
+print "#{temporary_default('k', 1)} #{temporary_default('z', 0)} #{spread_items([1]).length}"
+print "#{optional_items(1).length} #{named_items('rex')[0].name} #{spread({ x: 1, y: 'y' }).z}"
+print keyed(Map([(Key(1), 'one')]), 1)
+(maybe, named) := converted_parts(5)
+print "#{named_values('rex')['a']?.name else '-'} #{maybe else 0} #{named.name} #{union_key(4)}"
+print optional_values({ 'a': nil }, 'a')
+print "#{fallback<Int?>(nil, 2) else 0} #{fallback<String?>('s', nil) else '-'}"
+print binary_back(b'xyz', 1)
+print "#{nested_text('w')} #{empty_items().length} #{binary_before(b'xyz', 1)}"
+print "#{temporary_items(1)} #{nested_items([[1], [2, 3]], [b'a', b'xyz'], 1)}"
+print map_item({ 'k': 1 }, 'z')
+for attempt in 0..19
+  try
+    case attempt
+      when 0 then print(array_item(['a'], 3))
+      when 1 then print(binary_item(b'x', -1))
+      when 2 then print(sliced(['a'], b'x'))
+      when 3 then print(throwing_literal('w'))
+      when 4 then print(throwing_values('w'))
+      when 5 then print(throwing_concat('w'))
+      when 6 then print(throwing_map('w'))
+      when 7 then print(throwing_default(Map(), 'w'))
+      when 8 then print(binary_from(b'x'))
+      when 9 then print(until_largest(['a']))
+      when 10 then print(temporary_default('z', 1))
+      when 11 then print(binary_word(b'xyz', 2))
+      when 12 then print(binary_word(b'xyz', 9223372036854775807))
+      when 13 then print(binary_word(b'xyz', -9223372036854775807 - 1))
+      when 14 then print(temporary_index('w'))
+      when 15 then print(temporary_bound('w'))
+      when 16 then print(binary_back(b'xyz', 0))
+      when 17 then print(throwing_record('w'))
+      else print(binary_before(b'xyz', -9223372036854775807 - 1))
+  catch error
+    print error.message

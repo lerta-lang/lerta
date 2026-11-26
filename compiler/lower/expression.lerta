@@ -1,11 +1,11 @@
 # Lowers expressions: literals, names, operators, conversions, and the tests of nil and of types
 # (`else`, `!`, `is` and casts).
 import
-  ArrayLiteral, Await, binary_literal_bytes, BinaryOperation, BooleanLiteral, Call, Case, Cast,
-  Coalesce, Comprehension, Conditional, Expression, FloatLiteral, FunctionLiteral, Identifier, If,
-  Index, IntegerLiteral, Interpolation, is_nil_test, IsTest, Jump, MapLiteral, Member, NilLiteral,
-  Position, RecordLiteral, RegexLiteral, Return, StringLiteral, This, Throw, Try, TupleItem,
-  TupleLiteral, UnaryOperation, Unwrap, Yield
+  ArrayLiteral, Await, BinaryOperation, BooleanLiteral, Call, Case, Cast, Coalesce, Comprehension,
+  Conditional, Expression, FloatLiteral, FunctionLiteral, Identifier, If, Index, IntegerLiteral,
+  Interpolation, is_nil_test, IsTest, Jump, MapLiteral, Member, NilLiteral, Position, RecordLiteral,
+  RegexLiteral, Return, StringLiteral, This, Throw, Try, TupleItem, TupleLiteral, UnaryOperation,
+  Unwrap, Yield
 from '../ast'
 import Constant from '../checker/constants'
 import EnumValue from '../checker/member_targets'
@@ -16,9 +16,12 @@ import lower_call, lower_member from './call'
 import Lowering, type_of, unsupported, variable_of from './lower'
 import literal_text from '../scalar_literals'
 import lower_case from './case'
+import
+  lower_array, lower_index, lower_interpolation, lower_map, lower_record, lower_tuple,
+  lower_tuple_item
+from './values'
 import boolean, bound, negation, value_block from './nodes'
 import lower_condition, lower_if from './statement'
-import TextPart from '../lexer/string_literal'
 import
   bool_type, inner_of, IterType, is_float, is_kind, never_type, OptionalType, settles_into, Type,
   UnionType
@@ -75,12 +78,13 @@ lower_value := (l: Lowering, written: Expression): core.Expr ->
     when BooleanLiteral, FloatLiteral, IntegerLiteral
       core.Constant(type, position, text: literal_text(expression, type))
     when StringLiteral then lower_string(l, expression, type, position)
-    when Interpolation
-      if is_kind(type, 'Byte')
-        return core.Constant(type, position, text: "#{binary_literal_bytes(expression)![0]}")
-      only := expression.parts.first()
-      unsupported 'interpolation' if expression.parts.length != 1 or only is not TextPart
-      core.Text(type, position, bytes: only.bytes)
+    when Interpolation then lower_interpolation(l, expression, type)
+    when ArrayLiteral then lower_array(l, expression, type)
+    when MapLiteral then lower_map(l, expression, type)
+    when RecordLiteral then lower_record(l, expression, type)
+    when TupleLiteral then lower_tuple(l, expression, type)
+    when TupleItem then lower_tuple_item(l, expression, type)
+    when Index then lower_index(l, expression, type)
     when Identifier then lower_identifier(l, expression, type)
     when This then core.Read(type, position, variable: l.this!)
     when Call then lower_call(l, expression, type)
@@ -116,11 +120,6 @@ lower_value := (l: Lowering, written: Expression): core.Expr ->
 # What lowering does not lower yet, by its kind.
 kind_name := (expression: Expression) ->
   case expression
-    when Index then 'index'
-    when ArrayLiteral then 'array literal'
-    when MapLiteral then 'map literal'
-    when RecordLiteral then 'record'
-    when TupleLiteral, TupleItem then 'tuple'
     when Comprehension then 'comprehension'
     when FunctionLiteral then 'function literal'
     when RegexLiteral then 'regex'

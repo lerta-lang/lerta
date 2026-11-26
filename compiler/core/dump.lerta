@@ -7,10 +7,10 @@ import NodeFacts, ProgramWide from '../checker/shared'
 import module_functions, trace_name from '../module_functions'
 import lower_function_or_throw, Unsupported from '../lower/lower'
 import
-  Assign, Block, BuiltinCallee, Call, Callee, Cast, Constant, Construct, Convert, ConvertKind,
-  Discard, Do, Expr, ExternCallee, Field, FunctionCallee, Holds, If, InstanceCallee, InterfaceRead,
-  Jump, Let, MethodCallee, Nil, Operate, Present, Property, Read, Return, Statement, Text, Unary,
-  Unwrap, ValueCallee, Var, While
+  Assign, Block, BuiltinCallee, Call, Callee, Cast, Concat, Constant, Construct, Convert,
+  ConvertKind, Discard, Do, Expr, ExternCallee, Field, FunctionCallee, Holds, If, InstanceCallee,
+  InterfaceRead, Item, Jump, Let, MakeArray, MakeMap, MakeValues, MethodCallee, Nil, Operate,
+  Present, Property, Read, Return, Slice, Statement, Text, Unary, Unwrap, ValueCallee, Var, While
 from './core'
 import quote_bytes from '../dumps'
 import format_type, Type from '../types'
@@ -131,6 +131,39 @@ write_expression := (lines: String[], expression: Expr, indent: String): void ->
     when InterfaceRead
       line "interface member #{expression.index}"
       write_expression lines, expression.object, inner
+    when Concat
+      line 'concat'
+      for part in expression.parts
+        write_expression lines, part, inner
+    when MakeArray
+      line 'array'
+      for item in expression.items
+        write_expression lines, item, inner
+    when MakeMap
+      line 'map'
+      for entry in expression.entries
+        lines.push "#{inner}entry"
+        write_expression lines, entry.key, inner + INDENT
+        write_expression lines, entry.value, inner + INDENT
+    when MakeValues
+      line 'values'
+      for argument in expression.values
+        lines.push "#{inner}value #{argument.name}"
+        write_expression lines, argument.value, inner + INDENT
+    when Item
+      line 'item'
+      write_expression lines, expression.object, inner
+      write_expression lines, expression.index, inner
+      if default := expression.default
+        lines.push "#{inner}default"
+        write_expression lines, default, inner + INDENT
+    when Slice
+      line "slice #{expression.inclusive then '..=' else '..'}"
+      write_expression lines, expression.object, inner
+      for (name, bound) in [('start', expression.start), ('end', expression.end)]
+        if bound
+          lines.push "#{inner}#{name}"
+          write_expression lines, bound, inner + INDENT
     when Construct
       line 'construct'
       for argument in expression.arguments

@@ -60,13 +60,17 @@ export generate_map := (g: Generator, map: MapLiteral) ->
 # only then, which the map then holds.
 generate_put_default := (
   g: Generator, map: String, key: String, type: MapType, default_value: Expression
+) -> emit_put_default(g.ir, map, key, type, -> generate(g, default_value))
+
+# As generate_put_default, of the default that `default_value` gives, owned.
+export emit_put_default := (
+  ir: IrBuilder, map: String, key: String, type: MapType, default_value: () -> String
 ) ->
-  ir := g.ir
   place := emit_find(ir, map, key, type)
   found := ir.is_not_null(place)
   held := emit_held_at(ir, place, found, type)
   put := ->
-    value := generate(g, default_value)
+    value := default_value()
     emit_set_at ir, emit_place(ir, map, key, type), value, type
     value
   emit_branch(ir, ir_type(ir.program, type.value), ir.negate(found), put, held)
@@ -101,7 +105,7 @@ generate_slice := (g: Generator, object: Expression, range: Range) ->
 
 # The end that `a..=end` stops before, `end + 1`, or for the largest Int that Int itself, which no
 # array or Binary reaches, so that the slice throws as one out of range does.
-past_end := (ir: IrBuilder, end: String) ->
+export past_end := (ir: IrBuilder, end: String) ->
   following := ir.assign("add i64 #{end}, 1")
   is_largest := ir.assign("icmp eq i64 #{end}, #{MAX_INT}")
   ir.assign("select i1 #{is_largest}, i64 #{end}, i64 #{following}")

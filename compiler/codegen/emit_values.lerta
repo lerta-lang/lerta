@@ -1,0 +1,157 @@
+# Emits what makes values of the builtin types and reads their items, in Core (see emit).
+import
+  Concat, Constant, Expr, Item, MakeArray, MakeMap, MakeValues, Operate, Slice
+from '../core/core'
+import apply_binary from './operator'
+import
+  emit_array_new, emit_array_slice, emit_checked_items, emit_get_from, emit_is_out_of_range,
+  emit_length, emit_push
+from './array'
+import emit_put_default, past_end from './collection'
+import Emitter, emit, reading_all, taking_all from './emit'
+import emit_exception_check, emit_exception_check_if, holding, while_holding from './exceptions'
+import Generator from './generator'
+import emit_record, emit_values from './heap_object'
+import emit_release_value from './lerta_ir'
+import emit_map_get, emit_map_new, emit_map_set from './map'
+import INDEX_OUT_OF_RANGE, throw_if from './runtime_errors'
+import
+  emit_binary_get_unless, emit_binary_length, emit_binary_out_of_range, emit_binary_slice,
+  emit_concat
+from './string'
+import ArrayType, is_kind, MapType, RecordType, Type from '../types'
+
+# The parts, taken over, joined.
+export emit_concat_node := (e: Emitter, concat: Concat) ->
+  taking_all(e, concat.parts, (operands) -> emit_concat(e.g.ir, operands))
+
+# The array is held while its items are evaluated, which may throw, rather than each item while
+# the later ones are, which would release them all at each check; it takes each item, which is then
+# released.
+export emit_make_array := (e: Emitter, make: MakeArray) ->
+  g := e.g
+  ir := g.ir
+  type := make.type as ArrayType!
+  array := emit_array_new(ir, type.element)
+  push_all := ->
+    for item in make.items
+      value := emit(e, item)
+      emit_push ir, array, value, type.element
+      emit_release_value ir, value, item.type
+  while_holding g, array, type, push_all
+  array
+
+# The map is held while its entries are evaluated, as an array is its items; it takes each key and
+# value, which are then released.
+export emit_make_map := (e: Emitter, make: MakeMap) ->
+  g := e.g
+  ir := g.ir
+  type := make.type as MapType!
+  map := emit_map_new(ir, ir.program, type)
+  set_all := ->
+    for entry in make.entries
+      { key, value } := entry
+      key_operand := emit(e, key)
+      value_operand := holding(g, key_operand, key.type, -> emit(e, value))
+      emit_map_set ir, map, key_operand, value_operand, type
+      emit_release_value ir, key_operand, key.type
+      emit_release_value ir, value_operand, value.type
+  while_holding g, map, type, set_all
+  map
+
+# The values, taken over, laid out as the type's: an anonymous struct's by their names, a tuple's in
+# order.
+export emit_make_values := (e: Emitter, make: MakeValues) ->
+  ir := e.g.ir
+  { type } := make
+  values := [argument.value for argument in make.values]
+  taking_all(e, values, (operands) ->
+    unless type is RecordType
+      return emit_values(ir, type, operands)
+    named := Map([(argument.name, operand) for (argument, operand) in make.values.zip(operands)])
+    emit_record(ir, type, named)
+  )
+
+# The object and the index are read, and released after the item is taken; an index out of range
+# throws, and a key not in a map gives nil.
+export emit_item := (e: Emitter, item: Item) ->
+  object_type := item.object.type
+  return emit_binary_item(e, item) if is_kind(object_type, 'Binary')
+  reading_all(e, [item.object, item.index], (operands) ->
+    (object, index) := (operands[0], operands[1])
+    if object_type is MapType
+      return emit_map_item(e, object, index, object_type, item.default)
+    emit_array_item(e.g, object, index, item.type)
+  )
+
+# The value at the key, or nil, or the default, evaluated and put where the key is not there; a
+# hash or an equality that throws is fatal (see emit_own_call).
+emit_map_item := (e: Emitter, map: String, key: String, type: MapType, default: Expr?) ->
+  ir := e.g.ir
+  unless default
+    return emit_map_get(ir, map, key, type)
+  emit_put_default(ir, map, key, type, -> emit(e, default))
+
+emit_array_item := (g: Generator, array: String, index: String, type: Type) ->
+  items := emit_checked_items(g.ir, array, index)
+  taken := emit_get_from(g.ir, items, index, type, true)
+  emit_exception_check_if g, emit_is_out_of_range(g.ir, items)
+  taken
+
+# The byte is read from the base of a stepped index, its step on (see binary_step).
+emit_binary_item := (e: Emitter, item: Item) ->
+  g := e.g
+  ir := g.ir
+  (base, step) := binary_step(item.index)
+  reading_all(e, [item.object, base], (operands) ->
+    (binary, at) := (operands[0], operands[1])
+    position :=
+      if step == 0
+        at
+      else
+        apply_binary g, '+', at, "#{step}", base.type
+    outside := emit_binary_out_of_range(ir, binary, position)
+    byte := emit_binary_get_unless(ir, binary, at, step, outside)
+    throw_if g, outside, INDEX_OUT_OF_RANGE
+    byte
+  )
+
+# A Binary's index `x + c` or `x - c` of a constant `c` not below 0, as code that reads a word
+# writes it, is `x` and a step of `c` or `-c`, which the byte is read on from `x`'s address (see
+# emit_binary_get); another index is its own base.
+binary_step := (index: Expr): (Expr, Int) ->
+  operate := index as Operate else return (index, 0)
+  constant := operate.right as Constant else return (index, 0)
+  step := constant.text.parse_int() else return (index, 0)
+  return (index, 0) if operate.operator not in ['+', '-'] or step < 0
+  (operate.left, operate.operator == '+' then step else -step)
+
+# The runtime copies the items or the bytes, and throws where the range is not the array's or the
+# Binary's.
+export emit_slice := (e: Emitter, slice: Slice) ->
+  g := e.g
+  ir := g.ir
+  { object, start, end, inclusive } := slice
+  is_array := object.type is ArrayType
+  parts: Expr[] = [object]
+  parts.push start if start
+  parts.push end if end
+  reading_all(e, parts, (operands) ->
+    sequence := operands[0]
+    first := start then operands[1] else '0'
+    last :=
+      if end
+        written := operands.last()!
+        inclusive then past_end(ir, written) else written
+      else if is_array
+        emit_length ir, sequence
+      else
+        emit_binary_length ir, sequence
+    sliced :=
+      if is_array
+        emit_array_slice ir, sequence, first, last
+      else
+        emit_binary_slice ir, sequence, first, last
+    emit_exception_check g
+    sliced
+  )

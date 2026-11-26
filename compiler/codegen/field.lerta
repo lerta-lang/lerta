@@ -5,8 +5,8 @@ import emit_length from './array'
 import generate_borrowed from './borrowing'
 import Generator from './generator'
 import
-  emit_borrowed_field, emit_field_pointer, emit_member_dispatch, emit_record_field,
-  emit_weak_object, field_named, record_field_index
+  emit_borrowed_field, emit_field_pointer, emit_member_dispatch, emit_value_at, emit_weak_object,
+  field_named, record_field_index
 from './heap_object'
 import EnumValue, InterfaceProperty, Method, Property, PropertyKind from '../checker/member_targets'
 import info_of from '../checker/object_types'
@@ -18,16 +18,19 @@ import emit_release, emit_release_value, emit_retain, emit_retain_value, ir_type
 import emit_map_length from './map'
 import emit_binary_length from './string'
 import DEAD_OBJECT, throw_if from './runtime_errors'
-import InterfaceType, ObjectType, OptionalType, RecordType, Type, UnionType from '../types'
+import
+  InterfaceType, ObjectType, OptionalType, RecordType, TupleType, Type, UnionType
+from '../types'
 import emit_narrowed_owned from './local'
 import generate, type_of from './expression'
 
-# A field's value, of a class, a struct or an anonymous struct; the object is released if it is
-# owned, and the value retained.
+# A field's value, of a class, a struct or an anonymous struct, or a tuple's item, named by its
+# place; the object is released if it is owned, and the value retained.
 read_field := (g: Generator, object: String, type: Type, name: String, is_owned: Bool) ->
   ir := g.ir
-  if type is RecordType
-    value := emit_record_field(ir, object, type, name)
+  if type is RecordType | TupleType
+    index := type is RecordType then record_field_index(type, name) else name.parse_int()!
+    value := emit_value_at(ir, object, type, index)
     if is_owned
       emit_release_value ir, object, type
     return value
@@ -59,8 +62,8 @@ export held_field := (g: Generator, object: String, type: ObjectType, name: Stri
   field_type := field_named(info, name).type!
   g.ir.load(ir_type(g.code.program, field_type), pointer, field_tag(g.ir, field_type))
 
-# A field of a class, a struct or an anonymous struct, or one that every member of a union has,
-# of the object, which is released if it is owned.
+# A field of a class, a struct or an anonymous struct, a tuple's item, or one that every member of
+# a union has, of the object, which is released if it is owned.
 export read_any_field := (
   g: Generator
   object: String
