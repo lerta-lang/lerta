@@ -1,0 +1,136 @@
+# Generic classes and structs: an instance for each set of type arguments, written or inferred;
+# bounds, which may name the other type parameters and which an extend may satisfy; members of
+# instances of their own; and the instances that methods and extends make.
+import describe, run_tests, test from '../lib/test'
+
+class Stack<T>
+  items: T[] = []
+  push := (item: T) -> @items.push(item)
+  pop := (): T -> @items.pop()
+  size := -> @items.length
+
+struct Pair<A, B>
+  first: A
+  second: B
+  swap := (): Pair<B, A> -> Pair(first: @second, second: @first)
+
+class Least<T: Comparable>
+  args
+    var item: T
+  offer := (other: T) -> @item = other if other < @item
+
+# A bound may name the other type parameters.
+struct Source<T, I: Iterable<T>>
+  items: I
+  first := (): T? -> @items.iter().next()
+
+interface Named
+  name: () -> String
+
+struct Labeled<T: Named>
+  item: T
+  label := -> "<#{@item.name()}>"
+
+# An extend may give what a bound asks for.
+extend Int
+  name := -> "number #{@}"
+
+# Written before the extends are in effect.
+struct Tagged
+  labeled: Labeled<Int>
+
+# A generic class whose initializers pass at its definition gives their types to every view.
+class Shown<T: Stringable>
+  args
+    value: T
+  text := "#{@value}!"
+
+view := <U: Stringable>(shown: Shown<U>) -> shown.text
+
+class Extended<T>
+  n := 0
+
+# An extend's method makes instances of its own, as a generic method does.
+extend<T> Extended<T>
+  m := (x: Extended<Extended<T>>?) -> 0
+
+# A method's own type parameter makes instances of its own.
+class WithMethod<T>
+  m := <U>(x: WithMethod<U[]>?): Int -> 0
+
+# A type argument that holds a type parameter in a larger type is no error where it leads back to
+# no instance: the B of a Chain holds no Chain, so Chain<Int, Int[]> holds a Chain<Int, Int[]>
+# again.
+struct Chain<A, B>
+  first: A
+  more: Chain<A, A[]>?
+
+# What Node.unused saw.
+var unused_seen: Bool[]
+
+# A member may be of an instance whose type arguments are its type parameters alone, in any order,
+# or hold none of them.
+class Node<T>
+  args
+    value: T
+    next: Node<T>?
+    cache: Node<Int>?
+  size := (): Int -> @next == nil then 1 else 2
+
+  # A method's own type parameter may be in a larger instance: the method has an instance for each.
+  count := <U>(items: Node<U[]>): Int -> items.value.length
+
+  # A local's type in a method's body is not a member's: the instance is made only if it is used.
+  unused := ->
+    deeper: Node<Node<T>>? = nil
+    unused_seen.push deeper == nil
+
+describe 'a generic class or struct', ->
+  test 'has an instance for each set of type arguments, written or inferred', ->
+    s := Stack<Int>()
+    s.push 1
+    s.push 2
+    assert s.pop() == 2
+    assert s.size() == 1
+    p := Pair(first: 1, second: 'a')
+    assert p.second == 'a'
+    words: Stack<String> = Stack()
+    words.push 'w'
+    assert words.pop() == 'w'
+
+  test 'takes type arguments that satisfy its bounds', ->
+    least: Least<Int> = Least(3)
+    least.offer n for n in [5, 1, 2]
+    assert least.item == 1
+    assert Source<String, String[]>(['a', 'b']).first()! == 'a'
+
+  test 'takes a type argument whose extend satisfies its bound', ->
+    assert Labeled(7).label() == '<number 7>'
+    assert Tagged({ item: 8 }).labeled.label() == '<number 8>'
+
+  test 'gives the types of its initializers to every view', -> assert view(Shown(1)) == '1!'
+
+describe 'the instances of a generic class', ->
+  test 'that an extend or a method makes, larger ones too', ->
+    assert Extended<Int>().m(nil) == 0
+    assert WithMethod<Int>().m<Int>(nil) == 0
+
+  test 'may hold a larger type argument that leads back to no instance', ->
+    inner := Chain<Int, Int[]>(first: 2, more: nil)
+    assert Chain<Int, String>(first: 1, more: inner).more!.first == 2
+
+  test 'of its own may be its members', ->
+    node := Node(value: 'a', next: Node('b'))
+    assert node.size() == 2
+    pair := Pair(first: 1, second: 'one').swap()
+    assert pair.first == 'one'
+    assert pair.swap().first == 1
+
+  test 'of a method are made for each larger instance its type parameter makes', ->
+    assert Node('a').count(Node([1, 2])) == 2
+
+  test "are not made for an unused local's type", ->
+    Node('a').unused()
+    assert unused_seen == [true]
+
+await run_tests()
