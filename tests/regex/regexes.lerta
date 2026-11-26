@@ -1,0 +1,207 @@
+# The methods of a Regex and of a Match, String's split and replace by a Regex or a String, flags,
+# and regular expression literals.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+# Top-level code: a literal, a literal as the argument of a call without parentheses, and
+# divisions after values.
+re := /(?<key>\w+)\s*=\s*(\d+)/
+
+var shown_by_call = ''
+
+remember := (r: Regex) -> shown_by_call = r.pattern
+
+remember /x+y/
+
+total := 10
+
+count := 2
+
+divided := total / count
+
+divided_twice := total / count / 1
+
+divided_grouped := (total + 0) / count
+
+divided_indexed := [total][0] / count
+
+describe 'find_all', ->
+  all := (pattern: String, text: String) -> [m.text() for m in Regex(pattern).find_all(text)]
+
+  # And after another at its end, where an empty match may follow it, as JavaScript does.
+  test 'goes on after an empty match a code point on', ->
+    assert all('\d+', 'a1b22c333') == ['1', '22', '333']
+    assert all('a*', 'baaac') == ['', 'aaa', '', '']
+    assert all('x*', 'aé') == ['', '', '']
+    assert all('x*', '') == ['']
+    assert all('\b', 'ab cd') == ['', '', '', '']
+    assert all('(?m)^', "a\nb\n") == ['', '', '']
+
+describe 'split', ->
+  split := (pattern: String, text: String) -> text.split(Regex(pattern))
+
+  # As JavaScript's.
+  test 'splits nothing off at an empty match at the end or where a piece starts', ->
+    assert split(',', 'a,b,,c') == ['a', 'b', '', 'c']
+    assert split(',', ',a,') == ['', 'a', '']
+    assert split(',', '') == ['']
+    assert split('x*', 'abc') == ['a', 'b', 'c']
+    assert split('x*', 'aé') == ['a', 'é']
+    assert split('\s+', '  a b  ') == ['', 'a', 'b', '']
+    assert split('', 'ab') == ['a', 'b']
+    assert split('b*', 'abba') == ['a', 'a']
+    assert split('x*', '') == ['']
+    assert split('[\d-]', 'a1-b') == ['a', '', 'b']
+    assert 'a1b22c'.split(/\d+/) == ['a', 'b', 'c']
+    assert 'éa'.split(/x*/) == ['é', 'a']
+
+describe 'replace', ->
+  test 'by a Regex takes its text as it is, or a function of each Match', ->
+    groups := Regex('(\w)(\d)?')
+    assert 'a1 b c2'.replace(groups, '[$1]') == '[$1] [$1] [$1]'
+    assert
+      'a1 b c2'.replace(groups, (m) -> "<#{m.group(2) else '-'}#{m.group(1)!}>") == '<1a> <-b> <2c>'
+    assert 'a1'.replace(/\d/, '$0$') == 'a$0$'
+    assert 'abc'.replace(/(?<n>b)/, (m) -> m.named('n')!.to_upper()) == 'aBc'
+    assert 'none here'.replace(Regex('\d'), '#') == 'none here'
+
+  test 'by a Regex replaces each empty match', ->
+    assert 'ab'.replace(Regex('x*'), '-') == '-a-b-'
+    assert 'éa'.replace(Regex('x*'), '-') == '-é-a-'
+    assert ''.replace(Regex('x*'), '-') == '-'
+    assert 'baaac'.replace(Regex('a*'), (m) -> "<#{m.text()}>") == '<>b<aaa><>c<>'
+
+  # Given each as a Match of it alone.
+  test "by a function replaces a String's occurrences", ->
+    replaced :=
+      'a-b-c'.replace('-', (m) -> "[#{m.text()}#{m.groups().length}#{m.before().count()}]")
+    assert replaced == 'a[-11]b[-13]c'
+    assert 'aXbX'.replace('X', '.') == 'a.b.'
+    assert 'x'.replace('-', (m) -> '?') == 'x'
+    assert 'éaéaé'.replace('a', (m) -> "<#{m.before()}|#{m.after()}>") == 'é<é|éaé>é<éaé|é>é'
+    assert 'aaa'.replace('aa', (m) -> '#') == '#a'
+    assert_throws ValueError('no group named x'), ->
+      'abc'.replace('b', (m) -> m.named('x') else '-')
+    assert_throws ValueError('replace of an empty part'), -> 'x'.replace('', (m) -> '?')
+
+describe 'a Match', ->
+  found := -> Regex('(?<word>[a-z]+)(?<number>\d+)?').find('42 ab end')!
+
+  test 'gives its text, what is before and after it, and its groups', ->
+    match := found()
+    assert match.text() == 'ab'
+    assert match.before() == '42 '
+    assert match.after() == ' end'
+    assert Regex('é').find('aéb')!.after() == 'b'
+    assert match.group(1)! == 'ab'
+    assert match.group(2) == nil
+    assert match.groups() == ['ab', 'ab', nil]
+
+  test 'gives its named groups, nil for one that took no part', ->
+    match := found()
+    assert match.named('word') == 'ab'
+    assert match.named('number') == nil
+    assert_throws ValueError('no group named other'), -> match.named('other')
+
+  test 'throws for a group out of range', ->
+    match := found()
+    assert_throws IndexError('index out of range'), -> match.group(3)
+    assert_throws IndexError('index out of range'), -> match.group(-1)
+
+describe 'a Regex', ->
+  test 'tests a text, and gives its pattern', ->
+    assert Regex('b+').test('abbc')
+    assert not Regex('^b').test('abbc')
+    assert Regex('(?i)K').pattern == '(?i)K'
+
+  test 'of groups nested 1000 deep gives each', ->
+    nested := Regex('('.repeat(1000) + 'a' + ')'.repeat(1000))
+    assert nested.find('xa')!.groups().length == 1001
+
+  # Over which backtracking takes exponential time.
+  test 'matches a pattern in linear time', ->
+    assert not Regex('(a*)*b').test('a'.repeat(5000))
+    assert not Regex('(a|aa)*c').test('a'.repeat(5000))
+
+  # As `(?ims)` before it would.
+  test 'applies its flags to the whole pattern', ->
+    flagged := Regex(pattern: '^b.c$', flags: 'ms')
+    assert flagged.pattern == '^b.c$'
+    assert flagged.flags == 'ms'
+    assert flagged.test("a\nb\nc")
+    assert Regex(pattern: 'hello', flags: 'i').test('HELLO')
+    assert not Regex(pattern: '(?-i)h', flags: 'i').test('H')
+    assert Regex(pattern: '^b$', flags: 'm').test("a\nb")
+    assert Regex(pattern: 'a.b', flags: 's').test("a\nb")
+    assert Regex(pattern: 'a', flags: '').flags.is_empty()
+    assert Regex(pattern: 'A.B', flags: 'si').flags == 'si'
+    assert Regex(pattern: 'é', flags: 'i').find('xÉ')!.text() == 'É'
+
+  test 'throws for invalid flags', ->
+    unknown := ValueError("invalid regular expression flags: unknown flag 'x': flags are ims")
+    assert_throws unknown, -> Regex(flags: 'x', pattern: 'a')
+    assert_throws ValueError("invalid regular expression flags: flag 'i' given twice"), ->
+      Regex(flags: 'ii', pattern: 'a')
+    assert_throws unknown, -> Regex(pattern: '(', flags: 'x')
+
+# A `/` starts one where no value is before it, and after a value where whitespace is before it and
+# none after, as a call's argument; any other `/` divides.
+describe 'a regular expression literal', ->
+  show := (r: Regex) -> r.pattern
+
+  many := (texts: String[]) ->
+    [
+      for text in texts
+        /b+/.find(text)?.text() else '-'
+    ]
+
+  same := -> /once/
+
+  test 'is a Regex, compiled as the program is', ->
+    found := re.find('width = 42')!
+    assert found.named('key')! == 'width'
+    assert found.group(2)! == '42'
+    assert re.pattern == '(?<key>\w+)\s*=\s*(\d+)'
+    assert re.flags.is_empty()
+
+  # Its pattern as written, a `\/` too.
+  test 'takes a slash and a backslash escaped', ->
+    assert /a\/b/.test('xa/by')
+    assert /a\/b/.pattern == 'a\/b'
+    assert /[\/]+/.find('a//b')!.text() == '//'
+    assert /a\\/.test('a\')
+    assert /a\\\/b/.test('a\/b')
+
+  test 'takes its flags, the letters right after it', ->
+    assert /hello/i.test('HELLO')
+    assert /^b.c$/ms.test("a\nb\nc")
+    assert /^b.c$/ms.flags == 'ms'
+
+  test 'is used where any value is', ->
+    assert [m.text() for m in /\d/.find_all('a1b2')] == ['1', '2']
+    assert [/a/, /b/i].map((r) -> r.test('AB')).to_array() == [false, true]
+    assert /\d+/.find('ab12')!.text() == '12'
+    assert show(/x+y/) == 'x+y'
+    assert shown_by_call == 'x+y'
+    assert /x/.find('axb')!.groups() == ['x']
+    assert /a/.test('cat')
+    assert /é+/.find('aéé')!.text() == 'éé'
+    words := ['ab', 'b']
+    assert [
+      words[0]
+      /b/.pattern
+    ] == ['ab', 'b']
+    assert many(['abb', 'c', 'bbb']) == ['bb', '-', 'bbb']
+
+  test 'leaves a `/` after a value, spaced or not, to divide', ->
+    assert divided == 5
+    assert divided_twice == 5
+    assert divided_grouped == 5
+    assert divided_indexed == 5
+
+  test 'is made once, where it is first evaluated, and is the same Regex each time after', ->
+    assert same() == same()
+    regexes := [/in loop/ for _ in 0..3]
+    assert regexes[0] == regexes[1]
+    assert regexes[1] == regexes[2]
+
+await run_tests()

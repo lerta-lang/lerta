@@ -1,0 +1,156 @@
+# How a Regex searches: it passes over the bytes that no match may start with; it searches a long
+# text with the Pike VM and a short one by backtracking, which find the same; and it searches again
+# and again with the same threads, finding what a Regex of its own would.
+import describe, run_tests, test from '../lib/test'
+
+# Each pattern, a text, and what it finds there, after how many code points, or `-`: a start beyond
+# ASCII, by its lead byte; a start after an assertion, which may hold; a class that holds code
+# points beyond ASCII; a fold beyond ASCII; and a pattern that matches the empty text, which may
+# start anywhere, the end too.
+first_bytes :=
+  (/é+/, 'abc déé x', "'éé' after 5")
+  (/[à-ê]x/, 'aaa êx', "'êx' after 4")
+  (/(?i)k+/, "ab \u{212A}k", "'Kk' after 3")
+  (/\bfoo/, 'xfoo foo', "'foo' after 5")
+  (/(?m)^b/, "ab\nb", "'b' after 3")
+  (/\Ab/, 'ab', '-')
+  (/x*/, 'abc', "'' after 0")
+  (/x*$/, 'abc', "'' after 3")
+  (/(a|b)?c/, 'zzc', "'c' after 2")
+  (/[^a]/, 'aaé', "'é' after 2")
+  (/\P{L}/, 'abc1', "'1' after 3")
+  (/z/, 'abc', '-')
+  (/[\u{10000}-\u{10FFFF}]/, 'ab😀', "'😀' after 2")
+  (/\B./, 'ab c', "'b' after 1")
+  (/(?i)ſ/, 'xS', "'S' after 1")
+  (/(|a)b/, 'zzab', "'ab' after 2")
+
+# Each pattern, and what it finds in the short text: its groups, after how many code points.
+long_and_short :=
+  (/(\w+)=(\d+)?/, "['k=', 'k', 'nil'] after 0")
+  (/\b(?:GET|POST) \/(\w+)/, "['GET /items', 'items'] after 3")
+  (/(a|ab)(c|bcd)(d*)/, "['abcd', 'a', 'bcd', ''] after 14")
+  (/x*/, "[''] after 0")
+  (/é+/, "['éé'] after 24")
+  (/zz/, '-')
+  (/(a*)*/, "['', ''] after 0")
+  (/(|a)+/, "['', ''] after 0")
+  (/(a|)+b/, "['ab', 'a'] after 14")
+  (/(a|ab)*?(b*)/, "['', 'nil', ''] after 0")
+  (/(a*?)(a*)/, "['', '', ''] after 0")
+  (/((a)|b)*c/, "['abc', 'b', 'a'] after 14")
+  (/[a-zé]+/, "['k'] after 0")
+  (/[^\s\d.]+/, "['k='] after 0")
+  (/[=-é]+/, "['k='] after 0")
+  (/(ab|cd)+?d?/, "['ab', 'ab'] after 14")
+  (/(\b(a)|b)+c/, "['abc', 'b', 'a'] after 14")
+
+short := 'k= GET /items abcd x=42 éé aab abbc'
+
+padding := 300000
+
+long := '.'.repeat(padding) + short
+
+shown := (re: Regex, text: String) ->
+  if found := re.find(text)
+    groups := [g else 'nil' for g in found.groups()]
+    "#{groups} after #{found.before().count() % padding}"
+  else
+    '-'
+
+texts := (re: Regex, text: String) -> [m.text() for m in re.find_all(text)]
+
+reused := /(\w+)=(\d+)?/
+
+# The groups that the reused Regex finds in the text, or nil.
+groups_of := (text: String): String[]? ->
+  found := reused.find(text) else return nil
+  [g else 'nil' for g in found.groups()]
+
+describe 'a search', ->
+  test 'passes over the bytes that no match may start with', ->
+    for (re, text, expected) in first_bytes
+      result :=
+        if found := re.find(text)
+          "#{found.text().to_literal()} after #{found.before().count()}"
+        else
+          '-'
+
+      # With the pattern, so that a failure names it.
+      assert "#{re.pattern}: #{result}" == "#{re.pattern}: #{expected}"
+
+  test 'of all matches passes over them too', ->
+    assert texts(/é|b/, 'aébxé') == ['é', 'b', 'é']
+    assert texts(/x*/, 'ab') == ['', '', '']
+    assert texts(/a|/, 'ba') == ['', 'a', '']
+
+describe 'a long text', ->
+  # Past what backtracking searches.
+  test 'is searched by the Pike VM, which finds what backtracking finds in a short one', ->
+    for (re, expected) in long_and_short
+      # With the pattern, so that a failure names it.
+      assert "#{re.pattern}: #{shown(re, short)}" == "#{re.pattern}: #{expected}"
+      assert "#{re.pattern}: #{shown(re, long)}" == "#{re.pattern}: #{expected}"
+      short_texts := texts(re, short)
+      long_texts := texts(re, long)
+      assert short_texts == long_texts[(long_texts.length - short_texts.length)..]
+
+  # The program of `(a|b)+c` has 6 joins, so a text of 43689 bytes is the longest that backtracking
+  # searches, and that of `c`, a literal, has the start alone, so one of 262143.
+  test 'right at the most pairs that backtracking follows, and just past it, finds the same', ->
+    # Each pattern, the length of the text, and the length of the match: the whole text, or `c`.
+    cases :=
+      (/(a|b)+c/, 43688, 43688)
+      (/(a|b)+c/, 43689, 43689)
+      (/(a|b)+c/, 43690, 43690)
+      (/c/, 262142, 1)
+      (/c/, 262143, 1)
+      (/c/, 262144, 1)
+    for (re, length, expected) in cases
+      text := 'b'.repeat(length - 3) + 'abc'
+      assert [m.text().count() for m in re.find_all(text)] == [expected]
+
+  # Between the two words of its bits.
+  test 'is searched with classes at the edges of ASCII as a short one is', ->
+    edges := "a?@AB\x7F\u{80}é"
+    cases := [
+      (/[?-A]+/, ['?@A'])
+      (/[\u{7F}-\u{80}]+/, ["\x7F\u{80}"])
+      (/[^a-z?.]+/, ["@AB\x7F\u{80}é"])
+    ]
+    for (re, expected) in cases
+      assert texts(re, edges) == expected
+      assert texts(re, '.'.repeat(padding) + edges) == expected
+
+  test 'of a nested loop with no match is ended by backtracking', ->
+    assert not /(a*)*b/.test('a'.repeat(5000))
+
+describe 'a Regex searched again', ->
+  # A search after another, of any outcome, on a longer or a shorter text, or within the loop of its
+  # own find_all.
+  test 'finds what a Regex of its own would', ->
+    assert groups_of('a long text with key=42 in it') == ['key=42', 'key', '42']
+    assert groups_of('none') == nil
+    assert groups_of('k=') == ['k=', 'k', 'nil']
+    assert groups_of('x=7') == ['x=7', 'x', '7']
+    assert not reused.test('...')
+    assert reused.test('y=1')
+    seen: String[]
+    for found in reused.find_all('a=1 b= c=3')
+      inner := reused.find('z=9')!
+      seen.push "#{found.text()} #{inner.text()} #{reused.test('-')}"
+    assert seen == ['a=1 z=9 false', 'b= z=9 false', 'c=3 z=9 false']
+
+  test 'gives the slot of a SAVE in a loop back across alternatives', ->
+    loop := /((a)|b)*c\b/
+    assert [g else 'nil' for g in loop.find('xabac abc')!.groups()] == ['abac', 'a', 'a']
+    assert [g else 'nil' for g in loop.find('bbc')!.groups()] == ['bbc', 'b', 'nil']
+
+  test 'reads the text at hand in assertions', ->
+    edge := /^\w+$/
+    assert not edge.test('long word here')
+    assert edge.test('ab')
+    assert not edge.test('a b')
+    assert edge.test('abc')
+
+await run_tests()
