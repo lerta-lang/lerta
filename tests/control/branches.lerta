@@ -1,0 +1,234 @@
+# Branches: `if` and `else if`, postfix `if` and `unless`, `until`, an `if` that gives a value
+# wherever an expression may start, branches that give no value, bindings in conditions, and `pass`.
+import describe, run_tests, test from '../lib/test'
+
+struct A
+  x: Int
+
+struct B
+  y: Int
+
+class Empty
+  pass
+
+struct Nothing
+  pass
+
+describe 'an if', ->
+  test 'runs the first branch whose condition holds, through else if, as a statement', ->
+    log: String[]
+    for n in 0..4
+      if n == 0
+        log.push 'zero'
+      else if n == 1
+        log.push 'one'
+      else if n == 2
+        log.push 'two'
+      else
+        log.push 'many'
+    assert log == ['zero', 'one', 'two', 'many']
+
+  test 'gives the value of the first branch whose condition holds, through else if', ->
+    words := [
+      for n in 0..4
+        if n == 0
+          'zero'
+        else if n == 1
+          'one'
+        else if n == 2
+          'two'
+        else
+          'many'
+    ]
+    assert words == ['zero', 'one', 'two', 'many']
+
+  test 'written postfix runs its statement where the condition holds', ->
+    log: String[]
+    for n in 0..4
+      log.push 'big' if n > 2
+    log.push 'small' if 1 < 2
+    log.push 'never' if false
+    assert log == ['big', 'small']
+
+  # As a case is: an argument in a block or in parentheses, an item of an array, an operand of a
+  # prefix or a binary operator, a trailing argument on the line, and a branch of another if.
+  test 'is an expression wherever one may start', ->
+    add := (a: Int, b: Int) -> a + b
+    pick := (n: Int) ->
+      sum := add
+        if n > 0
+          n
+        else if n == 0
+          100
+        else
+          -n
+        1
+      inside := add(
+        if n > 1
+          10
+        else
+          20
+        2
+      )
+      items := [
+        if n > 2
+          'big'
+        else
+          'small'
+      ]
+      operand := 1 + if n > 3
+        1000
+      else
+        0
+      negated := not if n > 0
+        false
+      else
+        true
+      minus := -if n > 4
+        n
+      else
+        0
+      nested :=
+        if n > 0
+          if n > 4
+            'many'
+          else
+            'few'
+        else
+          'none'
+      var trailing = 0
+      set := (a: Int, b: Int) -> trailing = a + b
+      set n, if n > 1
+        n
+      else
+        1
+      "#{[sum, inside, operand, minus, trailing]} #{items} #{negated} #{nested}"
+    assert pick(1) == "[2, 22, 1, 0, 2] ['small'] true few"
+    assert pick(5) == "[6, 12, 1001, -5, 10] ['big'] true many"
+    assert pick(0) == "[101, 22, 1, 0, 1] ['small'] false none"
+
+  test 'gives a union of the values of its branches', ->
+    values := [
+      for flag in [true, false]
+        x :=  # fmt: skip
+          if flag
+            1
+          else
+            'a'
+        "#{x}"
+    ]
+    assert values == ['1', 'a']
+
+  # In either branch, as the last statement of a function, as any value there is.
+  test 'discards a nil that ends a branch that gives no value', ->
+    log: String[]
+    sign := (x: Int) ->
+      if x > 0
+        log.push 'positive'
+      else
+        nil
+    negative := (x: Int) ->
+      if x < 0
+        nil
+      else
+        log.push 'not negative'
+    nested := (x: Int) ->
+      if x > 0  # fmt: skip
+        log.push 'nested positive'
+      else
+        if x < 0
+          log.push 'nested negative'
+        else
+          nil
+    for x in [1, 0]
+      sign x
+      negative x
+      nested x
+    assert log == ['positive', 'not negative', 'nested positive', 'not negative']
+
+describe 'a binding in a condition', ->
+  test 'of a postfix if gives the value to its statement', ->
+    find := (m: Map<String, Int>, key: String) ->
+      return value * 2 if value := m[key]
+      -1
+    assert find({ 'a': 3 }, 'a') == 6
+    assert find({ 'a': 3 }, 'b') == -1
+
+  test 'of a postfix while gives each value to its statement', ->
+    xs := [3, 2, 1]
+    next := -> not xs.is_empty() then xs.pop()
+    var last = 0
+    last = x while x := next()
+    assert last == 3
+
+describe 'unless and until', ->
+  test 'returns where its condition does not hold, narrowing what follows', ->
+    described := (n: Int?) ->
+      return 'none' unless n
+      "got #{n + 1}"
+    assert described(nil) == 'none'
+    assert described(2) == 'got 3'
+
+  # After the block too, as the block returns.
+  test 'narrows where its condition does not hold', ->
+    size := (v: A | B) ->
+      return v.y unless v is A
+      v.x
+    assert size(A(3)) == 3
+    assert size(B(4)) == 4
+
+  test 'written postfix runs its statement where the condition does not hold', ->
+    log: String[]
+    log.push 'block' unless 1 > 2
+    log.push 'skipped' unless 1 < 2
+    assert log == ['block']
+
+  test 'until loops while its condition does not hold, postfix and as a block', ->
+    var n = 0
+    n += 3 until n >= 10
+    assert n == 12
+    seen: Int[]
+    until n == 0
+      seen.push n
+      n -= 4
+      n = 0 if n < 0
+    assert seen == [12, 8, 4]
+
+describe 'pass', ->
+  # Which is void; the test runs each form, as there is nothing to see.
+  test 'does nothing alone in a block or as the body of a function literal', ->
+    noop := -> pass
+    ignore := (_: Int) -> pass
+    handlers := [-> pass, noop]
+    try
+      throw ValueError('ignored')
+    catch _: ValueError
+      pass
+    if handlers.length > 1
+      pass
+    for _ in handlers
+      pass
+    while false
+      pass
+    noop()
+    ignore 1
+    handler() for handler in handlers
+    assert handlers.length == 2
+
+  test 'declares a class or a struct without members', ->
+    assert [Empty(), Empty()].length == 2
+    assert Nothing() == Nothing()
+
+  # The test runs each form, as there is nothing to see.
+  test 'is a body in brackets, and before else', ->
+    calls := (f: () -> void) ->
+      f()
+      1
+    assert calls(-> pass) == 1
+    callbacks := { done: -> pass }
+    callbacks.done()
+    handlers: (() -> void)[]
+    chosen := handlers.is_empty() then -> pass else -> pass
+    chosen()
+
+await run_tests()

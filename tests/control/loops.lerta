@@ -1,0 +1,304 @@
+# Loops and jumps: while and its narrowing, break and continue, compound assignments whose value
+# jumps, and tries whose blocks jump, return or end with statements.
+import sleep from 'std:time'
+import describe, run_tests, test from '../lib/test'
+
+class Node
+  args
+    v: Int
+    next: Node?
+
+struct Box
+  item: Int | String
+
+struct Failed
+  message: String
+
+# The map that the compound assignments read.
+NAMES := { 'a': 'x' }
+
+fail := (): String -> throw Failed('failed')
+
+describe 'a while', ->
+  test 'loops while its condition holds', ->
+    seen: Int[]
+    var n = 0
+    while n < 3
+      seen.push n
+      n += 1
+    assert seen == [0, 1, 2]
+
+  test 'written postfix loops its statement', ->
+    var m = 1
+    m *= 2 while m < 100
+    assert m == 128
+
+  test 'is left by break and goes on by continue', ->
+    seen: Int[]
+    var k = 0
+    while true
+      k += 1
+      continue if k % 2 == 1
+      seen.push k
+      break if k >= 6
+    assert seen == [2, 4, 6]
+
+  test 'nested in a for breaks its own loop', ->
+    seen: Int[]
+    for i in 0..3
+      for j in 0..3
+        break if j > i
+        seen.push i * 10 + j
+    assert seen == [0, 10, 11, 20, 21, 22]
+
+describe 'the body of a while', ->
+  # As the then branch of an if is, until the body assigns the var.
+  test 'is narrowed where its condition holds', ->
+    walk := (start: Node?) ->
+      seen: Int[]
+      var m = start
+      while m != nil
+        seen.push m.v
+        m = m.next
+      seen
+    list := Node(v: 1, next: Node(v: 2, next: Node(v: 3, next: nil)))
+    assert walk(list) == [1, 2, 3]
+
+  test 'is narrowed by a test of the var', ->
+    log: String[]
+    walk_by_test := (start: Node?) ->
+      var n = start
+      while n
+        log.push "#{n.v}"
+        n = n.next
+        log.push "#{n != nil}"
+    walk_by_test Node(v: 1, next: Node(v: 2, next: Node(v: 3, next: nil)))
+    assert log == ['1', 'true', '2', 'true', '3', 'false']
+
+  test 'is narrowed by is, and by a postfix condition', ->
+    log: String[]
+    var value: Int | String = 'abc'
+    while value is String
+      log.push value.to_upper()
+      value = 3
+    assert log == ['ABC']
+    var count: Int? = 0
+    count = count + 1 while count != nil and count < 3
+    assert count == 3
+
+  # Which nothing assigns.
+  test 'stays narrowed for a field path and a parameter after a continue', ->
+    drain := (box: Box, limit: Int?) ->
+      var rounds = 0
+      var result = 0
+      while box.item is Int and limit != nil
+        rounds += 1
+        continue if rounds < 2
+        result = box.item + limit
+        break
+      result
+    assert drain({ item: 1 }, 10) == 11
+
+  test 'keeps a parameter narrowed in a nested loop, and narrows both operands of not over or', ->
+    nested := (x: Int?, y: Int?) ->
+      seen: Int[]
+      var i = 0
+      while not (x == nil or y == nil) and i < 1
+        while i < 2
+          seen.push x + y + i
+          i += 1
+      seen
+    assert nested(1, 2) == [3, 4]
+
+describe 'a compound assignment whose value jumps', ->
+  test 'returns by else from the function', ->
+    with_fallback := (key: String) ->
+      var acc = 'start' + '!'
+      acc += NAMES[key] else return acc
+      acc
+    assert with_fallback('a') == 'start!x'
+    assert with_fallback('b') == 'start!'
+
+  test 'returns by then and else from the function', ->
+    with_then_else := (key: String) ->
+      var acc = 'then' + '!'
+      acc += NAMES[key] then 'found' else return acc
+      acc
+    assert with_then_else('a') == 'then!found'
+    assert with_then_else('b') == 'then!'
+
+  test 'returns from an arm of a case', ->
+    with_case := (n: Int) ->
+      var acc = 'n' + '='
+      acc +=
+        case n  # fmt: skip
+          when 1 then 'one'
+          else return acc
+      acc
+    assert with_case(1) == 'n=one'
+    assert with_case(2) == 'n='
+
+  test 'continues and breaks a loop', ->
+    var acc = ''
+    for i in [1, 2, 3, 4]
+      var s = 'i' + "#{i}"
+      s += i == 2 then (continue) else '.'  # fmt: skip
+      s += NAMES['missing'] else break if i == 4
+      s += NAMES['a'] else break
+      acc += s
+    assert acc == 'i1.xi3.x'
+
+  test 'returns a var that a closure reads', ->
+    captured := (key: String) ->
+      var acc = 'captured' + '!'
+      get := -> acc
+      acc += NAMES[key] else return get()
+      get()
+    assert captured('a') == 'captured!x'
+    assert captured('b') == 'captured!'
+
+  test 'continues a loop by then and else', ->
+    var total = 'total' + ':'
+    for i in [1, 2, 3]  # fmt: skip
+      total += i == 2 then (continue) else "#{i}"
+    assert total == 'total:13'
+
+  # The var is left as it was.
+  test 'throws through a try that catches it, or out of the function', ->
+    var acc = 'throw' + '!'
+    var message = ''
+    try
+      acc += fail()
+    catch e: Failed
+      message = e.message
+    assert message == 'failed'
+    assert acc == 'throw!'
+    out_of_function := ->
+      var out = 'out' + '!'
+      out += fail()
+      out
+    var caught = ''
+    try
+      out_of_function()
+    catch e: Failed
+      caught = e.message
+    assert caught == 'failed'
+
+  test 'returns from inside a loop', ->
+    in_loop_return := (key: String) ->
+      var acc = 'loop' + '!'
+      for _ in [1]  # fmt: skip
+        acc += NAMES[key] else return acc
+      acc
+    assert in_loop_return('a') == 'loop!x'
+    assert in_loop_return('b') == 'loop!'
+
+describe 'a try', ->
+  # As an if whose branches all jump does; so does one whose finally throws.
+  test 'whose block and catches all jump ends the branch, which narrows what follows', ->
+    log: Int[]
+    f := (x: Int?) ->
+      if x == nil
+        try
+          return
+        catch _: ArithmeticError
+          return
+      log.push x + 1
+    f 1
+    f nil
+    assert log == [2]
+
+  test 'whose finally throws ends the branch, which narrows what follows', ->
+    log: String[]
+    g := (x: Int?) ->
+      if x == nil
+        try
+          log.push 'no value'
+        finally
+          throw ValueError('nil')
+      x + 1
+    assert g(2) == 3
+    var message = ''
+    try
+      g nil
+    catch error: ValueError
+      message = error.message
+    assert message == 'nil'
+    assert log == ['no value']
+
+  test 'whose block and catches continue or break ends the round, which narrows what follows', ->
+    values: String?[] = ['a', nil, 'b']
+    seen: String[]
+    for x in values
+      if x == nil
+        try
+          continue
+        catch _: ArithmeticError
+          break
+      seen.push x + '!'
+    assert seen == ['a!', 'b!']
+
+  # A try in its catch among them, as an if would.
+  test 'that ends a function whose every path returns gives it its return type', ->
+    f := (x: Int?): Int ->
+      try
+        return 1 if x == nil
+        return 2
+      catch _: ValueError
+        try
+          return 3
+        catch _: ArithmeticError
+          return 4
+    assert f(nil) == 1
+    assert f(5) == 2
+
+  # Its blocks ending with calls, awaits or statements, a try in a catch among them, and a catch
+  # that uses the exception it takes.
+  test 'that is not the last statement runs', ->
+    log: String[]
+    halve := (x: Int) -> x / 2
+    f := (x: Int) ->
+      try
+        halve x
+      catch _: ArithmeticError
+        try
+          await sleep(0)
+        catch _: ValueError
+          log.push 'unreachable'
+      log.push 'after'
+      try
+        log.push "#{10 / x}"
+      catch error: ArithmeticError
+        log.push error.message
+    await f(4)
+    await f(0)
+    assert log == ['after', '2', 'after', 'division by zero']
+
+  # In the try block or a catch, as the last statement of a function.
+  test 'discards a nil that ends a block that gives no value', ->
+    log: String[]
+    inverse := (x: Int) ->
+      try
+        log.push "#{10 / x}"
+      catch _: ArithmeticError
+        nil
+    checked := (x: Int) ->
+      try
+        nil
+      catch _: ArithmeticError
+        log.push 'unreachable'
+    caught := (x: Int) ->
+      try
+        log.push "#{10 / x}"
+      catch _: ArithmeticError
+        if x > 0
+          log.push 'unreachable'
+        else
+          nil
+    for x in [1, 0]
+      inverse x
+      checked x
+      caught x
+    assert log == ['10', '10']
+
+await run_tests()
