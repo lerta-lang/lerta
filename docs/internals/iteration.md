@@ -89,7 +89,7 @@ Fusion generates the loop's source in place (`compiler/codegen/fusion.lerta`), s
 
 ### Deferred locals
 
-- A `:=` local is not declared, and its value is generated at the read instead, as if written there (`defers_to_read`), so that the loop or the method there fuses it in turn, where:
+- A local that is neither a `var` nor weak, with its type written or not, is not declared, and its value is generated at the read instead, as if written there (`defers_to_read`), so that the loop or the method there fuses it in turn, where:
   - its value is one that a loop fuses: a call of a function that yields, a lazy comprehension, or `map` and `filter` given a function literal;
   - the parts of it that are evaluated before its loop could not change in between (see [inlined methods](#inlined-methods));
   - it is read once, in its own scope, as what a loop or a comprehension goes through, or as the object of a method;
