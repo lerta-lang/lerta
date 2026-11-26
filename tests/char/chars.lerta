@@ -1,0 +1,190 @@
+# Chars: string literals of one code point where one is expected, compared and ordered by their
+# numbers, moved by Ints, converted from integers, gone through as the code points of Strings, and
+# written as literals in arrays.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+NOT_SCALAR := ValueError('not a Unicode scalar value')
+
+extend Char
+  is_vowel := -> @ in ['a', 'e', 'i', 'o', 'u']
+
+describe 'a Char', ->
+  test 'is a string literal of one code point where one is expected', ->
+    accent: Char? = 'é'
+    assert accent!.to_int() == 233
+    last: Char = "\u{10FFFF}"
+    assert last.to_int() == 1114111
+    assert [c == '€' for c in 'x€'] == [false, true]
+
+  test 'compares and orders by its number', ->
+    a: Char = 'a'
+    accent: Char = 'é'
+    assert
+      [a == 'a', a != accent, a < accent, accent <= 'é', '😀' > accent] ==
+        [true, true, true, true, true]
+    assert a.compare('b') == LESS
+    assert a.compare('a') == EQUAL
+    last := 0x10FFFF.to_char()!
+    assert last > a
+    assert last > 0xFFFF.to_char()!
+
+  test 'is its number', ->
+    a: Char = 'a'
+    accent: Char = 'é'
+    assert [a.to_int(), accent.to_int(), 0x3042.to_char()!.to_int()] == [97, 233, 12354]
+
+  test 'hashes alike as an equal Char made otherwise', ->
+    a: Char = 'a'
+    assert a.hash() == 0x61.to_char()!.hash()
+
+  test 'is a key of a map and an item of a set', ->
+    names: Map<Char, String>
+    names['é'] = 'e acute'
+    names['😀'] = 'grinning face'
+    assert
+      [names['é'] else '-', names['😀'] else '-', names['x'] else '-'] ==
+        ['e acute', 'grinning face', '-']
+    literal: Map<Char, String> = { 'é': 'e acute' }
+    assert literal['é'] == 'e acute'
+    seen := Set<Char>(['a', 'é', 'a'])
+    assert seen.length == 2
+    assert 'é' in seen
+    assert 'b' not in seen
+
+  test 'is a case pattern', ->
+    kind := (c: Char) ->
+      case c
+        when 'a', 'b' then 'early'
+        when 'é' then 'e acute'
+        when "\u{1F600}" then 'face'
+        else 'other'
+    assert [kind('a'), kind('é'), kind('😀'), kind('z')] == ['early', 'e acute', 'face', 'other']
+
+  test 'is a pattern written as it reads, and an argument written as an escape', ->
+    named := (c: Char) -> c == '😀' then 'grinning face' else 'other'
+    assert named("\u{1F600}") == 'grinning face'
+
+  test 'is an item, a member of a union and optional', ->
+    chars: Char[] = ['x', 'é', '😀']
+    assert [c.to_int() for c in chars] == [120, 233, 128512]
+    accent: Char = 'é'
+    either: Char | Int = accent
+    assert either is Char
+    maybe: Char? = nil
+    lookup: Map<String, Char> = { 'k': 'é' }
+    found := lookup['k']
+    assert maybe == nil
+    assert found! == 'é'
+    assert maybe else 'x' == 'x'
+
+  # As it is for a Byte.
+  test 'is no string literal where a Char or a String may be', ->
+    either: Char | String = 'a'
+    assert either is String
+
+  test 'is extended', ->
+    a: Char = 'a'
+    assert a.is_vowel()
+    assert not 0x62.to_char()!.is_vowel()
+
+describe 'a Char moved by an Int', ->
+  test 'is another Char, as hiragana to katakana', ->
+    katakana := (c: Char) -> c in 'ぁ'..='ゖ' then c + 0x60 else c  # fmt: skip
+    assert [katakana(c).to_string() for c in 'ひらがな!'].join() == 'ヒラガナ!'
+    z: Char = 'z'
+    assert [(z - 25).to_string(), (z + 1).to_string()] == ['a', '{']
+
+  test 'is assigned back to a variable', ->
+    var c: Char = 'a'
+    c += 2
+    c -= 1
+    assert c == 'b'
+
+  test 'throws into the surrogates, below 0 and beyond the last Char', ->
+    surrogate_edge: Char = "\u{D7FF}"
+    above: Char = "\u{E000}"
+    zero: Char = "\0"
+    last: Char = "\u{10FFFF}"
+    assert_throws NOT_SCALAR, -> surrogate_edge + 1
+    assert_throws NOT_SCALAR, -> above - 1
+    assert_throws NOT_SCALAR, -> zero - 1
+    assert_throws NOT_SCALAR, -> last + 1
+
+  test 'throws past what an Int holds', ->
+    last: Char = "\u{10FFFF}"
+    assert_throws ArithmeticError('integer overflow'), -> last + 9223372036854775807
+
+describe 'to_char', ->
+  test 'gives each edge of the scalar values, from Int and from narrower types', ->
+    byte: Byte = b'a'
+    assert
+      [0.to_char()!.to_int(), 0xD7FF.to_char()!.to_int(), 0xE000.to_char()!.to_int()] ==
+        [0, 55295, 57344]
+    assert [0x10FFFF.to_char()!.to_int(), byte.to_char().to_int()] == [1114111, 97]
+
+  test 'is nil for the surrogates, below 0 and beyond the last Char', ->
+    assert -1.to_char() == nil
+    assert 0xD800.to_char() == nil
+    assert 0xDFFF.to_char() == nil
+    assert 0x110000.to_char() == nil
+
+  test 'converts from each integer type', ->
+    minus_one: Int8 = -1
+    zero: UInt64 = 0
+    narrow_minus: Int32 = -1
+    wide: UInt32 = 0x1F600
+    half: Int16 = 0x41
+    unsigned_half: UInt16 = 0xFFFF
+    assert minus_one.to_char() == nil
+    assert zero.wrapping_sub(1).to_char() == nil
+    assert narrow_minus.to_char() == nil
+    assert wide.to_char()?.to_int() == 128512
+    assert half.to_char()?.to_int() == 65
+    assert unsigned_half.to_char()?.to_int() == 65535
+
+describe 'the Chars of a String', ->
+  # A Char gives each back as its text.
+  test 'are its code points', ->
+    text := 'aé€😀'
+    chars: Char[] = [c for c in text]
+    assert [c.to_string() for c in chars] == ['a', 'é', '€', '😀']
+    assert chars == ['a', 'é', '€', '😀']
+    first := text.iter().next()
+    assert first == 'a'
+    assert "#{first}" == 'a'
+    assert chars.map((c) -> c.to_string()).to_array().join() == text
+
+  test 'of each length of UTF-8 sequence go there and back', ->
+    edges := "\0\x7F\u{80}\u{7FF}\u{800}\u{FFFF}\u{10000}\u{10FFFF}"
+    assert [c.to_int() for c in edges] == [0, 127, 128, 2047, 2048, 65535, 65536, 1114111]
+    assert [c.to_string() for c in edges].join() == edges
+
+  # The text of an ASCII Char is made once, and kept for each later one.
+  test 'that are ASCII each have a text that holds that Char alone', ->
+    assert [code for code in 0..0x80 when [c for c in code.to_char()!.to_string()] != [code.to_char()!]].is_empty()  # fmt: skip
+
+describe 'an array of Chars', ->
+  # As a String is: in single quotes, or in double quotes with escapes for a quote and a control
+  # character.
+  test 'is written with each as the literal that gives it', ->
+    chars: Char[] = ['a', 'é', '€', '😀', "'", "\n", "\0", '"']
+    assert chars.to_string() == "['a', 'é', '€', '😀', \"'\", \"\\n\", \"\\0\", '\"']"
+    assert chars.length == 8
+    assert "#{[c for c in 'xy']}" == "['x', 'y']"
+    nested: Char[][] = [['a'], []]
+    assert nested.to_string() == "[['a'], []]"
+    empty: Char[]
+    assert empty.to_string() == '[]'
+
+  # By the bytes of each one's text in the array's; U+007F is a control character.
+  test 'writes the first and last Char of each length of UTF-8 sequence', ->
+    edges: Char[] = ["\x7F", "\u{80}", "\u{7FF}", "\u{800}", "\u{FFFF}", "\u{10000}", "\u{10FFFF}"]
+    assert edges.to_string().binary.length == 52
+    assert [[c].to_string().binary.length - 4 for c in edges] == [6, 2, 2, 3, 3, 4, 4]
+
+  test 'of a union whose members are all Literal is written', ->
+    c: Char = 'a'
+    items: (Char | Int)[] = [c, 1]
+    assert items.to_string() == "['a', 1]"
+
+await run_tests()
