@@ -334,6 +334,32 @@ yielded_local := (n: Int) ->
   total += item for item in pair
   total
 
+# A local of a call of a function that yields, whose argument is evaluated where it is declared and
+# whose body runs as the loop goes, and a loop that returns while the function holds a String.
+logged_counting := (log: String[], n: Int) ->
+  log.push 'started'
+  yield n
+
+ordered_local := (n: Int) ->
+  log: String[]
+  pair := logged_counting(log, logged(log, n))
+  log.push 'between'
+  log.push "#{item}" for item in pair
+  log
+
+logged := (log: String[], n: Int) ->
+  log.push 'argument'
+  n
+
+holding := (n: Int) ->
+  held := "#{n}!"
+  yield n
+  yield held.byte_count()
+
+returned_early := (n: Int) ->
+  return item for item in holding(n)
+  0
+
 placed_local := (items: Int[]) ->
   doubled := items.map((item) -> item * 2)
   var total = 0
@@ -387,8 +413,8 @@ lazy_local := (items: Int[]) ->
   total += n for n in doubled
   total
 
-# What is not lowered yet: a loop over a call of a function literal that yields, and over a lazy
-# comprehension.
+# A loop over a call of a function literal that yields, which Core goes through as an Iter, and
+# what is not lowered yet: a loop over a lazy comprehension.
 yielded := ->
   var total = 0
   for n in (->
@@ -514,17 +540,24 @@ describe 'sources that codegen does not take in place', ->
 
   test 'map given a function literal, with an index', -> assert placed_map([1, 2]) == 4
 
-describe 'what is not lowered yet', ->
-  test 'loops over what codegen takes in place, and locals of it read once', ->
+describe 'sources that codegen takes in place, which Core goes through as Iters', ->
+  test 'loops over them, and locals of them read once', ->
     assert mapped([1, 2]) == 6
     assert filtered([1, 2, 3]) == 4
     assert mapped_local([1, 2]) == 6
     assert yielded_local(3) == 7
     assert placed_local([1, 2]) == 4
+    assert yielded() == 3
 
+  test
+    'evaluate the arguments of a local where it is declared, and release what is left on return'
+    ->
+      assert ordered_local(4) == ['argument', 'between', 'started', '4']
+      assert returned_early(7) == 7
+
+describe 'what is not lowered yet', ->
   test 'runs as before', ->
     assert lazy_local([1, 2]) == 6
-    assert yielded() == 3
     assert lazily([1, 2]) == 6
 
 await run_tests()
