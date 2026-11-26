@@ -139,3 +139,9 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: `platform_dump_check` in `test/cli/build.lerta` looks for any call of `lerta_platform_member` in the dump, which std makes on its own, in `std/io.lerta`, `std/process.lerta` and `std/path.lerta`.
 - How to see it: a program that imports `std:process` but never reads `platform` dumps such calls too, so the check would pass if a read of `platform` in the program were compiled to a constant.
 - How to fix it: look for the call in the function of the program's top level, or compare the count with that of a program that does not read `platform`.
+
+## `to_literal` leaves the C1 control characters unescaped
+
+- Where: `to_literal` of String in `std/builtins/text.lerta` escapes what `is_control` in `std/internal/chars.lerta` calls a control character, which is below U+0020 or U+007F alone, so U+0080 to U+009F stay as they are.
+- How to see it: `print "\u{80}".to_literal()` prints `'`, the invisible U+0080 and `'`; the old `tests/regex/long_text.out` held such a line, which looked like `["\u{7F}"]` where the String was `"\x7F\u{80}"`.
+- How to fix it: escape U+0080 to U+009F in `to_literal` as `\u{...}`, with a `to_literal` of its own or a wider test than `is_control`, which the HTTP code also uses for what it rejects.
