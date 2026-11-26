@@ -220,13 +220,14 @@ print [kana(c) for c in 'ひらがな'].join()
 
 #### Where NaN is checked
 
-The NaN is thrown where the value is used, since the operations that a NaN goes on through give a NaN:
+A NaN is thrown somewhere from the operation that makes it to where its value is used, which the compiler chooses, as the operations that a NaN goes on through give a NaN:
 
-- A local that holds the result of arithmetic holds it unchecked until its value leaves it: as the argument of a call, into a field or an item, in a comparison, as a return value, or converted.
-- But a local that a loop or a comprehension reads, declared outside of it, is checked where it is declared, so that it is not checked at each turn.
-- A chain of operations throws at its last one, after the calls in it, whose arguments are checked as they are passed.
+- A value is used where it leaves arithmetic: as the argument of a call, into a field or an item, in a comparison, as a return value, or converted.
+- What runs in between, such as a call in a chain of operations, may or may not have run when it throws.
+- A NaN that is never used may throw or not.
+- It is thrown within the same `try`s as the operation that makes it, so that which `catch` takes it does not depend on where it is checked.
 
-So `not a number` may be reported at a line after the one that makes the NaN, and a NaN never used throws nowhere, unless a loop or a comprehension reads its local: it then throws where the local is declared, even if the loop never turns. [`--eager-nan-checks`](compiler.md#--eager-nan-checks) throws at each operation that makes one; without it, one that ends the program adds a line to its trace that says so.
+So `not a number` may be reported at a line after the one that makes the NaN. [`--eager-nan-checks`](compiler.md#--eager-nan-checks) throws at each operation that makes one; without it, one that ends the program adds a line to its trace that says so. Where the compiler checks is in [NaN checks](../internals/representation.md#nan-checks).
 
 ### Comparison
 

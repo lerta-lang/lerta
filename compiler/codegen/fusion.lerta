@@ -14,7 +14,7 @@ import arguments_of, Capture from '../checker/shared'
 import generate_loop_body, iterated from './control_flow'
 import unwind_from from './exceptions'
 import generate, replaced, type_of from './expression'
-import held_value from './local'
+import emit_deferred_check, held_value from './local'
 import nan_free_operations from './float_ranges'
 import generate_block_with, hold_arguments, release_scope, store_in_slot from './statement'
 import generate_body_returning_last, is_awaiting from './function'
@@ -133,6 +133,7 @@ export generate_fused_loop := (
   copies := g.fusion.copies * fused.yields
 
   inner.nan_free = nan_free_operations(facts, literal.body, false)
+  inner.suspends = g.suspends
 
   # The function's exception goes on from the loop, as from a call there.
   inner.fused_exit = { unwind: unwind_from(g, position), label: exit_label }
@@ -200,9 +201,9 @@ with_captures := (g: Generator, fused: FusedCall): FusedCall ->
   return fused if fused.captured != nil
   captured: Map<String, CodegenLocal>
   if fused.local
+    check_captures g, fused.literal
     for capture in g.facts.captures[fused.literal] else []
-      local := referred_local(g, capture.source, capture.name)
-      captured[capture.name] = borrowed_view(local)
+      captured[capture.name] = borrowed_view(referred_local(g, capture.source, capture.name))
   forwarded: Map<Int, FusedCall>
   for (i, inner) in fused.forwarded
     forwarded[i] = with_captures(g, inner)
@@ -342,6 +343,8 @@ export generate_fused_comprehension := (
   ir := g.ir
   position := g.position
   held := Identifier(name: '(fused item)', position: lazy.position)
+  for literal in [lazy.guard, lazy.element]
+    check_captures g, literal if literal
   each := ->
     local := g.locals.lookup(held.name)!
     item := held_value(g, local)
@@ -354,6 +357,13 @@ export generate_fused_comprehension := (
     else
       element()
   generate_iteration lazy.source, held, each
+
+# Checks the floats that the literal, which a loop takes in place, captures: a NaN throws here,
+# where the literal would be made, as generate_closure checks them (see read_in_regions).
+check_captures := (g: Generator, literal: FunctionLiteral) ->
+  for capture in g.facts.captures[literal] else []
+    unless capture.is_var
+      emit_deferred_check g, referred_local(g, capture.source, capture.name)
 
 # The element, owned, or the item itself, borrowed, without an element's function.
 element_local := (

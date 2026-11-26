@@ -163,3 +163,9 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: `captured` in `compiler/checker/closure.lerta` takes a capture's type where the literal is declared, which may be narrowed there; a local function called before its declaration makes its closure where it is called (see `LocalFunction`), and reads the capture with that type, which may not hold there.
 - How to see it: `f := (o: String?) ->` that calls `r := g()`, then returns unless `o`, then declares `g := (): String -> o + '!'`: `f(nil)` reads nil as a String, and the program crashes.
 - How to fix it: give a local function called before its declaration the capture's type where it is called, or reject a call before a narrowing that the function's declaration sees.
+
+## A generator that a loop in a generator runs in place may borrow across the outer `yield` (*unverified*)
+
+- Where: `holds_borrowed` in `compiler/codegen/statement.lerta` and `borrows_items` in `compiler/codegen/control_flow.lerta` hold a const's value or a loop's item rather than borrow it in a body that suspends, but test `g.coroutine != nil`, which the generator of a function that `generate_fused_loop` runs in place does not have. Its loop body, which the outer generator's code is, may `yield` while the function's const or item is borrowed.
+- How to see it: a generator whose `for` goes through a generator literal called in place, whose body borrows a const from an array, `yield`s an item, and reads the const after it, while the consumer changes the array between the calls of `next`.
+- How to fix it: test `g.suspends`, as `defers_declaration` does, which a fused function's generator takes from the loop's.
