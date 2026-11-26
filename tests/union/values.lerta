@@ -1,0 +1,354 @@
+# The members of unions that are values: numbers, Bools, enums, Strings and Binaries, held in boxes,
+# told apart, compared, hashed, retained and released, and made in another module.
+import decode_json, encode_json from 'std:json'
+import heap_string from '../lib/heap'
+import describe, run_tests, test from '../lib/test'
+import describe_flag, kind_of_box, make, make_flag from './lib/boxed'
+
+struct Point
+  x: Int
+
+describe 'a number, a Bool, a String and a Binary', ->
+  kind := (value: Int | String | Point | Bool) ->
+    case value
+      when Int then "int #{value + 1}"
+      when String then "string #{value}"
+      when Point then "point #{value.x}"
+      when Bool
+        value then 'yes' else 'no'
+
+  test 'are told from each other and from a struct by a case', ->
+    assert kind(1) == 'int 2'
+    assert kind('a') == 'string a'
+    assert kind(Point(3)) == 'point 3'
+    assert kind(false) == 'no'
+
+  test 'are compared, with a member of their type or another', ->
+    values: (Int | String)[] = [1, 'b', 2]
+    assert values[1] == 'b'
+    assert values[0] == 1
+    assert values[0] != 'b'
+
+  test 'are hashed', -> assert Set<Int | String>([1, 'a', 1, 'a']).length == 2
+
+  test 'are nil where a member is optional', ->
+    id: Int | String? = nil
+    assert id == nil
+
+  test 'are cast to', ->
+    number: Int | String = 5
+    assert (number as Int else 0) + 1 == 6
+    assert (number as String else 'none') == 'none'
+    assert (number as Int!) * 2 == 10
+
+  test 'are narrowed by is', ->
+    number: Int | String = 5
+    bytes: Float | Binary = b'ab'
+    seen: Int[]
+    seen.push number * 3 if number is Int
+    seen.push bytes.length if bytes is Binary
+    assert seen == [15, 2]
+
+enum Color
+  RED
+  GREEN
+
+struct Labeled
+  label: Int | String
+
+describe 'the sized numbers, Float32, Byte and enums', ->
+  test 'are held with their literals', ->
+    small: Int8 | String = 3
+    single: Float32 | Bool = 1.5
+    whole: Float32 | String = 3
+    byte: Byte | String = b'a'[0]
+    assert (small as Int8 else 0) + 1 == 4
+    assert (single as Float32 else 0.0) == 1.5
+    assert "#{whole as Float32 else 0.0}" == '3.0'
+    assert byte is Byte
+
+  test 'are compared and hashed', ->
+    one: Color | Int = GREEN
+    other: Color | Int = GREEN
+    assert Set<Color | Int>([RED, 1, RED, GREEN]).length == 3
+    assert one == other
+
+describe 'a box of a value', ->
+  test 'is released by a cast that throws', ->
+    text: Int | String = 'x'
+    caught: String[]
+    try
+      caught.push "#{text as Int!}"
+    catch _: CastError
+      caught.push 'not an Int'
+    assert caught == ['not an Int']
+
+  test 'of an optional member is nil of one optional union', ->
+    either: Int? | String? = nil
+    assert either == nil
+
+  test 'is taken out of a field', ->
+    labeled := Labeled('tag')
+    shown: String[]
+    shown.push labeled.label + '!' if labeled.label is String
+    assert shown == ['tag!']
+
+  test 'is kept by a narrowing to fewer members', ->
+    many: Int | String | Bool = 4
+    maybe: Int | String? = 7
+    seen: String[]
+    seen.push "#{many is Int}" unless many is Bool
+    seen.push "#{(maybe else 0) + 1}" unless maybe is String
+    assert seen == ['true', '8']
+
+  test 'of another module is told as one of this one', ->
+    assert (make(2) as String!) == 'n2'
+    assert (make(-1) as String else '-') == '-'
+    assert kind_of_box(make(3)) == 'string n3'
+    assert kind_of_box(make(0)) == 'int'
+
+# Strings in a union's boxes are retained and released as anywhere else, through functions, arrays,
+# maps and fields; a narrowing to an optional member takes it out of its box or gives nil.
+describe 'Strings in boxes', ->
+  label_of := (n: Int): Int | String -> n > 0 then "n#{n}" else n
+
+  labels := -> [label_of(1), label_of(-2), label_of(3)]
+
+  test 'key a map', ->
+    by_label: Map<Int | String, Int>
+    by_label[label] = i for label at i in labels()
+    assert by_label['n3'] else -1 == 2
+    assert by_label[-2] else -1 == 1
+
+  test 'are held by a field', ->
+    kept := Labeled(labels()[0])
+    assert (kept.label as String else '-') == 'n1'
+
+  test 'are narrowed to an optional member', ->
+    maybe: Int | String? = 'text'
+    missing: Int | String? = nil
+    seen: String[]
+    seen.push maybe else 'nil' unless maybe is Int
+    seen.push missing else 'nil' unless missing is Int
+    assert seen == ['text', 'nil']
+
+type Small = Int | String
+
+# At the top level, as no local function can have a default so far.
+padded := (value: Int | String = 3) -> value is Int then value + 1 else 0
+
+describe 'a union of values', ->
+  with_nil_arm := (value: Int | String?) ->
+    case value
+      when nil then 'nothing'
+      when Int then "int #{value}"
+      when String then "string #{value}"
+
+  shout := (value: Int | String) ->
+    return 'not a string' unless value is String
+    loud := -> value + '!'
+    loud()
+
+  test 'is the subject of a case with a nil arm', ->
+    assert with_nil_arm(nil) == 'nothing'
+    assert with_nil_arm(2) == 'int 2'
+    assert with_nil_arm('b') == 'string b'
+
+  test 'narrowed is captured by a function literal', ->
+    assert shout('hey') == 'hey!'
+    assert shout(1) == 'not a string'
+
+  test 'is the type of a parameter with a literal default', -> assert padded() == 4
+
+  test 'is the value of a map and an item of a tuple', ->
+    settings: Map<String, Int | String>
+    pair: (Int | String, Int) = ('first', 1)
+    settings['name'] = 'lerta'
+    settings['size'] = 2
+    (head, count) := pair
+    assert settings['name'] == 'lerta'
+    assert head == 'first'
+    assert count == 1
+
+  test 'optional is given a T?', ->
+    known: Int? = 4
+    unknown: Int? = nil
+    given: Int | String? = known
+    none: Int | String? = unknown
+    assert given == 4
+    assert none == nil
+
+  test 'is cast to an alias of fewer members', ->
+    wide: Int | String | Bool = 'w'
+    assert (wide as Small else 0) == 'w'
+
+  test 'of a Bool narrowed is a condition', ->
+    flag: Int | Bool = true
+    assert flag is Bool and flag
+
+class Holder
+  args
+    var value: Int | Bool
+
+# A union holds Bools as it holds other values: each true and each false is the same as another,
+# however many are made, kept, replaced and dropped, in arrays, maps and fields, and next to values
+# of other members, and alike where another module boxes and tests them.
+describe 'Bools', ->
+  flags := ->
+    made: (Int | Bool)[] = [true, 1, false]
+    for i in 0..6
+      made.push i % 2 == 0
+    made[0] = false
+    made[1] = true
+    made
+
+  test 'in an array are each equal to one of their value', ->
+    assert [flag for flag in flags() when flag == true].length == 4
+    assert [flag for flag in flags() when flag == false].length == 5
+    assert [flag for flag in flags() when flag is Int].is_empty()
+
+  test 'are popped', -> assert flags().pop() == false
+
+  test 'are the values of a map', ->
+    by_name: Map<String, Int | Bool> = { 'a': true, 'b': 2 }
+    by_name['a'] = false
+    by_name['c'] = true
+    kinds := [
+      for value in by_name.values()
+        value is Bool then "bool #{value}" else 'int'
+    ]
+    assert kinds == ['bool false', 'int', 'bool true']
+
+  test 'are a field', ->
+    holder := Holder(true)
+    holder.value = 3
+    holder.value = holder.value is Int
+    assert holder.value == true
+
+  test 'of an optional union are compared and narrowed', ->
+    var maybe: Int | Bool? = nil
+    assert maybe == nil
+    maybe = true
+    assert maybe == true
+    answer :=
+      case maybe
+        when Bool
+          maybe then 'yes' else 'no'
+        when Int then 'int'
+        else 'nil'
+    assert answer == 'yes'
+
+  test 'of another module are told apart and compared alike', ->
+    described := [
+      for i in 0..2
+        describe_flag(make_flag(i % 2 == 0))
+    ]
+    assert make_flag(true) == true
+    assert describe_flag(false) == 'bool false'
+    assert described == ['bool true', 'bool false']
+
+struct Pet
+  label: String
+
+  name := -> @label
+
+interface Named
+  name: () -> String
+
+struct LabeledText
+  label: String | Int
+
+# A union holds a String as it holds an object, and tells it apart from every other member.
+describe 'a String', ->
+  kind_of_text := (value: String | Binary | Int[] | Map<String, Int> | Point | Named | Int?) ->
+    return "array #{value.length}" if value is Int[]
+    return "map #{value.length}" if value is Map<String, Int>
+    case value
+      when String then "string #{value}"
+      when Binary then "binary #{value.length}"
+      when Point then "point #{value.x}"
+      when Named then "named #{value.name()}"
+      when Int then "int #{value}"
+      else 'nil'
+
+  words := ->
+    mixed: String | Int = 'z'
+    made: (String | Int)[] = ['', "w#{mixed}", 4, ['x', 'y'].join('-')]
+    made
+
+  test 'is told from a Binary of the same bytes, and from the other members', ->
+    bytes := b'ab'
+    text := bytes.text()!
+    assert kind_of_text(text) == 'string ab'
+    assert kind_of_text(bytes) == 'binary 2'
+    assert kind_of_text(text.binary) == 'binary 2'
+    assert kind_of_text([1, 2]) == 'array 2'
+    assert kind_of_text({ 'a': 1 }) == 'map 1'
+    assert kind_of_text(Point(3)) == 'point 3'
+    assert kind_of_text(Pet('rex')) == 'named rex'
+    assert kind_of_text(7) == 'int 7'
+    assert kind_of_text(nil) == 'nil'
+
+  test 'is compared with a String, not with a Binary of its bytes', ->
+    pair: (String | Binary)[] = ['ab', b'ab']
+    assert pair[0] == 'ab'
+    assert pair[0] != pair[1]
+    assert pair[1] is Binary
+
+  test 'is hashed and keys a map', ->
+    by_value: Map<String | Int, String> = { 'k': 'string', 3: 'int' }
+    assert Set<String | Int>(['a', 1, 'a', 'b' + '', 1]).length == 3
+    assert by_value['k'] == 'string'
+    assert by_value[3] == 'int'
+
+  test 'is cast to', ->
+    mixed: String | Int = 'z'
+    assert (mixed as String else 'none') == 'z'
+    assert (mixed as Int else 0) + 1 == 1
+
+  test 'made as the program runs is written by to_string and in text', ->
+    assert [word.to_string() for word in words()].join('|') == '|wz|4|x-y'
+    assert "#{words()[1]} and #{words()[2]}" == 'wz and 4'
+
+  test 'is the subject of a case of its value', ->
+    kinds: String[]
+    for word in words()
+      text_of := word as String else continue
+      kinds.push case text_of
+        when '' then 'empty'
+        when 'x-y' then 'joined'
+        else "other #{text_of}"
+    assert kinds == ['empty', 'other wz', 'joined']
+
+  test 'is read from JSON into a union and written to it', ->
+    decoded := decode_json<(String | Int)[]>('["a", 1, ""]')
+    kinds := [
+      for item in decoded
+        item is String then "string '#{item}'" else 'int'
+    ]
+    assert kinds == ["string 'a'", 'int', "string ''"]
+    assert (words()[3] as String else 'none') == 'x-y'
+    assert encode_json(words()) == '["","wz",4,"x-y"]'
+
+  test 'of a field is narrowed', ->
+    labeled := LabeledText(heap_string('l4'))
+    lengths: Int[]
+    lengths.push labeled.label.binary.length if labeled.label is String
+    assert lengths == [2]
+
+  test 'outlives the union that it was taken out of', ->
+    var kept = ''
+    if true
+      held: String | Int = heap_string('k4')
+      kept = held as String else ''
+    assert kept == 'k4'
+
+  test 'of an optional union is compared with nil and with a String', ->
+    var maybe: (String | Int)? = nil
+    assert maybe == nil
+    assert maybe != 'm'
+    maybe = 'm'
+    assert maybe != nil
+    assert maybe == 'm'
+
+await run_tests()

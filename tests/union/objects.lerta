@@ -1,0 +1,281 @@
+# The members of unions that are objects: arrays, maps, tuples and anonymous structs, held as they
+# are; interfaces, whose values a union holds in a box; and functions, held as a box of a closure.
+import Buffer, Writer from 'std:io'
+import describe, run_tests, test from '../lib/test'
+import numbers, pair, point from './lib/objects'
+
+describe 'an array, a map, a tuple and an anonymous struct', ->
+  kind := (value: Int[] | Map<String, Int> | (Int, String) | { x: Int } | String) ->
+    return "array of #{value.length}" if value is Int[]
+    return "map of #{value.length}" if value is Map<String, Int>
+    if value is (Int, String)
+      (number, _) := value
+      return "tuple #{number}"
+    return "record #{value.x}" if value is { x: Int }
+    "string #{value}"
+
+  first := (): Int | (Int, String) -> 1
+
+  second := (): (Int, String) | Int -> (2, 'two')
+
+  test 'are told apart by is', ->
+    assert kind([1, 2, 3]) == 'array of 3'
+    assert kind({ 'a': 1 }) == 'map of 1'
+    assert kind((4, 'four')) == 'tuple 4'
+    assert kind({ x: 5 }) == 'record 5'
+    assert kind('six') == 'string six'
+
+  test 'made by another module are told apart', ->
+    assert pair() is (Int, String)
+    assert point() is { x: Int }
+    assert numbers() is Int[]
+
+  test 'are members of a return type, in any order', ->
+    assert first() is Int
+    assert second() is (Int, String)
+
+  test 'nest', ->
+    nested: Int[][] | String = [[1], [2, 3]]
+    pairs: (Int, String)[] | Int = [(1, 'one')]
+    assert (nested as Int[][]!).length == 2
+    assert nested is Int[][]
+    assert pairs is (Int, String)[]
+
+  test 'are members of an optional union', ->
+    maybe: Int[]? | String = nil
+    assert maybe is not Int[]
+
+  test 'of two shapes are each a type of its own', ->
+    records: { a: Int } | { b: Int } = { b: 1 }
+    tuples: (Int, Int) | (String, Int) = ('s', 1)
+    assert records is not { a: Int }
+    assert records is { b: Int }
+    assert tuples is not (Int, Int)
+
+  test 'in unions are compared and key a map', ->
+    left: Int[] | String = [1, 2]
+    right: Int[] | String = [1, 2]
+    counts: Map<Int[] | String, Int>
+    counts[left] = 1
+
+    # Apart, as an assert cannot show the sides of such a union (see docs/issues.md).
+    equal := left == right
+    assert equal
+    assert counts[right] else 0 == 1
+
+interface Shape
+  area: () -> Int
+
+struct Square
+  side: Int
+  area := -> @side * @side
+
+class Circle
+  args
+    r: Int
+  area := -> 3 * @r * @r
+
+# A value of a type that is no member converts to the one interface member that it satisfies, while
+# a value of a member stays that member; a test, a cast, a case and a method that every member has
+# see it.
+describe 'an interface member', ->
+  kind_of_shape := (value: Byte[] | Shape | String) ->
+    return "bytes #{value.length}" if value is Byte[]
+    return "shape #{value.area()}" if value is Shape
+    "string #{value}"
+
+  sink := (to: Byte[] | Writer) ->
+    if to is Writer
+      await to.write("to a writer\n")
+      return 0
+    to.length
+
+  test 'takes a value that satisfies it, and is told apart', ->
+    bytes: Byte[] = [1, 2]
+    shape: Shape = Square(2)
+    assert kind_of_shape(bytes) == 'bytes 2'
+    assert kind_of_shape(Square(3)) == 'shape 9'
+    assert kind_of_shape(Circle(1)) == 'shape 3'
+    assert kind_of_shape(shape) == 'shape 4'
+    assert kind_of_shape('text') == 'string text'
+
+  test 'is cast to and the subject of a case', ->
+    kept: Shape | Int = Square(4)
+    taken :=
+      case kept
+        when Shape then 'a shape'
+        when Int then 'an int'
+    assert (kept as Shape!).area() == 16
+    assert taken == 'a shape'
+
+  test 'leaves a value of a member that satisfies it that member', ->
+    own: Square | Shape = Square(5)
+    assert own is Square
+    assert own.area() == 25
+
+  test 'of std is narrowed to, and awaited', ->
+    buffer := Buffer(limit: nil)
+    bytes: Byte[] = [1, 2]
+    assert await sink(buffer) == 0
+    assert buffer.text() == "to a writer\n"
+    assert await sink(bytes) == 2
+
+interface Named
+  area: () -> String
+
+interface Sink
+  put: (Int) -> Int
+
+struct Doubler
+  put := (n: Int) -> 2 * n
+
+pair_of := <T>(value: T): Iterable<T> | Int -> [value, value]
+
+bounded := <T: Shape>(shape: T): Shape | Int -> shape
+
+describe 'a conversion to an interface member', ->
+  made := (): Shape | Int -> Square(2)
+
+  use := (value: Shape | Sink) ->
+    if value is Shape  # fmt: skip
+      value.area()
+    else
+      value.put(10)
+
+  test 'is made in a return, an array and an optional union', ->
+    shapes: (Shape | Int)[] = [Square(1), 3]
+    var maybe: Shape | String? = nil
+    assert made() is Shape
+    assert shapes[0] is Shape
+    assert shapes[1] is not Shape
+    assert maybe is not Shape
+    maybe = Square(3)
+    assert maybe is Shape
+
+  # Shape, not Named, whose `area` gives a String.
+  test 'takes the interface of the method of the type', ->
+    near: Named | Shape = Square(4)
+    assert near is Shape
+
+  test 'is made of an array to an Iterable, and of one instance of two', ->
+    items: Iterable<Int> | String = [1, 2]
+    words: Iterable<Int> | Iterable<String> = ['a']
+    assert items is Iterable<Int>
+    assert words is not Iterable<Int>
+    assert words is Iterable<String>
+
+  test 'is made in a generic function', ->
+    assert pair_of(1) is Iterable<Int>
+    assert bounded(Square(5)) is Shape
+
+  test 'tells two interface members apart', ->
+    assert use(Square(2)) == 4
+    assert use(Doubler()) == 20
+
+  test 'is made to an interface of std', ->
+    texts: Stringable | Int = 'text'
+    numbers: Stringable | Int = 4
+    assert texts is Stringable
+    assert numbers is Int
+
+  test 'is made on an assignment', ->
+    var changed: Shape | Int = 3
+    changed = Square(1)
+    assert changed is Shape
+
+# A top-level function, whose closure is a constant, given to the union by its name.
+named := (n: Int) -> "named #{n}"
+
+struct Step
+  run: Int | ((Int) -> Int)
+
+type Scale = (Int) -> Int
+
+# A union holds a function type, in parentheses after a `|`, as a box of its closure: a function
+# literal where the union is expected takes its parameters' types from it, and the function is
+# called once a test or a `case` narrows the union to it.
+describe 'a function member', ->
+  apply := (x: Int, by: String | ((Int) -> String)) -> by is String then by else by(x)
+
+  joined := (flag: Bool): String | ((Int) -> Int) ->
+    flag then ((n) -> n * 3) else 'none'
+
+  # A union given by a function, of a local function only called there, which the box then holds;
+  # what the call gave goes to `called`.
+  scaled := (k: Int, called: Int[]): Int | Scale ->
+    times := (n: Int) -> n * k
+    called.push times(2)
+    times
+
+  test 'takes a literal, a named function and a closure that captures', ->
+    prefix := 'captured'
+    assert apply(1, 'fixed') == 'fixed'
+    assert apply(2, (n) -> "got #{n}") == 'got 2'
+    assert apply(3, named) == 'named 3'
+    assert apply(4, (n) -> "#{prefix} #{n}") == 'captured 4'
+
+  test 'is narrowed by a case, held by a local', ->
+    held: ((Int) -> Int) | Int | String = (n) -> n * 2
+    result :=
+      case held
+        when Int then held
+        when String then 0
+        else held(21)
+    assert result == 42
+
+  test 'is in an optional union, a field and an array', ->
+    maybe: String | ((Int) -> Int)? = nil
+    steps: Step[] = [{ run: 1 }, { run: (n) -> n + 1 }]
+    runs := [
+      for step in steps
+        { run } := step
+        run is Int then run else run(10)
+    ]
+    assert maybe == nil
+    assert runs == [1, 11]
+
+  test 'and another give the union written as a result type', ->
+    results := [
+      for flag in [true, false]
+        value := joined(flag)
+        value is String then value else value(5).to_string()
+    ]
+    assert results == ['15', 'none']
+
+  test 'is narrowed to by a pattern of its type', ->
+    narrowed: Int | ((Int) -> Int) = (n) -> n - 1
+    seen: Int[]
+    seen.push narrowed(10) if narrowed is ((Int) -> Int)
+    assert seen == [9]
+
+  test 'is given a literal where the union is optional', ->
+    optional: (Int | ((Int) -> Int))? = (n) -> n * n
+    seen: Int[]
+    if held := optional
+      seen.push held is Int then held else held(9)
+    assert seen == [81]
+
+  test 'holds a local function that is called too', ->
+    double := (n: Int) -> n * 2
+    both: Int | ((Int) -> Int) = double
+    assert double(3) == 6
+    assert (both is Int then both else both(4)) == 8
+
+  test 'through an alias holds a local function that its function called', ->
+    called: Int[]
+    returned := scaled(5, called)
+    assert called == [10]
+    assert (returned is Int then returned else returned(7)) == 35
+
+  test 'of a var is given a literal', ->
+    var value: Int | ((Int) -> Int) = 1
+    value = (n) -> n + 100
+    assert (value is Int then value else value(1)) == 101
+
+  test 'of no value is called', ->
+    var calls = 0
+    done: String | (() -> void) = -> calls += 1
+    done() unless done is String
+    assert calls == 1
+
+await run_tests()

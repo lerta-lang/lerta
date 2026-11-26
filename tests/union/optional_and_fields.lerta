@@ -1,0 +1,368 @@
+# How a union is narrowed where it may be nil, by `is` and by the else after it, and where it is a
+# field, of a struct, of the object of a method, of a record and of a field.
+import describe, run_tests, test from '../lib/test'
+
+struct A
+  x: Int
+
+struct B
+  y: Int
+
+type AB = A | B
+
+struct Box
+  item: AB
+  label: String?
+
+struct Outer
+  box: Box
+
+class Holder
+  args
+    item: AB
+    count: Int?
+
+  shown := ->
+    return "A #{@item.x}" if @item is A
+    "B #{@item.y}"
+
+  counted := -> @count then @count + 1 else 0
+
+class Counter
+  args
+    inner: Box
+
+  in_literal := ->
+    return '' if @inner.label == nil
+    length := -> @inner.label + '!'
+    length()
+
+struct Generic<T>
+  value: T?
+
+struct Maybe
+  item: AB?
+
+  shown := ->
+    return 'A' if @item is A
+    @item then "B #{@item.y}" else 'nil'
+
+describe 'a field', ->
+  in_literal := (box: Box) ->
+    return 'none' if box.label == nil
+    add := -> box.label + '?'
+    add()
+
+  sum_of := (outer: Outer) ->
+    case outer.box.item  # fmt: skip
+      when A then outer.box.item.x
+      else outer.box.item.y
+
+  of_box := (box: Box) ->
+    if box.item is A  # fmt: skip
+      "A #{box.item.x}"
+    else
+      "B #{box.item.y}"
+
+  deep := (outer: Outer) ->
+    return 'no label' if outer.box.label == nil
+    outer.box.label + " #{sum_of(outer)}"
+
+  of_record := (r: { item: AB }) -> r.item is B then r.item.y else -1
+
+  shadowed := (box: Box) ->
+    if box.item is A
+      box := Box(item: B(7), label: nil)
+      return box.item is B then box.item.y else 0
+    0
+
+  compared := (box: Box) -> box.label == 'b' then box.label + '!' else '-'
+
+  and_right := (box: Box) -> box.label != nil and box.label + '' == 'b'
+
+  of_generic := (g: Generic<Int>) -> g.value then g.value + 1 else 0
+
+  of_nested_record := (o: { a: { n: Int? } }) -> o.a.n then o.a.n + 1 else 0
+
+  others_left := (box: Box) ->
+    return 'A' if box.item is A
+    "B #{box.item.y}"
+
+  from_optional := (box: Box?) -> box != nil and box.label != nil then box.label else '-'  # fmt: skip
+
+  parameter_shadows := (box: Box) ->
+    return '' if box.label == nil
+    other := (box: Box) -> box.label else 'none'
+    other({ item: A(1), label: nil })
+
+  labelled := -> Box(item: B(1), label: 'b')
+
+  test 'of a struct is narrowed by is', ->
+    assert of_box({ item: A(1), label: nil }) == 'A 1'
+    assert of_box({ item: B(2), label: 'b' }) == 'B 2'
+
+  test 'of a field is narrowed by a test of nil and by a case', ->
+    assert deep({ box: { item: B(3), label: 'abc' } }) == 'abc 3'
+    assert deep({ box: { item: A(4), label: nil } }) == 'no label'
+
+  test 'of the object of a method is narrowed', ->
+    assert Holder(item: A(5), count: 1).shown() == 'A 5'
+    assert Holder(item: B(6), count: 2).counted() == 3
+    assert Holder(item: B(6), count: nil).counted() == 0
+
+  test 'of a record is narrowed', -> assert of_record({ item: B(8) }) == 8
+
+  test 'is not narrowed through a name that shadows the one tested', ->
+    assert shadowed({ item: A(1), label: nil }) == 7
+
+  test 'is narrowed in a function literal', ->
+    assert Counter(labelled()).in_literal() == 'b!'
+    assert in_literal(labelled()) == 'b?'
+
+  test 'compared with a value is narrowed', -> assert compared(labelled()) == 'b!'
+  test 'is narrowed on the right of an and', -> assert and_right(labelled())
+
+  test 'of a generic struct and of a nested record is narrowed', ->
+    assert of_generic({ value: 2 }) == 3
+    assert of_nested_record({ a: { n: 3 } }) == 4
+
+  test 'is narrowed to the members left after a guard', -> assert others_left(labelled()) == 'B 1'
+
+  test 'of the object of a method that is optional is narrowed', ->
+    assert Maybe(item: A(1)).shown() == 'A'
+    assert Maybe(item: B(2)).shown() == 'B 2'
+    assert Maybe(item: nil).shown() == 'nil'
+
+  test 'of an optional is narrowed after a test of the optional', ->
+    assert from_optional(labelled()) == 'b'
+    assert from_optional(nil) == '-'
+
+  test 'is not narrowed through a parameter that shadows it', ->
+    assert parameter_shadows(labelled()) == 'none'
+
+struct OptA
+  x: Int
+
+class OptB
+  args
+    y: Int
+
+type OptAB = OptA | OptB
+
+describe 'is of an optional union', ->
+  guard := (v: OptAB?) ->
+    return 'guarded' if not (v is OptB)  # fmt: skip
+    "guard B #{v.y}"
+
+  # What the branch of an if statement sees.
+  in_if := (v: OptAB?) ->
+    seen: String[]
+    if v is OptA
+      seen.push "A #{v.x}"
+    else
+      seen.push 'not A'
+    seen
+
+  in_case := (v: OptAB?) ->
+    case
+      when v is OptA then "case A #{v.x}"
+      when v is OptB then "case B #{v.y}"
+      else 'case nil'
+
+  test 'tells its members and nil', ->
+    a: OptAB? = OptA(2)
+    b: OptAB? = OptB(1)
+    none: OptAB? = nil
+    assert a is OptA
+    assert a is not OptB
+    assert b is not OptA
+    assert b is OptB
+    assert none is not OptA
+    assert none is not OptB
+
+  test 'narrows in an if', ->
+    assert in_if(OptA(2)) == ['A 2']
+    assert in_if(OptB(1)) == ['not A']
+    assert in_if(nil) == ['not A']
+
+  test 'narrows in a then value', ->
+    b: OptAB? = OptB(1)
+    assert (b is OptB then "B #{b.y}" else 'not B') == 'B 1'
+
+  test 'narrows in a case of conditions', ->
+    assert in_case(OptA(2)) == 'case A 2'
+    assert in_case(OptB(1)) == 'case B 1'
+    assert in_case(nil) == 'case nil'
+
+  test 'narrows on the right of an and', ->
+    a: OptAB? = OptA(2)
+    b: OptAB? = OptB(1)
+    none: OptAB? = nil
+    assert a is OptA and a.x > 1
+    assert not (b is OptA and b.x > 1)
+    assert not (none is OptA and none.x > 1)
+
+  test 'narrows on the right of an or of its negation', ->
+    a: OptAB? = OptA(2)
+    b: OptAB? = OptB(1)
+    none: OptAB? = nil
+    assert not (a is OptB) or a.y > 1  # fmt: skip
+    assert not (not (b is OptB) or b.y > 1)  # fmt: skip
+    assert not (none is OptB) or none.y > 1  # fmt: skip
+
+  test 'narrows after a guard of its negation', ->
+    assert guard(OptA(2)) == 'guarded'
+    assert guard(OptB(1)) == 'guard B 1'
+    assert guard(nil) == 'guarded'
+
+  test 'of a var tells the member that it holds as it changes', ->
+    var changing: OptAB?
+    assert changing is not OptA
+    changing = OptA(1)
+    assert changing is OptA
+    changing = OptB(1)
+    assert changing is not OptA
+
+class D
+  args
+    n: Int
+
+type IS = Int | String
+
+# Each function gives what its branches see, as `print` would show it.
+describe 'an else after an is of an optional union', ->
+  optional := (to: Int | String?) ->
+    seen: String[]
+    if to is Int
+      seen.push "#{to}"
+    else if to is String
+      seen.push to
+    else
+      seen.push 'nil'
+    seen
+
+  value_left := (to: String | Int?) ->
+    seen: String[]
+    if to is String
+      seen.push to
+    else if to is Int
+      seen.push "#{to}"
+    else
+      seen.push 'nil'
+    seen
+
+  struct_left := (to: Int | A?) ->
+    seen: String[]
+    if to is Int
+      seen.push "#{to}"
+    else if to is A
+      seen.push "#{to.x}"
+    else
+      seen.push 'nil'
+    seen
+
+  not_optional := (to: String | Int) ->
+    seen: String[]
+    if to is String
+      seen.push to
+    else if to is Int
+      seen.push "#{to}"
+    seen
+
+  tested_again := (to: Int | String?) ->
+    seen: Bool[]
+    seen.push to is Int if to is not Int  # fmt: skip
+    seen
+
+  class_left := (to: Int | D?) ->
+    return ['int'] if to is Int
+    ["#{to is D}", "#{(to as D?)?.n else -1}"]
+
+  cast_left := (to: Int | String?) ->
+    return ['string'] if to is String
+    ["#{(to as Int?) != nil}", "#{to as Int else -1}"]
+
+  other_left := (to: Int | String?) ->
+    return ['int'] if to is Int
+    ["#{(to as Int?) != nil}", "#{to as Int else -1}"]
+
+  thrown_left := (to: Int | String?) ->
+    return 'int' if to is Int
+    try
+      "#{to as Int!}"
+    catch e: CastError
+      e.message
+
+  alias_left := (to: Int | String | Float?) ->
+    return ['float'] if to is Float
+    return ['string'] if to is String
+    seen := ["#{to is IS}", "#{(to as IS?) != nil}"]
+    try
+      seen.push "#{to as IS!}"
+    catch CastError
+      seen.push 'failed'
+    try
+      seen.push "#{to as Int!}"
+    catch CastError
+      seen.push 'failed'
+    seen
+
+  record_left := (to: Int | { a: Int }?) ->
+    return ['int'] if to is Int
+    ["#{to is { a: Int }}", "#{(to as Int?) != nil}"]
+
+  test 'narrows to the other member, and to nil at last', ->
+    assert optional(1) == ['1']
+    assert optional('text') == ['text']
+    assert optional(nil) == ['nil']
+
+  test 'narrows a union whose first member is a value', ->
+    assert value_left(2) == ['2']
+    assert value_left(nil) == ['nil']
+
+  test 'narrows a union of a struct', ->
+    assert struct_left(A(3)) == ['3']
+    assert struct_left(nil) == ['nil']
+
+  test 'narrows a union that is not optional', -> assert not_optional(4) == ['4']
+  test 'leaves the member tested out', -> assert tested_again('text') == [false]
+
+  test 'leaves a class and nil after a guard', ->
+    assert class_left(D(5)) == ['true', '5']
+    assert class_left(nil) == ['false', '-1']
+
+  test 'leaves a value and nil to cast after a guard', ->
+    assert cast_left(6) == ['true', '6']
+    assert cast_left(nil) == ['false', '-1']
+    assert other_left('text') == ['false', '-1']
+
+  test 'leaves a cast that throws where it fails', -> assert thrown_left('text') == 'failed cast'
+
+  test 'leaves an alias of the members left and nil', ->
+    assert alias_left(7) == ['true', 'true', '7', '7']
+    assert alias_left(nil) == ['false', 'false', 'failed', 'failed']
+
+  test 'leaves a record and nil', ->
+    assert record_left({ a: 1 }) == ['true', 'false']
+    assert record_left(nil) == ['false', 'false']
+
+# A top-level var tested by top-level code as it is given each member, which no test can be, as a
+# test is a function.
+var top_changing: OptAB?
+
+top_tested: Bool[]
+
+top_tested.push top_changing is OptA
+
+top_changing = OptA(1)
+
+top_tested.push top_changing is OptA
+
+top_changing = OptB(1)
+
+top_tested.push top_changing is OptA
+
+test 'a top-level var tells the member that it holds as it changes', ->
+  assert top_tested == [false, true, false]
+
+await run_tests()

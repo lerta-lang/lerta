@@ -1,0 +1,273 @@
+# Unions declared and named, their cases, their casts by `as` with and without a fallback, of
+# optional unions and of nested ones.
+import Circle, Shape, Square, Triangle from './lib/shapes'
+import describe, run_tests, test from '../lib/test'
+
+struct Disc
+  r: Int
+
+class Tile
+  args
+    var side: Int
+
+  grow := -> @side += 1
+
+type Piece = Disc | Tile
+
+describe 'a union of a struct and a class', ->
+  area := (piece: Piece) ->
+    case piece  # fmt: skip
+      when Disc then 3 * piece.r * piece.r
+      else 0
+
+  grown := (piece: Piece) ->
+    if piece is Tile
+      piece.grow()
+      return "tile #{piece.side}"
+    return 'disc' if piece is Disc
+    'unknown'
+
+  pieces := (): Piece[] -> [Disc(2), Tile(3)]
+
+  test 'narrows in a case', ->
+    assert area(pieces()[0]) == 12
+    assert area(pieces()[1]) == 0
+
+  test 'narrows a class, whose method changes it', ->
+    assert grown(pieces()[0]) == 'disc'
+    assert grown(pieces()[1]) == 'tile 4'
+
+  test 'tells its members by is', ->
+    assert pieces()[1] is Tile
+    assert pieces()[0] is not Tile
+
+type Only =  # fmt: skip
+  Square
+
+describe 'an alias written over lines', ->
+  shape_of := (shape: Shape) ->
+    case shape
+      when Circle then "circle #{shape.r}"
+      when Square then "square #{shape.side}"
+      when Triangle then "triangle #{shape.base}"
+
+  test 'of another module covers its members in a case', ->
+    assert shape_of(Circle(1)) == 'circle 1'
+    assert shape_of(Square(2)) == 'square 2'
+    assert shape_of(Triangle(3)) == 'triangle 3'
+
+  test 'of one member is that member', ->
+    only: Only = Square(side: 4)  # fmt: skip
+    assert only.side == 4
+
+class Ring
+  args
+    r: Int
+
+class Block
+  args
+    side: Int
+
+type Figure = Ring | Block
+
+describe 'a cast', ->
+  radius := (figure: Figure?) ->
+    ring := figure as Ring else return -1
+    ring.r
+
+  shown_radius := (ring: Ring?) -> ring then ring.r else -1
+
+  test 'with a fallback gives it for another member and nil', ->
+    assert radius(Ring(3)) == 3
+    assert radius(Block(2)) == -1
+    assert radius(nil) == -1
+
+  test 'with ! gives the member', ->
+    figure: Figure = Block(5)
+    assert (figure as Block!).side == 5
+
+  test 'to an optional member binds in an if', ->
+    figure: Figure = Block(5)
+    sides: Int[]
+    sides.push block.side if block := figure as Block?
+    assert sides == [5]
+
+  test 'to an optional member is nil for another member', ->
+    figure: Figure = Block(5)
+    not_rings := [
+      for each in [figure] when (each as Ring?) == nil
+        each
+    ]
+    assert not_rings.length == 1
+    assert shown_radius(figure as Ring?) == -1
+
+struct CastA
+  x: Int
+
+struct CastB
+  y: Int
+
+type CastAB = CastA | CastB
+
+struct Wrapped<T>
+  value: T
+
+type Boxes = Wrapped<Int> | Wrapped<String>
+
+describe 'a cast with a fallback', ->
+  nested := (v: CastAB, w: CastA?) -> v as CastA else w else { x: 7 }
+
+  x_of := (v: CastAB) ->
+    a := v as CastA else return -1
+    a.x
+
+  y_of := (v: CastAB) -> (v as CastB else { y: 0 }).y
+
+  either := (v: CastAB, flag: Bool) -> (v as CastA else { x: 0 }).x > 0 or flag
+
+  chained := (v: CastAB, w: CastAB) -> v as CastA else w as CastA else { x: 0 }
+
+  boxed := (b: Boxes) -> (b as Wrapped<Int> else { value: -1 }).value
+
+  # `else` binds tighter than `as` and `is`: the whole of `a else b` is cast or tested.
+  cast_whole := (a: CastAB?, b: CastAB) -> (a else b as CastA?) != nil
+
+  test_whole := (a: CastAB?, b: CastAB) -> a else b is CastA
+
+  test 'returns, or gives a record of the member', ->
+    assert x_of(CastA(3)) == 3
+    assert x_of(CastB(1)) == -1
+    assert y_of(CastA(1)) == 0
+    assert y_of(CastB(2)) == 2
+
+  test 'is a value in an or', ->
+    assert either(CastA(1), false)
+    assert not either(CastB(1), false)
+    assert either(CastB(1), true)
+
+  test 'chains to another cast, and to an optional', ->
+    assert chained(CastB(1), CastA(4)).x == 4
+    assert chained(CastB(1), CastB(1)).x == 0
+    assert nested(CastB(1), nil).x == 7
+    assert nested(CastB(1), { x: 8 }).x == 8
+
+  test 'casts to an instance of a generic member', ->
+    assert boxed(Wrapped(5)) == 5
+    assert boxed(Wrapped('a')) == -1
+
+  test 'casts and tests the whole of an else', ->
+    assert cast_whole(CastA(1), CastB(1))
+    assert not cast_whole(CastB(1), CastA(1))
+    assert not test_whole(CastB(1), CastA(1))
+
+# A cast, `as T!` or `as T?`, of a value already narrowed to T by `is` or by a branch of a `case`,
+# gives the value, of a type that the union holds boxed or by reference, of an optional union too,
+# and so does a cast to the union itself. `lerta fmt` would leave out such casts.
+# fmt: off
+struct Point
+  x: Int
+
+type Value = Int | String | Point
+
+describe 'a cast of a value narrowed', ->
+  itself := (value: Value) -> value as Value?
+
+  plus_one := (value: Value) -> value is Int then (value as Int!) + 1 else 0
+
+  shout := (value: Value) -> value is String then (value as String!) + '!' else ''
+
+  across := (value: Value) -> value is Point then (value as Point!).x else 0
+
+  maybe := (value: Value) -> value is Int then value as Int? else nil
+
+  named := (value: Value) -> value is String then value as String? else nil
+
+  some := (value: Value?) -> value is Int then value as Int? else nil
+
+  doubled := (value: Value) ->
+    case value
+      when Int then "#{(value as Int!) * 2}"
+      when String then value as String!
+      else '?'
+
+  test 'to a member gives it', ->
+    assert plus_one(4) == 5
+    assert shout('hi') == 'hi!'
+    assert across(Point(x: 7)) == 7
+
+  test 'to an optional member gives it or nil', ->
+    assert maybe(2)! + 1 == 3
+    assert named('yes')! == 'yes'
+    assert maybe('no') == nil
+    assert some(8)! == 8
+    assert some(nil) == nil
+
+  test 'to the union gives it', -> assert itself(1) != nil
+
+  test 'in the branch of a case gives it', ->
+    assert doubled(3) == '6'
+    assert doubled('s') == 's'
+    assert doubled(Point(x: 0)) == '?'
+
+  test 'of a local gives it', ->
+    s: Value = ''
+    compared: Bool[]
+    if s is String
+      compared.push((s as String!) == '')
+    assert compared == [true]
+
+describe 'a union in parentheses with ?', ->
+  # A union in parentheses with `?` after it may be nil too, as `Int | String?` may, whatever its last
+  # member is.
+  kind := (x: (Int | String)?) ->
+    case x
+      when Int then "int #{x}"
+      when String then "string #{x}"
+      else 'nil'
+
+  first_of := (items: String[]): (Int | String)? -> items.first()
+
+  test 'is nil, or one of its members', ->
+    assert kind(1) == 'int 1'
+    assert kind('a') == 'string a'
+    assert kind(nil) == 'nil'
+
+  test 'is an item, a declaration and a result', ->
+    xs: (Int | String)?[] = [1, nil]
+    ys: (Int | String[])? = nil
+    assert xs.length == 2
+
+    # Apart, as an assert cannot show the sides of such a union (see docs/issues.md).
+    ys_is_nil := ys == nil
+    assert ys_is_nil
+    assert first_of([]) == nil
+    assert kind(first_of(['b'])) == 'string b'
+
+# Unions flatten and are released correctly when held in fields and arrays.
+struct Leaf
+  name: String
+
+struct Pair
+  first: Tree
+  second: Tree
+
+type Tree = Leaf | Pair
+
+type Node = Tree
+
+describe 'a union nested in itself', ->
+  count := (t: Node): Int ->
+    case t
+      when Leaf then 1
+      when Pair then count(t.first) + count(t.second)
+
+  tree := (): Tree -> Pair(first: Leaf('a' + ''), second: Pair(first: Leaf('b'), second: Leaf('c')))
+
+  test 'is counted through an alias', -> assert count(tree()) == 3
+
+  test 'replaces a member in a var', ->
+    var guard: Tree = Leaf('x')
+    guard = tree()
+    assert guard is Pair
+
+await run_tests()

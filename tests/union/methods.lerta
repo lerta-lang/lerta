@@ -1,0 +1,249 @@
+# The fields and methods that every member of a union has, read, assigned and called on the union.
+import describe, run_tests, test from '../lib/test'
+
+class Circle
+  args
+    name: String
+    radius: Int
+
+class Square
+  args
+    side: Int
+  name := 'square'
+
+class Triangle
+  args
+    name: String
+  sides := 3
+
+type Shape = Circle | Square | Triangle
+
+struct Meters
+  amount: Int
+  unit := 'm'
+
+struct Feet
+  unit := 'ft'
+  amount: Int
+
+class Owner
+  args
+    name: String
+
+class Car
+  args
+    owner: Owner
+
+class Boat
+  args
+    owner: Owner
+
+describe 'a field of every member', ->
+  test 'is read, whether an argument or a field with a value', ->
+    shapes: Shape[] = [Circle(name: 'circle', radius: 1), Square(2), Triangle('triangle')]
+    assert [shape.name for shape in shapes] == ['circle', 'square', 'triangle']
+
+  test 'is read from structs, wherever each declares it', ->
+    lengths: (Meters | Feet)[] = [Meters(5), Feet(7)]
+    assert ["#{length.amount} #{length.unit}" for length in lengths] == ['5 m', '7 ft']
+
+  test 'is read through, of a var given another member', ->
+    var vehicle: Car | Boat = Car(Owner('ann'))
+    assert vehicle.owner.name == 'ann'
+    vehicle = Boat(Owner('bob'))
+    assert vehicle.owner.name == 'bob'
+
+class OwnedCar
+  args
+    var owner: Owner
+    var miles: Int
+
+class OwnedBoat
+  args
+    var owner: Owner
+  var miles = 0
+
+class OwnedPlane
+  args
+    var owner: Owner
+  var miles = 100
+
+type Vehicle = OwnedCar | OwnedBoat | OwnedPlane
+
+describe 'a var field of every member', ->
+  service := (vehicle: Vehicle) ->
+    vehicle.miles += 10
+    vehicle.owner = Owner("#{vehicle.owner.name}'s heir")
+
+  test 'is assigned and changed by an operator', ->
+    vehicles: Vehicle[] =
+      OwnedCar(owner: Owner('ann'), miles: 5)
+      OwnedBoat(Owner('bob'))
+      OwnedPlane(Owner('cy'))
+    service vehicle for vehicle in vehicles
+    assert
+      ["#{vehicle.owner.name} #{vehicle.miles}" for vehicle in vehicles] ==
+        ["ann's heir 15", "bob's heir 10", "cy's heir 110"]
+
+  test 'of a var is assigned, and assigned itself', ->
+    var pair: OwnedCar | OwnedBoat = OwnedCar(owner: Owner('dee'), miles: 1)
+    pair.miles = 2
+    pair.owner = Owner('eve')
+    assert pair.owner.name == 'eve'
+    assert pair.miles == 2
+    pair = OwnedBoat(Owner('fay'))
+    pair.miles *= 3
+    pair.owner = pair.owner
+    assert pair.owner.name == 'fay'
+    assert pair.miles == 0
+
+class Dog
+  args
+    name: String
+  speak := (times: Int) -> 'woof'.repeat(times)
+  greet := -> greetings.push "dog #{@name}"
+  to_string := -> "Dog(#{@name})"
+
+class Cat
+  args
+    lives: Int
+  speak := (times: Int) -> 'meow'.repeat(times)
+  greet := -> greetings.push "cat #{@lives}"
+  to_string := -> "Cat(#{@lives})"
+
+# What the greet methods, of no value, did.
+greetings: String[]
+
+# Gives the text of a Stringable, as print does, which takes a value of a type parameter of that
+# bound.
+text_of := <T: Stringable>(value: T) -> value.to_string()
+
+describe 'a method of every member', ->
+  pets := (): (Dog | Cat)[] -> [Dog('Rex'), Cat(9)]
+
+  test 'is called with arguments', ->
+    assert [pet.speak(2) for pet in pets()] == ['woofwoof', 'meowmeow']
+
+  test 'of no value is called', ->
+    pet.greet() for pet in pets()
+    assert greetings == ['dog Rex', 'cat 9']
+
+  test 'to_string writes the union in text', ->
+    assert ["#{pet}" for pet in pets()] == ['Dog(Rex)', 'Cat(9)']
+
+  test 'to_string is called through a type parameter of a bound of Stringable', ->
+    values: (Int | Float | String)[] = [3, 2.5, 'text']
+    assert [text_of(pet) for pet in pets()] == ['Dog(Rex)', 'Cat(9)']
+    assert [text_of(value) for value in values] == ['3', '2.5', 'text']
+
+  test 'of std is called on numbers and Strings', ->
+    values: (Int | Float | String)[] = [3, 2.5, 'text']
+    assert ["#{value}" for value in values] == ['3', '2.5', 'text']
+    assert [value.to_string() + '!' for value in values] == ['3!', '2.5!', 'text!']
+
+interface Plane
+  area: () -> Int
+  corner: () -> Point
+
+struct Point
+  x: Int
+  y: Int
+
+class Box
+  args
+    side: Int
+  area := -> @side * @side
+  corner := -> Point(x: @side, y: @side)
+
+class Rectangle
+  args
+    width: Int
+    height: Int
+  area := -> @width * @height
+  corner := -> Point(x: @width, y: @height)
+
+class Wedge
+  args
+    base: Int
+  area := -> @base * 2
+  corner := -> Point(x: @base, y: 0)
+
+placed := <T: Plane>(shape: T) ->
+  corner := shape.corner()
+  "#{shape.area()} at (#{corner.x}, #{corner.y})"
+
+test 'a union whose members satisfy an interface is given to a bound of it', ->
+  shapes: (Box | Rectangle | Wedge)[] = [Box(2), Rectangle(width: 2, height: 3), Wedge(5)]
+  assert [placed(shape) for shape in shapes] == ['4 at (2, 2)', '6 at (2, 3)', '10 at (5, 0)']
+
+enum Color
+  RED
+  GREEN
+
+class Hound
+  args
+    name: String
+
+class Tabby
+  args
+    lives: Int
+
+extend Hound
+  speak := -> "#{@name} says woof"
+
+extend Tabby
+  speak := -> "#{@lives} lives say meow"
+
+type Pet = Hound | Tabby
+
+describe 'a method of every member from an extend', ->
+  spoken := (pet: Pet?) -> pet?.speak() else '-'
+
+  test 'is called, through optional chaining too', ->
+    assert spoken(Hound('Rex')) == 'Rex says woof'
+    assert spoken(Tabby(9)) == '9 lives say meow'
+    assert spoken(nil) == '-'
+
+  test 'is called many times', ->
+    pet: Pet = Hound('Rex')
+    var heard = 0
+    heard += 1 for i in 0..1000 if pet.speak() == 'Rex says woof'  # fmt: skip
+    assert heard == 1000
+
+test 'to_string is called on enum members and numbers', ->
+  marks: (Color | Int)[] = [GREEN, 4]
+  values: (Int | Float | String)[] = [1, 2.5, 'text']
+  assert [mark.to_string() for mark in marks] == ['GREEN', '4']
+  assert [value.to_string() for value in values when value is not String] == ['1', '2.5']
+
+struct Failed
+  message: String
+
+class Fails
+  run := (): String -> throw Failed('failed')
+
+class Works
+  run := -> 'ran'
+
+describe 'a method called on a union', ->
+  test 'that throws is caught', ->
+    units: (Works | Fails)[] = [Works(), Fails()]
+    ran: String[]
+    for unit in units
+      try
+        ran.push unit.run()
+      catch e: Failed
+        ran.push "caught #{e.message}"
+    assert ran == ['ran', 'caught failed']
+
+  test 'gives an optional of each member', ->
+    sizes: (Int | Int32)[] = [300, 7]
+    assert [size.to_byte()?.to_string() else 'too big' for size in sizes] == ['too big', '7']
+
+  test 'is called in an operator assignment', ->
+    texts: (String | Float)[] = ['a', 1.5]
+    var total = ''
+    total += text.to_string() for text in texts
+    assert total == 'a1.5'
+
+await run_tests()

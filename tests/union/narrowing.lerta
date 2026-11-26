@@ -1,0 +1,411 @@
+# How `is`, `is not`, a `case`, a guard and a cast narrow a union to its members: through aliases,
+# to the members left, of written unions and of a top-level var.
+import describe, run_tests, test from '../lib/test'
+
+struct A
+  x: Int
+
+struct B
+  y: Int
+
+struct C
+  z: Int
+
+type AB = A | B
+
+type ABC = A | B | C
+
+type BC = B | C
+
+class First
+  args
+    n: Int
+
+class Second
+  args
+    n: Int
+
+class Third
+  args
+    n: Int
+
+class Fourth
+  args
+    m: Int
+
+type Three = First | Second | Third
+
+type Four = Three | Fourth
+
+describe 'an alias of members', ->
+  kind_of := (v: Four?) ->
+    case v
+      when Three then "#{v.n}"
+      when nil then 'nil'
+      else 'fourth'
+
+  any_of := (v: Four) ->
+    case v
+      when Three, Fourth then 'any'
+
+  test 'narrows by is', ->
+    v: Four = Third(3)
+    seen: Int[]
+    seen.push v.n if v is Three
+    assert seen == [3]
+
+  test 'narrows by a case', ->
+    assert kind_of(Third(3)) == '3'
+    assert kind_of(Fourth(1)) == 'fourth'
+    assert kind_of(nil) == 'nil'
+
+  test 'narrows by a case statement, with a nil arm', ->
+    values: Four?[] = [Third(3), Fourth(1), nil]
+    seen: String[]
+    for v in values
+      case v
+        when Three then seen.push("#{v.n}")
+        when nil then seen.push('nil')
+        else seen.push('fourth')
+    assert seen == ['3', 'fourth', 'nil']
+
+  test 'covers the union with the other members in a case', -> assert any_of(Third(3)) == 'any'
+
+  test 'is cast to', ->
+    v: Four = Third(3)
+    assert (v as Three!).n == 3
+
+class RefA
+  args
+    x: Int
+
+class RefB
+  args
+    y: Int
+
+class RefC
+  args
+    z: Int
+
+type RefAB = RefA | RefB
+
+type RefABC = RefAB | RefC
+
+describe 'an alias as a pattern', ->
+  pattern_name := (v: RefABC) ->
+    case v
+      when RefAB then "ab #{v is RefA}"
+      when RefC then 'c'
+
+  test 'matches its members in a case', ->
+    assert pattern_name(RefA(1)) == 'ab true'
+    assert pattern_name(RefB(1)) == 'ab false'
+    assert pattern_name(RefC(1)) == 'c'
+
+  test 'is tested and cast to', ->
+    v: RefABC = RefB(2)
+    c: RefABC = RefC(3)
+    ab := v as RefAB else throw ValueError('no')
+    assert v is RefAB
+    assert ab is RefB
+    assert (c as RefAB?) == nil
+
+describe 'the members left', ->
+  sum := (v: BC) -> v is B then v.y else v.z
+
+  negated := (v: ABC) ->
+    return "#{sum(v)}" unless v is A
+    "A #{v.x}"
+
+  widened := (v: ABC?, w: ABC?) ->
+    return w if v is A
+    v
+
+  guarded := (v: ABC) ->
+    return 'A' if v is A
+    "#{v is A} #{sum(v)}"
+
+  of_optional := (v: ABC?) ->
+    if v is A
+      'A'
+    else
+      rest: BC? = v  # fmt: skip
+      rest then "#{sum(rest)}" else 'nil'
+
+  of_case := (v: ABC?) ->
+    case v
+      when A then 'A'
+      when nil then 'nil'
+      else "#{sum(v)}"
+
+  of_case_one_left := (v: ABC) ->
+    case v  # fmt: skip
+      when A, B then 'A or B'
+      else "#{v.z}"
+
+  label := (v: ABC?) ->
+    w := widened(v, A(0))
+    w is A then 'A' else w is B then 'B' else w is C then 'C' else 'nil'  # fmt: skip
+
+  cast_after := (v: ABC) ->
+    return 'A' if v is A
+    v as A? then 'cast' else 'no A'
+
+  case_after_guard := (v: ABC) ->
+    return 'A' if v is A
+    case v
+      when A then 'never'
+      when B then 'B'
+      else "#{v.z}"
+
+  widened_optional := (v: ABC) ->
+    a := v as A?
+    wide: ABC? = a
+    wide is A
+
+  either := (flag: Bool, v: ABC) -> flag then A(9) else v
+
+  test 'after a guard are the others', ->
+    assert guarded(A(1)) == 'A'
+    assert guarded(B(2)) == 'false 2'
+    assert guarded(C(3)) == 'false 3'
+
+  test 'in the else of an if are the others', ->
+    assert of_optional(A(1)) == 'A'
+    assert of_optional(B(2)) == '2'
+    assert of_optional(C(3)) == '3'
+    assert of_optional(nil) == 'nil'
+
+  test 'in the else of a case are the others', ->
+    assert of_case(A(1)) == 'A'
+    assert of_case(B(2)) == '2'
+    assert of_case(C(3)) == '3'
+    assert of_case(nil) == 'nil'
+
+  test 'in the else of a case of two members are the one left', ->
+    assert of_case_one_left(A(1)) == 'A or B'
+    assert of_case_one_left(B(2)) == 'A or B'
+    assert of_case_one_left(C(3)) == '3'
+
+  test 'after a guard that gives another value are all of them again', ->
+    assert label(A(1)) == 'A'
+    assert label(B(2)) == 'B'
+    assert label(C(3)) == 'C'
+    assert label(nil) == 'nil'
+
+  test 'are cast to a member left out, which gives nil', ->
+    assert cast_after(A(1)) == 'A'
+    assert cast_after(B(2)) == 'no A'
+    assert cast_after(C(3)) == 'no A'
+
+  test 'are the arms of a case after a guard', ->
+    assert case_after_guard(A(1)) == 'A'
+    assert case_after_guard(B(2)) == 'B'
+    assert case_after_guard(C(3)) == '3'
+
+  test 'after an unless guard are the member tested', ->
+    assert negated(A(1)) == 'A 1'
+    assert negated(B(2)) == '2'
+    assert negated(C(3)) == '3'
+
+  test 'widen in a declaration of the union', ->
+    assert widened_optional(A(1))
+    assert not widened_optional(B(2))
+    assert not widened_optional(C(3))
+
+  test 'of a then value are those of both branches', ->
+    assert either(true, B(2)) is A
+    assert either(false, A(1)) is A
+
+describe 'is not', ->
+  both := (v: AB, w: AB) -> v is not A or w is not B then 'not A and B' else "#{v.x} #{w.y}"
+
+  not_a := (v: AB) ->
+    return 'not A' unless v is A
+    "A #{v.x}"
+
+  not_b := (v: AB?) -> v is not B then 'not B' else "B #{v.y}"
+
+  test 'tells a value of another member', ->
+    a: AB = A(1)
+    b: AB = B(2)
+    assert not (a is not A)  # fmt: skip
+    assert b is not A
+
+  test 'narrows in an unless guard', ->
+    assert not_a(A(1)) == 'A 1'
+    assert not_a(B(2)) == 'not A'
+
+  test 'narrows an optional union in a then value', ->
+    assert not_b(nil) == 'not B'
+    assert not_b(A(1)) == 'not B'
+    assert not_b(B(3)) == 'B 3'
+
+  test 'narrows on the right of an or', ->
+    assert both(A(4), B(5)) == '4 5'
+    assert both(B(4), B(5)) == 'not A and B'
+
+describe 'is of a written union', ->
+  of_written := (v: First | Second | Fourth) -> v is First | Second then v.n else v.m
+
+  written_ab := (v: (First | Second | Fourth)?) -> v is First | Second
+
+  fourth_only := (v: First | Second | Fourth) ->
+    return 'first or second' if v is First | Second
+    "#{v.m}"
+
+  written_twice := (v: First | Second | Fourth) -> v is First | First | Second
+
+  items_or_one := (v: Int[] | (Int, String) | String | Bool) ->
+    v is Int[] | (Int, String) then 'items' else 'one'  # fmt: skip
+
+  test 'narrows to its members and to the others', ->
+    assert of_written(First(1)) == 1
+    assert of_written(Second(2)) == 2
+    assert of_written(Fourth(3)) == 3
+
+  test 'tells the members of an optional union', ->
+    assert written_ab(Second(4))
+    assert not written_ab(Fourth(5))
+    assert not written_ab(nil)
+
+  test 'narrows to the member left after a guard', ->
+    assert fourth_only(Fourth(7)) == '7'
+    assert fourth_only(First(8)) == 'first or second'
+
+  test 'takes a member written twice', -> assert written_twice(Second(9))
+
+  test 'is negated and joined by and', ->
+    c: First | Second | Fourth = Fourth(6)
+    assert c is not First | Second
+    assert not (c is First | Second and true)
+
+  test 'of objects and tuples tells them', ->
+    assert items_or_one([1]) == 'items'
+    assert items_or_one((1, 'a')) == 'items'
+    assert items_or_one('a') == 'one'
+
+describe 'one member left', ->
+  assigned := (v: AB) ->
+    a := v as A?
+    wide: AB? = a
+    wide != nil
+
+  of_case_left := (v: AB) ->
+    return 0 if v is A
+    case v
+      when A then -1
+      when B then v.y
+
+  of_optional_case := (v: AB?) ->
+    return 0 if v is A
+    case v
+      when B then v.y
+      when nil then -2
+
+  of_test := (v: AB?) ->
+    return 0 if v is A
+    return v.y if v is B
+    -3
+
+  still_optional := (v: AB?) ->
+    case v  # fmt: skip
+      when A then 'A'
+      else v then 'B' else 'nil'
+
+  test 'is the arm of a case after a guard', ->
+    assert of_case_left(A(1)) == 0
+    assert of_case_left(B(5)) == 5
+
+  test 'and nil are the arms of a case', ->
+    assert of_optional_case(A(1)) == 0
+    assert of_optional_case(B(2)) == 2
+    assert of_optional_case(nil) == -2
+
+  test 'and nil are left to tests', ->
+    assert of_test(A(1)) == 0
+    assert of_test(B(2)) == 2
+    assert of_test(nil) == -3
+
+  test 'is still optional in an else', ->
+    assert still_optional(A(1)) == 'A'
+    assert still_optional(B(2)) == 'B'
+    assert still_optional(nil) == 'nil'
+
+  test 'widens again in a declaration', ->
+    assert assigned(A(1))
+    assert not assigned(B(1))
+
+struct P
+  x: Int
+
+struct Q
+  x: Int
+
+type PQ = P | Q
+
+describe 'members of one field each', ->
+  named := (v: PQ) ->
+    return 'Q' if not (v is P)  # fmt: skip
+    "P #{v.x}"
+
+  maybe := (v: PQ?) ->
+    return 0 unless v
+    case v
+      when P then v.x
+      when Q then -v.x
+
+  make := (n: Int): PQ ->
+    return P(n) if n > 0
+    Q(n)
+
+  test 'narrow by a guard of a negation', ->
+    assert named(P(1)) == 'P 1'
+    assert named(Q(1)) == 'Q'
+
+  test 'narrow by a case after a guard of nil', ->
+    assert maybe(P(5)) == 5
+    assert maybe(Q(5)) == -5
+    assert maybe(nil) == 0
+
+  test 'narrow by a case of a value given', ->
+    made :=
+      case make(-3)
+        when P then 'p'
+        when Q then 'q'
+    assert made == 'q'
+
+  test 'of a var narrowed is assigned another member', ->
+    var u: PQ = P(1)
+    reassigned: Bool[]
+    if u is P
+      u = Q(2)
+      reassigned.push u is Q
+    assert reassigned == [true]
+
+test 'a case of Strings takes any of the values of an arm', ->
+  word := (s: String) ->
+    case s
+      when 'one', 'uno' then 1
+      when 'two' then 2
+      else 0
+
+  assert word('uno') == 1
+  assert word('two') == 2
+  assert word('x') == 0
+
+# A top-level var narrowed by top-level code, which no test can be, as a test is a function; its
+# members have no field in common, so that only the narrowing lets the field be read.
+var top_ab: AB = A(1)
+
+var top_optional: AB? = A(1)
+
+top_xs: Int[]
+
+top_xs.push top_ab.x if top_ab is A
+
+top_xs.push top_optional.x if top_optional is A
+
+test 'a top-level var is narrowed by top-level code', -> assert top_xs == [1, 1]
+
+await run_tests()
