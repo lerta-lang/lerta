@@ -7,75 +7,91 @@ import NodeFacts, ProgramWide from '../checker/shared'
 import module_functions, trace_name from '../module_functions'
 import lower_function_or_throw, Unsupported from '../lower/lower'
 import
-  Assign, Block, BuiltinCallee, Call, Callee, Cast, Concat, Constant, Construct, Convert,
-  ConvertKind, Discard, Do, Expr, ExternCallee, Field, FunctionCallee, Holds, If, InstanceCallee,
-  InterfaceRead, Item, Jump, Let, MakeArray, MakeMap, MakeValues, MethodCallee, Nil, Operate,
-  Present, Property, Read, Return, Slice, Statement, Text, Unary, Unwrap, ValueCallee, Var, While
+  Assign, Block, BuiltinCallee, Call, Callee, Cast, Closure, Concat, Constant, Construct, Convert,
+  ConvertKind, Discard, Do, Expr, ExternCallee, Field, FunctionCallee, FunctionValue, Holds, If,
+  InstanceCallee, InterfaceRead, Item, Jump, Let, MakeArray, MakeMap, MakeValues, MethodCallee, Nil,
+  Operate, Present, Property, Read, Return, Slice, Statement, Text, Unary, Unwrap, ValueCallee, Var,
+  While
 from './core'
 import quote_bytes from '../dumps'
 import format_type, Type from '../types'
 
 INDENT := '  '
 
+# The lines printed so far, and what lowers the function literals of closures, whose functions are
+# printed under them.
+class Dump
+  args
+    program: ProgramWide
+    facts: NodeFacts
+  lines: String[] = []
+
 export dump_core := (program: ProgramWide) ->
   index := program.modules.length - 1
-  { facts } := program.shared[index]
-  lines: String[]
+  d := Dump(program, facts: program.shared[index].facts)
   for function in module_functions(program, index)
     { literal, this_type } := function
-    write_function lines, program, facts, literal, this_type, trace_name(function.name, this_type)
-  [line + "\n" for line in lines].join()
+    write_function d, literal, this_type, trace_name(function.name, this_type), ''
+  [line + "\n" for line in d.lines].join()
 
 write_function := (
-  lines: String[], program: ProgramWide, facts: NodeFacts, literal: FunctionLiteral,
-  this_type: Type?, name: String
-) ->
+  d: Dump, literal: FunctionLiteral, this_type: Type?, name: String, indent: String
+): void ->
+  inner := indent + INDENT
   try
-    function := lower_function_or_throw(program, facts, literal, this_type)
-    lines.push "function #{name}: #{format_type(function.type)}"
+    function := lower_function_or_throw(d.program, d.facts, literal, this_type)
+    d.lines.push "#{indent}function #{name}: #{format_type(function.type)}"
     params := [function.this, function.params...]
-    named := [variable_text(param) for param in params when param]
-    lines.push "#{INDENT}params #{named.join(', ')}" unless named.is_empty()
-    write_block lines, function.body, INDENT
+    write_variables d, 'params', [param for param in params when param], inner
+    write_variables d, 'captures', function.captures, inner
+    if itself := function.itself
+      write_variables d, 'itself', [itself], inner
+    write_block d, function.body, inner
   catch error: Unsupported
-    lines.push "function #{name}: not lowered: #{error.message}"
+    d.lines.push "#{indent}function #{name}: not lowered: #{error.message}"
 
-variable_text := (variable: Var) -> "#{variable.name}: #{format_type(variable.type)}"
+write_variables := (d: Dump, name: String, variables: Var[], indent: String) ->
+  texts := [variable_text(variable) for variable in variables]
+  d.lines.push "#{indent}#{name} #{texts.join(', ')}" unless texts.is_empty()
 
-write_block := (lines: String[], block: Block, indent: String): void ->
+variable_text := (variable: Var) ->
+  shared := variable.shared then 'shared ' else ''
+  "#{shared}#{variable.name}: #{format_type(variable.type)}"
+
+write_block := (d: Dump, block: Block, indent: String): void ->
   for statement in block.statements
-    write_statement lines, statement, indent
+    write_statement d, statement, indent
   if value := block.value
-    write_expression lines, value, indent
+    write_expression d, value, indent
 
 # A block under the line that says which it is.
-write_branch := (lines: String[], name: String, block: Block, indent: String) ->
-  lines.push indent + name
-  write_block lines, block, indent + INDENT
+write_branch := (d: Dump, name: String, block: Block, indent: String) ->
+  d.lines.push indent + name
+  write_block d, block, indent + INDENT
 
-write_statement := (lines: String[], statement: Statement, indent: String): void ->
+write_statement := (d: Dump, statement: Statement, indent: String): void ->
   inner := indent + INDENT
   case statement
     when Let
       { variable } := statement
       what := variable.mutable then 'var' else 'let'
-      lines.push "#{indent}#{what} #{variable_text(variable)}"
-      write_expression lines, statement.value, inner
+      d.lines.push "#{indent}#{what} #{variable_text(variable)}"
+      write_expression d, statement.value, inner
     when Assign
-      lines.push "#{indent}assign #{statement.operator}"
-      write_expression lines, statement.target, inner
-      write_expression lines, statement.value, inner
+      d.lines.push "#{indent}assign #{statement.operator}"
+      write_expression d, statement.target, inner
+      write_expression d, statement.value, inner
     when Discard
-      lines.push "#{indent}discard"
-      write_expression lines, statement.value, inner
+      d.lines.push "#{indent}discard"
+      write_expression d, statement.value, inner
     when While
-      lines.push "#{indent}while"
-      write_expression lines, statement.condition, inner
-      write_branch lines, 'body', statement.body, inner
+      d.lines.push "#{indent}while"
+      write_expression d, statement.condition, inner
+      write_branch d, 'body', statement.body, inner
 
-write_expression := (lines: String[], expression: Expr, indent: String): void ->
+write_expression := (d: Dump, expression: Expr, indent: String): void ->
   inner := indent + INDENT
-  line := (text: String) -> lines.push "#{indent}#{text}: #{format_type(expression.type)}"
+  line := (text: String) -> d.lines.push "#{indent}#{text}: #{format_type(expression.type)}"
   case expression
     when Constant then line("constant #{expression.text}")
     when Text then line("text #{quote_bytes(expression.bytes)}")
@@ -84,91 +100,98 @@ write_expression := (lines: String[], expression: Expr, indent: String): void ->
     when Call
       line "call #{callee_text(expression.callee)}"
       for argument in expression.arguments
-        write_expression lines, argument, inner
+        write_expression d, argument, inner
     when Convert
       line "convert #{convert_text(expression.kind)}"
-      write_expression lines, expression.value, inner
+      write_expression d, expression.value, inner
     when Present
       line 'present'
-      write_expression lines, expression.value, inner
+      write_expression d, expression.value, inner
     when Holds
       line "holds #{format_type(expression.tested)}"
-      write_expression lines, expression.value, inner
+      write_expression d, expression.value, inner
     when Cast
       line "cast #{expression.throws then 'throwing' else 'or nil'}"
-      write_expression lines, expression.value, inner
+      write_expression d, expression.value, inner
     when Unwrap
       line 'unwrap'
-      write_expression lines, expression.value, inner
+      write_expression d, expression.value, inner
     when Do
       line 'do'
-      write_block lines, expression.block, inner
+      write_block d, expression.block, inner
     when Operate
       line "operate #{expression.operator}"
-      write_expression lines, expression.left, inner
-      write_expression lines, expression.right, inner
+      write_expression d, expression.left, inner
+      write_expression d, expression.right, inner
     when Unary
       line "unary #{expression.operator}"
-      write_expression lines, expression.operand, inner
+      write_expression d, expression.operand, inner
     when If
       line 'if'
-      write_expression lines, expression.condition, inner
-      write_branch lines, 'then', expression.then_block, inner
-      write_branch lines, 'else', expression.else_block, inner
+      write_expression d, expression.condition, inner
+      write_branch d, 'then', expression.then_block, inner
+      write_branch d, 'else', expression.else_block, inner
     when Return
       line 'return'
       if value := expression.value
-        write_expression lines, value, inner
+        write_expression d, value, inner
     when Jump then line(expression.kind == BREAK then 'break' else 'continue')
     when Field
       { declared } := expression
       narrowed := declared != expression.type then " (#{format_type(declared)})" else ''
       line "field #{expression.name}#{narrowed}"
-      write_expression lines, expression.object, inner
+      write_expression d, expression.object, inner
     when Property
       line "property #{expression.property == STRING_BINARY then 'binary' else 'length'}"
-      write_expression lines, expression.object, inner
+      write_expression d, expression.object, inner
     when InterfaceRead
       line "interface member #{expression.index}"
-      write_expression lines, expression.object, inner
+      write_expression d, expression.object, inner
     when Concat
       line 'concat'
       for part in expression.parts
-        write_expression lines, part, inner
+        write_expression d, part, inner
     when MakeArray
       line 'array'
       for item in expression.items
-        write_expression lines, item, inner
+        write_expression d, item, inner
     when MakeMap
       line 'map'
       for entry in expression.entries
-        lines.push "#{inner}entry"
-        write_expression lines, entry.key, inner + INDENT
-        write_expression lines, entry.value, inner + INDENT
+        d.lines.push "#{inner}entry"
+        write_expression d, entry.key, inner + INDENT
+        write_expression d, entry.value, inner + INDENT
     when MakeValues
       line 'values'
       for argument in expression.values
-        lines.push "#{inner}value #{argument.name}"
-        write_expression lines, argument.value, inner + INDENT
+        d.lines.push "#{inner}value #{argument.name}"
+        write_expression d, argument.value, inner + INDENT
     when Item
       line 'item'
-      write_expression lines, expression.object, inner
-      write_expression lines, expression.index, inner
+      write_expression d, expression.object, inner
+      write_expression d, expression.index, inner
       if default := expression.default
-        lines.push "#{inner}default"
-        write_expression lines, default, inner + INDENT
+        d.lines.push "#{inner}default"
+        write_expression d, default, inner + INDENT
     when Slice
       line "slice #{expression.inclusive then '..=' else '..'}"
-      write_expression lines, expression.object, inner
+      write_expression d, expression.object, inner
       for (name, bound) in [('start', expression.start), ('end', expression.end)]
         if bound
-          lines.push "#{inner}#{name}"
-          write_expression lines, bound, inner + INDENT
+          d.lines.push "#{inner}#{name}"
+          write_expression d, bound, inner + INDENT
+    when Closure
+      line expression.on_stack then 'closure on stack' else 'closure'
+      for capture in expression.captures
+        cell := capture.variable.shared then 'cell ' else ''
+        d.lines.push "#{inner}capture #{cell}#{capture.variable.name}: #{format_type(capture.type)}"
+      write_function d, expression.literal, nil, '<anonymous>', inner
+    when FunctionValue then line("function value #{expression.reference.name}")
     when Construct
       line 'construct'
       for argument in expression.arguments
-        lines.push "#{inner}argument #{argument.name}"
-        write_expression lines, argument.value, inner + INDENT
+        d.lines.push "#{inner}argument #{argument.name}"
+        write_expression d, argument.value, inner + INDENT
 
 # What a call calls: a function by its name, an instance by its function's name and its type
 # arguments, a method by its name or by its instance's, a builtin method by its name, a C function

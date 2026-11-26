@@ -3,7 +3,7 @@
 # compiler/codegen/emit.lerta). It is a small language: what a name or an operator stands for, and
 # the order in which a construct evaluates its parts, are decided where it is lowered.
 # Nodes are classes, so that passes can key maps by them.
-import Position from '../ast'
+import FunctionLiteral, Position from '../ast'
 import BuiltinMethod from '../checker/builtins'
 import Instance from '../checker/generics'
 import Itab from '../checker/interface_values'
@@ -19,15 +19,22 @@ export class Var
     type: Type
     mutable := false
 
+    # A var that function literals capture, which lives in a cell that they share with it.
+    shared := false
+
     # Where it is a top-level value.
     global: TopLevelValue?
 
-# A function, the unit of the output: `this` is `@` of a method.
+# A function, the unit of the output: `this` is `@` of a method. A function literal's `captures` are
+# what its closure holds, in order, and its `itself` is the closure, for a local function that sees
+# itself by its name, as its return type is written.
 export class Function
   args
     type: FunctionType
     this: Var?
     params: Var[]
+    captures: Var[]
+    itself: Var?
     body: Block
 
 # Statements in order and the value that they end with, if any, in a scope of their own: the
@@ -64,6 +71,30 @@ export class Nil
 export class Read
   args
     variable: Var
+    type: Type
+    position: Position?
+
+# What a closure captures of a variable: its value, read as of the type, which may be narrower than
+# the one it is declared with, or the cell of a shared var (see Var.shared).
+export struct Captured
+  variable: Var
+  type: Type
+
+# The closure of a function literal, which holds what the literal captures, taken where it is made.
+# One `on_stack` never outlives the call that makes it and borrows them. The literal stands for its
+# code, which is generated apart, as a function of its own, from Core or not (see closure_symbol).
+export class Closure
+  args
+    literal: FunctionLiteral
+    captures: Captured[]
+    on_stack: Bool
+    type: Type
+    position: Position?
+
+# A function written at the top level, as a value.
+export class FunctionValue
+  args
+    reference: FunctionReference
     type: Type
     position: Position?
 
@@ -329,7 +360,7 @@ export class Jump
 export type Expr =
   Constant | Text | Nil | Read | Call | Convert | Present | Holds | Cast | Unwrap | Operate
   Unary | Do | If | Return | Jump | Field | Property | InterfaceRead | Construct | Concat
-  MakeArray | MakeMap | MakeValues | Item | Slice
+  MakeArray | MakeMap | MakeValues | Item | Slice | Closure | FunctionValue
 
 # The declaration of a variable with its first value.
 export class Let

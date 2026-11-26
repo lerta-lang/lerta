@@ -1,14 +1,15 @@
 # Lowers blocks and statements, `if`, which is a statement or a value, and the names that `if` and
 # `while` bind.
 import
-  Assignment, Binding, Declaration, EnumDeclaration, Expression, Extend, Extern, For, If, Import,
-  Index, InterfaceDeclaration, Intrinsic, Member, NilLiteral, Pass, Statement, statement_else_body,
-  TypeAlias, TypeDeclaration, While
+  Assignment, Binding, Declaration, EnumDeclaration, Expression, Extend, Extern, For,
+  FunctionLiteral, If, Import, Index, InterfaceDeclaration, Intrinsic, Member, NilLiteral, Pass,
+  Statement, statement_else_body, TypeAlias, TypeDeclaration, While
 from '../ast'
 import '../core/core' as core
 import boolean, bound, empty_block, ending, negation from './nodes'
-import lower_expression from './expression'
+import conversion_of, lower_expression from './expression'
 import Lowering, type_of, unsupported, variable_of from './lower'
+import lower_local_function from './closure'
 import bool_type, is_float, is_kind, never_type, OptionalType, Type, void_type from '../types'
 
 # The statements as a block that gives a value of the type, or none for void.
@@ -55,13 +56,21 @@ lower_statement := (l: Lowering, statement: Statement): core.Statement? ->
       core.Discard(position, value: lower_expression(l, expression))
 
 lower_declaration := (l: Lowering, declaration: Declaration) ->
-  { name, value, mutable } := declaration
+  { name, mutable } := declaration
   unsupported 'weak local' if declaration.weak
-  unsupported 'shared var' if name in l.facts.shared_vars
-  variable := core.Var(mutable, name: name.name, type: type_of(l, name))
-  lowered := lower_expression(l, value)
+  shared := name in l.facts.shared_vars
+  variable := core.Var(mutable, shared, name: name.name, type: type_of(l, name))
+  lowered := lower_declared_value(l, declaration)
   l.variables[name] = variable
   core.Let(variable, value: lowered, position: declaration.position)
+
+# A function literal held as it is, by a const, is a local function (see lower_local_function).
+lower_declared_value := (l: Lowering, declaration: Declaration) ->
+  { value } := declaration
+  literal := value as FunctionLiteral else return lower_expression(l, value)
+  is_held_as_is := not declaration.mutable and conversion_of(l, value) == nil
+  return lower_expression(l, value) unless is_held_as_is
+  lower_local_function(l, literal)
 
 lower_assignment := (l: Lowering, assignment: Assignment) ->
   unsupported 'assignment by method' if assignment in l.facts.operator_calls

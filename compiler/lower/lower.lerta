@@ -15,7 +15,8 @@ export unsupported := (what: String) -> throw Unsupported(what)
 
 # What a function is lowered with: the program, the facts of its nodes, its `@`, its variables, by
 # their declarations' names, and the variables of the top-level values that it reads, by their
-# references.
+# references. A function literal's variables of what it captures and of itself are by the names
+# that declare them in the function around it.
 export class Lowering
   args
     program: ProgramWide
@@ -36,12 +37,25 @@ export lower_function := (
 export lower_function_or_throw := (
   program: ProgramWide, facts: NodeFacts, literal: FunctionLiteral, this_type: Type?
 ) ->
-  unsupported 'captures' if literal in facts.captures
   unsupported 'yield' if literal.yields
   unsupported 'settling a Promise' if literal.awaits or literal in facts.settling
+  unsupported 'weak function literal' if literal.weak
   type := facts.types[literal] as FunctionType!
+  captured := facts.captures[literal] else []
+  captures := [
+    for capture in captured
+      unsupported 'weak capture' if capture.is_weak
+      { name, is_var } := capture
+      core.Var(name, type: capture.type, mutable: is_var, shared: is_var)
+  ]
+
+  # A method's `@` is its object; a function literal's is what it captures of its method's.
   this := this_type then core.Var(name: '@', type: this_type)
-  l := Lowering(program, facts, this)
+  captured_this := captures.find((variable) -> variable.name == '@')
+  l := Lowering(program, facts, this: this != nil then this else captured_this)
+  for (capture, variable) in captured.zip(captures)
+    l.variables[capture.declaration] = variable unless variable == captured_this
+  itself := literal in facts.sees_itself then itself_of(l, literal, type)
   params := [
     for param at i in literal.params
       unsupported 'parameter parts' unless param.parts.is_empty()
@@ -50,7 +64,15 @@ export lower_function_or_throw := (
       variable
   ]
   body := lower_body(l, literal.body, type.result)
-  core.Function(type, this, params, body)
+  core.Function(type, this, params, captures, itself, body)
+
+# The closure of a local function that sees itself by the name that declares it, as its return type
+# is written.
+itself_of := (l: Lowering, literal: FunctionLiteral, type: FunctionType) ->
+  declaration := l.facts.local_function_names[literal]!
+  variable := core.Var(type, name: declaration.name)
+  l.variables[declaration] = variable
+  variable
 
 export type_of := (l: Lowering, expression: Expression): Type -> l.facts.types[expression]!
 

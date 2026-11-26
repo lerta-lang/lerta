@@ -1,0 +1,65 @@
+# Emits the closures of function literals and what their functions read of them, in Core (see emit).
+import Captured, Closure, Function from '../core/core'
+import
+  emit_capture_pointer, emit_closure, emit_local_closure, emit_static_closure, slot_of_capture
+from './closure'
+import Emitter, local_of from './emit'
+import closure_name, closure_symbol from './function'
+import CellSlot, SlotLocal, ValueLocal from './generator'
+import access_tag, emit_cell_pointer from './heap_object'
+import emit_retain from './lerta_ir'
+import read_borrowed, read_local from './local'
+
+# The closure of the literal's code. It takes over the values it captures, owned, and a reference
+# to each cell; one on the stack borrows them all, as they outlive it.
+export emit_closure_node := (e: Emitter, closure: Closure) ->
+  g := e.g
+  ir := g.ir
+  { captures, on_stack } := closure
+  symbol := closure_symbol(g, closure.literal)
+  return emit_static_closure(ir, symbol) if captures.is_empty()
+  slots := [
+    for capture in captures
+      slot_of_capture(ir.program, capture.type, capture.variable.shared)
+  ]
+  operands := [
+    for capture in captures
+      captured(e, capture, on_stack)
+  ]
+  if on_stack
+    return emit_local_closure(ir, symbol, slots, operands)
+  emit_closure(ir, symbol, closure_name(g), slots, operands)
+
+captured := (e: Emitter, capture: Captured, on_stack: Bool) ->
+  { variable, type } := capture
+  local := local_of(e, variable)
+  unless variable.shared
+    return
+      if on_stack
+        read_borrowed(e.g, local, type)
+      else
+        read_local(e.g, local, type)
+  { cell } := (local as SlotLocal!).cell!
+  emit_retain e.g.ir, cell unless on_stack
+  cell
+
+# The function's captures, which it reads from its closure, `%closure`, which holds them: a value,
+# or the cell that a shared var lives in. Its `itself` is the closure.
+export emit_captures := (e: Emitter, function: Function) ->
+  ir := e.g.ir
+  slots := [
+    for variable in function.captures
+      slot_of_capture(ir.program, variable.type, variable.shared)
+  ]
+  for variable at i in function.captures
+    { type } := variable
+    pointer := emit_capture_pointer(ir, '%closure', slots, i)
+    value := ir.load(slots[i].ir_type, pointer, access_tag(ir, slots[i]))
+    e.locals[variable] =
+      if variable.shared
+        cell := CellSlot(cell: value, is_owned: false)
+        SlotLocal type, cell, is_var: true, pointer: emit_cell_pointer(ir, type, value)
+      else
+        ValueLocal type, operand: value
+  if itself := function.itself
+    e.locals[itself] = ValueLocal(operand: '%closure', type: itself.type)

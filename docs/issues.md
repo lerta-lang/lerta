@@ -145,3 +145,21 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: `to_literal` of String in `std/builtins/text.lerta` escapes what `is_control` in `std/internal/chars.lerta` calls a control character, which is below U+0020 or U+007F alone, so U+0080 to U+009F stay as they are.
 - How to see it: `print "\u{80}".to_literal()` prints `'`, the invisible U+0080 and `'`; the old `tests/regex/long_text.out` held such a line, which looked like `["\u{7F}"]` where the String was `"\x7F\u{80}"`.
 - How to fix it: escape U+0080 to U+009F in `to_literal` as `\u{...}`, with a `to_literal` of its own or a wider test than `is_control`, which the HTTP code also uses for what it rejects.
+
+## A function literal that captures a narrowed top-level var fails to compile
+
+- Where: `captured` in `compiler/checker/closure.lerta` captures a top-level `var` that a function narrows, as a shared var, `is_var`, which has no cell; `generate_closure` in `compiler/codegen/function.lerta` then finds none (lowering leaves such a function to it, see `captured` in `compiler/lower/closure.lerta`).
+- How to see it: `var g: Int? = 5` and `f := -> if g then (-> g)() else 0`: building fails with `unwrapped nil` in the compiler.
+- How to fix it: capture no top-level var, which the literal can read where it is, as it reads as declared.
+
+## A function literal that captures two locals of one name reads one of them for both
+
+- Where: `captured` in `compiler/checker/closure.lerta` adds a capture only if none of its name is there, so a literal that reads a local and calls a local function, not declared yet, that captures another local of that name, which the first hides, keeps one capture for both; codegen reads it for both, and lowering leaves such a function to it (see `HIDDEN_CAPTURE` in `compiler/lower/closure.lerta`).
+- How to see it: in `h := (x: Int) ->`, a block that declares `x := 5` and then `k := -> x * 10 + g()`, with `g := (): Int -> x` declared after the block: `k()` gives 55, not 51.
+- How to fix it: tell captures apart by their declarations, `Capture.declaration`, rather than by their names, in the checker and in codegen.
+
+## A local function called before a narrowing that its declaration sees reads the value as narrowed
+
+- Where: `captured` in `compiler/checker/closure.lerta` takes a capture's type where the literal is declared, which may be narrowed there; a local function called before its declaration makes its closure where it is called (see `LocalFunction`), and reads the capture with that type, which may not hold there.
+- How to see it: `f := (o: String?) ->` that calls `r := g()`, then returns unless `o`, then declares `g := (): String -> o + '!'`: `f(nil)` reads nil as a String, and the program crashes.
+- How to fix it: give a local function called before its declaration the capture's type where it is called, or reject a call before a narrowing that the function's declaration sees.

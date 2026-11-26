@@ -5,11 +5,13 @@ import EnumValue, InterfaceProperty, Method, Property, PropertyKind from '../che
 import info_of from '../checker/object_types'
 import
   CodableConversion, CollectionMaker, Constructor, EnumQuery, ExternReference, FunctionReference,
-  LocalFunction, Reference
+  LocalFunction
 from '../checker/references'
 import arguments_of from '../checker/shared'
 import '../core/core' as core
 import lower_expression from './expression'
+import lower_local_function from './closure'
+import inlinable_instance from '../inlinable'
 import Lowering, type_of, unsupported from './lower'
 import ObjectType, RecordType, Type from '../types'
 
@@ -44,7 +46,10 @@ callee_of := (l: Lowering, call: Call): (core.Expr[], core.Callee) ->
         return ([], core.FunctionCallee(reference, type: type_of(l, callee)))
       when ExternReference
         return ([], core.ExternCallee(symbol: reference.symbol, type: type_of(l, callee)))
-      when CollectionMaker, CodableConversion, EnumQuery, LocalFunction
+      when LocalFunction
+        closure := lower_local_function(l, reference.literal)
+        return ([closure], core.ValueCallee(closure.type))
+      when CollectionMaker, CodableConversion, EnumQuery
         unsupported called_name(reference)
       else pass
   closure := lower_expression(l, callee)
@@ -63,15 +68,20 @@ member_callee := (l: Lowering, call: Call, member: Member): (core.Expr[], core.C
   name := member.name.name
   if source is BuiltinMethod
     return ([object], core.BuiltinCallee(source, name, type))
-  ([object], core.MethodCallee(source, type, name, instance: l.facts.instances[call]?.instance))
+  instance := l.facts.instances[call]?.instance
+
+  # Codegen generates its body in place, so traces show no frame for it or for the function
+  # literals given to it (see tests/iter/inlined_filter_trace), where a plain call would show them.
+  # It is left to codegen until Core inlines.
+  unsupported 'inlined method' if inlinable_instance(source, instance)
+  ([object], core.MethodCallee(source, type, name, instance))
 
 # What a call that lowering does not lower yet calls, by its kind.
-called_name := (reference: Reference) ->
+called_name := (reference: CollectionMaker | CodableConversion | EnumQuery) ->
   case reference
     when CollectionMaker then 'collection maker'
     when CodableConversion then 'codable conversion'
     when EnumQuery then 'enum query'
-    else 'local function'
 
 lower_construction := (l: Lowering, call: Call, type: ObjectType) ->
   arguments := [

@@ -2,15 +2,19 @@
 # written: every node gives its value owned, and every operand that a node only reads is held while
 # the later ones are evaluated and released after the node.
 import
-  Assign, Block, BuiltinProperty, Call, Cast, Concat, Constant, Construct, Convert, Discard, Do,
-  Expr, Field, Function, Holds, If, InterfaceRead, Item, Jump, Let, MakeArray, MakeMap, MakeValues,
-  Nil, Operate, Present, Property, Read, Return, Slice, Statement, Text, Unary, Unwrap, Var, While
+  Assign, Block, BuiltinProperty, Call, Cast, Closure, Concat, Constant, Construct, Convert,
+  Discard, Do, Expr, Field, Function, FunctionValue, Holds, If, InterfaceRead, Item, Jump, Let,
+  MakeArray, MakeMap, MakeValues, Nil, Operate, Present, Property, Read, Return, Slice, Statement,
+  Text, Unary, Unwrap, Var, While
 from '../core/core'
 import Position from '../ast'
 import emit_length from './array'
 import combine from './assignment'
 import emit_cast, emit_member_test from './cast'
 import emit_call, emit_construct from './emit_call'
+import emit_captures, emit_closure_node from './emit_closure'
+import emit_function_closure from './closure'
+import emit_cell, emit_cell_pointer from './heap_object'
 import
   emit_concat_node, emit_item, emit_make_array, emit_make_map, emit_make_values, emit_slice
 from './emit_values'
@@ -21,7 +25,7 @@ import
 from './exceptions'
 import wrapped_type from './expression'
 import emit_return, emit_settling_closure from './function'
-import CodegenLocal, Generator, located_value, SlotLocal, ValueLocal from './generator'
+import CellSlot, CodegenLocal, Generator, located_value, SlotLocal, ValueLocal from './generator'
 import emit_interface_read, emit_interface_value from './interface'
 import emit_if_else, IrBuilder from './ir_builder'
 import emit_adapter_iter from './iter'
@@ -30,7 +34,7 @@ import emit_box_value, emit_narrowed_owned, read_local, slot_pointer, slot_tag f
 import emit_map_length from './map'
 import apply_binary, invert, negate from './operator'
 import emit_is_nil, emit_is_present, emit_unwrap, emit_wrap, nil_constant from './optional'
-import referred_local from './references'
+import function_reference_symbol, referred_local from './references'
 import throw_if, UNWRAPPED_NIL from './runtime_errors'
 import release_scope, store_in_slot from './statement'
 import emit_binary_length, emit_extend from './string'
@@ -54,6 +58,7 @@ export emit_function_body := (g: Generator, function: Function) ->
     e.locals[this] = ValueLocal(operand: '%this', type: this.type)
   for param at i in function.params
     e.locals[param] = ValueLocal(operand: "%p#{i}", type: param.type)
+  emit_captures e, function
   body := function.body
   emit_statements e, body.statements
   if value := body.value
@@ -102,8 +107,14 @@ emit_let := (e: Emitter, statement: Let) ->
   g := e.g
   { variable } := statement
   value := emit(e, statement.value)
-  slot := store_in_slot(g, value, variable.type)
-  local := SlotLocal(pointer: slot.pointer, type: variable.type, is_var: variable.mutable)
+  { type, mutable } := variable
+  local: SlotLocal =
+    if variable.shared
+      cell := emit_cell(g.ir, type, value)
+      owned := CellSlot(cell, is_owned: true)
+      { type, is_var: mutable, cell: owned, pointer: emit_cell_pointer(g.ir, type, cell) }
+    else
+      { type, is_var: mutable, pointer: store_in_slot(g, value, type).pointer }
   define e, variable, local
 
 # Holds the variable in the innermost scope, under a name that the source cannot write.
@@ -177,6 +188,10 @@ emit_node := (e: Emitter, expression: Expr): String ->
     when MakeValues then emit_make_values(e, expression)
     when Item then emit_item(e, expression)
     when Slice then emit_slice(e, expression)
+    when Closure then emit_closure_node(e, expression)
+    when FunctionValue
+      symbol := function_reference_symbol(g, expression.reference)
+      emit_function_closure(ir, symbol, expression.type)
     when Field
       { object, name, type } := expression
       value := read_any_field(g, emit(e, object), object.type, name, type)
@@ -235,7 +250,7 @@ emit_node := (e: Emitter, expression: Expr): String ->
       'poison'
 
 # Where the variable is: a top-level value's global, or a slot or a value of the function.
-local_of := (e: Emitter, variable: Var) ->
+export local_of := (e: Emitter, variable: Var) ->
   if global := variable.global
     return referred_local(e.g, global, variable.name)
   e.locals[variable]!

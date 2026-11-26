@@ -1,0 +1,42 @@
+# Lowers function literals, as values, to closures of what they capture.
+import FunctionLiteral from '../ast'
+import TopLevelValue from '../checker/references'
+import Capture from '../checker/shared'
+import '../core/core' as core
+import global_of from './expression'
+import Lowering, type_of, unsupported from './lower'
+
+# The closure of the literal, which reads the values that it captures, here, and holds the cells of
+# the vars. One that is `local` never outlives the call that makes it, and is on the stack, unless
+# it yields or settles a Promise, whose Iter or Promise holds it.
+export lower_closure := (l: Lowering, literal: FunctionLiteral, local: Bool): core.Expr ->
+  unsupported 'weak function literal' if literal.weak
+  captures := [
+    for capture in l.facts.captures[literal]!
+      unsupported 'weak capture' if capture.is_weak
+      core.Captured(type: capture.type, variable: captured(l, capture))
+  ]
+  is_coroutine := literal.yields or literal.awaits or literal in l.facts.settling
+  on_stack := local and not is_coroutine
+  core.Closure(literal, captures, on_stack, type: type_of(l, literal), position: literal.position)
+
+# A literal that captures two locals of one name keeps one of them alone (see docs/issues.md).
+export HIDDEN_CAPTURE := 'two captures of one name'
+
+# What the capture reads where the closure is made: `@`, a variable of the function, or a top-level
+# value, which a function captures where it is narrowed.
+captured := (l: Lowering, capture: Capture) ->
+  return l.this! if capture.name == '@'
+  if global := capture.source as TopLevelValue?
+    # A top-level var, narrowed, is captured as a shared var would be, but has no cell (see
+    # docs/issues.md).
+    unsupported 'capture of a top-level var' if capture.is_var
+    return global_of(l, global, capture.name)
+  l.variables[capture.declaration] else unsupported(HIDDEN_CAPTURE)
+
+# The closure of a local function, where it is declared or where it is called before its
+# declaration: on the stack, as it is only called, unless the function lets itself out, as a value
+# of its own name (see NodeFacts.escaping_locals).
+export lower_local_function := (l: Lowering, literal: FunctionLiteral) ->
+  declaration := l.facts.local_function_names[literal]!
+  lower_closure(l, literal, declaration not in l.facts.escaping_locals)

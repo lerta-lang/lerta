@@ -16,6 +16,7 @@ import lower_call, lower_member from './call'
 import Lowering, type_of, unsupported, variable_of from './lower'
 import literal_text from '../scalar_literals'
 import lower_case from './case'
+import HIDDEN_CAPTURE, lower_closure from './closure'
 import
   lower_array, lower_index, lower_interpolation, lower_map, lower_record, lower_tuple,
   lower_tuple_item
@@ -85,6 +86,7 @@ lower_value := (l: Lowering, written: Expression): core.Expr ->
     when TupleLiteral then lower_tuple(l, expression, type)
     when TupleItem then lower_tuple_item(l, expression, type)
     when Index then lower_index(l, expression, type)
+    when FunctionLiteral then lower_closure(l, expression, false)
     when Identifier then lower_identifier(l, expression, type)
     when This then core.Read(type, position, variable: l.this!)
     when Call then lower_call(l, expression, type)
@@ -121,7 +123,6 @@ lower_value := (l: Lowering, written: Expression): core.Expr ->
 kind_name := (expression: Expression) ->
   case expression
     when Comprehension then 'comprehension'
-    when FunctionLiteral then 'function literal'
     when RegexLiteral then 'regex'
     when Throw then 'throw'
     when Try then 'try'
@@ -171,16 +172,16 @@ lower_identifier := (l: Lowering, identifier: Identifier, type: Type): core.Expr
   reference := l.facts.references[identifier]
   case reference
     when ScopedLocal
-      variable := variable_of(l, identifier) else unsupported('captured local')
+      variable := variable_of(l, identifier) else unsupported(HIDDEN_CAPTURE)
       core.Read(variable, type, position)
     when TopLevelValue
       core.Read(type, position, variable: global_of(l, reference, identifier.name))
     when EnumValue then core.Constant(type, position, text: "#{reference.index}")
-    when FunctionReference then unsupported('function value')
-    when LocalFunction then unsupported('local function')
+    when FunctionReference then core.FunctionValue(type, position, reference)
+    when LocalFunction then lower_closure(l, reference.literal, false)
     else unsupported('name')
 
-global_of := (l: Lowering, reference: TopLevelValue, name: String) ->
+export global_of := (l: Lowering, reference: TopLevelValue, name: String) ->
   return found if found := l.globals[reference]
   declared := l.program.shared[reference.module_index].top_level.locals[reference.name]!
   variable := core.Var(name, type: declared.type, mutable: declared.mutable, global: reference)
@@ -224,7 +225,7 @@ FLOAT_ARITHMETIC := ['+', '-', '*', '/']
 
 # The type that the expression is converted to where it is used, or the union it goes into, which
 # holds it in a box if it is a value (see NodeFacts.boxings); nil if neither.
-conversion_of := (l: Lowering, expression: Expression): Type? ->
+export conversion_of := (l: Lowering, expression: Expression): Type? ->
   return converted if converted := l.facts.conversions[expression]
   boxed := l.facts.boxings[expression] else return nil
   if is_value_type(l.program, inner_of(type_of(l, expression)))

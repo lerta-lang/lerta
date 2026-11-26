@@ -1,0 +1,31 @@
+# The methods of std:builtins whose bodies codegen generates in place of their calls (see
+# inlined_method), which lowering leaves to it, as Core does not inline them yet.
+import children_of, For, Statement, This from './ast'
+import Instance from './checker/generics'
+import ExtensionSource, MethodSource from './checker/methods'
+import is_builtins from './loader'
+
+# The instance of the method that a call calls, if its body can be generated in place: a method of
+# std:builtins, which neither yields nor awaits, whose body goes through `@` in one `for` and reads
+# it nowhere else.
+export inlinable_instance := (source: MethodSource, instance: Instance?): Instance? ->
+  return nil if source is not ExtensionSource or not is_builtins(source.method.module_name)
+  found := instance else return nil
+  literal := found.entry.literal
+  return nil if literal.yields or literal.awaits
+  goes_through_this_once(literal.body) then found
+
+goes_through_this_once := (body: Statement[]) ->
+  loops := (statement for statement in body when goes_through_this(statement)).count()
+  loops == 1 and not body.any(reads_this_besides_loop)
+
+# Whether the statement reads `@` other than by being a loop that goes through it; such a loop
+# counts only for what its body reads.
+reads_this_besides_loop := (statement: Statement) ->
+  return (statement as For!).body.any(reads_this) if goes_through_this(statement)
+  reads_this(statement)
+
+goes_through_this := (statement: Statement) ->
+  statement is For and statement.iterable is This and statement.index == nil
+
+reads_this := (node: Statement): Bool -> node is This or children_of(node).any(reads_this)

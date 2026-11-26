@@ -1,0 +1,414 @@
+# The Core of function literals and of the closures that hold what they capture, that dump-core
+# prints (see tests/cli/dump_core_closures.args), which run as written.
+import sqrt from 'std:math'
+
+boom := (n: Int) -> n + 9223372036854775807
+
+# A literal that captures nothing, and one that captures a value, called where it is made.
+plain := (n: Int) ->
+  twice := (x: Int) -> x * 2
+  twice(n)
+
+captured := (word: String) ->
+  greet := (name: String) -> "#{word}, #{name}"
+  greet('ann')
+
+# A closure that leaves the function that makes it, and one passed to a function that calls it.
+adder := (n: Int) -> (x: Int) -> x + n
+
+apply := (f: (Int) -> Int, x: Int) -> f(x)
+
+applied := (word: String) -> apply((x: Int) -> x + word.byte_count(), 1)
+
+# A var that closures capture, which they share with the function that declares it.
+counter := ->
+  var count = 0
+  bump := -> count += 1
+  bump()
+  bump()
+  count
+
+counters := ->
+  var count = 10
+  read := -> count
+  write := (n: Int) -> count = n
+  write 3
+  "#{read()} #{count}"
+
+escaping_counter := ->
+  var count = 0
+  ->
+    count += 1
+    count
+
+# A closure within a closure, which captures what the outer one captures.
+nested := (word: String) ->
+  outer := (n: Int) ->
+    inner := -> "#{word}#{n}"
+    inner()
+  outer(2)
+
+# A literal in a method, which captures `@`.
+struct Box
+  value: Int
+
+  scaled := (n: Int) ->
+    times := -> @value * n
+    times()
+
+# A local function that calls itself, and ones that call each other before their declarations.
+factorial := (n: Int) ->
+  step := (k: Int): Int ->
+    if k <= 1
+      1
+    else
+      k * step(k - 1)
+  step(n)
+
+parity := (n: Int) ->
+  is_even := (k: Int): Bool -> k == 0 or is_odd(k - 1)
+  is_odd := (k: Int): Bool -> k != 0 and is_even(k - 1)
+  is_even(n)
+
+# A local function that lets itself out, as a value of its own name.
+looped := (n: Int) ->
+  again := (k: Int): Int ->
+    if k <= 0
+      0
+    else
+      again(k - 1) + 2
+  apply(again, n)
+
+# A function written at the top level, as a value.
+negate := (x: Int) -> -x
+
+negated := (x: Int) -> apply(negate, x)
+
+# Captures of a name that an `if` binding hides in its then block alone, from its else block.
+bound_hidden := (x: Int, o: Int?) ->
+  if x := o
+    x
+  else
+    read := -> x
+    read()
+
+bound_hidden_inside := (x: Int, o: Int?) ->
+  read := ->
+    if x := o
+      x
+    else
+      x
+  read()
+
+var_hidden := (o: String?) ->
+  var x = 'outer'
+  x = 'set'
+  if x := o
+    x
+  else
+    read := -> x
+    read()
+
+# A local function read as a value before its declaration, and a var that closures within closures
+# share.
+early := (n: Int) ->
+  first := (k: Int) -> apply(second, k)
+  second := (k: Int): Int -> k + n
+  first(n)
+
+early_on_stack := (n: Int) ->
+  r := add(1)
+  add := (k: Int): Int -> k + n
+  r + add(2)
+
+# A top-level value that a function captures where it narrows it.
+limit: Int? = 5
+
+narrowed_limit := ->
+  if limit
+    r := -> limit + 1
+    return r()
+  0
+
+# A literal that yields, held as a local and only called: its Iter holds its closure.
+held_yielding := (n: Int) ->
+  items := ->
+    yield n
+    yield n + 1
+  items()
+
+# Vars declared in a loop's body, a cell for each turn, and a shared String that grows.
+cells := ->
+  readers: (() -> Int)[]
+  var i = 0
+  while i < 2
+    var n = i * 10
+    bump := -> n += 1
+    bump()
+    readers.push -> n
+    i += 1
+  "#{readers[0]()} #{readers[1]()}"
+
+grown := ->
+  var text = 'a'
+  add := (more: String) -> text += more
+  add 'b'
+  add 'c'
+  text
+
+# Captures of `@` of a class by a closure that leaves its method, and of values narrowed where
+# their representation changes.
+class Account
+  var balance = 0
+
+  depositor := -> (n: Int) -> @balance += n
+
+struct Square
+  side: Int
+
+struct Circle
+  radius: Int
+
+narrowed_int := (n: Int?) ->
+  if n
+    on_stack := -> n + 1
+    return on_stack() + adder(n)(1)
+  0
+
+narrowed_member := (shape: Square | Circle) ->
+  if shape is Square
+    side := -> shape.side
+    return side() + (-> shape.side)()
+  0
+
+# What throws while a closure that leaves is held as an argument, and while a cell lives.
+held_closure := (n: Int) -> apply((x: Int) -> x + n, boom(n))
+
+held_cell := (n: Int) ->
+  var count = n
+  bump := -> count += boom(n)
+  bump()
+  count
+
+# Closures on the heap, though only called: one held by a var, and one converted where it is
+# declared; and a function value converted.
+held_by_var := (n: Int) ->
+  var f = -> n
+  f()
+
+converted_literal := (n: Int) ->
+  g: (() -> Int)? = -> n + 1
+  return h() if h := g
+  0
+
+converted_value := (n: Int) ->
+  f: ((Int) -> Int)? = negate
+  return h(n) if h := f
+  0
+
+# Cells of a loop's body that a jump leaves, by `break` and by `return`.
+broken_cells := ->
+  var i = 0
+  while true
+    var n = i
+    bump := -> n += 1
+    bump()
+    break if n == 2
+    i += 1
+  i
+
+returned_cells := ->
+  var i = 0
+  while true
+    var n = i
+    bump := -> n += 1
+    bump()
+    return n if n == 3
+    i += 1
+  0
+
+# A literal that settles a Promise, held as a local and only called: the Promise holds its closure.
+settled := (word: String) ->
+  make := (): Promise<String> -> "#{word}!"
+  make()
+
+# A local function that sees itself, captured by a literal within it, and a generic function, which
+# the checker replaces with a literal that calls its instance, as a value.
+countdown := (n: Int) ->
+  step := (k: Int): Int ->
+    rest := -> step(k - 1)
+    k <= 0 then 0 else 1 + rest()
+  step(n)
+
+identity := <T>(x: T) -> x
+
+generic_value := (n: Int) -> apply(identity, n)
+
+# Closures made in a generic function's instances, of `@` of a value type in an extend, and of a
+# name that a loop's condition binds.
+held_generic := <T>(x: T): T -> (-> x)()
+
+extend Int
+  doubled := -> (-> @ * 2)()
+
+bound_in_loop := (items: Int[]) ->
+  var i = 0
+  var total = 0
+  while item := items.get(i)
+    add := -> total += item
+    add()
+    i += 1
+  total
+
+# A literal that calls a local function declared after it, and one that captures a const of `@`.
+later_call := (n: Int) ->
+  g := -> h() + 1
+  h := (): Int -> n
+  g()
+
+struct Meter
+  value: Int
+
+  doubled_value := ->
+    me := @
+    read := -> me.value * 2
+    read()
+
+# A cell that passes from Core to a literal generated without Core (it has a `try`), and on to a
+# literal within it, generated from Core again.
+relayed_cell := ->
+  var count = 0
+  middle := ->
+    try
+      inner := -> count += 1
+      inner()
+    catch _
+      pass
+  middle()
+  middle()
+  count
+
+# Cells of a loop's body left by `continue`, and a local function that sees itself, converted where
+# it is declared.
+continued_cells := ->
+  var i = 0
+  var total = 0
+  while i < 3
+    i += 1
+    var n = i
+    bump := -> n += 10
+    bump()
+    continue if n == 12
+    total += n
+  total
+
+converted_itself := (n: Int) ->
+  f: ((Int) -> Int)? = (k: Int): Int ->
+    if k <= 0
+      0
+    else
+      1 + f(k - 1)
+  return g(n) if g := f
+  0
+
+deep_counter := ->
+  var count = 0
+  outer := ->
+    inner := -> count += 1
+    inner()
+  outer()
+  outer()
+  count
+
+# A function of another module, as a value.
+apply_float := (f: (Float) -> Float, x: Float) -> f(x)
+
+rooted := -> apply_float(sqrt, 16.0)
+
+# Functions generated without Core: a weak literal's, a function that yields, whose closure Core
+# makes, and a function with a loop, not lowered yet, whose literal's function is lowered.
+class Clock
+  var ticks = 0
+
+  tick_twice := ->
+    tick := weak -> @ticks += 1
+    tick()
+    tick()
+    @ticks
+
+yielding := (n: Int) ->
+  var seen = 0
+  ->
+    seen += 1
+    yield n
+    yield n + seen
+
+summed_reader := (xs: Int[]) ->
+  var total = 0
+  total += x for x in xs
+  -> total
+
+# A call of a method of std:builtins that codegen generates in place, which Core does not yet.
+total := (xs: Int[]) -> xs.sum()
+
+# Captures of a name that a block hides, and of a value read where it is narrowed.
+hidden := (c: Bool) ->
+  x := 1
+  if c
+    x := 2
+    print x
+  read := -> x
+  read()
+
+narrowed := (word: String?) ->
+  if word
+    length := -> word.byte_count()
+    return length()
+  -1
+
+# What throws within a closure, and while a closure is held.
+throwing := (n: Int) ->
+  f := -> boom(n)
+  f()
+
+held_throwing := (word: String) ->
+  f := -> word
+  "#{f()}#{boom(1)}"
+
+print "#{plain(3)} #{captured('hi')} #{adder(2)(5)} #{applied('abc')}"
+print "#{counter()} #{counters()}"
+next := escaping_counter()
+next()
+print next()
+print "#{nested('w')} #{Box(4).scaled(3)} #{factorial(5)} #{parity(7)} #{parity(8)}"
+print looped(1)
+print "#{negated(4)} #{hidden(true)} #{narrowed('abc')} #{narrowed(nil)}"
+print "#{bound_hidden(5, nil)} #{bound_hidden(5, 6)}"
+print "#{bound_hidden_inside(5, nil)} #{bound_hidden_inside(5, 7)}"
+print "#{var_hidden(nil)} #{var_hidden('bound')} #{early(3)} #{deep_counter()} #{rooted()}"
+print "#{Clock().tick_twice()} #{summed_reader([1, 2, 3])()} #{total([4, 5])}"
+print x for x in yielding(5)()
+print "#{early_on_stack(10)} #{narrowed_limit()}"
+print x for x in held_yielding(7)
+account := Account()
+deposit := account.depositor()
+deposit 5
+deposit 7
+print "#{cells()} #{grown()} #{account.balance}"
+print "#{narrowed_int(4)} #{narrowed_int(nil)}"
+print "#{narrowed_member(Square(3))} #{narrowed_member(Circle(1))}"
+print "#{held_by_var(1)} #{converted_literal(1)} #{converted_value(2)}"
+print "#{broken_cells()} #{returned_cells()}"
+print "#{await settled('done')} #{countdown(4)} #{generic_value(9)}"
+print "#{held_generic(3)} #{held_generic('s')} #{4.doubled()} #{bound_in_loop([1, 2, 4])}"
+print "#{later_call(4)} #{Meter(6).doubled_value()}"
+print "#{relayed_cell()} #{continued_cells()} #{converted_itself(3)}"
+for attempt in 0..4
+  try
+    case attempt
+      when 0 then print(throwing(1))
+      when 1 then print(held_throwing('w'))
+      when 2 then print(held_closure(1))
+      else print(held_cell(1))
+  catch error
+    print error.message
