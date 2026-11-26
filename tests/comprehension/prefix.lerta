@@ -1,99 +1,235 @@
-# A comprehension written with its `for` first: the block's statements, `at`, `when` and the item
-# taken apart; `continue` and `break`; a `return` from the function; a `for` that ends the block,
-# whose elements it takes; and in parentheses, an Iter.
-pairs := [('a', 1), ('b', 2), ('c', 3), ('d', 4)]
-labels := [
-  for (key, value) at i in pairs when value != 2
-    label := key + key
-    "#{i}:#{label}=#{value}"
-]
-print labels
-odd_until_five := [
-  for n in 1..10
-    continue if n % 2 == 0
-    break if n > 5
-    n
-]
-print odd_until_five
-first_large := (items: Int[]) ->
-  kept := [
-    for item in items
-      return item if item > 2
-      item
-  ]
-  kept.length
-print [first_large([1, 5, 2]), first_large([1, 2])]
-grid := [
-  for row in 1..=2
-    for column in ['x', 'y']
-      continue if row == 2 and column == 'y'
-      "#{column}#{row}"
-]
-print grid
-lazy := (
-  for n at i in [10, 20, 30, 40, 50] when n != 20
-    break if n == 50
-    n + i
-)
-print lazy.to_array()
-nested_lazy := (
-  for a in [1, 2]
-    for b in [3, 4]
-      a * b
-)
-print nested_lazy.to_array()
-inner_return := (rows: Int[][]) ->
-  flat := [
-    for row in rows
-      limit := row.length
-      for cell in row
-        return -cell if cell > 8
-        break if cell > limit
-        cell
-  ]
-  inner := [
-    for row in rows
-      sizes := [
-        for cell in row
-          return 100 if cell == 7
-          cell
+# Comprehensions written with their `for` first: the block's statements, `at`, `when` and the item
+# taken apart; continue and break; a return from the function; a `for` that ends the block, whose
+# elements it takes; awaits; and in parentheses an Iter, whose iterable is evaluated where it is and
+# whose block runs as it is consumed.
+import sleep from 'std:time'
+import describe, run_tests, test from '../lib/test'
+
+class Shelf
+  args
+    items: Int[]
+
+  doubled := ->
+    (
+      for item in @items
+        twice := item * 2
+        twice
+    )
+
+describe 'a comprehension with its for first', ->
+  test 'runs its block for each item, taking at, when and the item apart', ->
+    pairs := [('a', 1), ('b', 2), ('c', 3), ('d', 4)]
+    labels := [
+      for (key, value) at i in pairs when value != 2
+        label := key + key
+        "#{i}:#{label}=#{value}"
+    ]
+    assert labels == ['0:aa=1', '2:cc=3', '3:dd=4']
+
+  test 'continues and breaks', ->
+    odd_until_five := [
+      for n in 1..10
+        continue if n % 2 == 0
+        break if n > 5
+        n
+    ]
+    assert odd_until_five == [1, 3, 5]
+
+  test 'returns from its function', ->
+    first_large := (items: Int[]) ->
+      kept := [
+        for item in items
+          return item if item > 2
+          item
       ]
-      sizes.length
-  ]
-  flat.length * 10 + inner.length
-print [inner_return([[1, 5, 2], [9]]), inner_return([[1, 2], [3]]), inner_return([[7]])]
-first_long := (words: String?[]) ->
-  shouted := [
-    for word in words when word != nil
-      loud := word + '!'
-      return loud if loud.count() > 4
-      loud
-  ]
-  shouted.join(' ')
-print [first_long(['ab', nil, 'cd']), first_long(['ab', 'long'])]
-evens := (
-  for n in 1..=6
-    continue if n % 2 == 1
-    n
-)
-print evens.to_array()
-entries := [
-  for row in [[('a', 1), ('b', 2)], [('c', 3)]]
-    for (key, value) at j in row
-      "#{key}#{value * 10 + j}"
-]
-print entries
-var total = 0.5
-scaled := [
-  for n in [1, 2]
-    total = total * 2.0
-    total + n.to_float()
-]
-print "#{scaled} #{total}"
-makers := (
-  for n in [1, 2]
-    give := ->
-      return n * 3
-    give()
-)
-print makers.to_array()
+      kept.length
+    assert first_large([1, 5, 2]) == 5
+    assert first_large([1, 2]) == 2
+
+  test 'takes the elements of a for that ends its block', ->
+    grid := [
+      for row in 1..=2
+        for column in ['x', 'y']
+          continue if row == 2 and column == 'y'
+          "#{column}#{row}"
+    ]
+    assert grid == ['x1', 'y1', 'x2']
+    entries := [
+      for row in [[('a', 1), ('b', 2)], [('c', 3)]]
+        for (key, value) at j in row
+          "#{key}#{value * 10 + j}"
+    ]
+    assert entries == ['a10', 'b21', 'c30']
+
+  test 'returns from the function out of an inner for and an inner comprehension', ->
+    inner_return := (rows: Int[][]) ->
+      flat := [
+        for row in rows
+          limit := row.length
+          for cell in row
+            return -cell if cell > 8
+            break if cell > limit
+            cell
+      ]
+      inner := [
+        for row in rows
+          sizes := [
+            for cell in row
+              return 100 if cell == 7
+              cell
+          ]
+          sizes.length
+      ]
+      flat.length * 10 + inner.length
+    assert
+      [inner_return([[1, 5, 2], [9]]), inner_return([[1, 2], [3]]), inner_return([[7]])] ==
+        [-9, 22, 100]
+
+  test 'returns from the function after a guard', ->
+    first_long := (words: String?[]) ->
+      shouted := [
+        for word in words when word != nil
+          loud := word + '!'
+          return loud if loud.count() > 4
+          loud
+      ]
+      shouted.join(' ')
+    assert first_long(['ab', nil, 'cd']) == 'ab! cd!'
+    assert first_long(['ab', 'long']) == 'long!'
+
+  test 'assigns a var of its function in its block', ->
+    var total = 0.5
+    scaled := [
+      for n in [1, 2]
+        total = total * 2.0
+        total + n.to_float()
+    ]
+    assert "#{scaled} #{total}" == '[2.0, 4.0] 2.0'
+
+  test 'awaits in its block, in a function that does', ->
+    slowly := (xs: Int[]) ->
+      [
+        for x in xs
+          await sleep(0)
+          x * 2
+      ]
+    assert await slowly([1, 2]) == [2, 4]
+
+describe 'a comprehension with its for first in parentheses', ->
+  test 'is an Iter that continues and breaks', ->
+    lazy := (
+      for n at i in [10, 20, 30, 40, 50] when n != 20
+        break if n == 50
+        n + i
+    )
+    assert lazy.to_array() == [10, 32, 43]
+    evens := (
+      for n in 1..=6
+        continue if n % 2 == 1
+        n
+    )
+    assert evens.to_array() == [2, 4, 6]
+
+  test 'takes the elements of a for that ends its block', ->
+    nested_lazy := (
+      for a in [1, 2]
+        for b in [3, 4]
+          a * b
+    )
+    assert nested_lazy.to_array() == [3, 4, 6, 8]
+
+  test 'makes functions that return', ->
+    makers := (
+      for n in [1, 2]
+        give := ->
+          return n * 3
+        give()
+    )
+    assert makers.to_array() == [3, 6]
+
+  # As one on a line does, whether its block is one value or holds statements; a range's bounds and
+  # step too.
+  test 'evaluates its iterable where it is, and runs its block as it is consumed', ->
+    log: String[]
+    source := (name: String) ->
+      log.push "#{name}: source"
+      [1, 2]
+    bound := (name: String, value: Int) ->
+      log.push "#{name}: bound #{value}"
+      value
+    on_line := (x * 2 for x in source('on a line'))
+    one_value := (
+      for x in source('one value')
+        x * x + 1
+    )
+    with_statements := (
+      for x in source('with statements')
+        log.push "with statements: element #{x}"
+        x * 2
+    )
+    ranged := (
+      for n in bound('ranged', 1)..=bound('ranged', 3) by bound('ranged', 2)
+        log.push "ranged: element #{n}"
+        n
+    )
+    nested := (
+      for a in source('nested')
+        for b in [10, 20]
+          a + b
+    )
+    log.push 'made'
+    assert on_line.to_array() == [2, 4]
+    assert one_value.to_array() == [2, 5]
+    assert with_statements.to_array() == [2, 4]
+    assert ranged.to_array() == [1, 3]
+    assert nested.to_array() == [11, 21, 12, 22]
+    assert log == [
+      'on a line: source'
+      'one value: source'
+      'with statements: source'
+      'ranged: bound 1'
+      'ranged: bound 3'
+      'ranged: bound 2'
+      'nested: source'
+      'made'
+      'with statements: element 1'
+      'with statements: element 2'
+      'ranged: element 1'
+      'ranged: element 3'
+    ]
+
+  test 'reads the variables of each round of a loop', ->
+    rounds: String[][]
+    for round in 1..=2
+      placed := (
+        for word at i in ['a', 'b'] when i < round
+          label := word + word
+          "#{round}.#{i}:#{label}"
+      )
+      rounds.push placed.to_array()
+    assert rounds == [['1.0:aa'], ['2.0:aa', '2.1:bb']]
+
+  test 'goes through a map, and a range whose end is a call', ->
+    ages := Map([('ann', 3), ('bo', 5)])
+    described := (
+      for (name, age) in ages
+        older := age + 1
+        "#{name}:#{older}"
+    )
+    assert described.to_array() == ['ann:4', 'bo:6']
+    var bounds = 0
+    end := ->
+      bounds += 1
+      4
+    counted := (
+      for n in 1..end()
+        continue if n == 2
+        n
+    )
+    assert bounds == 1
+    assert counted.to_array() == [1, 3]
+    assert bounds == 1
+
+  test 'is given by a method, over a field', -> assert Shelf([1, 2]).doubled().to_array() == [2, 4]
+
+await run_tests()

@@ -1,0 +1,126 @@
+# Comprehensions on a line: with guards, nested, over several sources, returning from their
+# function, awaiting, and written postfix as a loop.
+import sleep from 'std:time'
+import describe, run_tests, test from '../lib/test'
+
+describe 'a comprehension', ->
+  test 'makes an array of its element for each item', ->
+    assert [x * x for x in 0..5] == [0, 1, 4, 9, 16]
+    empty: Int[]
+    assert [x + 1 for x in empty].is_empty()
+    make := -> ['a' + 'b', 'c']
+    assert [y + 'q' for y in make()].join(',') == 'abq,cq'
+
+  test 'keeps the items its guard takes, narrowed', ->
+    assert [x for x in [5, 6, 7, 8] when x % 2 == 0] == [6, 8]  # fmt: skip
+    names: String?[] = ['ann', nil, 'bob']
+    assert [name + '!' for name in names when name].join(' ') == 'ann! bob!'
+    offset: Int? = 5
+    assert [x + offset for x in [1, 2] when offset][1] == 7
+
+  test 'nests in another, and reads a variable of its function', ->
+    nested := [
+      for x in 1..4
+        [y for y in 0..x]
+    ]
+    assert nested == [[0], [0, 1], [0, 1, 2]]
+    base := 10
+    shifted := (xs: Int[]): Int[] -> [x + base for x in xs]
+    assert shifted([1, 2]) == [11, 12]
+
+  test 'is written over lines, its element first', ->
+    words := [  # fmt: skip
+      word + '?'
+      for word in ['a', 'b']
+    ]
+    assert words.join() == 'a?b?'
+
+  test 'takes its type from the expected one', ->
+    maybes: String?[] = [nil for x in 0..2]
+    assert maybes == [nil, nil]
+
+  test 'makes functions, each holding its item', ->
+    lambdas := [
+      for x in [1, 2]
+        (a: Int) -> a + x
+    ]
+    assert lambdas[1](10) == 12
+
+  test 'is returned from a loop that continues and breaks', ->
+    first_long := (groups: String[][]): String[] ->
+      for group in groups
+        continue if group.is_empty()
+        break if group[0] == 'stop'
+        return [word + '!' for word in group]
+      []
+    assert first_long([[], ['hi', 'yo']]) == ['hi!', 'yo!']
+    assert first_long([['stop']]).is_empty()
+
+describe 'a statement written postfix with for', ->
+  test 'runs for each item its guard takes', ->
+    seen: Int[]
+    seen.push x for x in [1, 2, 3] when x != 2  # fmt: skip
+    assert seen == [1, 3]
+    var total = 0
+    total += x for x in 0..4
+    assert total == 6
+
+  # Each wraps the whole loop: the while runs it once, as n is 2 after.
+  test 'takes a postfix if and while after it, which wrap the loop', ->
+    seen: Int[]
+    seen.push x for x in [1, 2, 3] if seen.is_empty()  # fmt: skip
+    assert seen == [1, 2, 3]
+    var n = 0
+    n += 1 for x in [1, 2] while n < 1  # fmt: skip
+    assert n == 2
+
+describe 'a comprehension over several sources', ->
+  test 'goes through each item of each, with guards between them', ->
+    xs := [1, 2, 3]
+    ys := ['a', 'b']
+    assert ["#{x}#{y}" for x in xs for y in ys] == ['1a', '1b', '2a', '2b', '3a', '3b']
+    assert [x * y for x in xs when x != 2 for y in xs when y > x] == [2, 3]
+    assert [(x, y, z) for x in 0..2 for y in 0..2 for z in 0..2 when x + y + z == 1] == [(0, 0, 1), (0, 1, 0), (1, 0, 0)]  # fmt: skip
+    words := ['ab', 'c']
+    assert [c for word in words when word.count() > 1 for c in word] == ['a', 'b']
+
+  test 'flattens rows, with places and taken apart items', ->
+    rows := [[1, 2], [3], []]
+    assert [item for row in rows for item in row] == [1, 2, 3]
+    assert ["#{i}:#{j}:#{v}" for row at i in rows for v at j in row] == ['0:0:1', '0:1:2', '1:0:3']
+    pairs := [(1, [10, 20]), (2, [30])]
+    assert [k + v for (k, vs) in pairs for v in vs] == [11, 21, 32]
+    none: Int[][]
+    assert [x for row in none for x in row].is_empty()
+
+  test 'takes its type from the expected one', ->
+    xs := [1, 2, 3]
+    ys := ['a', 'b']
+    names: String[] = [s for s in ys for _ in 0..2]
+    assert names == ['a', 'a', 'b', 'b']
+    bytes: Byte[] = [1 for _ in xs for _ in ys]
+    assert bytes == [1, 1, 1, 1, 1, 1]
+
+  test 'is spread, makes functions and shadows its names', ->
+    xs := [1, 2, 3]
+    assert [0, [x * y for x in xs for y in xs when y > x]..., 9] == [0, 2, 3, 6, 9]  # fmt: skip
+    adders := [-> x * 10 + y for x in xs for y in xs when x == y]  # fmt: skip
+    assert [add() for add in adders] == [11, 22, 33]
+    assert [x for x in xs for x in [x * 10]] == [10, 20, 30]
+
+  test 'narrows by a guard, and is gone through and summed', ->
+    xs := [1, 2, 3]
+    maybe: Int?[] = [1, nil]
+    assert [x + y for x in maybe for y in xs when x and y == x] == [2]  # fmt: skip
+    assert [(x, y) for x in xs for y in xs when x < y] == [(1, 2), (1, 3), (2, 3)]
+    assert [x + y for x in xs for y in xs].sum() == 36
+    assert [x + n for x in xs for n in (x * 10 for _ in 0..2)] == [11, 11, 22, 22, 33, 33]
+
+  test 'awaits in its element', ->
+    double := (n: Int) ->
+      await sleep(0)
+      n * 2
+    xs := [1, 2]
+    assert [await double(x + y) for x in xs for y in xs] == [4, 6, 6, 8]  # fmt: skip
+
+await run_tests()
