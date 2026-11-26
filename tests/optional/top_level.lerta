@@ -1,0 +1,90 @@
+# How the top-level code narrows a top-level var that no function, method or other module assigns,
+# as a function narrows a local: the code records what it sees, for the tests below to check.
+import sleep from 'std:time'
+import describe, run_tests, test from '../lib/test'
+
+until_assigned: String[]
+
+var count: Int? = 1
+until_assigned.push "#{count + 1}" if count != nil
+count = nil
+until_assigned.push "#{count == nil}"
+var name: String? = 'a'
+if name
+  until_assigned.push name + 'b'
+  name = nil
+  until_assigned.push "#{name == nil}"
+
+in_loops: Int[]
+
+var left: Int? = 2
+for i in 0..2
+  in_loops.push left + i if left != nil
+while left != nil
+  in_loops.push left
+  left = left > 0 then left - 1
+
+by_equality: Int[]
+
+var equal: Int? = 1
+by_equality.push equal + 1 if equal == 1
+
+var top: Int? = 1
+
+top_plus_one := ->
+  return 0 if top == nil
+  top + 1
+
+# A var of a block of top-level code is narrowed as one of a function is.
+in_block: String[]
+
+if true
+  var x: Int? = 1
+  in_block.push "#{x + 1}" if x
+  x = nil
+  in_block.push "#{x else 0}"
+
+# A var declared in the function, or in the top-level code that awaits, stays narrowed after an
+# await: nothing else may assign it meanwhile. A test after the await narrows an outer one.
+across_awaits: Int[]
+
+var awaited: Int? = 1
+if awaited != nil
+  await sleep(0.01)
+  across_awaits.push awaited + 1
+
+fixed: Int? = 4
+
+after_awaits := ->
+  # Nothing may assign a const.
+  if fixed != nil
+    await sleep(0.01)
+    across_awaits.push fixed + 1
+  var own: Int? = 2
+  if own != nil
+    await sleep(0.01)
+    across_awaits.push own + 1
+  await sleep(0.01)
+  if awaited != nil
+    # The literal's own await is not one of after_awaits's.
+    k := -> await sleep(0.01)
+    across_awaits.push awaited + 2
+    await k()
+
+await after_awaits()
+
+describe 'a top-level var', ->
+  test 'is narrowed by the top-level code until it is assigned', ->
+    assert until_assigned == ['2', 'true', 'ab', 'true']
+
+  test 'is narrowed in a for and by the test of a while', -> assert in_loops == [2, 3, 2, 1, 0]
+
+  test 'is narrowed by an equality with a value', -> assert by_equality == [2]
+
+  test 'is narrowed in a function', -> assert top_plus_one() == 2
+
+  test 'of a block of top-level code is narrowed', -> assert in_block == ['2', '0']
+
+  test 'stays narrowed after an await', -> assert across_awaits == [2, 5, 3, 3]
+
+await run_tests()

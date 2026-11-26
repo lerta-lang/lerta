@@ -1,0 +1,378 @@
+# Optional values: holding nil or a value, given a fallback with `else`, unwrapped with `!`, reached
+# through with `?`, compared and inferred; and literals where an optional is expected.
+import heap_string from '../lib/heap'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+enum Color
+  RED
+  GREEN
+
+class Node
+  args
+    name: String
+    next: Node?
+  size := -> @name.binary.length
+
+class Counter
+  var count = 0
+  ok := true
+  bump := -> @count += 1
+
+# At the top level, as no local function can have a default so far.
+scale := (s: Float? = 2) -> s else 0.0
+
+# Literals where an optional is expected, held by top-level values, which live in global slots, as
+# those of locals do not.
+top_one: Float? = 1
+top_zero: Float? = -0
+top_sum: Float? = 1 + 2
+top_byte: Byte? = b'a'
+top_byte_sum: Byte? = 200 + 55
+top_none: Float? = nil
+top_fallback: Float? = top_none else 1
+top_chosen: Float? = top_one != nil then 1 else 2
+var top_assigned: Float?
+top_assigned = 3
+top_two: Float? = 2.0
+
+# Optionals that top-level values hold, which top-level functions reach through their global slots.
+var top_name: String? = 'lerta'
+var top_count: Int? = 3
+top_counter: Counter? = Counter()
+top_counter_count := -> top_counter?.count
+
+describe 'an optional', ->
+  pick := (b: Bool) ->
+    return nil if b
+    7
+
+  greet := (who: String?) -> "hi #{who else 'you'}"
+
+  test 'is nil until a var is assigned, and its value after', ->
+    var name: String?
+    assert name == nil
+    name = 'lerta'
+    assert name else 'none' == 'lerta'
+    assert name! == 'lerta'
+    assert name != nil
+
+  test 'that is nil gives the fallback of an else', ->
+    missing: String? = nil
+    assert missing else 'none' == 'none'
+
+  test 'held by a var is unwrapped, and assigned nil', ->
+    var count: Int? = 3
+    assert count! + 1 == 4
+    count = nil
+    assert count else -1 == -1
+    assert count == nil
+
+  test 'is an item of an array', ->
+    words: String?[] = ['a', nil]
+    assert words[1] == nil
+    numbers: Int?[]
+    assert numbers.is_empty()
+
+  test 'is returned by a function that returns nil or a value', ->
+    assert pick(false) else 0 == 7
+    assert pick(true) else 0 == 0
+
+  test 'is a parameter given nil or a value', ->
+    assert greet(nil) == 'hi you'
+    assert greet('bob') == 'hi bob'
+
+  test 'that is nil throws where it is unwrapped', ->
+    s: String? = nil
+    assert_throws NilError('unwrapped nil'), -> s!
+
+describe 'a top-level optional', ->
+  test 'is unwrapped and given a fallback', ->
+    assert top_name! == 'lerta'
+    assert top_name else 'none' == 'lerta'
+    assert top_count! + 1 == 4
+    assert top_count else -1 == 3
+
+  test 'is reached through by a top-level function', ->
+    top_counter?.bump()
+    assert top_counter_count() else -1 == 1
+
+describe 'an else', ->
+  # Each assert would fail if `else` bound looser than the operator beside it; the elses of the last
+  # give the same however they group.
+  test 'binds tighter than a comparison, or and not, and chains', ->
+    ages := { 'a': 20 }
+    flags := { 'on': true, 'f': false }
+    assert ages['a'] else 0 > 18
+    assert not ages['b'] else 0 > 18
+    assert flags['f'] else false or true
+    assert not flags['off'] else false
+    assert ages['b'] else ages['c'] else 5 == 5
+
+  test 'binds tighter than a comparison in a then and a case', ->
+    ages := { 'a': 20 }
+    label := ages['b'] else 0 == 0 then 'zero' else 'other'  # fmt: skip
+    assert label == 'zero'
+    kind := case  # fmt: skip
+      when ages['b'] else 0 > 1 then 'adult'
+      else 'unknown'
+    assert kind == 'unknown'
+
+  test 'is a guard that returns', ->
+    first := (xs: Int[]) ->
+      x := xs.first() else return -1
+      x * 10
+    assert first([3]) == 30
+    assert first([]) == -1
+
+  test "after the value of a then is that then's, unless the value is in parentheses", ->
+    v: Int? = nil
+    c := true
+    assert (c then v else 5) == nil
+    assert (c then (v else 7) else 9) == 7
+    assert (not c then 1 else v else 8) == 8
+    assert (c then not c then 1 else 2 else v else 4) == 2  # fmt: skip
+    assert (c then "#{v else 3}" else 'n') == '3'
+
+  test 'follows a cast', ->
+    shape: Int | String = 'x'
+    c := true
+    assert (shape as Int else 4) == 4
+    assert (c then (shape as Int else 6) else 7) == 6  # fmt: skip
+
+  test "follows another else and a case's then", ->
+    ages := { 'a': 20 }
+    v: Int? = nil
+    n := 1
+    assert v else ages['b'] else 3 == 3
+    picked :=
+      case n  # fmt: skip
+        when 1 then v else 3
+        else 0
+    assert picked == 3
+
+  test 'is in an array literal and a negation in a then', ->
+    v: Int? = nil
+    c := true
+    assert (c then [v else 1] else [0]) == [1]
+    assert [c then -(v else 2) else 0] == [-2]
+
+  test 'is in the body of a function literal that is the value of a then', ->
+    c := true
+    # fmt: skip
+    blocky := c then (a: Int?) ->
+      y := a else 5
+      y + 1
+    else (a: Int?) -> 0
+    assert blocky(nil) == 6
+
+describe 'an equality of optionals', ->
+  same_ints := (a: Int?, b: Int?) -> a == b
+  different_ints := (a: Int?, b: Int?) -> a != b
+  same_strings := (a: String?, b: String?) -> a == b
+  different_strings := (a: String?, b: String?) -> a != b
+  same_colors := (a: Color?, b: Color?) -> a == b
+  different_colors := (a: Color?, b: Color?) -> a != b
+
+  test 'of Ints is true where both are nil or both the same value', ->
+    assert same_ints(nil, nil)
+    assert not different_ints(nil, nil)
+    assert not same_ints(nil, 1)
+    assert different_ints(nil, 1)
+    assert not same_ints(1, nil)
+    assert different_ints(1, nil)
+    assert same_ints(1, 1)
+    assert not different_ints(1, 1)
+    assert not same_ints(1, 2)
+    assert different_ints(1, 2)
+
+  test 'of Strings is true where both are nil or both the same value', ->
+    strings: String?[] = [nil, 'a', 'b']
+    assert same_strings(strings[0], strings[0])
+    assert not different_strings(strings[0], strings[0])
+    assert not same_strings(strings[0], strings[1])
+    assert different_strings(strings[0], strings[1])
+    assert not same_strings(strings[1], strings[0])
+    assert different_strings(strings[1], strings[0])
+    assert same_strings(strings[1], strings[1])
+    assert not different_strings(strings[1], strings[1])
+    assert not same_strings(strings[1], strings[2])
+    assert different_strings(strings[1], strings[2])
+    assert not same_strings(strings[2], strings[1])
+    assert different_strings(strings[2], strings[1])
+
+  test 'of enums is true where both are nil or both the same value', ->
+    assert same_colors(nil, nil)
+    assert not different_colors(nil, nil)
+    assert not same_colors(nil, RED)
+    assert different_colors(nil, RED)
+    assert not same_colors(RED, nil)
+    assert different_colors(RED, nil)
+    assert same_colors(RED, RED)
+    assert not different_colors(RED, RED)
+    assert not same_colors(RED, GREEN)
+    assert different_colors(RED, GREEN)
+
+  test 'is of an optional of a type that is not comparable with itself', ->
+    a: Int[]? = nil
+    assert a == a
+
+  # The results are named, as an assert of an equality would narrow the optional for the next.
+  test 'is of a T and a T?, on either side', ->
+    one: Int? = 1
+    absent: String? = nil
+    one_is_1 := one == 1
+    one_is_1_reversed := 1 == one
+    one_is_not_2 := one != 2
+    absent_is_a := absent == 'a'
+    absent_is_not_a := 'a' != absent
+    assert one_is_1
+    assert one_is_1_reversed
+    assert one_is_not_2
+    assert not absent_is_a
+    assert absent_is_not_a
+
+  test 'is of a String made at run time and a String?', ->
+    absent: String? = nil
+    strings: String?[] = [nil, 'a']
+    text := heap_string('a')
+    absent_is_text := absent == text
+    text_is_absent := text == absent
+    assert not absent_is_text
+    assert not text_is_absent
+    assert strings[1] == "#{text}"
+
+  test 'is of a Byte and a Byte?', ->
+    x: Byte = b'x'
+    byte: Byte? = x
+    is_x := byte == b'x'
+    is_y := b'y' == byte
+    assert is_x
+    assert not is_y
+
+  test 'is of a Bool? and a Bool or nil', ->
+    flag: Bool? = false
+    is_false := flag == false
+    is_true := flag == true
+    is_nil := flag == nil
+    assert is_false
+    assert not is_true
+    assert not is_nil
+
+describe 'a type inferred from a mix of T, T? and nil', ->
+  h := (b: Bool) ->
+    return nil if b
+    3
+
+  words := (b: Bool) ->
+    return 'w' if b
+    nil
+
+  test 'is T? for the returns of a function', ->
+    assert h(true) else 0 == 0
+    assert h(false)! == 3
+    assert words(true)! == 'w'
+    assert words(false) else 'none' == 'none'
+
+  test 'is T? for the arms of a case', ->
+    n: Int? = nil
+    c :=
+      case  # fmt: skip
+        when true then n
+        else 3
+    assert c else -1 == -1
+
+# A literal where a `T?` is expected is a T, as where a T is: an integer one is a Float where a
+# `Float?` is expected, and a Byte where a `Byte?` is.
+describe 'a literal where an optional is expected', ->
+  test 'is a Float where a Float? is', ->
+    e: Float? = 1
+    zero: Float? = -0
+    sum: Float? = 1 + 2
+    assert "#{e else 0.5}" == '1.0'
+    assert "#{zero else 1.0}" == '-0.0'
+    assert "#{sum else 0.0}" == '3.0'
+
+  test 'is a Float as the default of a parameter, an argument and a returned value', ->
+    pick := (): Float? -> -1
+    assert "#{scale()}" == '2.0'
+    assert "#{scale(3)}" == '3.0'
+    assert "#{pick() else 0.0}" == '-1.0'
+
+  test 'is a Float compared with a Float?, assigned to one, and the value of a then', ->
+    x: Float? = 2.0
+    var y: Float?
+    y = 3
+    e: Float? = 1
+    chosen: Float? = e != nil then 1 else 2
+    assert x == 2
+    assert "#{y else 0.0}" == '3.0'
+    assert "#{chosen else 0.0}" == '1.0'
+
+  test 'is a Byte where a Byte? is', ->
+    b: Byte? = b'a'
+    c: Byte? = 200 + 55
+    assert "#{b else 0}" == '97'
+    assert "#{c else 0}" == '255'
+
+  # The fallback of an `else` is a Float where a `Float?` is expected, and a literal where an `Int?`
+  # is expected stays an Int.
+  test 'is a Float as the fallback where a Float? is, and an Int where an Int? is', ->
+    z: Float? = nil
+    fallback: Float? = z else 1
+    n: Int? = 4
+    assert "#{fallback else 0.0}" == '1.0'
+    assert "#{n else 0}" == '4'
+
+  test 'is the same where a top-level value holds it', ->
+    assert "#{top_one else 0.5}" == '1.0'
+    assert "#{top_zero else 1.0}" == '-0.0'
+    assert "#{top_sum else 0.0}" == '3.0'
+    assert "#{top_byte else 0}" == '97'
+    assert "#{top_byte_sum else 0}" == '255'
+    assert "#{top_fallback else 0.0}" == '1.0'
+    assert "#{top_chosen else 0.0}" == '1.0'
+    assert "#{top_assigned else 0.0}" == '3.0'
+    assert top_two == 2
+
+describe 'a ?', ->
+  name_of := (node: Node?) -> node?.name else '-'
+  next_name_of := (node: Node?) -> node?.next?.name else '-'
+  size_of := (node: Node?) -> node?.size() else -1
+  length_of := (node: Node?) -> node?.name.binary.length else -1
+
+  test 'reaches a field, a field of a field, a method and a chain through an object', ->
+    node := Node(name: 'a', next: Node(name: 'bb', next: nil))
+    assert name_of(node) == 'a'
+    assert next_name_of(node) == 'bb'
+    assert size_of(node) == 1
+    assert length_of(node) == 1
+
+  test 'is nil through nil', ->
+    assert name_of(nil) == '-'
+    assert next_name_of(nil) == '-'
+    assert size_of(nil) == -1
+    assert length_of(nil) == -1
+
+  test 'reaches through the value of a map', ->
+    m := { 'k': 'value' }
+    assert m['k']?.binary.length else 0 == 5
+    assert m['x']?.binary.length else 0 == 0
+
+  test 'calls a method as a statement only where the value is not nil', ->
+    counter: Counter? = Counter()
+    absent: Counter? = nil
+    xs: Int[]? = [1, 2]
+    counter?.bump()
+    absent?.bump()
+    xs?.pop()
+    assert counter?.count else -1 == 1
+    assert xs?.length else -1 == 1
+
+  test 'compares a field, and is read by a function literal', ->
+    counter: Counter? = Counter()
+    counter?.bump()
+    read := -> counter?.count
+    assert counter?.ok == true
+    assert read() else -1 == 1
+
+await run_tests()

@@ -1,20 +1,272 @@
-show := (n: Int?) ->
-  if n
-    print n + 1
-  else
-    print 'no number'
-show 1
-show nil
-describe := (s: String?) ->
-  return 'nothing' if s == nil
-  s + '!'
-print describe(nil)
-print describe('yes')
-length_of := (s: String?) ->
-  return 0 unless s
-  s.binary.length
-print length_of('abc')
-print length_of(nil)
-for text in ['x', 'yy']
-  maybe: String? = text
-  print maybe + maybe if maybe != nil
+# How a test narrows an optional of a function: by a condition, a binding, an equality, `and`, `or`
+# and `not`, a guard and a loop; and how a var stays narrowed until it is assigned.
+import describe, run_tests, test from '../lib/test'
+
+struct A
+  a: Int
+
+struct B
+  b: String
+
+type AB = A | B
+
+enum Kind
+  ONE
+  TWO
+
+describe 'a test of an optional', ->
+  test 'narrows it in the then of an if', ->
+    shown: String[]
+    show := (n: Int?) ->
+      if n
+        shown.push "#{n + 1}"
+      else
+        shown.push 'no number'
+    show 1
+    show nil
+    assert shown == ['2', 'no number']
+
+  test 'narrows it after a guard that returns if it is nil', ->
+    exclaimed := (s: String?) ->
+      return 'nothing' if s == nil
+      s + '!'
+    length_of := (s: String?) ->
+      return 0 unless s
+      s.binary.length
+    assert exclaimed(nil) == 'nothing'
+    assert exclaimed('yes') == 'yes!'
+    assert length_of('abc') == 3
+    assert length_of(nil) == 0
+
+  test 'narrows it in a postfix if in a loop', ->
+    shown: String[]
+    for text in ['x', 'yy']
+      maybe: String? = text
+      shown.push maybe + maybe if maybe != nil
+    assert shown == ['xx', 'yyyy']
+
+  test 'narrows it after a guard of an if with an else', ->
+    f := (x: String?, k: Int) ->
+      if x == nil
+        if k > 0  # fmt: skip
+          return 1
+        else
+          return 2
+      x.binary.length
+    assert f(nil, 1) == 1
+    assert f(nil, 0) == 2
+    assert f('abc', 0) == 3
+
+  test 'leaves the outer one where an inner var shadows it', ->
+    shown: String[]
+    f := (s: String?) ->
+      if s
+        var s = 3
+        shown.push "#{s}"
+      shown.push s else 'nil'
+    f 'x'
+    f nil
+    assert shown == ['3', 'x', 'nil']
+
+  test 'narrows it after a continue or a break that leaves a loop where it is nil', ->
+    items: String?[] = ['a', nil, 'c', nil]
+    continued: String[]
+    broken: String[]
+    for item in items
+      continue if item == nil
+      continued.push item + '!'
+    for item in items
+      break unless item
+      broken.push item
+    assert continued == ['a!', 'c!']
+    assert broken == ['a']
+
+describe 'an optional as a condition', ->
+  test 'is true where it is not nil', ->
+    shown: String[]
+    flag: String? = 'yes'
+    no: Int? = nil
+    shown.push 'flag true' if flag
+    shown.push 'never' if no
+    assert shown == ['flag true']
+    assert flag and true
+
+  test 'binds its value in an if, a while and a postfix if', ->
+    items: String?[] = ['a', nil, 'c', nil]
+    find := (xs: String?[]) ->
+      for x in xs
+        if s := x
+          return s if s == 'c'
+      'none'
+    assert find(items) == 'c'
+    var k = 0
+    while _s := items[k]
+      k += 1
+      break if k > 5
+    assert k == 1
+    maybe_flag: Bool? = false
+    shown: String[]
+    shown.push "bound #{b}" if b := maybe_flag
+    assert shown == ['bound false']
+
+  test 'binds the value of a call in an if and a while', ->
+    numbers := ['1', 'two', '30']
+    var sum = 0
+    for text in numbers
+      # fmt: skip
+      if n := text.parse_int()
+        sum += n
+    assert sum == 31
+    stack := ['a', 'b', 'c']
+    pop_or_nil := (xs: String[]) ->
+      return nil if xs.is_empty()
+      xs.pop()
+    popped: String[]
+    # fmt: skip
+    while top := pop_or_nil(stack)
+      popped.push top
+    assert popped == ['c', 'b', 'a']
+
+describe 'an equality with a value', ->
+  test 'narrows an optional where it holds, and where its negation does not', ->
+    shown: String[]
+    show := (n: Int?, s: String?, k: Kind?) ->
+      shown.push "#{n + 1}" if n == 1
+      shown.push s + '!' if 'x' == s
+      if n != 2
+        shown.push 'not 2'
+      else
+        shown.push "#{n * 10}"
+      shown.push k.to_string() if k == ONE and n == 1
+      shown.push "no k #{k.to_string()} #{n + 1}" if k == TWO and n != nil
+      return if s != 'y'
+      shown.push s + '?'
+    show 1, 'x', ONE
+    assert shown == ['2', 'x!', 'not 2', 'ONE']
+    shown.clear()
+    show 2, 'y', nil
+    assert shown == ['20', 'y?']
+    shown.clear()
+    show nil, nil, TWO
+    assert shown == ['not 2']
+    shown.clear()
+    show 3, nil, TWO
+    assert shown == ['not 2', 'no k TWO 4']
+
+  test 'narrows a var', ->
+    var n: Int? = 1
+    shown: Int[]
+    shown.push n + 1 if n == 1
+    assert shown == [2]
+
+describe 'an and, an or and a not', ->
+  described := (name: String?, item: AB?) ->
+    shown: String[]
+    shown.push "long name #{name}" if name != nil and name.binary.length > 3
+    if name == nil or name.binary.is_empty()
+      shown.push 'no name'
+    else
+      shown.push "name #{name}"
+    shown.push "positive #{item.a}" if item != nil and item is A and item.a > 0
+    shown.push "b #{item.b}" if not (item == nil or not (item is B))  # fmt: skip
+    shown.push case
+      when name and item then "both #{name}"
+      else 'not both'
+    shown.push name != nil and item != nil then "#{name.binary.length}" else '-'  # fmt: skip
+    return shown if name == nil or item == nil
+    shown.push "after guard #{name} #{item is A}"
+    shown
+
+  negated := (x: Int?, y: Int?) ->
+    shown: String[]
+    shown.push not (x != nil and y != nil) then 'missing' else "#{x + y}"  # fmt: skip
+    if x != nil and y != nil
+      shown.push "#{x * y}"
+    else
+      shown.push 'missing'
+    shown
+
+  test 'narrow in an if, a then, a case and a guard', ->
+    both := ['long name abcd', 'name abcd', 'positive 1', 'both abcd', '4', 'after guard abcd true']
+    assert described('abcd', A(1)) == both
+    assert described(nil, B('x')) == ['no name', 'b x', 'not both', '-']
+    assert described('', nil) == ['no name', 'not both', '-']
+
+  test 'narrow in the guard of a loop and a comprehension', ->
+    names: String?[] = ['x', nil, 'yy']
+    long: Int[]
+    long.push name.binary.length for name in names when name != nil and name.binary.length > 1  # fmt: skip
+    assert long == [2]
+    lengths := (
+      for name in names when name != nil and not name.binary.is_empty()
+        name.binary.length
+    )
+    assert lengths.to_array() == [1, 2]
+
+  test 'narrow where negated', ->
+    assert negated(2, 3) == ['5', '6']
+    assert negated(nil, 3) == ['missing', 'missing']
+
+# A var of a function is narrowed as a const is, until it is assigned, which may assign nil where it
+# is narrowed; a loop narrows it by its own tests.
+describe 'a var', ->
+  test 'is narrowed until it is assigned', ->
+    shown: String[]
+    show := (start: Int?) ->
+      var x = start
+      if x
+        shown.push "#{x + 1}"
+      else
+        shown.push 'none'
+      x = 3
+      shown.push "#{x else 0}"
+      var name: String? = 'a'
+      return if name == nil
+      shown.push "#{name.binary.length}"
+      name = nil
+      shown.push name else 'gone'
+      var steps: Int?
+      for i in 0..2
+        steps = i
+        shown.push "#{steps * 10}" if steps
+    show 1
+    assert shown == ['2', '3', '1', 'gone', '0', '10']
+    shown.clear()
+    show nil
+    assert shown == ['none', '3', '1', 'gone', '0', '10']
+
+  test 'that no function literal assigns is narrowed, though literals assign others', ->
+    shown: String[]
+    f := (start: Int?) ->
+      var x = start
+      var other = 0
+      bump := -> other += 1
+      shown.push "#{x + 1}" if x
+      bump()
+      x = nil
+      shown.push "#{x else other}"
+    f 1
+    assert shown == ['2', '1']
+
+  test 'narrowed by a guard is read in the value assigned to it', ->
+    f := (start: Int?) ->
+      var y = start
+      return 0 if y == nil
+      y = y + 1
+      y else 0
+    assert f(1) == 2
+
+  test 'that a function literal assigns is bound in it', ->
+    shown: Int[]
+    f := (start: Int?) ->
+      var x = start
+      take := ->
+        shown.push value + 1 if value := x
+        x = nil
+      take()
+      take()
+      x == nil
+    assert f(1)
+    assert shown == [2]
+
+await run_tests()
