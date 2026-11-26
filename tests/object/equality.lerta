@@ -1,3 +1,121 @@
+# Equality of objects: a class by identity, through unions and optionals too; a struct by its
+# fields, as a map's key too; and an array of Strings as a map's key.
+import describe, run_tests, test from '../lib/test'
+
+class Node
+  args
+    name: String
+
+class Edge
+  args
+    from: Node
+
+type Element = Node | Edge
+
+struct Leaf
+  value: Int
+
+type Grown = Node | Leaf
+
+class A
+  args
+    x: Int
+
+class B
+  args
+    x: Int
+
+class C
+  args
+    x: Int
+
+type AB = A | B
+type BC = B | C
+
+describe 'objects of a class', ->
+  test 'are equal by identity', ->
+    a := Node('a')
+    b := Node('a')
+    assert a == a
+    assert a != b
+
+  test 'are compared with a union that holds them', ->
+    a := Node('a')
+    b := Node('a')
+    element: Element = a
+    other: Element = Edge(a)
+    assert element == a
+    assert a == element
+    assert element != b
+    assert element != other
+
+  test 'in a union with a struct are compared', ->
+    tree: Grown = Node('a')
+    assert tree == tree
+
+  test 'in two unions that share a member are compared', ->
+    shared := B(1)
+    ab: AB = shared
+    bc: BC = shared
+    not_b: BC = C(1)
+    assert ab == bc
+    assert ab != not_b
+
+class Other
+  args
+    id: Int
+
+type Item = Node | Other
+
+struct P
+  x: Int
+
+describe 'optional objects', ->
+  test 'are equal where both are nil', ->
+    none: Node? = nil
+    also_none: Node? = nil
+    assert none == also_none
+
+  test 'are compared with nil and with an object', ->
+    a := Node('a')
+    none: Node? = nil
+    maybe_a: Node? = a
+    maybe_b: Node? = Node('b')
+    assert none != maybe_a
+    assert maybe_a != none
+    assert maybe_a == a
+    assert a == maybe_a
+    assert maybe_a != maybe_b
+
+  test 'of a union are compared with an object and with nil', ->
+    a := Node('a')
+    none: Node? = nil
+    maybe_a: Node? = a
+    item: Item? = a
+    no_item: Item? = nil
+    assert item == a
+    assert item != Node('b')
+    assert no_item != a
+    assert a != no_item
+    assert item == maybe_a
+    assert no_item == none
+
+  test 'are narrowed by a comparison with an object, in an if and its else', ->
+    a := Node('a')
+    b := Node('b')
+    found: Node? = a
+    names: String[]
+    names.push found.name if found == a
+    if found != b
+      names.push 'not b'
+    else
+      names.push found.name
+    assert names == ['a', 'not b']
+
+  test 'of a struct compare by its fields', ->
+    p: P? = { x: 1 }
+    assert p == { x: 1 }
+
 struct Point
   x: Int
   y: Int
@@ -16,30 +134,46 @@ struct Holder
 
 type Shape = Point | Tree
 
-print Point(x: 1, y: 2) == { x: 1, y: 2 }
-print Point(x: 1, y: 2) != { x: 1, y: 3 }
-print [1, 2] == [1, 2]
-print [1, 2] == [1, 2, 3]
-print ['a'] == ['b']
-leaf := Tree(label: 'leaf', children: [])
-print
-  Tree(label: 'r', children: [leaf]) == { label: 'r', children: [{ label: 'leaf', children: [] }] }
-box := Box(1)
-print Holder(box, note: nil) == { box, note: nil }
-print Holder(box, note: 'a') == { box: Box(1), note: 'a' }
-a: Shape = Point(x: 0, y: 0)
-b: Shape = Point(x: 0, y: 0)
-c: Shape = leaf
-print a == b
-print a == c
-print { x: 1, y: 'a' } == { x: 1, y: 'a' }
-p: Point? = nil
-print p == { x: 1, y: 1 }
-counts: Map<Point, Int>
-counts[{ x: 1, y: 2 }] = 5
-counts[{ x: 1, y: 2 }] = 6
-print counts.length
-print counts[{ x: 1, y: 2 }] else -1
-by_list := { ['a', 'b']: 1 }
-print by_list[['a', 'b']] else -1
-print by_list[['b']] else -1
+describe 'structs', ->
+  test 'are equal by their fields, to records too', ->
+    assert Point(x: 1, y: 2) == { x: 1, y: 2 }
+    assert Point(x: 1, y: 2) != { x: 1, y: 3 }
+
+  test 'are equal by fields that are arrays of themselves', ->
+    leaf := Tree(label: 'leaf', children: [])
+    assert
+      Tree(label: 'r', children: [leaf]) ==
+        { label: 'r', children: [{ label: 'leaf', children: [] }] }
+
+  test 'compare a field of a class by identity', ->
+    box := Box(1)
+    assert Holder(box, note: nil) == { box, note: nil }
+    assert Holder(box, note: 'a') != { box: Box(1), note: 'a' }
+
+  test 'in a union are compared', ->
+    a: Shape = Point(x: 0, y: 0)
+    b: Shape = Point(x: 0, y: 0)
+    c: Shape = Tree(label: 'leaf', children: [])
+    assert a == b
+    assert a != c
+
+  test 'that are anonymous are equal by their fields', ->
+    assert { x: 1, y: 'a' } == { x: 1, y: 'a' }
+
+  test 'optional, nil, differ from a struct', ->
+    p: Point? = nil
+    assert p != { x: 1, y: 1 }
+
+  test 'key a map by their fields', ->
+    counts: Map<Point, Int>
+    counts[{ x: 1, y: 2 }] = 5
+    counts[{ x: 1, y: 2 }] = 6
+    assert counts.length == 1
+    assert counts[{ x: 1, y: 2 }] == 6
+
+test 'an array of Strings keys a map by its items', ->
+  by_list := { ['a', 'b']: 1 }
+  assert by_list[['a', 'b']] == 1
+  assert by_list[['b']] == nil
+
+await run_tests()

@@ -1,0 +1,146 @@
+# The fields of objects: assigned, also where the value changes the same field; narrowed; holding
+# functions, called as methods; holding objects, in chains as long as a million, and weakly.
+import heap_string from '../lib/heap'
+import describe, run_tests, test from '../lib/test'
+
+class V
+  args
+    n: Int
+
+class C
+  args
+    var v: V
+    var label: String
+  change := ->
+    @v = V(2)
+    V(3)
+
+class Holder
+  args
+    name: String
+  copy := @name
+
+describe 'a field of a reference', ->
+  test 'is assigned a value that assigns the same field', ->
+    c := C(v: V(1), label: 'a')
+    c.v = c.change()
+    assert c.v.n == 3
+
+  test 'of a String is assigned what reads it, and a String made as the program runs', ->
+    c := C(v: V(1), label: 'a')
+    c.label = c.label + 'b'
+    assert c.label == 'ab'
+    c.label = heap_string('c')
+    assert c.label == 'c'
+
+  test 'is initialized by another', -> assert Holder(heap_string('x')).copy == 'x'
+
+class Boxed
+  args
+    item: Int | String
+
+test 'a field of a union is narrowed by is', ->
+  b := Boxed(1)
+  seen: Int[]
+  seen.push b.item + 1 if b.item is Int
+  assert seen == [2]
+
+struct Label
+  to_string: () -> String
+
+struct Circle
+  area: () -> Int
+
+struct Square
+  area: () -> Int
+
+# Members called through what they are: a field that holds a function, read by interpolation as
+# to_string, and one that every member of a union has.
+describe 'a field that holds a function', ->
+  test 'is to_string, which an interpolation calls', ->
+    label := Label(-> 'a label')
+    assert "#{label}" == 'a label'
+
+  test 'that every member of a union has is called', ->
+    shapes: (Circle | Square)[] = [Circle(-> 3), Square(-> 4)]
+    assert [shape.area() for shape in shapes] == [3, 4]
+
+class Node
+  args
+    value: String
+    next: Node?
+
+class Stack
+  items: Node[] = []
+  push := (value: String) -> @items.push Node(value)
+  pop := -> @items.pop().value
+
+class Chain
+  args
+    next: Chain?
+
+describe 'an object that holds objects', ->
+  test 'of its own type is walked as a list', ->
+    list := Node(value: 'a', next: Node(value: 'b', next: Node('c')))
+    var node: Node? = list
+    var text = ''
+    while n := node
+      text = text + n.value
+      node = n.next
+    assert text == 'abc'
+
+  test 'in an array is pushed and popped', ->
+    stack := Stack()
+    stack.push 'x'
+    stack.push heap_string('y')
+    assert stack.pop() == 'y'
+    assert stack.items.length == 1
+
+  test 'in an array is replaced by another item', ->
+    nodes := [Node('1'), Node('2')]
+    nodes[0] = nodes[1]
+    assert nodes[0].value == '2'
+
+  # A failure here is a crash of the program, by a stack overflow.
+  test 'in a chain of a million is released without deep recursion', ->
+    var head: Chain?
+    for _ in 0..1000000
+      head = Chain(next: head)
+    head = nil
+    assert head == nil
+
+class Owner
+  args
+    name: String
+
+class Weak
+  args
+    weak owner: Owner!
+  label := "weak #{@owner.name}"
+
+class Strong
+  args
+    owner: Owner
+  label := "strong #{@owner.name}"
+
+type Held = Weak | Strong
+
+describe 'a weak field', ->
+  test 'and a strong one of every member of a union are read', ->
+    owner := Owner('o')
+    holders: Held[] = [Weak(owner), Strong(owner)]
+    assert [holder.owner.name for holder in holders] == ['o', 'o']
+
+  test 'is read by an initializer, which the union reads as one of every member', ->
+    owner := Owner('o')
+    holders: Held[] = [Weak(owner), Strong(owner)]
+    assert [holder.label for holder in holders] == ['weak o', 'strong o']
+
+  test 'is taken apart', ->
+    owner := Owner('o')
+    owner_of := (weak: Weak) ->
+      { owner } := weak
+      owner.name
+    assert owner_of(Weak(owner)) == 'o'
+
+await run_tests()

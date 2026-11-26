@@ -1,0 +1,323 @@
+# Constructing classes and structs: the args block and its defaults, positional, named and shorthand
+# arguments, a spread, init, records where a struct is expected, and the modifiers of members.
+import stat from 'std:io'
+import sleep from 'std:time'
+import describe, run_tests, test from '../lib/test'
+
+class Local
+  args
+    name: String
+    mutable := false
+    tags := ["#{@name} tag"]
+    note: String? = 'none'
+    count := @tags.length
+    private secret := 's'
+  label := "#{@name}#{@mutable then ' (var)' else ''}"
+  reveal := -> @secret
+
+shown := (local: Local) ->
+  note := local.note else 'nil'
+  "#{local.label} #{local.tags.join(',')} #{note} #{local.count} #{local.reveal()}"
+
+class Fixed
+  args
+    value: Int
+
+class Named
+  args
+    args: String[]
+
+# What the inits of the boxes saw.
+inits: String[]
+
+class Box<T>
+  args
+    value: T
+    label := 'box'
+  init := -> inits.push "init #{@label}"
+
+interface Labeled
+  name: String
+
+class A: Labeled
+  args
+    name: String
+
+class Node
+  args
+    name: String
+  weak var parent: Node?
+  var next: Node?
+
+class Point
+  args
+    x: Int
+    private y := 2
+  sum := @x + @y
+
+class Counter
+  args
+    var step = 1
+  var count = 0
+  bump := -> @count += @step
+
+describe 'the args block', ->
+  test 'gives defaults that read earlier arguments, and fields of private ones', ->
+    assert shown(Local('a')) == 'a a tag none 1 s'
+    assert
+      shown(Local(name: 'b', mutable: true, tags: ['x'], note: nil, count: 7, secret: 't')) ==
+        'b (var) x nil 7 t'
+
+  test 'of one argument makes a class constructed by the value alone', ->
+    assert Fixed(3).value == 3
+  test 'has a field named args', -> assert Named([]).args.is_empty()
+
+  test 'of a generic class runs init after the defaults', ->
+    b := Box(3)
+    assert b.value == 3
+    assert Box(value: 's', label: 'named').label == 'named'
+    assert inits == ['init box', 'init named']
+
+  test 'gives the field of an interface that the class names', -> assert A('a').name == 'a'
+
+  test 'leaves optional var and weak fields out, nil', ->
+    n := Node('a')
+    m := Node('b')
+    m.parent = n
+    assert m.parent?.name else '-' == 'a'
+    assert n.next == nil
+
+  test 'takes a spread of another object, private fields too', ->
+    p := Point(x: 1, y: 5)
+    q := Point(p..., x: 10)
+    assert p.sum == 6
+    assert q.sum == 15
+
+  test 'has a var argument, which is assigned', ->
+    c := Counter()
+    c.step = 2
+    c.bump()
+    assert c.count == 2
+
+struct Pair<T>
+  first: T
+  second: T = @first
+
+default := 3
+
+struct Defaulted
+  minus := default - 1
+  plain := default
+
+fail := (): String -> throw IndexError('no default')
+
+class Texted
+  args
+    label: String
+    text := fail()
+
+describe 'a default', ->
+  test 'reads a top-level value', ->
+    assert Defaulted().minus == 2
+    assert Defaulted().plain == 3
+
+  test 'of a generic struct reads an earlier field', ->
+    assert Pair(1).second == 1
+    assert Pair(first: 'p', second: 'q').second == 'q'
+
+  test 'that throws runs only where the argument is left out', ->
+    caught: String[]
+    try
+      caught.push Texted(label: 'a', text: 'given').text
+      caught.push Texted('b').text
+    catch e: IndexError
+      caught.push e.message
+    assert caught == ['given', 'no default']
+
+struct P
+  x: Int
+
+class Failure
+  args
+    message: String
+    code := 1
+    cause: String?
+
+struct Wrapped<T>
+  value: T
+
+struct Token
+  kind: String
+  text: String
+  line: Int
+  note: String?
+
+struct Label
+  text: String
+
+label_of := <T: Stringable>(x: T): Label ->
+  text := x.to_string()
+  Label text
+
+struct Summed
+  first: Int
+  second := @first + 1
+  sum := @first + @second
+
+describe 'an argument', ->
+  test 'alone constructs a struct of one field', -> assert P(1).x == 1
+
+  test 'alone is the one that must be given, beside those with defaults or of optional types', ->
+    f := Failure('failed')
+    assert f.message == 'failed'
+    assert f.code == 1
+    assert f.cause == nil
+
+  test "named as no field is a value alone; named as one, that field's", ->
+    text := 'named'
+    message := 'shorthand'
+    assert Failure(text).message == 'named'
+    assert Failure(message).message == 'shorthand'
+
+  test 'alone gives the type arguments of a generic struct', ->
+    assert Wrapped([1, 2]).value.length == 2
+
+  test 'named as a field is short for that field, beside named ones', ->
+    make := (kind: String, text: String) -> Token(kind, text, line: 1)
+    token := make('word', 'hi')
+    note := 'noted'
+    line := 2
+    assert token.kind == 'word'
+    assert token.text == 'hi'
+    assert token.line == 1
+    assert token.note == nil
+    assert Token(note, line, kind: 'number', text: '7').note! == 'noted'
+
+  test 'named as a field is short for it beside a named one, of a class with defaults', ->
+    name := 'name'
+    assert shown(Local(name, count: 0)) == 'name name tag none 0 s'
+
+  test 'that is short for a field is checked by each instance of a generic function', ->
+    assert label_of(1).text + label_of(true).text == '1true'
+
+  test 'is given for a field that another field initializes', ->
+    assert "#{Summed(1)}" == 'Summed(first: 1, second: 2, sum: 3)'
+    assert "#{Summed(first: 1, second: 5)}" == 'Summed(first: 1, second: 5, sum: 6)'
+    assert Summed(first: 1, sum: 0).sum == 0
+
+struct Spot
+  x: Int
+  y := 0
+
+struct Couple<F, S>
+  first: F
+  second: S
+
+struct Line
+  from: Spot
+  to: Spot
+
+# What the inits of the counted structs saw.
+counted_inits: String[]
+
+struct Counted
+  count: Int
+  doubled := @count * 2
+  init := -> counted_inits.push "init #{@count}"
+
+spot_text := (p: Spot) -> "#{p.x},#{p.y}"
+
+wrapped := <T>(value: T): Couple<T, Int> -> { first: value, second: 0 }
+
+delayed := (n: Int) ->
+  await sleep(0)
+  n
+
+# A record where a struct is expected constructs the struct, as a call of its name with the same
+# named arguments does.
+describe 'a record where a struct is expected', ->
+  test 'is an item of an array, a declared value, an argument and a result', ->
+    points: Spot[] = [{ x: 1 }, { x: 2, y: 3 }]
+    single: Spot = { x: 4 }
+    origin := (): Spot -> { x: 0 }
+    assert [spot_text(p) for p in points] == ['1,0', '2,3']
+    assert spot_text(single) == '4,0'
+    assert spot_text({ x: 5, y: 6 }) == '5,6'
+    assert spot_text(origin()) == '0,0'
+
+  test 'takes a name alone for the field of that name', ->
+    x := 7
+    assert spot_text({ x }) == '7,0'
+
+  test 'is optional, nested in another and a value of a map', ->
+    maybe: Spot? = { x: 8 }
+    line: Line = { from: { x: 1 }, to: { x: 2, y: 2 } }
+    named: Map<String, Spot> = { 'a': { x: 9 } }
+    assert spot_text(maybe!) == '8,0'
+    assert spot_text(line.from) == '1,0'
+    assert spot_text(line.to) == '2,2'
+    assert spot_text(named['a']!) == '9,0'
+
+  test 'takes the type arguments of a generic struct from the expected type', ->
+    pair: Couple<Int, String> = { first: 1, second: 'one' }
+    assert pair.first == 1
+    assert pair.second == 'one'
+
+  test 'runs the initializers and init, and is the struct', ->
+    counted: Counted = { count: 3 }
+    single: Spot = { x: 4 }
+    assert counted_inits == ['init 3']
+    assert counted.doubled == 6
+    assert Spot(4) == single
+
+  test 'is made for each instance of a generic function', -> assert wrapped('w').first == 'w'
+
+  test 'awaits in the value of a field', ->
+    later := (): Promise<Spot> ->
+      await sleep(0)
+      { x: 10, y: await delayed(11) }
+    assert spot_text(await later()) == '10,11'
+
+  test 'is of a struct not imported where it is', ->
+    var status = stat('.')!
+    status = { kind: stat('.')!.kind, size: 1, modified_time: 0.0 }
+    assert status.size == 1
+
+test 'a record where no struct is expected is an anonymous struct', ->
+  anonymous := { x: 1, y: 2 }
+  assert anonymous.y == 2
+
+class Tree
+  args
+    weak parent: Tree?
+    var value = 1
+    name: String
+
+test 'a weak member, a var member and a plain one are each given and read', ->
+  root := Tree('root')
+  child := Tree(parent: root, name: 'child')
+  child.value += 1
+  assert child.parent?.name == 'root'
+  assert child.value == 2
+  assert child.name == 'child'
+
+class Window
+  title := 'main'
+
+class Root
+  var windows: Window[] = []
+  add := (window: Window) ->
+    @windows.push window
+    window
+
+class Desktop
+  args
+    window: Window
+  root := Root()
+  init := -> @root.add @window
+
+# The value of an init's last expression is released, as a statement's is.
+test 'an init that ends with a value releases it', ->
+  assert Desktop(Window()).root.windows[0].title == 'main'
+
+await run_tests()
