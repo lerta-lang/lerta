@@ -1,0 +1,415 @@
+# Iters: made by comprehensions, map, filter and take, by functions that yield and by values with
+# has_next and next; lazy until consumed; released where left early; their items optional or
+# references; and next past the end or while their function runs.
+import assert_throws, describe, run_tests, test from '../lib/test'
+import made from './lib/made'
+
+ENDED := IterError('next past the end of an Iter')
+
+describe 'a comprehension', ->
+  test 'goes over a range, an array and another Iter, with a guard', ->
+    evens := made(
+      (
+        for x in 0..10 when x % 2 == 0
+          x
+      )
+    )
+    words := ['a', 'bb', 'ccc']
+    assert (x * x for x in 0..5).to_array() == [0, 1, 4, 9, 16]
+    assert (x for x in 3..1).to_array().is_empty()
+    assert (x / 2 for x in evens when x > 2).to_array() == [2, 3, 4]
+    assert (w + '!' for w in words when w != 'bb').to_array() == ['a!', 'ccc!']
+
+  test 'over none has no next', ->
+    empty: String[]
+    assert not (w for w in empty).has_next()
+
+  test 'goes over an Iter in another comprehension and a for', ->
+    shown: Int[]
+    sevens := made((y for y in 5..8))
+    tens := made((x * 10 for x in 1..4))
+    for x in sevens
+      shown.push x if x != 6
+    assert [n + 1 for n in tens] == [11, 21, 31]
+    assert shown == [5, 7]
+
+  test 'of comprehensions gives an Iter of each row', ->
+    grid := made((
+      for x in 1..3
+        (x * y for y in 1..3)
+    ))
+    assert [row.to_array() for row in grid] == [[1, 2], [2, 4]]
+
+# Nothing runs until the Iter is consumed; then the guard and the element run item by item.
+describe 'an Iter', ->
+  test 'of a comprehension runs its guard and its element item by item, once consumed', ->
+    ran: String[]
+    traced := (label: String, x: Int) ->
+      ran.push "#{label} #{x}"
+      x
+    squares := (
+      for x in [1, 2, 3, 4] when traced('guard', x) != 2
+        traced('element', x) * x
+    )
+    assert ran.is_empty()
+    assert squares.next() == 1
+    assert ran == ['guard 1', 'element 1']
+    rest: Int[]
+    rest.push squares.next() while squares.has_next()
+    assert rest == [9, 16]
+    assert
+      ran == ['guard 1', 'element 1', 'guard 2', 'guard 3', 'element 3', 'guard 4', 'element 4']
+
+  test 'of a comprehension runs its guard and its element item by item under a for', ->
+    ran: String[]
+    traced := (label: String, x: Int) ->
+      ran.push "#{label} #{x}"
+      x
+    squares := made(
+      (
+        for x in [1, 2, 3] when traced('guard', x) != 2
+          traced('element', x) * x
+      )
+    )
+    ran.push "#{square}" for square in squares
+    assert ran == ['guard 1', 'element 1', '1', 'guard 2', 'guard 3', 'element 3', '9']
+
+  test 'of map runs its function for each next', ->
+    ran: Int[]
+    doubled := [1, 2, 3].map((x) ->
+      ran.push x
+      x * 2
+    )
+    assert ran.is_empty()
+    assert doubled.next() == 2
+    assert ran == [1]
+    assert doubled.next() == 4
+    assert ran == [1, 2]
+
+  test 'of a comprehension captures a var itself, as a function literal does', ->
+    var offset = 0
+    shifted := (x + offset for x in [1, 2, 3])
+    offset = 100
+    assert shifted.next() == 101
+    offset = 200
+    assert shifted.next() == 202
+
+  test 'of filter runs its test only as it is consumed', ->
+    var seen = 0
+    is_kept := (x: Int) ->
+      seen += 1
+      x != 6
+    counted := [5, 6, 7].filter(is_kept)
+    assert seen == 0
+    assert counted.to_array() == [5, 7]
+    assert seen == 3
+
+describe 'an Iter returned from a function', ->
+  test 'holds the parameters of the function', ->
+    multiples := (factor: Int, count: Int): Iter<Int> -> (i * factor for i in 0..count)
+    prefixed := (prefix: String, words: String[]): Iter<String> ->
+      words.map((word) -> prefix + word)
+    assert multiples(3, 4).to_array() == [0, 3, 6, 9]
+    assert prefixed('re', ['do', 'make']).to_array() == ['redo', 'remake']
+
+  test 'of a method holds @', ->
+    box := Shouter(['a', 'b'])
+    assert box.shouted().to_array() == ['a!', 'b!']
+
+  test 'is an item of an array', ->
+    iters := [(x for x in 0..2), (x * 10 for x in 0..2)]
+    assert [it.to_array() for it in iters] == [[0, 1], [0, 10]]
+
+class Shouter
+  args
+    items: String[]
+  shouted := -> (item + '!' for item in @items)
+
+class Lines
+  var left = ['a', 'b']
+  has_next := -> not @left.is_empty()
+  next := ->
+    first := @left[0]
+    @left = [@left[i] for i in 1..@left.length]
+    first
+
+# A value with has_next and next converts to an Iter where one is expected, as the result of a
+# function that keeps its state in a var that the two functions capture, or as a class.
+describe 'a value with has_next and next', ->
+  countdown := (n: Int): Iter<Int> ->
+    var i = n
+    has_next := -> i > 0
+    next := ->
+      i -= 1
+      i + 1
+    { has_next, next }
+
+  test 'of two functions that share a var is an Iter', ->
+    assert [x for x in countdown(3)] == [3, 2, 1]
+    assert countdown(4).map((x) -> x * 2).to_array() == [8, 6, 4, 2]
+
+  test 'of a class is an Iter', ->
+    lines: Iter<String> = Lines()
+    assert [line for line in lines] == ['a', 'b']
+
+  test 'gives optional items', ->
+    maybe := (): Iter<String?> ->
+      var left = 2
+      has_next := -> left > 0
+      next := ->
+        left -= 1
+        left == 1 then 'a'
+      { has_next, next }
+    assert [item else 'none' for item in maybe()] == ['a', 'none']
+
+# has_next holds the item it reads until next gives it, so asking twice reads one item, and asking
+# past the end gives false again. A nil item is no end.
+describe 'has_next', ->
+  test 'asked twice reads one item, and gives false past the end, again', ->
+    names: String?[] = [nil, 'ann']
+    kept := names.filter((name) -> name != 'bob')
+    assert kept.has_next()
+    assert kept.has_next()
+    assert kept.next() == nil
+    assert kept.next() == 'ann'
+    assert not kept.has_next()
+    assert not kept.has_next()
+
+  test 'reads an item only once, which next then gives', ->
+    made: Int[]
+    counted := (
+      for x in 0..2
+        made.push x
+        x
+    )
+    assert counted.has_next()
+    assert made == [0]
+    assert counted.next() == 0
+    assert counted.has_next()
+    assert counted.has_next()
+    assert made == [0, 1]
+    assert counted.next() == 1
+    assert not counted.has_next()
+
+  test 'takes a nil item for no end', ->
+    positive := (x: Int) -> x > 0 then x  # fmt: skip
+    numbers: Iter<Int?> = (positive(x) for x in 0..2)
+    assert numbers.has_next()
+    assert numbers.next() == nil
+    assert numbers.next() == 1
+    assert not numbers.has_next()
+
+  test 'passes on what next throws, holding no item, and the Iter ends', ->
+    f := ->
+      throw Broken('broken') if true
+      yield 1
+    it := f()
+    caught: String[]
+    try
+      it.has_next()
+    catch e: Broken
+      caught.push e.message
+    assert caught == ['broken']
+    assert not it.has_next()
+
+  test 'of its own Iter while its function runs throws, out to the loop that reads it', ->
+    var me: Iter<Int>?
+    f := ->
+      yield 1
+      me!.has_next()
+      yield 2
+    it := f()
+    read: Int[]
+    me = it
+    assert_throws IterError('an Iter cannot be read while its function runs'), ->
+      read.push x for x in it
+    assert read == [1]
+
+# Thrown, though it is no Error.
+struct Broken
+  message: String
+
+describe 'next', ->
+  test 'gives each item in turn, while has_next holds', ->
+    it := (x for x in 0..3)
+    taken: Int[]
+    taken.push it.next() while it.has_next()
+    assert taken == [0, 1, 2]
+    assert not it.has_next()
+
+  test 'past the end throws', ->
+    it := ['a', 'b', 'c'].filter((s) -> s != 'b')
+    assert it.next() == 'a'
+    assert it.next() == 'c'
+    assert_throws ENDED, -> it.next()
+
+  test 'past the end throws after has_next has told the end', ->
+    it := ['a'].map((s) -> s + '!')
+    assert it.next() == 'a!'
+    assert not it.has_next()
+    assert_throws ENDED, -> it.next()
+
+  test 'past the items of take throws', ->
+    it := (x for x in 0..5).take(1)
+    assert it.next() == 0
+    assert_throws ENDED, -> it.next()
+
+describe 'an Iter left before its end', ->
+  # The leak checks, made as the program ends, tell whether each is released with what it holds:
+  # its source, its closures and an item a filter holds.
+  test 'by break is released', ->
+    names := ['ann', 'bob', 'cy', 'dee']
+    seen: String[]
+    for name in (n + '!' for n in names when n != 'bob')
+      break if name == 'cy!'
+      seen.push name
+    assert seen == ['ann!']
+
+  test 'by return is released', ->
+    first_long := (words: String[]) ->
+      return word for word in words.filter((w) -> w.binary.length > 2)
+      nil
+    assert first_long(['ann', 'bob']) == 'ann'
+
+  test 'with an item that has_next holds is released', ->
+    names := ['ann', 'bob']
+    held := names.filter((n) -> n != 'ann')
+    shouted := names.map((name) -> name + '!')
+    assert held.has_next()
+    assert shouted.has_next()
+
+  test 'never consumed is released', ->
+    names := ['ann', 'bob']
+    _unused := names.map((n) -> n + names[0])
+    tail := (n for n in names).take(1)
+    assert tail.next() == 'ann'
+
+  test 'that is the item of another is released', ->
+    names := ['ann', 'bob']
+    nested := (
+      for n in names
+        (
+          for m in names
+            n + '-' + m
+        )
+    )
+    assert nested.next().next() == 'ann-ann'
+    assert nested.next().next() == 'bob-ann'
+
+  test 'with a held item that holds an Iter or a map entry is released', ->
+    groups := [[1, 2], [3]].map((xs) -> xs.map((x) -> x * 10))
+    ages := { 'ann': 3 }
+    entries := ages.iter()
+    assert groups.has_next()
+    assert groups.next().has_next()
+    assert entries.has_next()
+
+struct Point
+  x: Int
+
+class Counter
+  args
+    count: Int
+
+class Holder
+  args
+    items: Iter<String>
+
+# Each kind is released where a filter holds one as its Iter is dropped, as the leak checks tell.
+describe 'the items of an Iter', ->
+  test 'are anonymous structs and structs', ->
+    pairs := [{ n: 'a' }, { n: 'b' }].filter((p) -> p.n != 'a')
+    held := [{ n: 'a' }].filter((p) -> true)
+    points := made((Point(i) for i in 0..3 when i != 1))
+    assert pairs.next().n == 'b'
+    assert held.has_next()
+    assert [p.x for p in points] == [0, 2]
+
+  test 'are objects', ->
+    counters := [Counter(1), Counter(2)].map((c) -> c)
+    kept_counter := [Counter(3)].filter((c) -> c.count > 0)
+    assert counters.next().count == 1
+    assert kept_counter.has_next()
+
+  test 'are closures', ->
+    adders := (
+      for x in 0..3
+        (y: Int) -> x + y
+    )
+    assert [(x: Int) -> x].filter((q) -> true).next()(1) == 1
+    assert adders.take(2).to_array()[1](10) == 11
+
+  test 'are held by a field', ->
+    holder := Holder(['a', 'b'].map((s) -> s + '!'))
+    _dropped := Holder(['c'].filter((s) -> true))
+    assert holder.items.next() == 'a!'
+
+  test 'are optional, nil included, as the end of an Iter is no nil', ->
+    maybe := (x: Int) -> x % 2 == 0 then x  # fmt: skip
+    items: Iter<Int?> = made((maybe(x) for x in 0..4))
+    names: String?[] = [nil, 'ann', nil]
+    greeted := names.map((name) -> name then "hi #{name}")
+    flags := made(
+      (
+        for x in 0..3
+          x == 1 then nil else x == 0
+      )
+    )
+    assert [item else -1 for item in items] == [0, -1, 2, -1]
+    assert greeted.has_next()
+    assert greeted.next() == nil
+    assert greeted.next() == 'hi ann'
+    assert (name + '?' for name in names when name).to_array() == ['ann?']
+    assert [flag else false for flag in flags] == [true, false, false]
+
+  test 'that are nil make an array of nil', ->
+    it: Iter<Int?> = (nil for x in 0..3)
+    xs := it.to_array()
+    assert xs.length == 3
+    assert xs[0] == nil
+
+  test 'of map widen to the optional items expected', ->
+    widen := (it: Iter<Int?>) -> it.next() else -1
+    xs: Iter<String?> = ['a'].map((s) -> s + '!')
+    assert widen([1].map((x) -> x)) == 1
+    assert xs.next() == 'a!'
+
+class Bag
+  args
+    items: Int[]
+  iter := (): Iter<Int> -> (x * 10 for x in @items)
+
+class Pair
+  iter := (): Iter<Int> -> (x * 10 for x in 0..2)
+
+total := <T, X: Iterable<T>>(xs: X, f: (T) -> Int) ->
+  var sum = 0
+  sum += f(x) for x in xs
+  sum
+
+count := <T, X: Iterable<T>>(xs: X) ->
+  var n = 0
+  n += 1 for x in xs
+  n
+
+# for and comprehensions go through a value whose type satisfies Iterable by its iter(), and so do
+# they through an Iterable value, and an Iter and a Binary are Iterable.
+describe 'an Iterable', ->
+  test 'of a class is gone through by for and a comprehension', ->
+    bag := Bag([1, 2])
+    all: Iterable<Int> = bag
+    assert [x for x in bag] == [10, 20]
+    assert [x for x in all] == [10, 20]
+
+  test 'is the Iter of a Binary', -> assert [x for x in b'ab'.iter()] == [97, 98]
+
+  test 'is gone through by a generic function', ->
+    assert total(Bag([1, 2]), (x) -> x) == 30
+    assert total(b'abc', (b) -> b.to_int()) == 294
+    assert total((x for x in [1, 2, 3]), (x) -> x) == 6
+
+  test 'is gone through by each instance of a generic function its own way', ->
+    assert count(Pair()) == 2
+    assert count([1, 2, 3]) == 3
+
+await run_tests()

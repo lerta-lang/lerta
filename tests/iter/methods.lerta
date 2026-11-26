@@ -1,22 +1,335 @@
-# map, filter and take of arrays and Iters, and the protocol methods.
-show := (xs: Int[]) -> [x.to_string() for x in xs].join(',')
-xs := [1, 2, 3, 4, 5]
-print show(xs.map((x) -> x * 10).to_array())
-print show(xs.filter((x) -> x % 2 == 1).to_array())
-print show(xs.take(2).to_array())
-print show(xs.take(0).to_array())
-print show(xs.take(-1).to_array())
-print show(xs.take(9).to_array())
-negate := (x: Int) -> -x
-print show(xs.map(negate).filter((x) -> x < -2).map((x) -> x + 1).take(2).to_array())
-lengths: Iter<Int> = ['a', 'bc'].map((s) -> s.binary.length)
-print show(lengths.to_array())
-labels := xs.map((x) -> "<#{x}>")
-print labels.take(3).to_array().join()
-it := (x for x in 0..3)
-print it.next() while it.has_next()
-print it.has_next()
-flags := [true, false].map((b) -> not b)
-print flags.next()
-bytes := b'hi'
-print show((b.to_int() for b in bytes).to_array())
+# The methods of Iterable, of arrays, Strings, sets, Iters and types of their own: map, filter,
+# take, take_while, zip, count, fold, sum, any, all, find, find_index, find_map, min, max, min_by
+# and max_by, and how far each reads.
+import assert_throws, describe, run_tests, test from '../lib/test'
+import made from './lib/made'
+
+class Countdown
+  args
+    from: Int
+  iter := (): Iter<Int> -> (@from - i for i in 0..@from)
+
+class Bag
+  args
+    items: Int[]
+  iter := (): Iter<Int> -> (x for x in @items)
+
+describe 'map, filter and take', ->
+  numbers := -> [1, 2, 3, 4, 5]
+
+  test 'of an array give Iters', ->
+    assert numbers().map((x) -> x * 10).to_array() == [10, 20, 30, 40, 50]
+    assert numbers().filter((x) -> x % 2 == 1).to_array() == [1, 3, 5]
+    assert numbers().take(2).to_array() == [1, 2]
+
+  test 'take nothing for a count of zero or less, and all for more', ->
+    assert numbers().take(0).to_array().is_empty()
+    assert numbers().take(-1).to_array().is_empty()
+    assert numbers().take(9).to_array() == numbers()
+
+  test 'chain, a named function among them', ->
+    negate := (x: Int) -> -x
+    assert
+      numbers().map(negate).filter((x) -> x < -2).map((x) -> x + 1).take(2).to_array() == [-2, -3]
+
+  test 'give an Iter of another item type', ->
+    lengths: Iter<Int> = ['a', 'bc'].map((s) -> s.binary.length)
+    labels := numbers().map((x) -> "<#{x}>")
+    flags := [true, false].map((b) -> not b)
+    assert lengths.to_array() == [1, 2]
+    assert labels.take(3).to_array().join() == '<1><2><3>'
+    assert not flags.next()
+
+  test 'of a comprehension over a Binary give its bytes', ->
+    assert (b.to_int() for b in b'hi').to_array() == [104, 105]
+
+# The methods of Iterable reach every type that satisfies it, and take stops reading its source
+# after the items it gives.
+describe 'the methods of Iterable', ->
+  test 'reach a type of its own', ->
+    bag := Bag([1, 2, 3])
+    assert bag.map((x) -> x * 2).to_array() == [2, 4, 6]
+    assert bag.any((x) -> x > 2)
+    assert bag.find((x) -> x > 1) == 2
+    assert bag.take(2).to_array() == [1, 2]
+    taken: Int[]
+    taken.push x for x in bag.take(2)
+    assert taken == [1, 2]
+    assert bag.filter((x) -> x != 2).to_array() == [1, 3]
+    assert bag.all((x) -> x > 0)
+
+  test 'reach a Binary', -> assert b'ab'.map((b) -> b.to_int()).to_array()[1] == 98
+
+  test 'of take read an endless source only as far as its items', ->
+    var read = 0
+    naturals := (): Iter<Int> ->
+      has_next := -> true
+      next := ->
+        read += 1
+        read
+      { has_next, next }
+    assert naturals().take(3).to_array().length == 3
+    assert read == 3
+
+# The number of items, as `for` goes through them: the Chars of a String, code points rather than
+# what a reader takes for one character, the items of an array, a set, an Iter, which it consumes,
+# and a type of its own that is Iterable.
+describe 'count', ->
+  test 'counts the code points of a String and the bytes of a Binary', ->
+    assert 'héllo'.count() == 5
+    assert ''.count() == 0
+    assert '😀a'.count() == 2
+    assert b'ab'.count() == 2
+    assert "e\u{301}".count() == 2
+
+  test 'counts the items of an array and a set', ->
+    assert [1, 2].count() == 2
+    assert Set([1, 1]).count() == 1
+
+  test 'consumes an Iter', ->
+    it := (x for x in [1, 2, 3] when x > 1)
+    none: Int[]
+    assert it.count() == 2
+    assert not it.has_next()
+    assert none.iter().count() == 0
+
+  test 'counts the items of a type of its own', -> assert Countdown(3).count() == 3
+
+# A value combined with each item in turn, of an array, an Iter, which it consumes, and a set, of
+# the items' type or another.
+describe 'fold', ->
+  test 'combines the items of an array, of their type or another', ->
+    none: Int[]
+    assert [3, 1, 2].fold(0, (sum, x) -> sum * 10 + x) == 312
+    assert ['a', 'b'].fold('', (text, s) -> text + s) == 'ab'
+    assert none.fold(7, (sum, x) -> sum + x) == 7
+    assert [1, 2, 3].fold('', (text, x) -> text + x.to_string()) == '123'
+
+  test 'combines the items of an Iter, which it consumes, and of a set', ->
+    it := [1, 2].iter()
+    assert (x * 2 for x in [1, 2, 3]).fold(0, (sum, x) -> sum + x) == 12
+    assert Set([1, 2]).fold(10, (sum, x) -> sum + x) == 13
+    assert it.fold(0, (sum, x) -> sum + x) == 3
+    assert not it.has_next()
+
+struct Money
+  cents: Int
+
+extend Money
+  add := (other: Money) -> Money(@cents + other.cents)
+
+# sum adds up the items of an Iterable, from 0 for numbers, or from the zero it is given for other
+# types whose `+` gives their own type.
+describe 'sum', ->
+  test 'adds up numbers from 0', ->
+    none: Int[]
+    small: Int8[] = [100, 20]
+    assert [1, 2, 3].sum() == 6
+    assert Set([4, 5]).sum() == 9
+    assert (x * x for x in 0..4).sum() == 14
+    assert [0.5, 1.25].sum() == 1.75
+    assert none.sum() == 0
+    assert small.sum().to_int() == 120
+
+  test 'adds up from the zero given', ->
+    assert [1.5].sum(10.0) == 11.5
+    assert ['a', 'b', 'c'].sum('>') == '>abc'
+    assert [Money(150), Money(275)].sum(Money(0)).cents == 425
+
+  test 'consumes an Iter', ->
+    squares := (x * x for x in 1..4)
+    assert squares.sum() == 14
+    assert not squares.has_next()
+
+describe 'any, all and find', ->
+  numbers := -> [3, 8, 5, 10]
+
+  test 'test the items only as far as they need to', ->
+    var tested = 0
+    big := (x: Int) ->
+      tested += 1
+      x > 4
+    assert numbers().any(big)
+    assert tested == 2
+    assert not numbers().all(big)
+    assert tested == 3
+    assert numbers().find(big) == 8
+    assert tested == 5
+
+  test 'give their answer where no item passes', ->
+    empty: String[]
+
+    # find with a default, as Found tests would make `find(f) == nil` an any.
+    assert numbers().find((x) -> x > 99) else 0 == 0
+    assert empty.find((s) -> true) else 'none' == 'none'
+    assert numbers().all((x) -> x > 0)
+    assert not numbers().any((x) -> x > 99)
+    assert not empty.any((s) -> true)
+    assert empty.all((s) -> false)
+
+  test 'go over an Iter, a Binary and Strings', ->
+    names := ['ann', 'bob']
+    rest := made((x for x in 0..5))
+    assert (x * x for x in 0..10).find((x) -> x > 20) == 25
+    assert (b for b in b'ab').any((b) -> b == b'b')
+    assert names.find((name) -> name.binary[0] == b'b') == 'bob'
+    assert rest.any((x) -> x == 2)
+
+  test 'find of optional items gives nil for a nil item found as for none found', ->
+    names: String?[] = ['ann', nil]
+
+    # Kept as written, as Found tests would make it an any, which a nil item fails (see
+    # docs/issues.md).
+    assert names.find((name) -> name == nil) == nil  # fmt: skip
+
+describe 'find_index', ->
+  test 'gives the place of the first item that passes the test, of any Iterable', ->
+    assert 'abcb'.find_index((c) -> c == 'b') == 1
+    assert (x * x for x in 0..5).find_index((x) -> x > 5) == 3
+
+  test 'gives nil where none passes', ->
+    empty: Int[]
+    assert [1, 2].find_index((x) -> x > 5) == nil
+    assert empty.find_index((x) -> x > 5) == nil
+
+# The texts that texts yields, as it reads each.
+texts_read: String[]
+
+texts := ->
+  for text in ['a', '12', '3']
+    texts_read.push text
+    yield text
+
+describe 'find_map', ->
+  # Over a top-level function that yields, which the method is generated in place over.
+  test 'gives the first result that is not nil, and stops reading there', ->
+    assert texts().find_map((text) -> text.parse_int()) == 12
+    assert texts_read == ['a', '12']
+
+  test 'gives nil where every result is nil, or there is no item', ->
+    empty: String[]
+    assert ['a', 'b'].find_map((text) -> text.parse_int()) == nil
+    assert empty.find_map((text) -> text.parse_int()) == nil
+
+  test 'gives a result of another type', ->
+    assert [1, 2].find_map((x) -> x > 1 then "#{x}") == '2'
+
+describe 'take_while', ->
+  test 'gives the items before the first that fails, which it reads but no more', ->
+    read: Int[]
+    numbers := (count: Int) ->
+      for i in 0..count
+        read.push i
+        yield i
+    assert numbers(5).take_while((x) -> x < 2).to_array() == [0, 1]
+    assert read == [0, 1, 2]
+
+  test 'gives all, none or the Chars of a String', ->
+    empty: Int[]
+    assert [1, 2].take_while((x) -> x < 5).to_array() == [1, 2]
+    assert [5, 1].take_while((x) -> x < 5).to_array().is_empty()
+    assert empty.take_while((x) -> x < 5).to_array().is_empty()
+    assert 'ab c'.take_while((c) -> c != ' ').to_array() == ['a', 'b']
+
+# zip pairs the items of two Iterables of the same length, and throws once one has more.
+describe 'zip', ->
+  names := -> ['a', 'b', 'c']
+  counts := -> [1, 2, 3]
+
+  test 'pairs the items of arrays, a Binary and a String', ->
+    assert ["#{name}#{count}" for (name, count) in names().zip(counts())] == ['a1', 'b2', 'c3']
+    assert ["#{byte}:#{letter}" for (byte, letter) in b'xy'.zip('pq')] == ['120:p', '121:q']
+
+  test 'pairs the items of Iters and of itself', ->
+    empty: Int[]
+    doubled := (n * 2 for n in counts())
+    assert [name for (name, _) in names().zip(doubled)] == ['a', 'b', 'c']
+    assert empty.zip(empty).to_array().is_empty()
+    assert [n for (_, n) in names().zip(names().zip(counts()))].length == 3
+    assert [count for (_, count) in names().zip([4, 5, 6, 7].take(3))].length == 3
+
+  test 'throws once one has more, after the pairs before', ->
+    error := ValueError('zip of Iterables of different lengths')
+    paired: String[]
+    longer: String[]
+    assert_throws error, -> paired.push name for (name, _) in names().zip([1, 2])
+    assert_throws error, -> longer.push name for (name, _) in ['z'].zip([1, 2])
+    assert paired == ['a', 'b']
+    assert longer == ['z']
+
+class Rising
+  args
+    from: Int
+
+extend Rising
+  iter := (): Iter<Int> -> (n for n in 0..@from)
+
+struct Item
+  name: String
+  price: Int
+
+struct Version
+  number: Int
+  tag: String
+  compare := (other: Version) -> @number.compare(other.number)
+
+# min and max give the least and the greatest item of an Iterable whose items are Comparable, and
+# min_by and max_by those of any items by a key; each gives the first of equal ones, or nil for
+# none.
+describe 'min, max, min_by and max_by', ->
+  items := (): Item[] ->
+    [{ name: 'tea', price: 3 }, { name: 'cake', price: 5 }, { name: 'jam', price: 3 }]
+
+  test 'give the least and the greatest of Comparable items', ->
+    assert [3, 1, 2].min() == 1
+    assert [3, 1, 2].max() == 3
+    assert Set([5, 9, 4]).max() == 9
+    assert ['pear', 'fig'].min() == 'fig'
+    assert (x * x for x in [-3, 2]).max() == 9
+
+  test 'give nil for none', ->
+    none: Int[]
+    assert none.min() == nil
+    assert none.max_by((x) -> -x) == nil
+
+  test 'give the items of the least and the greatest key', ->
+    assert items().min_by((item) -> item.price)!.name == 'tea'
+    assert items().max_by((item) -> item.price)!.name == 'cake'
+
+  test 'give the first of equal keys', ->
+    assert items().max_by((item) -> -item.price)!.name == 'tea'
+    assert ['b', 'a', 'c'].min_by((s) -> 0) == 'b'
+
+  test 'give an entry of a map by a key', ->
+    counts := { 'x': 2, 'y': 7, 'z': 7 }
+    by_count := (entry: (String, Int)) ->
+      (_, count) := entry
+      count
+    (word, count) := counts.max_by(by_count)!
+    assert word == 'y'
+    assert count == 7
+
+  test 'give the one item, and the code points of a String', ->
+    assert [7].min() == 7
+    assert [7].max() == 7
+    assert 'cab'.max()! == 'c'
+    assert 'cab'.min()! == 'a'
+
+  test 'give the first of items that compare equal', ->
+    versions: Version[] =
+      { number: 2, tag: 'a' }
+      { number: 1, tag: 'b' }
+      { number: 1, tag: 'c' }
+    tied: Version[] = [{ number: 1, tag: 'd' }, { number: 3, tag: 'e' }, { number: 3, tag: 'f' }]
+    assert versions.min()!.tag == 'b'
+    assert tied.max()!.tag == 'e'
+
+  test 'reach a type of its own that is Iterable by an extend', ->
+    assert Rising(4).max() == 3
+    assert Rising(4).min_by((n) -> -n) == 3
+
+  test 'min_by of optional items gives the item, nil for a nil item as for no item', ->
+    xs: String?[] = ['a', nil]
+    assert xs.min_by((x) -> 0) == 'a'
+
+await run_tests()

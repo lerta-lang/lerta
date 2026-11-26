@@ -1,0 +1,154 @@
+# A method of an Iterable that goes through its items in one loop, generated in place, gives what it
+# gives through the Iterable: called on an array that is a local or a field, the Binary of a String
+# or a lazy comprehension over such an array; and given function literals that it only calls, which
+# capture, throw, return and nest. Where an argument or the receiver could change the array, the
+# method is called instead, and gives the same.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+class Box
+  args
+    var items: Int[]
+    inner: Box?
+  name := 'box'
+
+  total := -> @items.fold(0, (sum, x) -> sum + x)
+  odd := -> (x for x in @items when x % 2 == 1).count()  # fmt: skip
+
+class Holder
+  args
+    box: Box
+    numbers: Iter<Int> = (x for x in [1, 2])
+  start := 10
+  name := 'holder'
+
+describe 'a method generated in place', ->
+  holder := -> Holder(Box([1, 2, 3]))
+
+  test 'goes over a local array', ->
+    numbers := [1, 2, 3, 4]
+    assert numbers.any((x) -> x > 3)
+    assert numbers.find((x) -> x > 1) == 2
+
+  test 'goes over the array of a field of a field, and a comprehension over it', ->
+    h := holder()
+    assert h.box.items.all((x) -> x > 0)
+    assert h.box.items.map((x) -> x * 10).sum() == 60
+    assert (x for x in h.box.items when x > 1).count() == 2
+
+  test 'goes over a field of @ in a method', ->
+    h := holder()
+    assert h.box.total() == 6
+    assert h.box.odd() == 2
+
+  test 'is called instead where an argument assigns the field, which it reads before', ->
+    h := holder()
+    replace := ->
+      h.box.items = [100]
+      0
+    assert h.box.items.fold(replace(), (sum, x) -> sum + x) == 6
+    assert h.box.items.sum() == 100
+
+  test 'is called instead where its function assigns the field or changes the array', ->
+    h := holder()
+    total := h.box.items.fold(0, (sum, x) ->
+      h.box.items = [7, 8]
+      sum + x
+    )
+    popped := h.box.items.any((x) ->
+      h.box.items.pop()
+      x > 7
+    )
+    assert total == 6
+    assert not popped
+
+  test 'goes over an array through ?.', ->
+    h := holder()
+    assert h.box.inner?.items.sum() else -1 == -1
+    assert Box(items: [], inner: Box([4, 5])).inner?.items.sum() else -1 == 9
+
+  test 'is called instead for a field of a var, a field that holds an Iter, and from a field', ->
+    h := holder()
+    var other = h
+    assert other.box.items.count() == 3
+    assert h.numbers.sum() == 3
+    assert (x for x in h.box.items).fold(h.start, (sum, x) -> sum + x) == 16
+
+  test 'goes over the bytes of a String and a Binary', ->
+    h := holder()
+    text := "a'b"
+    bytes := b'xyz'
+    assert not text.binary.all((byte) -> byte != 0x27)
+    assert h.name.binary.count() == 6
+    assert bytes.fold(0, (sum, byte) -> sum + byte.to_int()) == 363
+    assert h.box.inner?.name.binary.count() else -1 == -1
+
+  test 'is called instead for an empty Binary literal and the bytes of a field of a var', ->
+    h := holder()
+    var named = h
+    assert not b''.any((byte) -> byte == 0x61)
+    assert named.name.binary.count() == 6
+
+class Label
+  args
+    label: String
+
+counted := (n: Int) -> yield i for i in 0..n
+
+# A function literal given to such a method, which the method only calls.
+describe 'a function literal given to a method generated in place', ->
+  test 'captures values and an object', ->
+    numbers := [1, 2, 3, 4]
+    n := 2
+    box := Label('box')
+    assert numbers.any((x) -> x == n)
+    assert numbers.all((x) -> "#{box.label}#{x}" != 'box9')
+
+  test 'changes a var that it captures', ->
+    numbers := [1, 2, 3, 4]
+    var seen = 0
+    assert numbers.find((x) ->
+      seen += 1
+      x > 2
+    ) == 3
+    assert seen == 3
+
+  test 'folds, and nests in another', ->
+    numbers := [1, 2, 3, 4]
+    n := 2
+    assert numbers.fold(0, (total, x) -> total + x * n) == 20
+    assert numbers.any((x) -> numbers.all((y) -> y <= x + n))
+
+  test 'returns, which ends only it', ->
+    numbers := [1, 2, 3, 4]
+    n := 2
+    assert numbers.any((x) ->
+      return false if x < n
+      x == n
+    )
+
+  test 'throws out of the method', ->
+    numbers := [1, 2, 3, 4]
+    n := 2
+    error := ValueError('too large: 3')
+    assert_throws error, ->
+      numbers.all((x) ->
+        throw ValueError("too large: #{x}") if x > n
+        true
+      )
+
+  test "is made anew in each round of a loop, with that round's object", ->
+    found: Bool[]
+    folded: String[]
+    for i in 0..3
+      box := Label("b#{i}")
+      found.push counted(2).any((x) -> box.label == "b#{x}")
+      folded.push [1, 2, 3].filter((x) -> x != i).fold(box.label, (text, x) -> "#{text}#{x}")
+    assert found == [true, true, false]
+    assert folded == ['b0123', 'b123', 'b213']
+
+  test 'captures weakly', ->
+    box := Label('weak')
+    weak held := box
+    assert counted(2).all((x) -> held?.label else '' != "#{x}")
+
+await run_tests()
