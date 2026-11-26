@@ -1,0 +1,340 @@
+# The arms of a case: blocks that declare, return, throw, break and continue; statements and `pass`;
+# and arms whose values are of different types, which make a union.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+class Counter
+  args
+    n: Int
+
+struct Box
+  label: String
+
+struct Pair
+  left: Int
+  right: Int
+
+type Item = Box | Pair
+
+class Point
+  args
+    x: Int
+  to_string := -> "Point(#{@x})"
+
+type Either = Int | String
+
+type Number = Int | Float
+
+struct Circle
+  r: Int
+
+struct Square
+  side: Int
+
+type Shape = Circle | Square
+
+# Pushes the item's text to the log unless the items are none.
+logged_unless_empty := <T: Stringable>(items: T[], item: T, log: String[]) ->
+  case items.length
+    when 0 then pass
+    else log.push("#{item}")
+
+describe 'an arm that is a block', ->
+  test 'returns from the function, in an if too', ->
+    pick := (k: Int): Int ->
+      case  # fmt: skip
+        when k > 0
+          if k > 5  # fmt: skip
+            return 1
+          else
+            return 2
+        else 3
+    assert [pick(9), pick(1), pick(0)] == [1, 2, 3]
+
+  test 'breaks and continues the loop it is in', ->
+    first_long := (words: String[]) ->
+      var found: String?
+      for word in words
+        case word.binary.length > 3
+          when true
+            found = word
+            break
+          else  # fmt: skip
+            continue
+      found
+    assert first_long(['a', 'abcd', 'words']) == 'abcd'
+    assert first_long(['a']) == nil
+    first_even := (xs: Int[]) ->
+      for x in xs
+        case
+          when x % 2 == 0  # fmt: skip
+            return x
+          else
+            continue
+      -1
+    assert first_even([1, 3, 4, 5]) == 4
+    assert first_even([1]) == -1
+
+  test 'of a loop body continues and breaks', ->
+    var total = 0
+    for i in 0..10
+      case
+        when i % 3 == 0  # fmt: skip
+          continue
+        when i > 7
+          break
+        else
+          total += i
+    assert total == 19
+
+  test 'holds a case of its own', ->
+    nested := (a: Int, b: Int) ->
+      case  # fmt: skip
+        when a > 0
+          case  # fmt: skip
+            when b > 0 then 'both'
+            else 'a only'
+        else 'neither'
+    assert [nested(1, 1), nested(1, 0), nested(0, 0)] == ['both', 'a only', 'neither']
+
+  test 'declares, and ends with a value, beside an arm that throws', ->
+    count_of := (n: Int) ->
+      case  # fmt: skip
+        when n >= 0
+          counter := Counter(n)
+          counter.n
+        else throw ValueError('negative')
+    assert count_of(4) == 4
+    assert_throws ValueError('negative'), -> count_of(-1)
+
+  test 'returns where a value it reads is nil', ->
+    labels := { 1: 'one' }
+    label_of := (k: Int) ->
+      case  # fmt: skip
+        when k > 0
+          label := labels[k]
+          return 'unknown' if label == nil
+          label
+        else 'zero'
+    assert [label_of(1), label_of(2), label_of(0)] == ['one', 'unknown', 'zero']
+
+  test 'of a type pattern declares and ends with a value', ->
+    described := (item: Item) ->
+      case item
+        when Box
+          prefix := 'box '
+          prefix + item.label
+        when Pair
+          total := item.left + item.right
+          "pair of #{total}"
+    assert described(Box('a')) == 'box a'
+    assert described(Pair(left: 1, right: 2)) == 'pair of 3'
+
+  test 'of a value declares and ends with a value', ->
+    sign := (n: Int) ->
+      case
+        when n < 0
+          negative := -1
+          negative
+        when n == 0 then 0
+        else
+          positive := 1
+          positive
+    assert [sign(-5), sign(0), sign(9)] == [-1, 0, 1]
+
+  # The grammar allows it on the same line as `=`, though the style puts it on the next.
+  test 'gives the value of a case on the line of =', ->
+    # fmt: skip
+    label: String? = case 1
+      when 1
+        s := 'one'
+        s
+      else nil
+    assert label == 'one'
+
+  test 'takes arms that are blocks', ->
+    taken :=
+      case
+        when false  # fmt: skip
+          'block arm'
+        when true
+          'block arm taken'
+        else
+          'block else'
+    assert taken == 'block arm taken'
+
+  test 'takes a case for an arm', ->
+    nested :=
+      case
+        when true then case  # fmt: skip
+          when false then 'inner false'
+          else 'nested'
+        else 'outer else'
+    assert nested == 'nested'
+
+  # Arms with overflow checks branch internally before merging.
+  test 'merges arms that branch inside', ->
+    checked :=
+      case  # fmt: skip
+        when 1 / 1 == 1 then 10 + 1
+        else 0
+    assert checked == 11
+
+describe 'an arm that is a statement', ->
+  test 'makes a call of a type pattern', ->
+    log: String[]
+    record := (item: Item) ->
+      case item
+        when Box  # fmt: skip
+          log.push(item.label)
+        when Pair then log.push('pair')
+    record Box('b')
+    record Pair(left: 0, right: 0)
+    assert log == ['b', 'pair']
+
+  test 'takes a statement written postfix', ->
+    var n = 0
+    case  # fmt: skip
+      when n == 0 then n += 1 if true
+      else n = -1
+    assert n == 1
+    case  # fmt: skip
+      when n == 1 then n += 1 if false
+      else n = -1
+    assert n == 1
+
+  test 'of a case that is a statement takes void calls', ->
+    log: String[]
+    case  # fmt: skip
+      when 1 == 1 then log.push('void arms')
+      else log.push('not taken')
+    assert log == ['void arms']
+
+  # Its arms' values need no type in common.
+  test 'of a case that is a statement is checked as a statement', ->
+    seen := Set([1])
+    log: Int[]
+    for x in [1, 2]
+      case x  # fmt: skip
+        when 1 then seen.remove(x)
+        else log.push(x)
+    assert log == [2]
+    assert seen.is_empty()
+
+describe 'pass', ->
+  test 'is the arm that does nothing, of a type, a value and no subject', ->
+    log: String[]
+    described := (shape: Shape) ->
+      case shape  # fmt: skip
+        when Circle then log.push("circle #{shape.r}")
+        else pass
+    described Circle(1)
+    described Square(2)
+    for c in ['a', ' ', 'b']
+      case c
+        when ' ' then pass
+        else log.push(c)
+    n := 0
+    case  # fmt: skip
+      when n > 0 then log.push('positive')
+      else pass
+    assert log == ['circle 1', 'a', 'b']
+
+  test 'is a name too', ->
+    pass := 3
+    assert pass == 3
+
+  test 'is an arm of a generic body', ->
+    log: String[]
+    none: Int[]
+    logged_unless_empty [1], 2, log
+    logged_unless_empty ['a'], 'b', log
+    logged_unless_empty none, 3, log
+    assert log == ['2', 'b']
+
+describe 'arms of different types', ->
+  test 'make a union', ->
+    values := [
+      for i in 0..2
+        case  # fmt: skip
+          when i == 0 then 'a'
+          else 1
+    ]
+    assert values.to_string() == "['a', 1]"
+
+  test 'make an optional union with nil', ->
+    shown := [
+      for i in 0..3
+        value :=
+          case i
+            when 0 then 'a'
+            when 1 then 1
+            else nil
+        value?.to_string() else 'none'
+    ]
+    assert shown == ['a', '1', 'none']
+
+  test 'merge a union, an optional and a class with a value', ->
+    pick := (i: Int): Int | String -> i == 0 then 1 else 'one'
+    maybe := (i: Int): Int? -> i == 0 then 2 else nil  # fmt: skip
+    merged := [
+      for i in 0..3
+        value :=
+          case i  # fmt: skip
+            when 2 then true
+            else pick(i)
+        "#{value}"
+    ]
+    assert merged == ['1', 'one', 'true']
+    optional := [
+      for i in 0..3
+        value :=
+          case i  # fmt: skip
+            when 1 then 'b'
+            else maybe(i)
+        value?.to_string() else 'none'
+    ]
+    assert optional == ['2', 'b', 'none']
+    objects := ["#{i == 0 then Point(i) else i}" for i in 0..3]
+    assert objects == ['Point(0)', '1', '2']
+
+  test 'merge a type twice into itself', ->
+    twice: Int | Int = 3  # fmt: skip
+    assert twice + 1 == 4
+    once: Int | Int? = 5
+    assert (once else 0) + 1 == 6
+
+  test 'merge an optional alias with another type', ->
+    either := (i: Int): Either? -> i == 0 then 1
+    values := [
+      for i in 0..2
+        value := i == 0 then either(i) else true
+        value?.to_string() else 'none'
+    ]
+    assert values == ['1', 'true']
+
+  test 'merge an alias of numbers with other values', ->
+    measure := (i: Int): Number -> i == 0 then 1 else 2.5
+    assert ["#{i == 0 then measure(i) else 'none'}" for i in 0..2] == ['1', 'none']
+    maybe_measure := (i: Int): Number? -> i == 0 then 3
+    measured := [
+      for i in 0..3
+        value :=
+          case i  # fmt: skip
+            when 0, 1 then maybe_measure(i)
+            else 2.5
+        value?.to_string() else 'none'
+    ]
+    assert measured == ['3', 'none', '2.5']
+    assert ["#{i == 0 then measure(1) else 4}" for i in 0..2] == ['2.5', '4']
+    numbers := [
+      for i in 0..3
+        value :=
+          case i
+            when 0 then 2
+            when 1 then 3.5
+            else measure(i)
+        "#{value}"
+    ]
+    assert numbers == ['2', '3.5', '2.5']
+
+await run_tests()
