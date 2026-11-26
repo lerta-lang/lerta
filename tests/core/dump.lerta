@@ -2,6 +2,7 @@
 # run.
 import LIMIT, LIMITS, padded from './lib/values'
 import assert_throws, describe, run_tests, test from '../lib/test'
+import INFINITY from 'std:math'
 
 interface Named
   name: String
@@ -216,22 +217,30 @@ renamed := (pet: Pet) ->
   found = pet
   found != nil
 
-# What arithmetic throws: a NaN, an overflow in a compound assignment, and a division by zero. Float
-# arithmetic is not lowered yet, as a NaN is checked where it is used: one never used throws
-# nowhere, and a chain throws at its end, after the calls in it.
+# Float arithmetic, in a compound assignment too, and what arithmetic throws: a NaN that is used,
+# somewhere up to its use (see docs/reference/types.md#where-nan-is-checked), an overflow in a
+# compound assignment, and a division by zero.
+grown := (x: Float) ->
+  var y = x
+  y += 1.0
+  y * 2.0
+
 not_a_number := (big: Float) ->
   x := big * big
   x - x
 
-unused_nan := (big: Float) ->
-  _x := big * big - big * big
-  1
+# Compound assignments of Floats to a field, an item and a map's value whose operation makes a NaN,
+# an infinity less itself, which leave the target as it was.
+class Meter
+  var level = 1.0
 
-noted := ->
-  notes.push 'noted'
-  1.0
+nan_field := (meter: Meter, big: Float) -> meter.level -= big * 10.0
 
-chained_nan := (big: Float) -> big * big - big * big + noted()
+nan_item := (levels: Float[], big: Float) -> levels[0] -= big * 10.0
+
+nan_value := (levels: Map<String, Float>, big: Float) -> levels['a', default: 0.0] -= big * 10.0
+
+chained_nan := (big: Float) -> big * big - big * big + 1.0
 
 byte_overflow := (n: Byte) ->
   var b = n
@@ -289,13 +298,8 @@ literals := ->
 is_negative_zero := (x: Float) -> x == 0.0 and 1.0 / x < 0.0
 
 # What lowering does not lower yet: a lazy comprehension, a function that settles a Promise, one
-# that yields, one that takes its argument apart, and float arithmetic in an assignment.
+# that yields, and one that takes its argument apart.
 summed := (items: Int[]) -> (item for item in items)
-
-grown := (x: Float) ->
-  var y = x
-  y += 1.0
-  y
 
 yielding := -> yield 1
 
@@ -395,12 +399,22 @@ describe 'calls', ->
     assert stopping(3) == 3
 
 describe 'what throws', ->
-  test 'a NaN where it is used, after the calls in its chain', ->
-    notes.clear()
+  test 'float arithmetic, and a NaN that is used', ->
+    assert grown(1.0) == 4.0
     assert_throws not_a_number_error, -> not_a_number(1e300)
-    assert unused_nan(1e300) == 1
     assert_throws not_a_number_error, -> chained_nan(1e300)
-    assert taken_notes() == ['noted']
+
+  test 'a NaN in a compound assignment, which leaves the target as it was', ->
+    meter := Meter()
+    meter.level = INFINITY
+    assert_throws not_a_number_error, -> nan_field(meter, 1e308)
+    assert meter.level == INFINITY
+    levels := [INFINITY]
+    assert_throws not_a_number_error, -> nan_item(levels, 1e308)
+    assert levels == [INFINITY]
+    values := { 'a': INFINITY }
+    assert_throws not_a_number_error, -> nan_value(values, 1e308)
+    assert values == { 'a': INFINITY }
 
   test 'an overflow and a division by zero', ->
     assert_throws overflow, -> byte_overflow(10)
@@ -421,8 +435,6 @@ describe 'what is not lowered yet', ->
     assert [n for n in yielding()] == [1]
     assert await settled() == 5
 
-  test 'parameter parts and float arithmetic', ->
-    assert parted((1, 2)) == 3
-    assert grown(1.0) == 2.0
+  test 'parameter parts', -> assert parted((1, 2)) == 3
 
 await run_tests()

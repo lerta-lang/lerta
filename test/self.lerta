@@ -48,9 +48,11 @@ run_driver := (
   gives_jobs := args.any((arg) -> arg in ['-j', '--jobs'] or arg.starts_with('--jobs='))
   jobs: String[] = gives_jobs then [] else ['-j', '2']
 
+  # No list of allowed failures unless the check gives one, as the repository's names other checks.
   env :=
     'LERTA_TEST_RUN_DIR': harness_dir
     'LERTA_TEST_FAILED_FILE': failed_file
+    'LERTA_TEST_ALLOWED_FILE': "#{work_dir}/no-allowed-failures.txt"
     'LERTA_TEST_CACHE_DIR': cache_dir
   env[name] = value for (name, value) in extra_env
   output := Buffer(limit: OUTPUT_LIMIT)
@@ -72,6 +74,21 @@ run_driver := (
   )
 
 run_key := (name: String) -> "run tests\t#{name}"
+
+# A list of allowed failures of its own, holding `entries` (see ALLOWED_FILE in main).
+new_allowed_file := (name: String, entries: String[]) ->
+  path := "#{work_dir}/#{name}.txt"
+  await write_file(path, lines(entries))
+  path
+
+allowed_wrong := 'tests/harness/wrong_stdout'
+allowed_passing := 'tests/harness/passes'
+
+# The run tests of `allowed_wrong` and `allowed_passing`, with the list of allowed failures.
+run_allowed := (args: String[], allowed_file: String, failed_file: String, retry = false) ->
+  extra_env := { 'LERTA_TEST_ALLOWED_FILE': allowed_file }
+  selection := ['run', '-k', allowed_wrong, '-k', allowed_passing]
+  await run_driver(selection + args, failed_file, retry, extra_env)
 
 # A test of tests/harness and the reasons that the driver gives for its failure, none for a test
 # that passes.
@@ -389,6 +406,89 @@ driver_checks: Check[] =
       expect_status(0, ran.status)...
       await expect_failed(failed_file, [])...
     ]
+  }
+  {
+    name: 'bin/test counts a listed check that fails as allowed, and fails on one that passes ' +
+      'and on one that its suite does not have'
+    run: ->
+      allowed_file := await new_allowed_file(
+        'allowed'
+        [
+          '  # allowed'
+          "run tests: #{allowed_wrong}"
+          "run tests: #{allowed_passing}"
+          'run tests: tests/harness/gone'
+        ]
+      )
+      failed_file := await new_failed_file([])
+      ran := await run_allowed([], allowed_file, failed_file)
+      expected :=
+        result_line("#{allowed_wrong} (-O)", ['stdout differs from line 1'])
+        result_line(allowed_passing, ['passes, but is allowed to fail: take it off the list'])
+        result_line("#{allowed_passing} (-O)", [])
+      stale := "#{allowed_file} lists a check that its suite does not have: " +
+        'run tests: tests/harness/gone'
+      [
+        expect_results(expected, ran.stdout)...
+        reason_unless(
+          ran.stdout.contains("ALLOW #{allowed_wrong} ")
+          "no `ALLOW #{allowed_wrong}`"
+        )...
+        # Its reason is shown too, as the -O check's is.
+        reason_unless(
+          ran.stdout.split('      stdout differs from line 1').length == 3
+          'the allowed result shows no reason'
+        )...
+        reason_unless(
+          'run tests: 1 passed, 2 failed, 1 allowed to fail in ' in ran.stdout
+          'no summary with 1 allowed to fail'
+        )...
+        reason_unless(stale in ran.stderr, "no `#{stale}`")...
+        expect_status(1, ran.status)...
+        await expect_failed(
+          failed_file
+          [run_key("#{allowed_wrong} (-O)"), run_key(allowed_passing)]
+        )...
+      ]
+  }
+  { name: 'bin/test -q counts a listed check that fails as allowed, but shows it not', run: ->
+    allowed_file := await new_allowed_file('allowed-quiet', ["run tests: #{allowed_wrong}"])
+    ran := await run_allowed(['-q'], allowed_file, await new_failed_file([]))
+    [
+      reason_unless('ALLOW' not in ran.stdout, 'an `ALLOW` result shown with -q')...
+      reason_unless(
+        'run tests: 2 passed, 1 failed, 1 allowed to fail in ' in ran.stdout
+        'no summary with 1 allowed to fail'
+      )...
+      expect_status(1, ran.status)...
+    ]
+  }
+  {
+    name: 'bin/test runs a listed check that fails not once more, and drops it from the failed'
+    run: ->
+      allowed_file := await new_allowed_file('allowed-retry', ["run tests: #{allowed_wrong}"])
+      failed_file := await new_failed_file([run_key(allowed_wrong)])
+      ran := await run_allowed(['--failed'], allowed_file, failed_file, true)
+      [
+        reason_unless('FAIL?' not in ran.stdout, 'a listed check run once more')...
+        reason_unless(
+          'run tests: 0 passed, 0 failed, 1 allowed to fail in ' in ran.stdout
+          'no summary with 1 allowed to fail'
+        )...
+        expect_status(0, ran.status)...
+        await expect_failed(failed_file, [])...
+      ]
+  }
+  { name: 'bin/test --list reports no listed check that its suite does not have', run: ->
+    allowed_file := await new_allowed_file('allowed-list', ['run tests: tests/harness/gone'])
+    ran := await run_allowed(['--list'], allowed_file, await new_failed_file([]))
+    compare_text('stderr', '', ran.stderr) + expect_status(0, ran.status)
+  }
+  { name: 'bin/test refuses a list of allowed failures with a line that names no suite', run: ->
+    allowed_file := await new_allowed_file('allowed-bad', ['tests/harness/passes'])
+    ran := await run_allowed([], allowed_file, await new_failed_file([]))
+    message := "#{allowed_file}: `tests/harness/passes` is not `<suite>: <check>`\n"
+    compare_text('stderr', message, ran.stderr) + expect_status(2, ran.status)
   }
   { name: 'bin/test runs the checks of two suites, and reports them with a summary each', run: ->
     name := 'tests/harness/wrong_stdout'

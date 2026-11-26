@@ -164,7 +164,7 @@ What `std:builtins`, in the files of `std/builtins/`, cannot write in Lerta (see
 
 ### NaN checks
 
-No `Float` or `Float32` is NaN (see [the reference](../reference/types.md)), so arithmetic checks its result for NaN (`fcmp uno`), which needs no magnitude, as a check for an infinity would. Several strategies check fewer results; `--eager-nan-checks` (`ModuleCode.eager_nan_checks`) turns off all of them, so that each operation checks its result where it is.
+No `Float` or `Float32` is NaN (see [the reference](../reference/types.md)), so arithmetic checks its result for NaN (`fcmp uno`), which needs no magnitude, as a check for an infinity would. Several strategies check fewer results; `--eager-nan-checks` (`ModuleCode.eager_nan_checks`) turns off all of them, so that each operation checks its result where it is. They apply to the functions that codegen generates without Core (see [the architecture](architecture.md)): a function in Core checks each operation where it is, as no pass of Core defers the checks yet, though an uncaught `not a number` still ends with the hint at `--eager-nan-checks`.
 
 - **Trees.** A tree of `+ - * /` and negations, of locals, the fields of classes and structs read through them or `@`, literals, and calls that give a float, checks only its root (`float_tree` in `compiler/codegen/operator.lerta`).
   - A NaN in it, which each operation gives for a NaN operand, is a NaN at the root. The error is the same, reported where the tree is rather than where its operation is, after the calls in it, which check their arguments as they are called (`generate_call_in_tree`).

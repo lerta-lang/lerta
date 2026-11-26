@@ -169,3 +169,9 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: `holds_borrowed` in `compiler/codegen/statement.lerta` and `borrows_items` in `compiler/codegen/control_flow.lerta` hold a const's value or a loop's item rather than borrow it in a body that suspends, but test `g.coroutine != nil`, which the generator of a function that `generate_fused_loop` runs in place does not have. Its loop body, which the outer generator's code is, may `yield` while the function's const or item is borrowed.
 - How to see it: a generator whose `for` goes through a generator literal called in place, whose body borrows a const from an array, `yield`s an item, and reads the const after it, while the consumer changes the array between the calls of `next`.
 - How to fix it: test `g.suspends`, as `defers_declaration` does, which a fused function's generator takes from the loop's.
+
+## bin/test takes an allowed failure of a check that the target does not run for one that is gone
+
+- Where: `stale_keys` in `test/main.lerta` reports an allowed key of a suite that ran but not among its checks, and the run tests do not give `select` the checks of the directories that the target does not run (`skipped_dirs` in `test/run.lerta`), so that they are not known.
+- How to see it: list `run tests: tests/io/windows/<test>` in `tests/allowed_failures.txt` and run `bin/test run` on macOS: it says the list names a check that its suite does not have, and exits with 1.
+- How to fix it: have the run tests make the skipped directories' checks known without selecting them, or take an allowed key of a skipped directory as known.
