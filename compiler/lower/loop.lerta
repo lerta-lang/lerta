@@ -1,0 +1,90 @@
+# Lowers `for`, over a range of Ints, an array, a Binary, a String or an Iter.
+import
+  Call, Comprehension, Declaration, Expression, For, FunctionLiteral, Identifier, Member, Range
+from '../ast'
+import Method from '../checker/member_targets'
+import ExtensionSource from '../checker/methods'
+import FunctionReference from '../checker/references'
+import arguments_of from '../checker/shared'
+import '../core/core' as core
+import is_builtins from '../loader'
+import lower_expression from './expression'
+import lower_block from './statement'
+import Lowering, type_of, unsupported from './lower'
+import char_type, int_type, is_kind, iterable_item, IterType, Type from '../types'
+
+# What the loop goes through is the iterable, or the call of its `iter()` that the checker made (see
+# type_of_iterated). The loop's variable and index are declared for its body.
+export lower_for := (l: Lowering, statement: For): core.Statement ->
+  { variable, index } := statement
+  (source, item_type) := lower_source(l, iterated(l, statement.iterable), index != nil)
+  item := declared(l, variable, item_type)
+  place := index then declared(l, index, int_type)
+  body := lower_block(l, statement.body)
+  core.For(source, body, variable: item, index: place, position: statement.position)
+
+declared := (l: Lowering, name: Identifier, type: Type) ->
+  variable := core.Var(type, name: name.name)
+  l.variables[name] = variable
+  variable
+
+iterated := (l: Lowering, written: Expression): Expression ->
+  return call if call := l.facts.iter_calls[written]
+  written
+
+# Codegen takes no source in place for a loop that names an index.
+lower_source := (l: Lowering, iterable: Expression, names_index: Bool): (core.ForSource, Type) ->
+  if iterable is Range
+    start := lower_expression(l, iterable.start!)
+    end := lower_expression(l, iterable.end!)
+    step := iterable.step then lower_expression(l, iterable.step)
+    { inclusive, reversed } := iterable
+    range := core.RangeSource(start, end, step, inclusive, reversed)
+    return (range, int_type)
+  unsupported 'fused loop' if not names_index and is_fused(l, iterable)
+  if text := iterated_string(l, iterable)
+    return (core.CharsSource(lower_expression(l, text)), char_type)
+  type := type_of(l, iterable)
+  item_type := iterable_item(type)!
+  if type is IterType
+    return (core.IterSource(lower_expression(l, iterable)), item_type)
+  (core.SequenceSource(lower_expression(l, iterable)), item_type)
+
+# The String whose `iter()` the call is, which a loop goes through in place (see iterated_string in
+# codegen).
+iterated_string := (l: Lowering, iterable: Expression) ->
+  call := iterable as Call else return nil
+  return nil if not call.args.is_empty() or not call.named_args.is_empty()
+  member := call.callee as Member else return nil
+  return nil if member.name.name != 'iter'
+  is_kind(type_of(l, member.object), 'String') then member.object
+
+# Whether codegen may take the loop's source, or a local's value that a loop alone reads, in place
+# (see fused_call and fused_comprehension), which traces show apart from a call, so that it is left
+# to codegen until Core takes sources in place: a lazy comprehension, a call of a function that
+# yields, or a call of std:builtins' `map` or `filter` given a function literal. It may refuse more
+# than codegen takes, as a call of a function of another module, which leaves it to codegen too.
+export is_fused := (l: Lowering, value: Expression) ->
+  return value.lazy != nil if value is Comprehension
+  call := value as Call else return false
+  callee := call.callee
+  return callee.yields if callee is FunctionLiteral
+  if callee is Identifier
+    # Codegen takes no instance of a generic function in place.
+    return l.facts.instances[call] == nil and yields(l, callee)
+  member := callee as Member else return false
+  method := (l.facts.members[member] as Method?)?.source as ExtensionSource else return false
+  return false unless is_builtins(method.method.module_name)
+  return false unless member.name.name in ['map', 'filter']
+  given_literal := (argument: Expression) ->
+    replaced := l.facts.replacements[argument] else argument
+    argument is FunctionLiteral or replaced is FunctionLiteral
+  arguments_of(l.facts, call).any(given_literal)
+
+# Whether the name is of a top-level function that yields.
+yields := (l: Lowering, callee: Identifier) ->
+  reference := l.facts.references[callee] as FunctionReference else return false
+  for statement in l.program.modules[reference.module_index].program
+    continue if statement is not Declaration or statement.name.name != reference.name
+    return (statement.value as FunctionLiteral?)?.yields == true
+  false

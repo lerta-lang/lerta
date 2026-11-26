@@ -1,15 +1,15 @@
 # Loops over a String that read its UTF-8 in place, as one over a Binary reads its bytes, rather
 # than through the Iter of its `iter()`, which allocates and calls through code pointers.
-import Call, Expression, Identifier, Member from '../ast'
-import generate, type_of from './expression'
-import generate_loop_body from './control_flow'
+import Call, Expression, Member from '../ast'
+import type_of from './expression'
+import DefineItem, generate_loop_body from './control_flow'
 import emit_exception_check from './exceptions'
-import hold, store_in_slot from './statement'
-import CodegenLocal, deferred_value, Generator from './generator'
+import hold from './statement'
+import deferred_value, Generator from './generator'
 import emit_when, IrBuilder from './ir_builder'
 import function_symbol from './lerta_ir'
 import emit_binary_get, emit_binary_length from './string'
-import char_type, is_kind, string_type from '../types'
+import is_kind, string_type from '../types'
 
 # The module of std that decodes the UTF-8 of a Char that is not ASCII, for every program.
 UTF8_MODULE := 'std:internal/utf8'
@@ -36,11 +36,9 @@ emit_sequence_length := (ir: IrBuilder, lead: String) ->
 # lead byte is decoded by std's own `char_at`. The place of the next Char is stored before the
 # body runs, so that a `continue` goes on from it.
 export generate_string_loop := (
-  g: Generator, text: Expression, variable: Identifier,
-  define_index: (Map<String, CodegenLocal>, String) -> void, body: () -> void
+  g: Generator, string: String, define: DefineItem, body: () -> void
 ) ->
   ir := g.ir
-  string := generate(g, text)
   release := hold(g, string, string_type)
   length := emit_binary_length(ir, string)
   at := ir.alloca('i64')
@@ -76,10 +74,7 @@ export generate_string_loop := (
   ir.store 'i64', ir.assign("add i64 #{current}, #{ir.load('i64', step_slot)}"), at
   place := ir.load('i64', counter)
   ir.store 'i64', ir.assign("add i64 #{place}, 1"), counter
-  define := (scope: Map<String, CodegenLocal>) ->
-    scope[variable.name] = store_in_slot(g, char, char_type)
-    define_index scope, place
-  generate_loop_body g, body, exit_label, header_label, define
+  generate_loop_body g, body, exit_label, header_label, (_scope) -> define(char, place)
   ir.branch header_label
 
   ir.start_block exit_label

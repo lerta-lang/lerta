@@ -1,0 +1,40 @@
+# Emits `for` in Core (see emit), through the loops that codegen generates.
+import CharsSource, For, IterSource, RangeSource, SequenceSource from '../core/core'
+import
+  DefineItem, generate_iter_loop, generate_range_loop, generate_sequence_loop, item_local
+from './control_flow'
+import define, Emitter, emit, emit_statements from './emit'
+import ValueLocal from './generator'
+import emit_sequence_get from './iter'
+import generate_string_loop from './string_loop'
+import char_type, int_type, iterable_item, Type from '../types'
+
+# The source is evaluated before the loop, and the item is defined for the body.
+export emit_for := (e: Emitter, statement: For) ->
+  g := e.g
+  { source, index } := statement
+  body := -> emit_statements(e, statement.body.statements)
+  definer := (type: Type, owned: Bool): DefineItem ->
+    (item, place) ->
+      define e, statement.variable, item_local(g, item, type, owned)
+      if index
+        define e, index, ValueLocal(operand: place, type: int_type)
+  case source
+    when RangeSource
+      start := emit(e, source.start)
+      end := emit(e, source.end)
+      step := source.step then emit(e, source.step)
+      { inclusive, reversed } := source
+      define_int := definer(int_type, false)
+      generate_range_loop g, start, end, step, inclusive, reversed, define_int, body, index != nil
+    when CharsSource
+      generate_string_loop g, emit(e, source.text), definer(char_type, true), body
+    when IterSource
+      { iter } := source
+      item := iterable_item(iter.type)!
+      generate_iter_loop g, emit(e, iter), iter.type, definer(item, true), body
+    when SequenceSource
+      { type } := source.sequence
+      sequence := emit(e, source.sequence)
+      item_at := (place: String) -> emit_sequence_get(g.ir, sequence, place, type)
+      generate_sequence_loop g, sequence, type, definer(iterable_item(type)!, true), body, item_at

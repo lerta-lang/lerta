@@ -7,11 +7,11 @@ import NodeFacts, ProgramWide from '../checker/shared'
 import module_functions, trace_name from '../module_functions'
 import lower_function_or_throw, Unsupported from '../lower/lower'
 import
-  Assign, Block, BuiltinCallee, Call, Callee, Cast, Closure, Concat, Constant, Construct, Convert,
-  ConvertKind, Discard, Do, Expr, ExternCallee, Field, FunctionCallee, FunctionValue, Holds, If,
-  InstanceCallee, InterfaceRead, Item, Jump, Let, MakeArray, MakeMap, MakeValues, MethodCallee, Nil,
-  Operate, Present, Property, Read, Return, Slice, Statement, Text, Unary, Unwrap, ValueCallee, Var,
-  While
+  Assign, Block, BuiltinCallee, Call, Callee, Cast, CharsSource, Closure, Concat, Constant,
+  Construct, Convert, ConvertKind, Discard, Do, Expr, ExternCallee, Field, For, ForSource,
+  FunctionCallee, FunctionValue, Holds, If, InstanceCallee, InterfaceRead, Item, IterSource, Jump,
+  Let, MakeArray, MakeMap, MakeValues, MethodCallee, Nil, Operate, Present, Property, RangeSource,
+  Read, Return, SequenceSource, Slice, Statement, Text, Unary, Unwrap, ValueCallee, Var, While
 from './core'
 import quote_bytes from '../dumps'
 import format_type, Type from '../types'
@@ -88,6 +88,35 @@ write_statement := (d: Dump, statement: Statement, indent: String): void ->
       d.lines.push "#{indent}while"
       write_expression d, statement.condition, inner
       write_branch d, 'body', statement.body, inner
+    when For
+      names := [variable_text(statement.variable)]
+      names.push variable_text(index) if index := statement.index
+      d.lines.push "#{indent}for #{names.join(', ')}"
+      write_source d, statement.source, inner
+      write_branch d, 'body', statement.body, inner
+
+# What a loop goes through: a `range` with its `start`, `end` and `step` lines, a `sequence`, the
+# `chars` of a String, or an `iter`.
+write_source := (d: Dump, source: ForSource, indent: String) ->
+  inner := indent + INDENT
+  case source
+    when RangeSource
+      reversed := source.reversed then ' reversed' else ''
+      d.lines.push "#{indent}range #{source.inclusive then '..=' else '..'}#{reversed}"
+      parts := [('start', source.start), ('end', source.end)]
+      parts.push ('step', step) if step := source.step
+      for (name, bound) in parts
+        d.lines.push "#{inner}#{name}"
+        write_expression d, bound, inner + INDENT
+    when SequenceSource
+      d.lines.push "#{indent}sequence"
+      write_expression d, source.sequence, inner
+    when CharsSource
+      d.lines.push "#{indent}chars"
+      write_expression d, source.text, inner
+    when IterSource
+      d.lines.push "#{indent}iter"
+      write_expression d, source.iter, inner
 
 write_expression := (d: Dump, expression: Expr, indent: String): void ->
   inner := indent + INDENT

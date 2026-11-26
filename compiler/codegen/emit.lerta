@@ -3,7 +3,7 @@
 # the later ones are evaluated and released after the node.
 import
   Assign, Block, BuiltinProperty, Call, Cast, Closure, Concat, Constant, Construct, Convert,
-  Discard, Do, Expr, Field, Function, FunctionValue, Holds, If, InterfaceRead, Item, Jump, Let,
+  Discard, Do, Expr, Field, For, Function, FunctionValue, Holds, If, InterfaceRead, Item, Jump, Let,
   MakeArray, MakeMap, MakeValues, Nil, Operate, Present, Property, Read, Return, Slice, Statement,
   Text, Unary, Unwrap, Var, While
 from '../core/core'
@@ -13,6 +13,7 @@ import combine from './assignment'
 import emit_cast, emit_member_test from './cast'
 import emit_call, emit_construct from './emit_call'
 import emit_captures, emit_closure_node from './emit_closure'
+import emit_for from './emit_loop'
 import emit_function_closure from './closure'
 import emit_cell, emit_cell_pointer from './heap_object'
 import
@@ -80,7 +81,7 @@ emit_block := (e: Emitter, block: Block) ->
   g.locals.pop()
   value
 
-emit_statements := (e: Emitter, statements: Statement[]) ->
+export emit_statements := (e: Emitter, statements: Statement[]) ->
   emit_statement e, statement for statement in statements
 
 emit_statement := (e: Emitter, statement: Statement) ->
@@ -98,6 +99,7 @@ emit_statement_node := (e: Emitter, statement: Statement): void ->
       { value } := statement
       emit_release_value g.ir, emit(e, value), value.type
     when While then emit_while(e, statement)
+    when For then emit_for(e, statement)
 
 # Generates `body` at the position, if any, after which the place is where it was.
 at := (e: Emitter, position: Position?, body: () -> String) ->
@@ -118,7 +120,7 @@ emit_let := (e: Emitter, statement: Let) ->
   define e, variable, local
 
 # Holds the variable in the innermost scope, under a name that the source cannot write.
-define := (e: Emitter, variable: Var, local: CodegenLocal) ->
+export define := (e: Emitter, variable: Var, local: CodegenLocal) ->
   e.count += 1
   e.g.locals.define "(core #{e.count})", local
   e.locals[variable] = local

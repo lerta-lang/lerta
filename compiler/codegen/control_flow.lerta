@@ -28,7 +28,7 @@ from './fusion'
 import emit_iter_loop, emit_iter_start from './iter_protocol'
 import emit_is_present, emit_unwrap from './optional'
 import generate_string_loop, iterated_string from './string_loop'
-import ArrayType, int_type, iterable_item, IterType, OptionalType, Type from '../types'
+import ArrayType, char_type, int_type, iterable_item, IterType, OptionalType, Type from '../types'
 
 export generate_if := (g: Generator, if_statement: If) ->
   condition := generate_condition_of(g, if_statement.condition)
@@ -168,20 +168,23 @@ generate_lazy_iter := (g: Generator, source: String, item: Type, lazy: LazyFunct
 export generate_iteration := (
   g: Generator, iterable: Expression, variable: Identifier, index: Identifier?, body: () -> void
 ): void ->
-  define_index := (scope: Map<String, CodegenLocal>, place: String) ->
+  define_index := (place: String) ->
     if index
-      scope[index.name] = ValueLocal(operand: place, type: int_type)
+      g.locals.define index.name, ValueLocal(operand: place, type: int_type)
+
+  define_item := (item_type: Type, owned: Bool) ->
+    (item: String, place: String) ->
+      g.locals.define variable.name, item_local(g, item, item_type, owned)
+      define_index place
   if iterable is Range
     start := generate(g, iterable.start!)
     end := generate(g, iterable.end!)
-    if iterable.step or iterable.reversed
-      return generate_stride_loop(g, iterable, start, end, variable, define_index, body)
-    define := (scope: Map<String, CodegenLocal>, current: String) ->
-      scope[variable.name] = ValueLocal(operand: current, type: int_type)
-      if index
-        define_index scope, g.ir.assign("sub i64 #{current}, #{start}")
-    generate_counting_loop g, start, -> end, body, define, iterable.inclusive
+    step := iterable.step then generate(g, iterable.step)
+    { inclusive, reversed } := iterable
+    define_int := define_item(int_type, false)
+    names_place := index != nil
     return
+      generate_range_loop(g, start, end, step, inclusive, reversed, define_int, body, names_place)
   type := type_of(g, iterable)
   if index == nil
     if fused := fused_call(g, iterable)
@@ -193,23 +196,51 @@ export generate_iteration := (
       generate_fused_comprehension g, lazy, variable, body, go_through
       return
   if text := iterated_string(g, iterable)
-    return generate_string_loop(g, text, variable, define_index, body)
+    return generate_string_loop(g, generate(g, text), define_item(char_type, true), body)
   if type is IterType
-    return generate_iter_loop(g, iterable, type, variable, define_index, body)
+    item := iterable_item(type)!
+    return generate_iter_loop(g, generate(g, iterable), type, define_item(item, true), body)
   item_type := iterable_item(type)!
   sequence := generate(g, iterable)
-  release := hold(g, sequence, type)
   borrows := borrows_items(g, type)
-  define := (scope: Map<String, CodegenLocal>, current: String) ->
+  item_at := (place: String) ->
     if borrows
-      item := emit_borrowed_item(g.ir, sequence, current, item_type)
-      scope[variable.name] = ValueLocal(operand: item, type: item_type)
+      emit_borrowed_item(g.ir, sequence, place, item_type)
     else
-      item := emit_sequence_get(g.ir, sequence, current, type)
-      scope[variable.name] = store_in_slot(g, item, item_type)
-    define_index scope, current
-  end := -> emit_sequence_length(g.ir, sequence, type)
-  generate_counting_loop g, '0', end, body, define
+      emit_sequence_get(g.ir, sequence, place, type)
+  define := define_item(item_type, not borrows)
+  generate_sequence_loop g, sequence, type, define, body, item_at
+
+# The local of an item that a loop gives: owned, in a slot, which the body's scope releases, or as
+# it is: borrowed from what the loop holds, or an Int of a range.
+export item_local := (g: Generator, item: String, type: Type, owned: Bool): CodegenLocal ->
+  if owned
+    store_in_slot(g, item, type)
+  else
+    ValueLocal(type, operand: item)
+
+# The Ints of a range of these bounds, by a step or backward through a stride loop, and otherwise
+# counted, where an item's place, from 0, is worked out only where the loop names it.
+export generate_range_loop := (
+  g: Generator, start: String, end: String, step: String?, inclusive: Bool, reversed: Bool,
+  define: DefineItem, body: () -> void, names_place: Bool
+) ->
+  if step != nil or reversed
+    return generate_stride_loop(g, start, end, step, inclusive, reversed, define, body)
+  define_current := (current: String) ->
+    place := names_place then g.ir.assign("sub i64 #{current}, #{start}") else ''
+    define current, place
+  generate_counting_loop g, start, -> end, body, define_current, inclusive
+
+# The items of an array or the bytes of a Binary, which the loop holds; `item_at` gives the one at
+# a place.
+export generate_sequence_loop := (
+  g: Generator, sequence: String, type: Type, define: DefineItem, body: () -> void,
+  item_at: (String) -> String
+) ->
+  release := hold(g, sequence, type)
+  define_current := (current: String) -> define(item_at(current), current)
+  generate_counting_loop g, '0', -> emit_sequence_length(g.ir, sequence, type), body, define_current
   release()
 
 # Whether a loop's variable borrows each item of what the loop goes through, which the loop holds:
@@ -227,13 +258,16 @@ export generate_each := (g: Generator, iterable: Expression, use: (String) -> vo
   body := -> use held_value(g, g.locals.lookup(variable.name)!)
   generate_iteration g, iterated(g, iterable), variable, nil, body
 
-# The items' places are counted in a slot, which each round reads and increments first.
-generate_iter_loop := (
-  g: Generator, iterable: Expression, type: Type, variable: Identifier,
-  define_index: (Map<String, CodegenLocal>, String) -> void, body: () -> void
+# What a loop defines in its body's scope, the innermost, for each item: the item, and its place
+# among the items, counted from 0, which may be '' where the loop names no index.
+export type DefineItem = (String, String) -> void
+
+# The Iter is held for the loop. The items' places are counted in a slot, which each round reads
+# and increments first.
+export generate_iter_loop := (
+  g: Generator, iter: String, type: Type, define: DefineItem, body: () -> void
 ) ->
   item := iterable_item(type)!
-  iter := generate(g, iterable)
   release := hold(g, iter, type)
   emit_iter_start g.ir, iter, item
   emit_exception_check g
@@ -243,10 +277,7 @@ generate_iter_loop := (
     place := g.ir.load('i64', counter)
     next_place := g.ir.assign("add i64 #{place}, 1")
     g.ir.store 'i64', next_place, counter
-    define := (scope: Map<String, CodegenLocal>) ->
-      scope[variable.name] = store_in_slot(g, value, item)
-      define_index scope, place
-    generate_loop_body g, body, exit_label, next_label, define
+    generate_loop_body g, body, exit_label, next_label, (_scope) -> define(value, place)
   emit_iter_loop g.ir, iter, item, loop_body, -> emit_exception_check g
   release()
 
@@ -254,25 +285,25 @@ generate_iter_loop := (
 # step, or minus it reversed, while it is in the range. Reversed, the first is the last item going
 # forward, whose distance from `a` is worked out unsigned, as the span `b - a` fits only so.
 generate_stride_loop := (
-  g: Generator, range: Range, start: String, end: String, variable: Identifier,
-  define_index: (Map<String, CodegenLocal>, String) -> void, body: () -> void
+  g: Generator, start: String, end: String, given_step: String?, inclusive: Bool, reversed: Bool,
+  define: DefineItem, body: () -> void
 ) ->
   ir := g.ir
-  step := range.step then generate(g, range.step) else '1'
-  if range.step
+  step := given_step else '1'
+  if given_step
     throw_if g, ir.assign("icmp slt i64 #{step}, 1"), NONPOSITIVE_STEP
-  test := range.inclusive then 'sle' else 'slt'
+  test := inclusive then 'sle' else 'slt'
   stepping := StrideStepping(step, test, first: start, bound: end, advance: 'add')
-  unless range.reversed
-    return generate_stepping_loop(g, stepping, variable, define_index, body)
-  holds_one := ir.assign("icmp #{range.inclusive then 'sge' else 'sgt'} i64 #{end}, #{start}")
+  unless reversed
+    return generate_stepping_loop(g, stepping, define, body)
+  holds_one := ir.assign("icmp #{inclusive then 'sge' else 'sgt'} i64 #{end}, #{start}")
   emit_when ir, holds_one, ->
     span := ir.assign("sub i64 #{end}, #{start}")
-    counted := range.inclusive then span else ir.assign("sub i64 #{span}, 1")
+    counted := inclusive then span else ir.assign("sub i64 #{span}, 1")
     distance := ir.assign("mul i64 #{ir.assign("udiv i64 #{counted}, #{step}")}, #{step}")
     first := ir.assign("add i64 #{start}, #{distance}")
     backward := StrideStepping(first, step, bound: start, test: 'sge', advance: 'sub')
-    generate_stepping_loop g, backward, variable, define_index, body
+    generate_stepping_loop g, backward, define, body
 
 # A loop of the items from `first`, each `advance`d by the step, while it passes the `test` against
 # the bound and the step does not overflow.
@@ -286,8 +317,7 @@ struct StrideStepping
 # The item is a phi in the header, and the next is worked out in the latch block, where an overflow
 # leaves the loop, as the next item would be beyond every Int. The index is counted in a slot.
 generate_stepping_loop := (
-  g: Generator, stepping: StrideStepping, variable: Identifier,
-  define_index: (Map<String, CodegenLocal>, String) -> void, body: () -> void
+  g: Generator, stepping: StrideStepping, define: DefineItem, body: () -> void
 ) ->
   ir := g.ir
   preheader_label := ir.current_block
@@ -307,12 +337,11 @@ generate_stepping_loop := (
   ir.branch_if in_range, body_label, exit_label
 
   ir.start_block body_label
-  define := (scope: Map<String, CodegenLocal>) ->
-    scope[variable.name] = ValueLocal(operand: item, type: int_type)
+  define_current := (_scope: Map<String, CodegenLocal>) ->
     index := ir.load('i64', index_slot)
     ir.store 'i64', ir.assign("add i64 #{index}, 1"), index_slot
-    define_index scope, index
-  generate_loop_body g, body, exit_label, latch_label, define
+    define item, index
+  generate_loop_body g, body, exit_label, latch_label, define_current
   ir.branch latch_label
 
   ir.start_block latch_label
@@ -334,7 +363,7 @@ generate_counting_loop := (
   start: String
   end: () -> String
   body: () -> void
-  define: (Map<String, CodegenLocal>, String) -> void
+  define: (String) -> void
   inclusive = false
 ) ->
   ir := g.ir
@@ -355,8 +384,7 @@ generate_counting_loop := (
   ir.branch_if in_range, body_label, exit_label
 
   ir.start_block body_label
-  define_current := (scope: Map<String, CodegenLocal>) -> define(scope, current)
-  generate_loop_body g, body, exit_label, latch_label, define_current
+  generate_loop_body g, body, exit_label, latch_label, (_scope) -> define current
   ir.branch latch_label
 
   ir.start_block latch_label

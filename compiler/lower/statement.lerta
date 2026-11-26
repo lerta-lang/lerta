@@ -10,6 +10,7 @@ import boolean, bound, empty_block, ending, negation from './nodes'
 import conversion_of, lower_expression from './expression'
 import Lowering, type_of, unsupported, variable_of from './lower'
 import lower_local_function from './closure'
+import is_fused, lower_for from './loop'
 import bool_type, is_float, is_kind, never_type, OptionalType, Type, void_type from '../types'
 
 # The statements as a block that gives a value of the type, or none for void.
@@ -20,7 +21,7 @@ export lower_body := (l: Lowering, statements: Statement[], type: Type) ->
     lower_block_value(l, statements)
 
 # The statements as a block that gives no value.
-lower_block := (l: Lowering, statements: Statement[]) ->
+export lower_block := (l: Lowering, statements: Statement[]) ->
   core.Block(statements: lower_statements(l, statements), value: nil)
 
 # The statements as a block whose last, if an expression, gives its value.
@@ -45,19 +46,22 @@ lower_statement := (l: Lowering, statement: Statement): core.Statement? ->
     when Declaration then lower_declaration(l, statement)
     when Assignment then lower_assignment(l, statement)
     when While then lower_while(l, statement)
+    when For then lower_for(l, statement)
     when If then core.Discard(position, value: lower_if(l, statement, void_type))
     when TypeDeclaration, EnumDeclaration, InterfaceDeclaration, TypeAlias then nil
     when Import, Extern, Intrinsic, Extend, Pass then nil
     # One that ends a branch of an if that gives no value, which the checker allows alone.
     when NilLiteral then nil
     else
-      expression :=
-        statement as Expression else unsupported(statement is For then 'for' else 'statement')
+      expression := statement as Expression else unsupported('statement')
       core.Discard(position, value: lower_expression(l, expression))
 
 lower_declaration := (l: Lowering, declaration: Declaration) ->
   { name, mutable } := declaration
   unsupported 'weak local' if declaration.weak
+
+  # Codegen evaluates such a value where the local's one read is, which may take it in place.
+  unsupported 'lazy local' if name in l.facts.lazy_reads and is_fused(l, declaration.value)
   shared := name in l.facts.shared_vars
   variable := core.Var(mutable, shared, name: name.name, type: type_of(l, name))
   lowered := lower_declared_value(l, declaration)

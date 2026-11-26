@@ -1,0 +1,530 @@
+# The Core of `for` over ranges, arrays, Binaries, Strings and Iters, that dump-core prints (see
+# tests/cli/dump_core_loops.args), which the tests below run.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+boom := (n: Int) -> n + 9223372036854775807
+
+# Ranges, up to and to their ends, by a step and backward, with an index.
+summed := (n: Int) ->
+  var total = 0
+  total += i for i in 0..n
+  total
+
+summed_to := (n: Int) ->
+  var total = 0
+  total += i for i in 1..=n
+  total
+
+stepped := (n: Int, step: Int) ->
+  items: Int[]
+  items.push i for i in 0..n by step
+  items
+
+backward := (n: Int) ->
+  items: Int[]
+  items.push i for i in 0..=n reversed
+  items
+
+backward_by := (n: Int) ->
+  items: Int[]
+  items.push i for i in 0..n by 3 reversed
+  items
+
+placed := (from: Int) ->
+  items: Int[]
+  for value at i in from..(from + 3)
+    items.push value * 10 + i
+  items
+
+# The largest Int as an end, which an inclusive loop counts to, and a step that overflows.
+to_largest := ->
+  var count = 0
+  count += 1 for _ in 9223372036854775806..=9223372036854775807
+  count
+
+stepped_to_largest := ->
+  var count = 0
+  count += 1 for _ in 9223372036854775800..=9223372036854775807 by 4
+  count
+
+# Arrays, of values and of references, and a Binary's bytes.
+joined := (words: String[]) ->
+  var text = ''
+  text += "#{i}#{word}" for word at i in words
+  text
+
+sum_of := (items: Int[]) ->
+  var total = 0
+  total += item for item in items
+  total
+
+byte_sum := (data: Binary) ->
+  var total = 0
+  total += byte.to_int() for byte in data
+  total
+
+# A String's Chars, ASCII and not, with their places.
+chars_of := (text: String) ->
+  found: String[]
+  found.push "#{i}#{char}" for char at i in text
+  found
+
+# An Iter, and a value of a type that satisfies Iterable.
+class Countdown
+  var left = 3
+  has_next := -> @left > 0
+  next := ->
+    @left -= 1
+    @left
+
+counted_down := (countdown: Countdown): Iter<Int> -> countdown
+
+drained := (items: Iter<Int>) ->
+  var total = 0
+  for item at i in items
+    total += item * (i + 1)
+  total
+
+struct Bag: Iterable<String>
+  words: String[]
+  iter := -> @words.iter()
+
+  # A loop over `@`, through its `iter()`.
+  joined_words := ->
+    var text = ''
+    text += word for word in @
+    text
+
+bagged := (bag: Bag) ->
+  var text = ''
+  text += word for word in bag
+  text
+
+# Jumps out of loops, which release what the loop and its body hold.
+first_long := (words: String[]) ->
+  for word in words
+    held := word + '!'
+    continue if word.byte_count() < 3
+    return held
+  'none'
+
+until_stop := (words: String[]) ->
+  var text = ''
+  for word in words
+    break if word == 'stop'
+    text += word
+  text
+
+nested := (n: Int) ->
+  var total = 0
+  for i in 0..n
+    for j in 0..n
+      continue if j == i
+      break if j > 2
+      total += 1
+  total
+
+# What throws in a body or in a source, while the loop holds what it goes through.
+throwing_body := (words: String[]) ->
+  var total = 0
+  total += boom(word.byte_count()) for word in words
+  total
+
+throwing_step := (step: Int) ->
+  var total = 0
+  total += i for i in 0..10 by step
+  total
+
+throwing_bound := (n: Int) ->
+  var total = 0
+  total += i for i in 0..boom(n)
+  total
+
+# Indexes of a stride loop and of a Binary's loop, and a range that is empty backward.
+placed_backward := (n: Int) ->
+  items: Int[]
+  for value at i in 0..n by 3 reversed
+    items.push value * 10 + i
+  items
+
+byte_places := (data: Binary) ->
+  var total = 0
+  total += byte.to_int() * i for byte at i in data
+  total
+
+empty_backward := (n: Int) ->
+  var count = 0
+  count += 1 for _ in n..n reversed
+  count
+
+# Jumps out of loops over an Iter and over a String, and throws in their bodies, while the loop
+# holds what it goes through.
+first_big := (items: Iter<Int>) ->
+  for item in items
+    continue if item < 2
+    return item
+  -1
+
+until_space := (text: String) ->
+  var count = 0
+  for char in text
+    break if char == ' '
+    count += 1
+  count
+
+throwing_iter := (items: Iter<Int>) ->
+  var total = 0
+  total += boom(item) for item in items
+  total
+
+throwing_chars := (text: String) ->
+  var total = 0
+  total += boom(char.to_int()) for char in text
+  total
+
+# An Iterable interface value, a map's keys and values, and closures in a body, which capture the
+# item, the index and a var of the body.
+spelled := (words: Iterable<String>) ->
+  var text = ''
+  text += word for word in words
+  text
+
+entries := (map: Map<String, Int>) ->
+  var total = 0
+  total += key.byte_count() * value for (key, value) in map
+  total
+
+captured := (items: Int[]) ->
+  var total = 0
+  for item at i in items
+    var count = item
+    bump := -> count += i
+    bump()
+    read := -> count * 10 + item
+    total += read()
+  total
+
+# Indexes of a stride loop forward and of an inclusive range, `continue` in a String's loop and
+# `break` in an Iter's, an optional source with a fallback, and a source that throws.
+placed_by := (n: Int) ->
+  items: Int[]
+  for value at i in 0..n by 4
+    items.push value * 10 + i
+  items
+
+placed_to := (n: Int) ->
+  items: Int[]
+  for value at i in 1..=n
+    items.push value * 10 + i
+  items
+
+consonants := (text: String) ->
+  var found = ''
+  for char in text
+    continue if char == 'a'
+    found += "#{char}"
+  found
+
+until_negative := (items: Iter<Int>) ->
+  var total = 0
+  for item in items
+    break if item < 0
+    total += item
+  total
+
+maybe_sum := (items: Int[]?) ->
+  var total = 0
+  total += item for item in items else []
+  total
+
+throwing_source := (n: Int) -> [boom(n)]
+
+from_throwing := (n: Int) ->
+  var total = 0
+  total += item for item in throwing_source(n)
+  total
+
+# Closures that capture the items and places of a String's, an Iter's and a range's loops, and that
+# leave the loop.
+kept_closures := (text: String, items: Iter<Int>, n: Int) ->
+  readers: (() -> String)[]
+  for char at i in text
+    readers.push -> "#{char}#{i}"
+  for item at i in items
+    readers.push -> "#{item}#{i}"
+  for value at i in 0..n by 2
+    readers.push -> "#{value}#{i}"
+  var joined = ''
+  joined += reader() + ' ' for reader in readers
+  joined
+
+# Loops that codegen takes in place only without an index, or not at all: over a call of a function
+# that yields, with an index, and over a call of a function that gives an Iter without yielding.
+counting := (n: Int) ->
+  yield n
+  yield n + 1
+
+placed_yields := (n: Int) ->
+  var total = 0
+  total += item * i for item at i in counting(n)
+  total
+
+made_iter := (items: Int[]): Iter<Int> -> items.iter()
+
+over_made := (items: Int[]) ->
+  var total = 0
+  total += item for item in made_iter(items)
+  total
+
+# Jumps out of stride loops, out of a Binary's loop and out of a String's.
+stride_jumps := (n: Int) ->
+  items: Int[]
+  for i in 0..n by 2
+    continue if i == 2
+    break if i > 6
+    items.push i
+  for i in 0..n reversed
+    break if i < n - 2
+    items.push i
+  items
+
+first_high_byte := (data: Binary) ->
+  for byte at i in data
+    continue if byte.to_int() < 100
+    return i
+  -1
+
+first_upper := (text: String) ->
+  for char at i in text
+    return i if char == 'X'
+  -1
+
+# A loop over `map` given a function literal, which codegen takes in place, and over a call of a
+# generic function that yields, which it does not.
+mapped := (items: Int[]) ->
+  var total = 0
+  total += n for n in items.map((item) -> item * 2)
+  total
+
+generic_yields := <T>(value: T) ->
+  yield value
+  yield value
+
+over_generic := (n: Int) ->
+  var total = 0
+  total += item for item in generic_yields(n)
+  total
+
+# `filter` given a function literal, which codegen takes in place, and locals of a call of `map` and
+# of a function that yields, which a loop alone reads, also with an index.
+filtered := (items: Int[]) ->
+  var total = 0
+  total += n for n in items.filter((item) -> item != 2)
+  total
+
+mapped_local := (items: Int[]) ->
+  doubled := items.map((item) -> item * 2)
+  var total = 0
+  total += n for n in doubled
+  total
+
+yielded_local := (n: Int) ->
+  pair := counting(n)
+  var total = 0
+  total += item for item in pair
+  total
+
+placed_local := (items: Int[]) ->
+  doubled := items.map((item) -> item * 2)
+  var total = 0
+  total += n * i for n at i in doubled
+  total
+
+# A loop over `map` given a function literal with an index, which codegen does not take in place.
+placed_map := (items: Int[]) ->
+  var total = 0
+  total += n * i for n at i in items.map((item) -> item * 2)
+  total
+
+# Range bounds and a step evaluated once each, in order; an array that grows in the loop, whose new
+# items the loop goes through too; a local read once, by a loop, of a value that codegen does not
+# take in place; and an inclusive range backward with an index.
+calls: String[]
+
+called := (name: String, value: Int) ->
+  calls.push name
+  value
+
+evaluated_once := (n: Int) ->
+  calls.clear()
+  var count = 0
+  count += 1 for _ in called('start', 0)..called('end', n) by called('step', 2)
+  count
+
+grown := (items: Int[]) ->
+  var total = 0
+  for item in items
+    items.push item * 10 if item < 3
+    total += item
+  total
+
+eager_local := (items: Int[]) ->
+  made := made_iter(items)
+  var total = 0
+  total += item for item in made
+  total
+
+placed_back_to := (n: Int) ->
+  items: Int[]
+  for value at i in 0..=n reversed
+    items.push value * 10 + i
+  items
+
+# A local of a lazy comprehension that a loop alone reads, which codegen takes in place.
+lazy_local := (items: Int[]) ->
+  doubled := (item * 2 for item in items)
+  var total = 0
+  total += n for n in doubled
+  total
+
+# What is not lowered yet: a loop over a call of a function literal that yields, and over a lazy
+# comprehension.
+yielded := ->
+  var total = 0
+  for n in (->
+    yield 1
+    yield 2
+  )()
+    total += n
+  total
+
+lazily := (items: Int[]) ->
+  var total = 0
+  total += n for n in (item * 2 for item in items)
+  total
+
+describe 'ranges', ->
+  test 'up to their ends and to them', ->
+    assert summed(4) == 6
+    assert summed(0) == 0
+    assert summed_to(4) == 10
+
+  test 'by a step and backward', ->
+    assert stepped(10, 3) == [0, 3, 6, 9]
+    assert backward(3) == [3, 2, 1, 0]
+    assert backward_by(10) == [9, 6, 3, 0]
+
+  test 'with an index', -> assert placed(5) == [50, 61, 72]
+
+  test 'with an index, by a step and backward, and empty backward', ->
+    assert placed_backward(10) == [90, 61, 32, 3]
+    assert empty_backward(5) == 0
+
+  test 'with an index, by a step forward and to the end', ->
+    assert placed_by(10) == [0, 41, 82]
+    assert placed_back_to(2) == [20, 11, 2]
+    assert stride_jumps(10) == [0, 4, 6, 9, 8]
+    assert placed_to(3) == [10, 21, 32]
+
+  test 'to the largest Int', ->
+    assert to_largest() == 2
+    assert stepped_to_largest() == 2
+
+  test 'evaluate their bounds and step once each, in order', ->
+    assert evaluated_once(6) == 3
+    assert calls == ['start', 'end', 'step']
+
+  test 'whose step is not positive throw', ->
+    assert_throws ValueError('a step must be positive'), -> throwing_step(0)
+
+  test 'whose bound throws', ->
+    assert_throws ArithmeticError('integer overflow'), -> throwing_bound(1)
+
+describe 'sequences', ->
+  test 'of arrays of references, with an index', ->
+    assert joined(['a', 'b']) == '0a1b'
+    assert joined([]).is_empty()
+
+  test 'of arrays of values and of a Binary, with an index', ->
+    assert sum_of([1, 2, 3]) == 6
+    assert grown([1, 5]) == 16
+    assert byte_sum(b'ab') == 195
+    assert byte_places(b'ab') == 98
+    assert first_high_byte(b'aBe') == 2
+    assert first_high_byte(b'AB') == -1
+
+  test 'of a map, its keys and values', -> assert entries({ 'a': 2, 'bb': 3 }) == 8
+
+  test 'of an optional with a fallback, and of a call that throws', ->
+    assert maybe_sum([1, 2]) == 3
+    assert maybe_sum(nil) == 0
+    assert_throws ArithmeticError('integer overflow'), -> from_throwing(1)
+
+  test 'release what they hold when the body throws', ->
+    assert_throws ArithmeticError('integer overflow'), -> throwing_body(['a'])
+
+describe 'Strings', ->
+  test 'go through their Chars, ASCII and not', ->
+    assert chars_of('aé€😀b') == ['0a', '1é', '2€', '3😀', '4b']
+
+  test 'that a jump leaves, or whose body throws, release the String', ->
+    assert until_space('ab cd') == 2
+    assert consonants('banana') == 'bnn'
+    assert first_upper('abXd') == 2
+    assert first_upper('ab') == -1
+    assert_throws ArithmeticError('integer overflow'), -> throwing_chars('a')
+
+describe 'Iters', ->
+  test 'of a value that has has_next and next, with an index', ->
+    assert drained(counted_down(Countdown())) == 2 + 2 + 0
+
+  test 'of a value of a type that satisfies Iterable, and of an Iterable value', ->
+    assert bagged(Bag(['x', 'y'])) == 'xy'
+    assert spelled(Bag(['p', 'q'])) == 'pq'
+    assert Bag(['r', 's']).joined_words() == 'rs'
+
+  test 'that a jump leaves, or whose body throws, release the Iter', ->
+    assert first_big([1, 3, 5].iter()) == 3
+    assert first_big([1].iter()) == -1
+    assert until_negative([1, 2, -1, 4].iter()) == 3
+    assert_throws ArithmeticError('integer overflow'), -> throwing_iter([1].iter())
+
+describe 'jumps', ->
+  test 'continue and return, releasing the body', ->
+    assert first_long(['a', 'bb', 'ccc', 'dddd']) == 'ccc!'
+    assert first_long(['a']) == 'none'
+
+  test 'break, from inner and outer loops', ->
+    assert until_stop(['a', 'b', 'stop', 'c']) == 'ab'
+    assert nested(4) == 9
+
+describe 'bodies', ->
+  test 'with closures that capture the item, the index and a var of the body', ->
+    assert captured([1, 2]) == 10 + 1 + 30 + 2
+
+  test 'with closures that leave the loop, of Chars, Iters and ranges', ->
+    assert kept_closures('ab', [7].iter(), 3) == 'a0 b1 70 00 21 '
+
+describe 'sources that codegen does not take in place', ->
+  test 'calls of functions that yield, with an index or generic, and of one that gives an Iter', ->
+    assert placed_yields(5) == 6
+    assert over_generic(4) == 8
+    assert over_made([1, 2]) == 3
+    assert eager_local([1, 2]) == 3
+
+  test 'map given a function literal, with an index', -> assert placed_map([1, 2]) == 4
+
+describe 'what is not lowered yet', ->
+  test 'loops over what codegen takes in place, and locals of it read once', ->
+    assert mapped([1, 2]) == 6
+    assert filtered([1, 2, 3]) == 4
+    assert mapped_local([1, 2]) == 6
+    assert yielded_local(3) == 7
+    assert placed_local([1, 2]) == 4
+
+  test 'runs as before', ->
+    assert lazy_local([1, 2]) == 6
+    assert yielded() == 3
+    assert lazily([1, 2]) == 6
+
+await run_tests()
