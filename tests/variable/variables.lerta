@@ -1,0 +1,320 @@
+# Variables: consts and vars, assigned and compound-assigned, of Strings held across loops and
+# breaks; compound assignments, which evaluate their value before they read their target; those that
+# start empty or nil; and the names const and weak.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+class Holder
+  args
+    var text: String
+
+class Log
+  var text = ''
+
+# Its next assigns the field that `+=` appends to while its value is evaluated.
+class Replacing
+  var text = 'start'
+  next := ->
+    @text = 'replaced'
+    '!'
+
+class Counter
+  args
+    var count: Int
+
+class Node
+  args
+    name: String
+
+class Box
+  args
+    const: Int
+
+# Globals, which are never borrowed, that the compound assignments of a test change.
+var global_text = 'a'.to_string()
+var global_lines = ['p'.to_string(), 'q'.to_string()]
+var global_holder = Holder('a'.to_string())
+var global_bytes = b'a'
+
+type MaybeInt = Int?
+
+describe 'a variable', ->
+  test 'is assigned and compound-assigned', ->
+    answer := 42
+    var count = 0
+    count = count + 1
+    count += 10
+    count -= 2
+    count *= 3
+    count /= 2
+    count %= 7
+    assert answer == 42
+    assert count == 6
+    assert answer > 40
+
+  test 'of a String is assigned literals, made Strings and itself', ->
+    var text = 'first'
+    assert text == 'first'
+    text = 'second'
+    assert text == 'second'
+    text = 1.to_string()
+    assert text == '1'
+    text = text
+    assert text == '1'
+    copy := text
+    text = 'third'
+    assert copy == '1'
+    assert text == 'third'
+
+  # The debug runtime reports any leak.
+  test 'of a String held by inner scopes is released when break leaves them', ->
+    var found = 'nothing'
+    for i in 0..10
+      label := i.to_string()
+      if i == 3
+        message := 'found '.to_string()
+        found = label
+        assert message == 'found '
+        break
+    assert found == '3'
+
+  test 'of a String in a loop body is released every round', ->
+    var last = 'none'
+    var after = 0
+    for i in 0..100
+      text := i.to_string()
+      last = text
+      continue if i < 99
+      after += 1
+    assert last == '99'
+    assert after == 1
+    var i = 0
+    while i < 10
+      _s := i.to_string()
+      i += 1
+      break if i == 5
+    assert i == 5
+
+describe 'a compound assignment of a String', ->
+  test 'appends to a local, a field and an item', ->
+    var s = 'a'
+    s += 'b'
+    s += s
+    assert s == 'abab'
+    log := Log()
+    log.text += 'log: '
+    log.text += "#{s}!"
+    assert log.text == 'log: abab!'
+    words := ['one', 'two']
+    words[1] += 's'
+    assert words[1] == 'twos'
+
+  test 'reads its target after its value, which assigns it', ->
+    replacing := Replacing()
+    replacing.text += replacing.next()
+    assert replacing.text == 'replaced!'
+
+describe 'a compound assignment', ->
+  test 'sees a global that its value assigns', ->
+    grow := ->
+      global_text += 'b'
+      'x'
+    global_text += grow()
+    assert global_text == 'abx'
+
+  test 'that throws in its value leaves a local and a field as they were', ->
+    refuse := (): String -> throw ValueError('no value')
+    var s = 'kept'.to_string()
+    holder := Holder('kept'.to_string())
+    assert_throws ValueError('no value'), -> s += refuse()
+    assert s == 'kept'
+    assert_throws ValueError('no value'), -> holder.text += refuse()
+    assert holder.text == 'kept'
+
+  # Which is then released.
+  test 'throws for an index out of range once its value is made', ->
+    words := ['one'.to_string()]
+    assert_throws IndexError('index out of range'), -> words[3] += 'made'.to_string()
+    assert words[0] == 'one'
+
+  # So the old one takes the append, even where the value replaces it.
+  test 'evaluates the array of an item before its value', ->
+    old := global_lines
+    replace := ->
+      global_lines = ['z'.to_string()]
+      'w'
+    global_lines[1] += replace()
+    assert old[1] == 'qw'
+    assert global_lines[0] == 'z'
+
+  test "evaluates a field's object before its value", ->
+    first := global_holder
+    swap := ->
+      global_holder = Holder('z'.to_string())
+      'b'
+    global_holder.text += swap()
+    assert first.text == 'ab'
+    assert global_holder.text == 'z'
+
+  test 'of a Binary and of a number takes the same order', ->
+    more := ->
+      global_bytes += b'b'
+      b'c'
+    global_bytes += more()
+    assert global_bytes.text() == 'abc'
+    counter := Counter(10)
+    reset := ->
+      counter.count = 100
+      1
+    counter.count -= reset()
+    assert counter.count == 99
+    counter.count *= reset() + 1
+    assert counter.count == 200
+
+describe 'a const with its type alone', ->
+  test 'starts empty', ->
+    names: String[]
+    counts: Map<String, Int>
+    seen: Set<Int>
+    by_items: Map<Int[], String>
+    names.push 'a'
+    counts['a'] = 1
+    seen.add 1
+    by_items[[1]] = 'one'
+    assert names == ['a']
+    assert counts['a'] == 1
+    assert 1 in seen
+    assert by_items[[1]] == 'one'
+
+  test 'starts empty in each round of a loop', ->
+    rounds: Int[][]
+    for i in 0..2
+      round: Int[]
+      round.push i
+      rounds.push round
+    assert rounds == [[0], [1]]
+
+  test 'starts empty of the type of each instance of a generic function', ->
+    assert first_of(1) == '1 1'
+    assert first_of('a') == '1 1'
+
+  # As it does not hide the type.
+  test 'is not hidden by a local that takes the name of Map or Set', ->
+    shadowed := (Map: () -> Int, Set: () -> Int) ->
+      counts: Map<String, Int>
+      seen: Set<Int>
+      counts['a'] = Map()
+      seen.add Set()
+      "#{counts['a'] else 0} #{seen.contains(2)}"
+    assert shadowed(-> 1, -> 2) == '1 true'
+
+describe 'a var with its type alone', ->
+  # A new one each time, as a const does; it can be assigned again.
+  test 'of an array, a map or a set starts empty', ->
+    var names: String[]
+    names.push 'a'
+    var seen: Set<String>
+    seen.add 'b'
+    var counts: Map<String, Int>
+    counts['c'] = 1
+    assert "#{names} #{seen} #{counts}" == "['a'] Set(['b']) { 'c': 1 }"
+    f := ->
+      var local: Int[]
+      local.push 1
+      local
+    assert f() == [1]
+    assert f() == [1]
+    var replaced: Map<String, Int>
+    replaced = { 'r': 1 }
+    assert replaced == { 'r': 1 }
+    var groups: Map<String, Int[]>
+    groups['g'] = [1]
+    assert groups == { 'g': [1] }
+
+  test 'of an array starts empty in each round of a loop, and in a generic function', ->
+    rounds: Int[][]
+    for i in 0..2
+      var round: Int[]
+      round.push i
+      rounds.push round
+    assert rounds == [[0], [1]]
+    assert indexed(['x', 'y']) == { 'x': 0, 'y': 1 }
+
+  test 'of an optional type starts at nil, of an array too', ->
+    var maybe: Int?
+    assert maybe == nil
+    var none: Int[]?
+    assert none == nil
+    var found: String?
+    assert found == nil
+    found = 'a'
+    assert found == 'a'
+
+  test 'of an optional type is assigned in a loop', ->
+    first_long := (names: String[]) ->
+      var long: String?
+      for name in names
+        long = name if long == nil and name.binary.length > 1
+      long
+    assert first_long(['a', 'bc', 'de']) == 'bc'
+    assert first_long([]) == nil
+
+  test 'of an optional object, array, tuple and function starts at nil', ->
+    var node: Node?
+    var nodes: Node[]?
+    var pair: (Int, Int)?
+    var callback: ((Int) -> Int)?
+    node = Node('n')
+    assert node?.name == 'n'
+    assert nodes == nil
+    assert pair == nil
+    assert callback == nil
+
+  test 'of an optional type starts at nil in each round of a loop', ->
+    starts: Bool[]
+    for i in 0..2
+      var seen: Int?
+      starts.push seen == nil
+      seen = i
+    assert starts == [true, true]
+
+  test 'that is weak starts at nil', ->
+    node := Node('n')
+    hold := ->
+      weak var held: Node?
+      assert held == nil
+      held = node
+      held?.name else '-'
+    assert hold() == 'n'
+
+  test 'of an alias of an optional type starts at nil', ->
+    var aliased: MaybeInt
+    assert aliased == nil
+
+describe 'the names const and weak', ->
+  test 'const is a name of a local and a field', ->
+    const := 1
+    assert const + Box(2).const == 3
+
+  # Not a weak declaration.
+  test 'weak is declared as any other name', ->
+    weak := 1
+    f := ->
+      weak: Int? = 2
+      weak else 0
+    assert weak + f() == 3
+
+# The counts of the items and the indexes, made empty with the type of each instance.
+first_of := <T>(x: T) ->
+  items: T[]
+  indexes: Map<T, Int>
+  items.push x
+  indexes[x] = 0
+  "#{items.length} #{indexes.length}"
+
+# The place of each item, in a var made empty with the type of each instance.
+indexed := <T>(items: T[]) ->
+  var places: Map<T, Int>
+  places[item] = i for item at i in items
+  places
+
+await run_tests()
