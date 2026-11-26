@@ -37,7 +37,14 @@ export lower_call := (l: Lowering, call: Call, type: Type): core.Expr ->
 callee_of := (l: Lowering, call: Call): (core.Expr[], core.Callee) ->
   callee := call.callee
   if callee is Member
-    return member_callee(l, call, callee)
+    (values, target) := member_callee(l, call, callee)
+
+    # Codegen generates its body in place, so traces show no frame for it or for the function
+    # literals given to it (see tests/iter/inlined_filter_trace), where a plain call would show
+    # them. It is left to codegen until Core inlines.
+    if target is core.MethodCallee
+      unsupported 'inlined method' if inlinable_instance(target.source, target.instance)
+    return (values, target)
   return ([], core.InstanceCallee(instance)) if instance := l.facts.instances[call]?.instance
   if callee is Identifier
     reference := l.facts.references[callee]
@@ -57,7 +64,7 @@ callee_of := (l: Lowering, call: Call): (core.Expr[], core.Callee) ->
 
 # A method, called on its object, or a field that holds a function, read before the arguments: the
 # checker lets a member be called only if it is one of the two.
-member_callee := (l: Lowering, call: Call, member: Member): (core.Expr[], core.Callee) ->
+export member_callee := (l: Lowering, call: Call, member: Member): (core.Expr[], core.Callee) ->
   target := l.facts.members[member]
   unless target is Method
     closure := lower_expression(l, member)
@@ -69,11 +76,6 @@ member_callee := (l: Lowering, call: Call, member: Member): (core.Expr[], core.C
   if source is BuiltinMethod
     return ([object], core.BuiltinCallee(source, name, type))
   instance := l.facts.instances[call]?.instance
-
-  # Codegen generates its body in place, so traces show no frame for it or for the function
-  # literals given to it (see tests/iter/inlined_filter_trace), where a plain call would show them.
-  # It is left to codegen until Core inlines.
-  unsupported 'inlined method' if inlinable_instance(source, instance)
   ([object], core.MethodCallee(source, type, name, instance))
 
 # What a call that lowering does not lower yet calls, by its kind.

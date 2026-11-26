@@ -1,0 +1,220 @@
+# The Core of `in` tests, against a range, items that run no code, and what has `contains`, that
+# dump-core prints (see tests/cli/dump_core_in_tests.args), which the tests below run.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+boom := (n: Int) -> n + 9223372036854775807
+
+# The words noted so far, in the order their values were evaluated.
+notes: String[]
+
+noted := (word: String, value: Int) ->
+  notes.push word
+  value
+
+noted_text := (word: String) ->
+  notes.push word
+  word
+
+noted_items := (items: String[]) ->
+  notes.push 'items'
+  items
+
+taken_notes := ->
+  taken := notes[0..]
+  notes.clear()
+  taken
+
+# Ranges of Ints, of Floats and of Chars, up to and to their ends, and `not in`.
+in_range := (n: Int) -> n in 0..10
+
+in_inclusive := (n: Int) -> n in -5..=5
+
+outside := (n: Int) -> n not in 0..10
+
+in_float_range := (x: Float) -> x in 0.0..=1.0
+
+is_lower := (char: Char) -> char in 'a'..='z'
+
+ordered_range := (n: Int) -> noted('item', n) in noted('start', 0)..noted('end', 10)
+
+throwing_end := (n: Int) -> n in 0..boom(n)
+
+# Items that run no code: Ints, Strings, members of an enum and constants.
+enum Color
+  RED
+  GREEN
+  BLUE
+
+LIMIT := 7
+
+is_small := (n: Int) -> n in [1, 2, 3]
+
+is_greeting := (word: String) -> word in ['hi', 'hello']
+
+is_warm := (color: Color) -> color in [RED, GREEN]
+
+is_limit := (n: Int) -> n in [LIMIT, LIMIT + 1]
+
+not_small := (n: Int) -> n not in [1, 2]
+
+ordered_items := (n: Int) -> noted('item', n) in [1, 2]
+
+# What has `contains`: an array, a set, a map, by its keys, a String, of a part and of a Char, and a
+# struct of its own, whose argument is evaluated before its object.
+has_word := (words: String[], word: String) -> word in words
+
+has_number := (numbers: Set<Int>, n: Int) -> n in numbers
+
+has_key := (map: Map<String, Int>, key: String) -> key in map
+
+has_part := (text: String, part: String) -> part in text
+
+has_char := (text: String, char: Char) -> char in text
+
+struct Evens: Contains<Int>
+  limit: Int
+  contains := (n: Int) -> n % 2 == 0 and n < @limit
+
+is_even := (evens: Evens, n: Int) -> n in evens
+
+ordered_contains := (word: String) -> noted_text(word) in noted_items(['a', 'b'])
+
+throwing_object := (word: String) -> word + '!' in [word, "#{boom(1)}"]
+
+# A struct whose `contains` is a field that holds a function, which may throw while the item is
+# held.
+struct Matcher: Contains<String>
+  contains: (String) -> Bool
+
+matched := (matcher: Matcher, word: String) -> word + '!' in matcher
+
+# A Contains value, an argument that `contains` converts into an optional and into a union, a
+# String made for the items, Bytes as items, and `in` within `in`.
+in_contains := (container: Contains<Int>, n: Int) -> n in container
+
+in_optionals := (items: Int?[], n: Int) -> n in items
+
+in_union_set := (items: Set<Int | String>, n: Int) -> n in items
+
+is_suffixed := (word: String) -> "#{word}x" in ['ax', 'bx']
+
+is_ab := (byte: Byte) -> byte in [b'a', b'b']
+
+nested_in := (n: Int, flags: Bool[]) -> (n in 0..10) in flags
+
+# An empty array, which has no items to compare, `not in` through `contains`, a range whose item
+# takes its type from an end, and a range of Bytes.
+in_empty := (n: Int) -> n in []
+
+missing := (words: String[], word: String) -> word not in words
+
+float_start := (start: Float) -> 2 in start..3.0
+
+in_byte_range := (byte: Byte) -> byte in b'a'..=b'f'
+
+describe 'ranges', ->
+  test 'of Ints, up to and to their ends', ->
+    assert in_range(0)
+    assert in_range(9)
+    assert not in_range(10)
+    assert in_inclusive(-5)
+    assert in_inclusive(5)
+    assert not in_inclusive(6)
+
+  test 'with not in', ->
+    assert outside(10)
+    assert not outside(3)
+
+  test 'of Floats, of Chars and of Bytes, whose item may take its type from an end', ->
+    assert in_float_range(1.0)
+    assert not in_float_range(1.5)
+    assert is_lower('q')
+    assert not is_lower('Q')
+    assert float_start(1.5)
+    assert not float_start(2.5)
+    assert in_byte_range(b'c')
+    assert not in_byte_range(b'g')
+
+  test 'evaluate the item, then the start, then the end', ->
+    notes.clear()
+    assert ordered_range(3)
+    assert taken_notes() == ['item', 'start', 'end']
+
+  test 'whose end throws', ->
+    assert_throws ArithmeticError('integer overflow'), -> throwing_end(1)
+
+describe 'items that run no code', ->
+  test 'of Ints, Strings, an enum and constants', ->
+    assert is_small(2)
+    assert not is_small(4)
+    assert is_greeting('hello')
+    assert not is_greeting('bye')
+    assert is_warm(GREEN)
+    assert not is_warm(BLUE)
+    assert is_limit(8)
+    assert not is_limit(6)
+
+  test 'of a String made for the test, and of Bytes', ->
+    assert is_suffixed('a')
+    assert not is_suffixed('c')
+    assert is_ab(b'b')
+    assert not is_ab(b'c')
+
+  test 'with not in', ->
+    assert not_small(3)
+    assert not not_small(2)
+
+  test 'evaluate the item once', ->
+    notes.clear()
+    assert not ordered_items(3)
+    assert taken_notes() == ['item']
+
+describe 'contains', ->
+  test 'of an array, a set and a map', ->
+    assert has_word(['a', 'b'], 'b')
+    assert not has_word(['a'], 'c')
+    assert has_number(Set([1, 2]), 2)
+    assert not has_number(Set([1]), 3)
+    assert has_key({ 'k': 1 }, 'k')
+    assert not has_key({ 'k': 1 }, 'z')
+
+  test 'of a String, of a part and of a Char', ->
+    assert has_part('hello', 'ell')
+    assert not has_part('hello', 'xyz')
+    assert has_char('hello', 'o')
+    assert not has_char('hello', 'z')
+
+  test 'of a struct of its own, and of a field that holds a function', ->
+    assert is_even(Evens(10), 4)
+    assert not is_even(Evens(10), 12)
+    assert matched(Matcher((word) -> word == 'a!'), 'a')
+    assert not matched(Matcher((word) -> word == 'a!'), 'b')
+    assert_throws ArithmeticError('integer overflow'), ->
+      matched(Matcher((word) -> boom(word.byte_count()) > 0), 'a')
+
+  test 'of a Contains value, and of arguments that it converts', ->
+    assert in_contains(Evens(10), 2)
+    assert not in_contains(Evens(10), 3)
+    assert in_optionals([1, nil], 1)
+    assert not in_optionals([nil], 2)
+    assert in_union_set(Set<Int | String>([1, 'a']), 1)
+    assert not in_union_set(Set<Int | String>(['a']), 2)
+
+  test 'of an empty array, and with not in', ->
+    assert not in_empty(1)
+    assert missing(['a'], 'b')
+    assert not missing(['a'], 'a')
+
+  test 'within another in', ->
+    assert nested_in(3, [true])
+    assert not nested_in(30, [true])
+
+  test 'evaluate the argument before the object', ->
+    notes.clear()
+    assert ordered_contains('b')
+    assert taken_notes() == ['b', 'items']
+
+  test 'release the argument when the object throws', ->
+    assert_throws ArithmeticError('integer overflow'), -> throwing_object('w')
+
+await run_tests()

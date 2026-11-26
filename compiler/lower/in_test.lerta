@@ -1,0 +1,69 @@
+# Lowers `x in ...`, a Bool: a test against items that run no code, a call of `contains`, or a
+# range of values that compare by themselves. `x` is evaluated first, once.
+import BinaryOperation, Call, Expression, Member, Range from '../ast'
+import arguments_of, compared_items from '../checker/shared'
+import '../core/core' as core
+import member_callee from './call'
+import lower_expression from './expression'
+import Lowering from './lower'
+import boolean, ending, held, value_block from './nodes'
+import bool_type from '../types'
+
+export lower_in := (l: Lowering, binary: BinaryOperation): core.Expr ->
+  if items := compared_items(l.facts, binary)
+    return lower_in_items(l, binary, items)
+  if call := l.facts.in_tests[binary]
+    return lower_contains(l, binary, call)
+  lower_range_test(l, binary, binary.right as Range!)
+
+# `x in [A, B]` as `x == A or x == B`, which makes no array (see compared_items).
+lower_in_items := (l: Lowering, binary: BinaryOperation, items: Expression[]) ->
+  (item, declaration) := held('(item)', lower_expression(l, binary.left), nil)
+
+  # Each item is compared only where none before it is equal.
+  equal_to_any := (rest: Expression[]): core.Expr ->
+    equal := compared('==', item, lower_expression(l, rest[0]))
+    return equal if rest.length == 1
+    others := value_block(equal_to_any(rest[1..]))
+    core.If(
+      type: bool_type
+      condition: equal
+      then_block: value_block(boolean(true))
+      else_block: others
+    )
+  core.Do(
+    type: bool_type
+    block: ending([declaration], equal_to_any(items))
+    position: binary.position
+  )
+
+# The call of `xs.contains(x)` that the checker made (see in_tests), whose argument is evaluated
+# before its object, as they are written. It calls `contains` as any method, as codegen does (see
+# generate_in_test), which generates none in place here.
+lower_contains := (l: Lowering, binary: BinaryOperation, call: Call) ->
+  argument := arguments_of(l.facts, call)[0]
+  (item, declaration) := held('(item)', lower_expression(l, argument), nil)
+  (values, callee) := member_callee(l, call, call.callee as Member!)
+  read := core.Read(variable: item, type: item.type)
+  contains :=
+    core.Call(callee, type: bool_type, arguments: [values..., read], position: binary.position)
+  core.Do(type: bool_type, block: ending([declaration], contains), position: binary.position)
+
+# `x in a..=b` as `a <= x and x <= b`, with `x` and then the ends evaluated once each.
+lower_range_test := (l: Lowering, binary: BinaryOperation, range: Range) ->
+  (item, declared_item) := held('(item)', lower_expression(l, binary.left), nil)
+  (start, declared_start) := held('(start)', lower_expression(l, range.start!), nil)
+  (end, declared_end) := held('(end)', lower_expression(l, range.end!), nil)
+  from_start := compared('<=', start, core.Read(variable: item, type: item.type))
+  to_end :=
+    compared(range.inclusive then '<=' else '<', item, core.Read(variable: end, type: end.type))
+  test := core.If
+    type: bool_type
+    condition: from_start
+    then_block: value_block(to_end)
+    else_block: value_block(boolean(false))
+  declarations := [declared_item, declared_start, declared_end]
+  core.Do(type: bool_type, block: ending(declarations, test), position: binary.position)
+
+compared := (operator: String, left: core.Var, right: core.Expr) ->
+  core.Operate(operator, right, left: core.Read(variable: left, type: left.type), type: bool_type)
