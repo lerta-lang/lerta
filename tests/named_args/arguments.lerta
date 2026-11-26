@@ -1,0 +1,228 @@
+# Named arguments: they make an anonymous struct, or the struct of a last parameter, which a call
+# may leave out, in every way a call is made.
+import describe, run_tests, test from '../lib/test'
+
+struct Options
+  cwd: String?
+  count := 1
+  label := '-'
+
+  # Computed from the others where the call does not give it.
+  twice := @count * 2
+
+struct Limits<T>
+  most: T?
+
+struct Pair<T>
+  first: T
+  second: T?
+
+struct O
+  n := 1
+
+struct P
+  n := 2
+
+# The n of an O, declared where no local hides O.
+n_of := (o: O) -> o.n
+
+struct B<T>
+  value: T
+  extra: T?
+
+struct Scale
+  by := 1
+
+struct Held<T>
+  value: T
+
+struct Point
+  x: Int
+  y: Int
+
+class Canvas
+  var count = 0
+  plot := (p: { x: Int, y: Int }) -> @count += p.x + p.y
+
+class Box<T>
+  args
+    item: T
+  fill := <U>(other: U, o: Options) -> [(@item, other) for _ in 0..o.count]
+
+class Shell
+  args
+    log: String[] = []
+  run := (command: String, options: Options) -> @log.push "#{command}:#{options.count}"
+
+class Counter
+  args
+    var total = 0
+  add := (options: Options) -> @total += options.count
+
+extend Int
+  paired := <U>(other: U, o: Options) -> [(@, other) for _ in 0..o.count]
+  times := (options: Options) -> @ * options.count
+
+repeated := <T>(x: T, o: Options) -> [x for _ in 0..o.count]
+
+maybe_repeated := <T>(x: T, o: Options?) -> o then [x for _ in 0..o.count] else [x]  # fmt: skip
+
+clamp := <T>(x: T, limits: Limits<Int>) -> (x, limits.most)
+
+left_out := <T>(f: (T) -> Int) -> f()
+
+named := <T>(f: (T) -> Int) -> f(n: 5)
+
+plain := (x: Int, options: Options) -> x + options.count
+
+variadic := (xs: Int..., options: Options) -> xs.length + options.count
+
+total := (first: Int, rest: Int..., options: Scale) -> (first + rest.sum()) * options.by
+
+unbox := (box: Held<Int>) -> box.value
+
+# The calls of plain and variadic, checked once for each instance.
+calls_of := <T>(value: T) -> [plain(1), plain(1, count: 2), variadic(), variadic(1, 2, count: 3)]
+
+# The calls that the instances share: packed for a variadic parameter, gathered into a struct, and
+# named alone.
+shared_calls := <T: Stringable>(value: T) ->
+  x := 1
+  y := 2
+  p := Point(x, y)
+  totals := [total(1), total(1, 2, 3, by: 10), total(x, [y, 3]..., by: 2)]
+  "#{totals} #{value} #{unbox(value: 7)} #{[p.x, p.y]}"
+
+# The text of the run, as a shell would show it.
+run := (command: String, args: String..., options: Options) ->
+  "#{command} #{args} #{options.cwd else '-'} #{options.count} #{options.twice}"
+
+describe 'named arguments', ->
+  test 'make an anonymous struct, in any order', ->
+    draw := (label: String, at: { x: Int, y: Int }) -> "#{label} at #{at.x},#{at.y}"
+    assert draw('a', x: 1, y: 2) == 'a at 1,2'
+    assert draw('b', y: 4, x: 3) == 'b at 3,4'
+
+  test 'give an optional field nil', ->
+    options := (o: { verbose: Bool, name: String? }) ->
+      o.verbose then (o.name else '-') else 'quiet'
+    assert options(verbose: true, name: nil) == '-'
+    assert options(verbose: true, name: 'n') == 'n'
+
+  test 'are given to a method without parentheses, and over lines', ->
+    canvas := Canvas()
+    canvas.plot x: 1, y: 1
+    # fmt: off
+    canvas.plot(
+      x: 2
+      y: 3
+    )
+
+    # fmt: on
+    assert canvas.count == 7
+    moved := (d: { dx: Int }) -> d.dx * 2
+    assert moved(dx: 5) == 10
+
+  test 'are given to a call inside another, an array and an optional parameter', ->
+    g := (p: { x: Int }) -> p.x
+    h := (n: Int) -> n + 1
+    o := (p: { x: Int }?) -> p == nil then 0 else p.x
+    assert h(g(x: 3)) == 4
+    assert [g(x: 4)][0] == 4
+    assert o(x: 5) == 5
+    assert o(nil) == 0
+
+describe 'a last parameter of a struct type', ->
+  test 'is constructed from the named arguments, or none, after a variadic parameter too', ->
+    assert run('a') == 'a [] - 1 2'
+    assert run('b', 'x', 'y', cwd: '/tmp') == "b ['x', 'y'] /tmp 1 2"
+    xs := ['p', 'q']
+    assert run('c', xs..., count: 3) == "c ['p', 'q'] - 3 6"
+
+  test 'is left out, named, given whole, or given through a function value', ->
+    show := (name: String, options: Options) -> "#{name} #{options.count}"
+    assert show('d') == 'd 1'
+    assert show('e', count: 5) == 'e 5'
+    assert show('f', Options(count: 6)) == 'f 6'  # fmt: skip
+    shown := show
+    assert shown('g', count: 7) == 'g 7'
+
+  test 'is constructed for a method', ->
+    shell := Shell()
+    shell.run 'h'
+    shell.run 'i', count: 8
+    assert shell.log == ['h:1', 'i:8']
+
+  test 'is constructed for a generic struct, leaving out an optional field', ->
+    pair := (label: String, p: Pair<Int>) -> "#{label} #{p.first} #{p.second else 0}"
+    assert pair('j', first: 1) == 'j 1 0'
+    assert pair('k', second: 3, first: 2) == 'k 2 3'
+
+  test 'that is optional is constructed or nil', ->
+    maybe := (o: Options?) -> o?.count else 0
+    assert maybe(count: 9) == 9
+    assert maybe(nil) == 0
+
+  test 'is constructed from named arguments in a block', ->
+    log: String[]
+    shown := (name: String, options: Options) ->
+      log.push "#{name} #{options.count} #{options.label}"
+    shown 'c'
+      count: 5
+      label: 'x'
+    assert log == ['c 5 x']
+
+  test 'takes a computed field by name', ->
+    f := (o: Options) -> o.twice
+    assert f(twice: 3) == 3
+    assert f(count: 2) == 4
+
+  test 'is left out or named through a variadic function value or a parameter of function type', ->
+    v := variadic
+    assert v([2]) == 2
+    assert v([2], count: 5) == 6
+    apply := (f: (Int, Options) -> Int) -> [f(2), f(2, count: 3)]
+    assert apply((x, options) -> x * options.count) == [2, 6]
+
+  test 'is constructed for a method of a class and of an extend', ->
+    counter := Counter()
+    counter.add()
+    counter.add count: 4
+    assert counter.total == 5
+    assert [3.times(), 3.times(count: 2)] == [3, 6]
+
+  # Though a local of its name hides it where the call is.
+  test 'is constructed where its name is hidden', ->
+    O := 3
+    g := n_of
+    assert [O, g(), g(n: 2)] == [3, 1, 2]
+
+describe 'a generic function', ->
+  # As any function does; it leaves the struct out unless it is optional.
+  test 'takes named arguments for a last parameter of a struct type that is not generic', ->
+    assert repeated('a', count: 2) == ['a', 'a']
+    assert repeated(3) == [3]
+    assert maybe_repeated(true, count: 3) == [true, true, true]
+    assert clamp('d', most: 4) == ('d', 4)
+
+  test 'of a class or an extend takes them too', ->
+    assert Box(1).fill('b', count: 2) == [(1, 'b'), (1, 'b')]
+    assert Box(1).fill('c') == [(1, 'c')]
+    assert 5.paired('e', count: 2) == [(5, 'e'), (5, 'e')]
+    assert 5.paired('f') == [(5, 'f')]
+
+  test 'gives a struct to the calls in its body, checked once for each instance', ->
+    assert calls_of(1) == [2, 3, 1, 5]
+    assert calls_of('a') == [2, 3, 1, 5]
+
+  test 'shares the calls of its body between its instances', ->
+    assert shared_calls(1) == '[1, 60, 12] 1 7 [1, 2]'
+    assert shared_calls('a') == '[1, 60, 12] a 7 [1, 2]'
+
+  test 'constructs the struct of its own parameter in each instance', ->
+    assert [left_out((o: O) -> o.n), left_out((p: P) -> p.n)] == [1, 2]
+    assert [named((o: O) -> o.n), named((p: P) -> p.n + 1)] == [5, 6]
+    maybe := (b: B<Int>?) -> b == nil then 0 else b.value + (b.extra else 0)
+    assert [maybe(value: 2), maybe(value: 1, extra: 3)] == [2, 4]
+
+await run_tests()
