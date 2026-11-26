@@ -1,0 +1,47 @@
+# What Windows has of files: drives, backslashes, devices and names it does not take.
+import is_dir, list_dir, make_dir, read_file, real_path, remove_tree, stat from 'std:io'
+import assert_rejects, describe, new_dir, run_tests, test from '../../lib/test'
+
+# The drive that the path is on, as `C:`, as the tests run on a drive letter.
+drive_of := (path: String) -> real_path(path).binary.text(0, 2)!
+
+describe 'list_dir', ->
+  # new_dir makes the current directory hold an entry, which a listing of nothing would miss; the
+  # tests do not run in the root.
+  test 'of a drive alone lists its current directory, not its root', ->
+    new_dir()
+    drive := drive_of('.')
+    assert list_dir(drive) == list_dir('.')
+    assert list_dir(drive) != list_dir("#{drive}\\")
+
+describe 'make_dir', ->
+  test 'takes a backslash for a separator', ->
+    dir := new_dir()
+    make_dir "#{dir}\\a\\b\\\\c\\"
+    assert is_dir("#{dir}/a/b/c")
+
+  # Whose root it cannot make.
+  test 'makes the parents of a path that starts with a drive', ->
+    dir := new_dir()
+    make_dir "#{real_path(dir)}\\d\\e"
+    assert is_dir("#{dir}/d/e")
+
+describe 'stat', ->
+  test 'is nil for a name that Windows does not take', -> assert stat('a*b') == nil
+
+describe 'read_file', ->
+  test 'fails for a device', ->
+    await assert_rejects(IOError('cannot read file: NUL'), read_file('NUL'))
+
+describe 'remove_tree', ->
+  # Each before anything is removed: a drive alone names the current directory, which holds the
+  # test's directory, so the last assert would see a removal through any of the paths.
+  test 'rejects a path whose last part is . or .., after a backslash or a drive', ->
+    dir := new_dir()
+    make_dir "#{dir}\\a\\b"
+    drive := drive_of(dir)
+    for path in ["#{dir}\\a\\b\\..", "#{dir}\\a\\.\\", "#{drive}.", "#{drive}.."]
+      await assert_rejects(IOError("cannot remove: #{path}"), remove_tree(path))
+    assert is_dir("#{dir}\\a\\b")
+
+await run_tests()
