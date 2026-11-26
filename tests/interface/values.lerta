@@ -1,0 +1,304 @@
+# Values of interface types: a value converts to one where it is expected, of a type or of a union,
+# and its members are read and called through it, however the type satisfies them.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+interface Shape
+  area: () -> Int
+  name: String
+
+struct Square
+  side: Int
+  name := 'square'
+  area := -> @side * @side
+
+class Circle
+  args
+    r: Int
+  name := 'circle'
+  area := -> 3 * @r * @r
+
+describe 'an interface value', ->
+  test 'holds a struct or a class, whose members are read through it', ->
+    shapes: Shape[] = [Square(2), Circle(1)]
+    assert ["#{s.name}: #{s.area()}" for s in shapes] == ['square: 4', 'circle: 3']
+
+  test 'is declared of a value', ->
+    one: Shape = Square(3)
+    assert one.area() == 9
+
+interface Counter
+  count: () -> Int
+  push: (Int) -> void
+  length: Int
+
+# Of its own result, apart from the count that std gives arrays, so that the test tells which one
+# the interface value calls.
+extend Int[]
+  count := -> @length * 10
+
+interface Greeter
+  greet: (String) -> String
+  name: String
+
+struct Fixed
+  name: String
+  greet: (String) -> String
+
+class Polite
+  args
+    name: String
+  greet := (other: String) -> "hello #{other}, I am #{@name}"
+
+interface Last
+  last: () -> Int?
+
+# By a method of its own, of an extend or of a generic extend, by a builtin method, by a field that
+# holds a function, or by a field or a property.
+describe 'a member read through an interface value', ->
+  test 'is of an extend, a builtin method and a property of an array', ->
+    counter: Counter = [1, 2]
+    counter.push 3
+    assert counter.count() == 30
+    assert counter.length == 3
+
+  test 'is a method, a field that holds a function, or one of a record', ->
+    greeters: Greeter[] =
+      Polite('ann')
+      Fixed(name: 'bot', greet: (other) -> "hi #{other}")
+      { name: 'record', greet: (other: String) -> "yo #{other}" }
+    assert
+      ["#{g.name}: #{g.greet('you')}" for g in greeters] ==
+        ['ann: hello you, I am ann', 'bot: hi you', 'record: yo you']
+
+  test 'is a generic method of an array', ->
+    last: Last = [7, 8, 9]
+    assert last.last()! == 9
+
+class Holder
+  args
+    shape: Shape
+  var spare: Shape?
+
+interface Sized
+  length: Int
+
+twice := <T: Shape>(s: T) -> s.area() * 2
+
+describe 'interface values', ->
+  shape_text := (s: Shape) -> "#{s.name}=#{s.area()}"
+  make := (n: Int): Shape -> Square(n)
+
+  test 'are parameters and results', ->
+    assert shape_text({ name: 'rec', area: -> 7 }) == 'rec=7'
+    assert shape_text(make(4)) == 'square=16'
+
+  test 'satisfy a bound of their interface', -> assert twice(make(5)) == 50
+
+  test 'are fields, optional ones too', ->
+    h := Holder(make(1))
+    names: String[]
+    assert h.shape.area() == 1
+    assert h.spare == nil
+    h.spare = make(2)
+    names.push s.name if s := h.spare
+    assert names == ['square']
+
+  test 'are the values of a map', ->
+    shapes := { 'a': make(3) }
+    assert shapes['a']?.area() else 0 == 9
+
+  test 'hold builtin types by a property', ->
+    sizes: Sized[] = [[1, 2, 3], b'abcd', { 'k': 1 }]
+    assert [s.length for s in sizes] == [3, 4, 1]
+
+  test 'hold an array by a generic method', ->
+    l: Last = [4, 5, 6]
+    assert l.last()! == 6
+
+  test 'hold Strings as Stringable', ->
+    things: Stringable[] = ['x', make(1).name]
+    assert ["#{t}" for t in things] == ['x', 'square']
+
+interface Named
+  name: String
+
+struct Ann
+  name: String
+
+struct Bob
+  name: String
+
+interface Labeled
+  label: String
+  described: () -> String
+
+struct Tag
+  label: String
+
+class Sign
+  args
+    var label: String
+
+extend Tag
+  described := -> "tag #{@label}"
+
+extend Sign
+  described := -> "sign #{@label}"
+
+interface Runner
+  run: (Int) -> String
+  stop: () -> void
+
+struct Stopped
+  message: String
+
+class Machine
+  args
+    name: String
+  run := (times: Int) -> @name.repeat(times)
+  stop := (): void -> throw Stopped("#{@name} stopped")
+
+extend Int
+  run := (times: Int) -> (@ * times).to_string()
+  stop := -> stops.push "#{@} stops"
+
+# What the stop of an Int did: it gives no value, and a method of an extend reaches no local of a
+# test.
+stops: String[]
+
+interface Ran
+  ran: () -> String
+
+interface Narrow
+  to_byte: () -> Byte?
+
+struct Failed
+  message: String
+
+class Fails
+  ran := (): String -> throw Failed('failed')
+
+class Works
+  ran := -> 'ran'
+
+describe 'a union converted to an interface value', ->
+  test 'keeps the member that it holds', ->
+    u: Ann | Bob = Ann('a')
+    n: Named = u
+    assert n.name == 'a'
+
+  test 'from a function is pushed to an array', ->
+    pick := (i: Int): Square | Circle -> i == 0 then Square(2) else Circle(1)
+    shapes: Shape[]
+    shapes.push pick(i) for i in 0..2
+    assert ["#{s.name} #{s.area()}" for s in shapes] == ['square 4', 'circle 3']
+
+  test 'of values is a Stringable', ->
+    shown := (s: Stringable) -> "<#{s.to_string()}>"
+    values: (Int | String | Float)[] = [1, 'a', 2.5]
+    assert [shown(v) for v in values] == ['<1>', '<a>', '<2.5>']
+
+  test 'is optional, with members of extends', ->
+    pick := (i: Int): Tag | Sign -> i == 0 then Tag('red') else Sign('stop')
+    texts := [
+      for i in 0..3
+        labeled: Labeled? = i < 2 then pick(i)
+        "#{labeled?.label else 'none'}: #{labeled?.described() else '-'}"
+    ]
+    assert texts == ['red: tag red', 'stop: sign stop', 'none: -']
+
+  test 'of a class and an Int calls a method of each, which may throw', ->
+    pick := (i: Int): Machine | Int -> i == 0 then Machine('ab') else 7
+    seen: String[]
+    for i in 0..2
+      runner: Runner = pick(i)
+      seen.push runner.run(3)
+      try
+        runner.stop()
+      catch e: Stopped
+        seen.push "caught #{e.message}"
+      maybe: Runner? = i == 0 then pick(i)
+      seen.push maybe?.run(2) else 'none'
+    assert seen == ['ababab', 'caught ab stopped', 'abab', '21', 'none']
+    assert stops == ['7 stops']
+
+  test 'calls a method that throws through the array that holds it', ->
+    pick := (i: Int): Works | Fails -> i == 0 then Works() else Fails()
+    runners: Ran[]
+    seen: String[]
+    runners.push pick(i) for i in 0..2
+    for runner in runners
+      try
+        seen.push runner.ran()
+      catch e: Failed
+        seen.push "caught #{e.message}"
+    assert seen == ['ran', 'caught failed']
+
+  test 'of sized numbers gives an optional of each', ->
+    narrow := (n: Int | Int32): Narrow -> n
+    shown := [value.to_byte()?.to_string() else 'too big' for value in [narrow(7), narrow(300)]]
+    assert shown == ['7', 'too big']
+    assert narrow(7.to_int32()!).to_byte() == 7
+    assert narrow(400.to_int32()!).to_byte() == nil
+    assert_throws NilError('unwrapped nil'), -> narrow(400.to_int32()!).to_byte()!
+
+interface Source<T>
+  next_value: () -> T
+  name: String
+
+class Ticker
+  var n = 0
+  name := 'ticker'
+  next_value := ->
+    @n += 1
+    @n
+
+second := <T>(source: Source<T>): T ->
+  source.next_value()
+  source.next_value()
+
+interface Box<T>
+  get: () -> T
+
+struct IntBox
+  value: Int
+  get := -> @value
+
+interface Node<T>
+  value: T
+  next: () -> Node<T>?
+
+class Link
+  args
+    value: Int
+    rest: Link?
+  next := (): Node<Int>? ->
+    rest := @rest else return nil
+    rest
+
+unwrap := <T>(box: Box<T>?): T? -> box?.get()
+
+describe 'a generic interface type', ->
+  test 'is the type of a value', -> assert second(Ticker()) == 2
+
+  test 'is the type of the items of an array', ->
+    sources: Source<Int>[] = [Ticker(), Ticker()]
+    assert ["#{s.name} #{s.next_value()}" for s in sources] == ['ticker 1', 'ticker 1']
+
+  test 'is the type of items and of the values of a map', ->
+    boxes: Box<Int>[] = [IntBox(1), IntBox(2)]
+    by_name: Map<String, Box<Int>> = { 'a': IntBox(3) }
+    assert [box.get() for box in boxes] == [1, 2]
+    assert by_name['a']?.get() else 0 == 3
+
+  test 'is an optional parameter', -> assert unwrap(IntBox(4)) == 4
+
+  test 'refers to itself', ->
+    var node: Node<Int>? = Link(value: 5, rest: Link(value: 6, rest: nil))
+    values: Int[]
+    while each := node
+      values.push each.value
+      node = each.next()
+    assert values == [5, 6]
+
+await run_tests()

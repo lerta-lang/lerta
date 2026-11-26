@@ -1,0 +1,123 @@
+# `is` and `as` tell whether an interface value holds an object of a class or struct, to which `is`
+# narrows the value, also where the type is a type parameter bounded by the interface.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+struct Bad: Error
+  message: String
+  code: Int
+
+class Odd: Error
+  args
+    message: String
+
+describe 'is and as of an interface value', ->
+  bad := (): Error? -> Bad(message: 'm', code: 3)
+  odd := (): Error -> Odd('o')
+
+  test 'narrow to the type that it holds', ->
+    e := bad()
+    codes: Int[]
+    codes.push e.code if e is Bad
+    assert codes == [3]
+    assert e is not Odd
+
+  test 'tell the type that it holds from another', ->
+    f := odd()
+    assert f is not Bad
+    assert f is Odd
+
+  test 'cast to another type, optional, give nil', -> assert (odd() as Bad?)?.code else -1 == -1
+
+  test 'cast to the type that it holds', ->
+    g: Error = Bad(message: 'x', code: 7)
+    assert (g as Bad!).code == 7
+
+  test 'of nil hold no object', ->
+    none: Error? = nil
+    assert none is not Bad
+    assert (none as Bad?) == nil
+
+  test 'with ! throw for another type and for nil', ->
+    none: Error? = nil
+    assert_throws CastError('failed cast'), -> (odd() as Bad!).code
+    assert_throws CastError('failed cast'), -> (none as Bad!).code
+
+  test 'tell the error that a catch takes', ->
+    caught: String[]
+    try
+      caught.push "#{[1][4]}"
+    catch error
+      assert error is IndexError
+      caught.push error.message
+    assert caught == ['index out of range']
+
+  test 'cast a value narrowed by is as the object it is', ->
+    e := bad()
+    codes: Int[]
+    codes.push (e as Bad?)!.code if e is Bad
+    assert codes == [3]
+
+  test 'leave the value of the interface where is does not hold', ->
+    f := odd()
+    messages: String[]
+    if f is Bad
+      messages.push 'no'
+    else
+      messages.push f.message
+    assert messages == ['o']
+
+  test 'narrow by a guard, of an optional value too', ->
+    code_of := (error: Error?) ->
+      return -1 unless error is Bad
+      error.code
+    assert code_of(bad()) == 3
+    assert code_of(nil) == -1
+
+# Whether the body throws an error of E with the message of `expected`.
+matches := <E: Error>(expected: E, body: () -> void) ->
+  try
+    body()
+  catch e
+    return e is E and e.message == expected.message
+  false
+
+narrowed := <E: Error>(error: Error) -> error is E then (error as E!).message else 'other'
+message_of := <E: Error>(error: Error) -> error is E then error.message else 'other'
+cast_message := <E: Error>(error: Error?) -> (error as E?)?.message else 'nil'
+holds := <E: Error>(error: Error?) -> error is E
+
+thrown := <E: Error>(error: Error?) ->
+  try
+    (error as E!).message
+  catch failed: CastError
+    failed.message
+
+# A type parameter bounded by an interface tests an interface value in each instance as the type
+# that it stands for.
+describe 'is and as of a type parameter', ->
+  test 'test an error as the type that it stands for', ->
+    assert matches(IndexError('index out of range'), -> print([1][3]))
+    assert not matches(IndexError('x'), -> print([1][3]))
+    assert not matches(Bad(message: 'index out of range', code: 1), -> print([1][3]))
+    assert matches(Bad(message: 'b', code: 1), -> throw Bad(message: 'b', code: 2))
+    assert not matches(Bad(message: 'b', code: 1), -> [1].clear())
+
+  test 'narrow to it and cast to it', ->
+    assert narrowed<Bad>(Bad(message: 'n', code: 1)) == 'n'
+    assert message_of<Bad>(Bad(message: 'narrowed', code: 1)) == 'narrowed'
+    assert cast_message<Bad>(Bad(message: 'cast', code: 1)) == 'cast'
+    assert cast_message<Bad>(nil) == 'nil'
+
+  test 'of the interface itself hold for every value of it but nil', ->
+    any_error: Error = IndexError('index out of range')
+    assert matches(any_error, -> print([1][3]))
+    assert holds<Error>(IndexError('x'))
+    assert not holds<Error>(nil)
+
+  test 'of another class do not hold, give nil, and throw with !', ->
+    assert not holds<IndexError>(ValueError('v'))
+    assert cast_message<IndexError>(ValueError('v')) == 'nil'
+    assert thrown<IndexError>(ValueError('v')) == 'failed cast'
+    assert thrown<Error>(nil) == 'failed cast'
+
+await run_tests()

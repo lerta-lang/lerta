@@ -1,0 +1,105 @@
+# An interface as the bound of a type parameter, satisfied by each member, of exactly its type: by
+# classes, structs, records, builtin types and unions, of a generic interface and of Self.
+import describe, run_tests, test from '../lib/test'
+
+interface Shape
+  area: () -> Int
+  name: String
+
+class Square
+  args
+    side: Int
+  name := 'square'
+  area := -> @side * @side
+
+struct Circle
+  name: String
+  area: () -> Int
+
+shown := <T: Shape>(shape: T) -> "#{shape.name}: #{shape.area()}"
+
+describe 'a type satisfies an interface', ->
+  test 'by a method and a property', -> assert shown(Square(3)) == 'square: 9'
+  test 'by fields', -> assert shown(Circle(name: 'circle', area: -> 12)) == 'circle: 12'
+  test 'as a record', -> assert shown({ name: 'record', area: -> 1 }) == 'record: 1'
+
+interface Sized
+  length: Int
+
+interface Doubled
+  doubled: () -> Int
+
+extend Int
+  doubled := -> @ * 2
+
+size := <T: Sized>(x: T) -> x.length
+double := <T: Doubled>(x: T) -> x.doubled()
+
+describe 'a builtin type satisfies an interface', ->
+  test 'by its properties', ->
+    assert size([1, 2, 3]) == 3
+    assert size({ 'a': 1 }) == 1
+    assert size(b'ab') == 2
+
+  test 'by an extend in effect where the bound is checked', -> assert double(21) == 42
+
+struct Tile
+  name: String
+  area: () -> Int
+
+class Disc
+  args
+    name: String
+    area: () -> Int
+
+# A union satisfies an interface by the fields that all its members have, of the same type, as they
+# are read and called through it.
+describe 'a union', ->
+  pick := (tile: Bool): Tile | Disc ->
+    if tile
+      Tile(name: 'tile', area: -> 4)
+    else
+      Disc(name: 'disc', area: -> 3)
+
+  test 'satisfies an interface by the fields of all its members', ->
+    assert shown(pick(true)) == 'tile: 4'
+    assert shown(pick(false)) == 'disc: 3'
+
+  test 'calls a field of all its members', -> assert pick(false).area() == 3
+
+interface Source<T>
+  next_value: () -> T
+  name: String
+
+class Counter
+  var n = 0
+  name := 'counter'
+  next_value := ->
+    @n += 1
+    @n
+
+struct Words
+  name: String
+  next_value: () -> String
+
+first := <T, S: Source<T>>(source: S): T -> source.next_value()
+
+interface SameAs
+  same_as: (Self) -> Bool
+
+struct Point
+  x: Int
+  same_as := (other: Point) -> @x == other.x
+
+same := <T: SameAs>(a: T, b: T) -> a.same_as(b)
+
+# The type arguments of a generic interface are given by the members of a type.
+test 'a generic interface bounds a type parameter', ->
+  assert first(Counter()) == 1
+  assert first(Words(name: 'w', next_value: -> 'hi')) == 'hi'
+
+test 'an interface of Self is satisfied by the type itself', ->
+  assert same(Point(1), Point(1))
+  assert not same(Point(1), Point(2))
+
+await run_tests()

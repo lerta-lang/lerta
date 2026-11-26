@@ -1,0 +1,79 @@
+# An extend of an interface gives its methods to the types that satisfy it, Self to those that name
+# it; in them, @ is of the satisfying type. Its methods are found for a bounded type parameter, a
+# union, an interface value, and through `@` in another such method and in a class's own method.
+import describe, run_tests, test from '../lib/test'
+
+interface Source<T>
+  next_value: () -> T
+  name: String
+
+extend<T> Source<T>
+  take_two := (): T[] -> [@next_value(), @next_value()]
+  described := -> "source #{@name}"
+
+# Another extend of the interface, of a method with type parameters of its own.
+extend<T> Source<T>
+  mapped := <U>(f: (T) -> U): U -> f(@next_value())
+
+class Counter
+  var n = 0
+  name := 'counter'
+  next_value := ->
+    @n += 1
+    @n
+
+interface Matching
+  matches: (Self) -> Bool
+
+extend Matching
+  differs := (other: Self) -> not @matches(other)
+
+struct Point
+  x: Int
+  matches := (other: Point) -> @x == other.x
+
+describe 'an extend of a generic interface', ->
+  test 'gives its methods to a type that satisfies it, where @ is of that type', ->
+    assert Counter().take_two() == [1, 2]
+    assert Counter().described() == 'source counter'
+
+  test 'gives its methods to an interface value', ->
+    source: Source<Int> = Counter()
+    assert source.described() == 'source counter'
+
+  test 'gives a method with type parameters of its own', ->
+    source: Source<Int> = Counter()
+    assert source.mapped((n) -> n * 10) == 10
+
+test 'an extend of an interface gives Self to the types that name it', ->
+  assert Point(1).differs(Point(2))
+  assert not Point(1).differs(Point(1))
+
+interface Named
+  name: String
+
+extend Named
+  greet := -> "hi #{@name}"
+  shout := -> @greet() + '!'
+
+struct A
+  name: String
+
+class B
+  args
+    name: String
+  hello := -> @greet()
+
+greet_any := <X: Named>(x: X) -> x.greet()
+
+describe 'a method of an extend of an interface', ->
+  test 'is found for a bounded type parameter', -> assert greet_any(A('a')) == 'hi a'
+
+  test 'is found for a union', ->
+    either: A | B = B('b')
+    assert either.greet() == 'hi b'
+
+  test 'is found through @ in another such method', -> assert A('c').shout() == 'hi c!'
+  test "is found through @ in a class's own method", -> assert B('d').hello() == 'hi d'
+
+await run_tests()

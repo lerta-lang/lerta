@@ -1,0 +1,111 @@
+# A type that names the interfaces it satisfies after a colon: Error, Stringable and a generic
+# interface; a field that holds a function stands for a method, and Self for the type.
+import describe, run_tests, test from '../../lib/test'
+
+struct NotFound: Error
+
+class Shape: Stringable
+  args
+    name: String
+  to_string := -> "shape #{@name}"
+
+interface Source<T>
+  next_value: () -> T
+  label: String
+
+class Counter: Source<Int>
+  args
+    label: String
+  var count = 0
+  next_value := ->
+    @count += 1
+    @count
+
+struct Boxed<T>: Source<T>
+  value: T
+  next_value := -> @value
+
+class Labeled: Error
+  args
+    message: String
+    code := 1
+
+describe 'a type that names an interface', ->
+  test 'is an Error that is thrown and caught', ->
+    caught: String[]
+    try
+      throw NotFound('missing')
+    catch e: NotFound
+      caught.push e.message
+    assert caught == ['missing']
+
+  test 'is a Stringable', -> assert "#{Shape('a')}" == 'shape a'
+
+  test 'is a class of a generic interface, which takes its fields', ->
+    counter := Counter('counter')
+    counter.next_value()
+    assert counter.label == 'counter'
+    assert counter.next_value() == 2
+
+  test 'is a generic struct of a generic interface', ->
+    assert Boxed(value: 'x', label: 'boxed').next_value() == 'x'
+
+  test 'is a class of Error with fields of its own', ->
+    labeled := Labeled('m')
+    assert labeled.message == 'm'
+    assert labeled.code == 1
+
+struct Fixed: Error
+  message := 'fixed'
+
+struct Usual: Error
+  message := 'usual'
+
+test "a member that a type gives a value is the type's own, which an argument may replace", ->
+  assert Fixed().message == 'fixed'
+  assert Usual().message == 'usual'
+  assert Usual(message: 'given').message == 'given'
+
+interface Handler
+  handle: (Int) -> Int
+
+struct Doubler: Handler
+  handle: (Int) -> Int
+
+struct Adder: Handler
+  handle := (x: Int) -> x + 1
+
+interface Box<T>
+  value: T
+
+struct Thunk: Box<() -> Int>
+
+interface Hooked
+  hook: (() -> Int)?
+
+struct Unhooked: Hooked
+
+# A field that holds a function, declared, stands for a method of the interface, which the
+# constructor then takes; so does a method. A member that a type argument makes a function, or that
+# is an optional function, is no method, and is a field that the constructor takes.
+describe 'a member of a function type', ->
+  test 'is a field that the constructor takes, or a method', ->
+    handlers: Handler[] = [Doubler((x) -> x * 2), Adder()]
+    assert [handler.handle(20) for handler in handlers] == [40, 21]
+
+  test 'that a type argument makes a function is a field', -> assert Thunk(-> 3).value() == 3
+  test 'that is optional is a field', -> assert Unhooked(hook: nil).hook == nil
+
+interface Same
+  same_as: (Self) -> Bool
+
+struct Point: Same
+  x: Int
+  same_as := (other: Point) -> other.x == @x
+
+check := <T: Same>(a: T, b: T) -> a.same_as(b)
+
+test 'a type that names an interface of Self satisfies it by its own type', ->
+  assert check(Point(1), Point(1))
+
+await run_tests()
