@@ -1,0 +1,252 @@
+# Sets: made from anything that a loop goes through, the first of equal items kept; add and remove,
+# which tell whether the item was new or there; their Iters, compared by their items, in any order;
+# and `|`, `&`, `-` and `^`.
+import describe, run_tests, test from '../lib/test'
+
+class Node
+  args
+    name: String
+
+struct Point
+  x: Int
+  y: Int
+
+struct Bag
+  items: Set<Int>
+
+class Countdown
+  args
+    from: Int
+  iter := (): Iter<Int> -> (@from - i for i in 0..@from)
+
+class Holder<T>
+  args
+    items: Set<T>
+
+type Names = Set<String>
+
+# Items compare by their own equality: words of the same length are equal here.
+struct Word
+  text: String
+  equals := (other: Word) -> @text.binary.length == other.text.binary.length
+  hash := -> @text.binary.length
+
+size := <T>(s: Set<T>) -> s.length
+
+with_default := (s: Set<Int> = Set()) -> s.length
+
+made := (): Set<String> -> Set()
+
+add_all := (each: (String) -> void) -> each 'w'
+
+call := (f: (Int) -> void) -> f 2
+
+items_of := <T>(s: Set<T>) -> [item for item in s]
+
+# Top-level code, whose sets are globals.
+letters: Set<String>
+
+letters_added := [letters.add('a'), letters.add('b'), letters.add('a')]
+
+letters.add 'c'
+
+var seen: Set<Int>
+
+var firsts: Int[]
+
+for x in [1, 2, 1, 3, 2]
+  continue unless seen.add(x)
+  firsts.push x
+
+describe 'add', ->
+  test 'tells whether the item was new, and holds it once either way', ->
+    assert letters_added == [true, true, false]
+    assert letters.length == 3
+    assert firsts == [1, 2, 3]
+
+  test 'tells so of items of each kind', ->
+    points: Set<Point>
+    assert [points.add({ x: 1, y: 2 }), points.add({ x: 1, y: 2 })] == [true, false]
+    pairs: Set<(Int, String)>
+    assert [pairs.add((1, 'a')), pairs.add((1, 'a'))] == [true, false]
+    floats: Set<Float>
+    assert [floats.add(0.5), floats.add(0.5)] == [true, false]
+
+  test 'may be called where nothing reads what it tells', ->
+    words: Set<String>
+    add_all (word) -> words.add word
+    assert words.length == 1
+
+describe 'remove', ->
+  test 'tells whether the item was there', ->
+    s := Set([1, 2])
+    assert s.remove(1)
+    assert not s.remove(1)
+    assert s.length == 1
+    call (x) -> s.remove x
+    assert s.is_empty()
+
+  test 'of many items compacts the entries', ->
+    many: Set<Int>
+    many.add i for i in 0..1000
+    for i in 0..1000
+      many.remove i if i % 10 != 0
+    assert many.length == 100
+    assert items_of(many)[99] == 990
+
+describe 'a set', ->
+  test 'holds each item once', ->
+    names: Set<String> = Set()  # fmt: skip
+    names.add 'a'
+    names.add 'b'
+    names.add 'a'
+    assert names.length == 2
+    assert 'a' in names
+    assert 'z' not in names
+    names.remove 'a'
+    names.remove 'z'
+    assert names.length == 1
+    empty: Set<Int> = Set([])  # fmt: skip
+    assert empty.is_empty()
+    assert not Set([1]).is_empty()
+
+  test 'gives its items in order', ->
+    numbers := Set([3, 1, 3, 2])
+    assert [n * 10 for n in numbers] == [30, 10, 20]
+    lazy := (n * 2 for n in numbers)
+    assert lazy.next() == 6
+
+  # One removed before it is reached is skipped, and one added meanwhile is not given.
+  test 'gives the items there when the Iter is made', ->
+    letters_now := Set(['x', 'y'])
+    given: String[]
+    for letter in letters_now
+      letters_now.remove 'y'
+      letters_now.add 'z'
+      given.push letter
+    assert given == ['x']
+    assert letters_now.length == 2
+    growing := Set([1])
+    items := growing.iter()
+    growing.add 2
+    assert items.next() == 1
+    assert not items.has_next()
+
+  # Objects of a class are the same item only when they are the same object.
+  test 'of objects, Bools, Bytes and Floats holds each once', ->
+    a := Node('a')
+    assert Set([a, Node('a'), a]).length == 2
+    flags := Set([true, false, true])
+    bytes := Set([b'a'[0], b'b'[0]])
+    floats := Set([0.5, 0.5, 1.5])
+    assert flags.length == 2
+    assert bytes.length == 2
+    assert floats.length == 2
+
+  test 'is used in generic code, from an alias and as a default', ->
+    names: Names = Set(['a'])
+    assert size(Set([3, 1, 2])) == 3
+    assert size<String>(names) == 1
+    assert Holder<Int>(Set([1])).items.length == 1
+    assert with_default() == 0
+    assert made().is_empty()
+    maybe: Set<Int>? = Set([1])
+    assert maybe?.contains(1) == true
+
+  test 'takes the type of its items from the expected type and the type arguments', ->
+    # The first of equal items is kept: 0.0 == -0.0.
+    halves: Set<Float> = Set([1, 0.0, -0.0])  # fmt: skip
+
+    # As text, since 0.0 == -0.0.
+    assert ["#{x}" for x in halves] == ['1.0', '0.0']
+
+    # An array held by a name stays its own.
+    words := ['b', 'a', 'b']
+    word_set: Set<String> = Set(words)  # fmt: skip
+    assert word_set.length == 2
+    assert words.length == 3
+    written := Set<String>()  # fmt: skip
+    written.add 'w'
+    floats_written := Set<Float>([1, 2])
+    optional_set: Set<Int>? = Set()
+    assert written.length == 1
+    assert 2.0 in floats_written
+    assert optional_set?.length == 0
+
+  test 'is made from anything that a loop goes through', ->
+    assert items_of(Set((x % 3 for x in 0..10))) == [0, 1, 2]
+    assert items_of(Set(0..4)) == [0, 1, 2, 3]
+    assert items_of(Set(Countdown(3))) == [3, 2, 1]
+    assert items_of(Set(Countdown(0))) == []
+    assert items_of(Set({ 5: 'a', 6: 'b' }.keys())) == [5, 6]
+    assert items_of(Set('hello')) == ['h', 'e', 'l', 'o']
+    assert items_of(Set(b'aba')) == [97, 98]
+    assert Set<Int>([]).is_empty()
+
+describe 'sets', ->
+  test 'compare by their items, in any order', ->
+    assert Set([1, 2]) == Set([2, 1])
+    assert Set([1, 2]) != Set([1])
+    assert Set([1]) != Set([2])
+    assert Set<String>() == Set()
+    assert [Set(['a'])] == [Set(['a'])]
+    assert Set([1, 2]) != Set([1, 3])
+    assert Set(['a', 'b']) == Set(['b', 'a'])
+    bag := Bag(Set([1, 2]))
+    assert bag == { items: Set([2, 1]) }
+    maybe: Set<Int>? = nil
+    assert maybe == nil
+    assert maybe != Set([1])
+
+describe 'is_subset', ->
+  test 'tells whether each item is in the other', ->
+    a := Set([1, 2, 3, 4])
+    empty: Set<Int>
+    assert
+      [Set([2, 4]).is_subset(a), Set([6, 4, 2]).is_subset(a), empty.is_subset(empty)] ==
+        [true, false, true]
+    assert not a.is_subset(empty)
+
+describe 'the operators of sets', ->
+  # As new sets whose items keep the order of the left one, then of the right one.
+  test 'give the union, intersection, difference and symmetric difference', ->
+    a := Set([1, 2, 3, 4])
+    b := Set([6, 4, 2])
+    assert items_of(a | b) == [1, 2, 3, 4, 6]
+    assert items_of(a & b) == [2, 4]
+    assert items_of(a - b) == [1, 3]
+    assert items_of(b - a) == [6]
+    assert items_of(a ^ b) == [1, 3, 6]
+    assert items_of(b ^ a) == [6, 1, 3]
+    assert items_of(a) == [1, 2, 3, 4]
+    assert items_of(b) == [6, 4, 2]
+
+  test 'of an empty set and of a set with itself', ->
+    a := Set([1, 2, 3, 4])
+    empty: Set<Int>
+    assert [items_of(a | empty), items_of(a & empty), items_of(empty - a)] == [[1, 2, 3, 4], [], []]
+    assert [items_of(a ^ empty), items_of(empty ^ a)] == [[1, 2, 3, 4], [1, 2, 3, 4]]
+    assert
+      [items_of(a | a), items_of(a & a), items_of(a - a), items_of(a ^ a)] ==
+        [[1, 2, 3, 4], [1, 2, 3, 4], [], []]
+
+  test 'in a compound assignment replace the set', ->
+    var words = Set(['x'])
+    words |= Set(['y', 'x'])
+    words -= Set(['x'])
+    assert items_of(words) == ['y']
+    var common = Set([1, 2, 3])
+    common &= Set([3, 2, 9])
+    assert items_of(common) == [2, 3]
+    var toggled = Set([1, 2])
+    toggled ^= Set([2, 3])
+    assert items_of(toggled) == [1, 3]
+
+  test 'compare items by their own equality', ->
+    short := Set([Word('ab'), Word('abc')])
+    other := Set([Word('xy'), Word('wxyz')])
+    assert [w.text for w in short | other] == ['ab', 'abc', 'wxyz']
+    assert [w.text for w in short & other] == ['ab']
+    assert [w.text for w in short ^ other] == ['abc', 'wxyz']
+
+await run_tests()
