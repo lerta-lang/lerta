@@ -1,0 +1,264 @@
+# Binarys: their literals, joining and building them, their equality and ends, the place of a part,
+# arrays of Bytes made into them, and the text of their bytes where it is UTF-8.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+TABLE := b'0123456789abcdef'
+
+# Grown by a test, as a global, which is never borrowed.
+var global_built = b'ab'
+
+describe 'a Binary literal', ->
+  test "b'...' holds the bytes as written", ->
+    assert b''.is_empty()
+    raw := b'a\n#{x}'
+    assert raw.length == 7
+    assert b'héllo'.length == 6
+
+  test 'b"..." holds the escapes and interpolations of "..."', ->
+    bytes := b"\xFF\0\n\u{E9}"
+    assert [byte.to_int() for byte in bytes] == [255, 0, 10, 195, 169]
+    name := 'hi'
+    count := 3
+    joined := b"<#{b'a\n#{x}'}|#{name}|#{count}>"
+    assert joined.text() == '<a\n#{x}|hi|3>'
+
+  test 'equals the bytes of a String', ->
+    name := 'hi'
+    assert b'hi' == name.binary
+
+  test 'is a top-level value', -> assert TABLE[10] == 97
+
+describe 'joining Binarys', ->
+  # 300 bytes, appended a byte at a time to an empty literal.
+  built_by_bytes := ->
+    var built = b''
+    built += (i % 251).to_byte()! for i in 0..300
+    built
+
+  test 'with + makes a new one, whatever its bytes are', ->
+    invalid: Byte[] = [0xff, 0xfe]
+    left := b'ab'
+    joined := left + invalid.to_binary()
+    assert joined.length == 4
+    assert joined[2] == 255
+    assert left.length == 2
+    assert (b'p' + b'q').text() == 'pq'
+
+  test 'with += appends to one', ->
+    var built = b''
+    built += b'x'
+    built += b'yz'
+    assert built.text() == 'xyz'
+    var grown = b'ab'
+    grown += b'c'
+    assert grown.text() == 'abc'
+
+  test 'with join puts the separator between them', ->
+    invalid: Byte[] = [0xff, 0xfe]
+    parts := [b'a', invalid.to_binary(), b'', b'c']
+    assert parts.join(b', ').length == 10
+    assert parts.join(b'')[1] == 255
+    assert [b'one'].join(b'-').text() == 'one'
+    assert [b'only'].join(b'').text() == 'only'
+
+  test 'with join of none makes an empty one', ->
+    none: Binary[]
+    assert none.join(b'-').is_empty()
+    assert none.join(b'').is_empty()
+
+  # Past the size of each place it is in.
+  test 'a byte at a time keeps every byte as it grows', ->
+    built := built_by_bytes()
+    assert built.length == 300
+    wrong := [
+      for i in 0..300 when built[i] != (i % 251).to_byte()!
+        i
+    ]
+    assert wrong.is_empty()
+
+  test 'with += copies a global that something else holds, which it leaves as it was', ->
+    held := global_built
+    global_built += b'c'
+    assert held.text() == 'ab'
+    assert global_built.text() == 'abc'
+
+  # Which leaves the other as it was.
+  test 'a byte at a time copies a Binary that something else holds', ->
+    var built = built_by_bytes()
+    seven: Byte = 7
+    kept := built
+    built += seven
+    assert [kept.length, built.length, built[300].to_int()] == [300, 301, 7]
+    eight: Byte = 8
+    held := [built]
+    built += eight
+    assert [held[0].length, built.length, built[301].to_int()] == [301, 302, 8]
+
+  # Past the largest size class, into a region of its own, which then grows too.
+  test 'a byte at a time keeps every byte of a large one', ->
+    var large = b''
+    large += (i % 256).to_byte()! for i in 0..300000
+    assert large.length == 300000
+    wrong := [
+      for i in 0..300000 when i % 997 == 0 and large[i] != (i % 256).to_byte()!
+        i
+    ]
+    assert wrong.is_empty()
+
+describe 'the equality of Binarys', ->
+  test 'compares their bytes', ->
+    ab := b'ab'
+    assert ab == b'ab'
+    assert ab == b'abc'[..2]
+    assert ab != b'ac'
+    assert ab != b'a'
+    assert b'' == b'x'[..0]
+
+  test 'of a part at a place is told by occurs_at', ->
+    ab := b'ab'
+    assert ab.occurs_at(0, b'a')
+    assert ab.occurs_at(1, b'b')
+    assert not ab.occurs_at(1, b'bc')
+    assert not ab.occurs_at(-1, b'a')
+    assert ab.occurs_at(2, b'')
+    assert not ab.occurs_at(3, b'')
+    assert not ab.occurs_at(9223372036854775807, b'a')
+
+describe 'the ends of a Binary', ->
+  test 'are its first and last bytes', ->
+    bytes := b'abc'
+    assert bytes.first() == 97
+    assert bytes.last() == 99
+
+  test 'are nil for an empty one', ->
+    empty := b''
+    assert empty.first() == nil
+    assert empty.last() == nil
+
+  # An empty part is at both ends.
+  test 'are compared by starts_with and ends_with', ->
+    bytes := b'abc'
+    assert bytes.starts_with(b'ab')
+    assert not bytes.starts_with(b'bc')
+    assert bytes.ends_with(b'bc')
+    assert not bytes.ends_with(b'ab')
+    assert not bytes.ends_with(b'zabc')
+    assert not bytes.starts_with(b'abcd')
+    assert bytes.ends_with(b'')
+    assert b''.starts_with(b'')
+    assert not b''.ends_with(b'a')
+
+describe 'index_of of a Binary', ->
+  test 'gives the place of the first occurrence of bytes or a byte, from a place on', ->
+    b := b'abcabc'
+    assert b.index_of(b'c') == 2
+    assert b.index_of(b'c', 3) == 5
+    assert b.index_of(b'b'[0]) == 1
+    assert b.index_of(b'bc', 2) == 4
+    assert b.index_of(b'c'[0], 3) == 5
+    assert b.index_of(b'b'[0], 1) == 1
+    assert b.index_of(b'ab') == 0
+    assert b'abc'.index_of(b'bc', 1) == 1
+
+  test 'finds an empty part at the place it starts from, up to the end', ->
+    b := b'abcabc'
+    assert b.index_of(b'') == 0
+    assert b.index_of(b'', 6) == 6
+    assert b.index_of(b'', 7) == nil
+
+  test 'finds a part of one byte at the last place, and nothing from the end', ->
+    b := b'abcabc'
+    assert b.index_of(b'c', 5) == 5
+    assert b.index_of(b'c', 6) == nil
+    assert b.index_of(b'a'[0], 6) == nil
+
+  test 'is nil for a part that is not there, or not from the place on', ->
+    b := b'abcabc'
+    assert b.index_of(b'x') == nil
+    assert b.index_of(b'abcd', 4) == nil
+    assert b.index_of(b'a', 7) == nil
+    assert b.index_of(b'a'[0], 9) == nil
+
+  test 'throws for a negative place', ->
+    negative := IndexError('index_of from a negative place')
+    assert_throws negative, -> b'ab'.index_of(b'a', -1)
+    assert_throws negative, -> b'ab'.index_of(b'a'[0], -1)
+
+describe 'an array of Bytes', ->
+  # Which the array's later changes leave as it was.
+  test 'is copied into a Binary by to_binary', ->
+    bytes: Byte[] = [0xE2, 0x82, 0xAC, b'!']
+    binary := bytes.to_binary()
+    bytes.push b'?'
+    assert binary.length == 4
+    assert binary.text() == '€!'
+    empty: Byte[]
+    assert empty.to_binary().is_empty()
+
+describe 'the text of a Binary', ->
+  text_of := (bytes: Byte[]) -> bytes.to_binary().text()
+
+  test 'is that of UTF-8', ->
+    assert text_of([0xE2, 0x82, 0xAC]) == '€'
+    assert text_of([0xF0, 0x9F, 0x98, 0x80]) == '😀'
+
+  test 'is that of the last code point below the surrogates and of the highest one', ->
+    assert text_of([0xED, 0x9F, 0xBF])!.binary.length == 3
+    assert text_of([0xF4, 0x8F, 0xBF, 0xBF])!.binary.length == 4
+
+  test 'is nil for a lone continuation, a lead without its continuations and an overlong form', ->
+    assert text_of([0x82]) == nil
+    assert text_of([0xE2, 0x82]) == nil
+    assert text_of([0xC0, 0xAF]) == nil
+    assert text_of([0xE0, 0x80, 0xAF]) == nil
+    assert text_of([0xF0, 0x8F, 0xBF, 0xBF]) == nil
+    assert text_of([0xF0, 0x9F, 0x98]) == nil
+
+  test 'is nil for a surrogate, a code point above U+10FFFF and leads that start nothing', ->
+    assert text_of([0xED, 0xA0, 0x80]) == nil
+    assert text_of([0xF4, 0x90, 0x80, 0x80]) == nil
+    assert text_of([0xC1, 0xBF]) == nil
+    assert text_of([0xF5, 0x80, 0x80, 0x80]) == nil
+
+  test 'is nil for a continuation missing at the second, third or fourth place', ->
+    assert text_of([0xC3, 0x41]) == nil
+    assert text_of([0xE2, 0x82, 0x41]) == nil
+    assert text_of([0xF0, 0x9F, 0x98, 0x41]) == nil
+
+  test 'checks only the bytes asked for', ->
+    mixed: Byte[] = [0xFF, b'o', b'k', 0xFF]
+    assert mixed.to_binary().text(1, 3) == 'ok'
+
+  # The bounds default to the whole.
+  test 'is that of the range asked for, nil where it cuts a sequence', ->
+    bytes := b'héllo'
+    assert bytes.text(0, 2) == nil
+    assert bytes.text(0, 3) == 'hé'
+    assert bytes.text(3, 6) == 'llo'
+    assert bytes.text(2, 2) == ''
+    assert bytes.text(3) == 'llo'
+    assert bytes.text(6) == ''
+    assert bytes.text() == 'héllo'
+    assert b''.text() == ''
+
+  test 'throws for a range out of the Binary', ->
+    assert_throws IndexError('slice out of range'), -> b'abc'.text(2, 4)
+
+  # The runtime takes 8 ASCII bytes at a time, then the bytes left one at a time.
+  test 'is nil for a byte that is no UTF-8 at the first or last place of a run of 8', ->
+    eight := b'abcdefgh'.to_array()
+    for place in [0, 7, 8, 15]
+      run := [eight..., eight...]
+      run[place] = 0xFF
+      assert text_of(run) == nil
+
+  test 'reads a character between runs of 8, and checks the bytes past them', ->
+    eight := b'abcdefgh'.to_array()
+    assert text_of([eight..., eight..., 0xC3]) == nil
+    assert text_of([eight..., 0xC3, 0xA9, eight...]) == 'abcdefghéabcdefgh'
+    tail := [eight..., b'x', b'y', b'z', 0xC3, 0xA9]
+    assert text_of(tail) == 'abcdefghxyzé'
+    tail[11] = 0xFF
+    assert text_of(tail) == nil
+
+await run_tests()

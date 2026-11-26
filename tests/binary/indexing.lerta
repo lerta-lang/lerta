@@ -1,0 +1,248 @@
+# The bytes of a Binary read by index, its parts copied by ranges, and its UInt32s read by index,
+# each throwing an IndexError out of range, however the Binary is held or reached.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+OVERFLOW := ArithmeticError('integer overflow')
+
+INDEX := IndexError('index out of range')
+
+SLICE := IndexError('slice out of range')
+
+# A global, which is never borrowed.
+GLOBAL_BYTES := b'abc'
+
+class Holder
+  args
+    data: Binary
+
+interface Words
+  uint32_at: (Int) -> UInt32
+
+class Fixed
+  uint32_at := (index: Int): UInt32 -> 7
+
+extend Binary
+  second_word := -> @uint32_at(1)
+
+# The UInt32 at the index, through a type parameter bounded by Words.
+bounded := <T: Words>(source: T, index: Int) -> source.uint32_at(index)
+
+# An index that throws itself.
+refuse := (): Int -> throw ValueError('no index')
+
+# Its argument, as a value that is no constant expression.
+at := (i: Int) -> i
+
+describe 'an index of a Binary', ->
+  test 'reads each byte in range', ->
+    bytes := b'abc'
+    assert bytes[0] == 97
+    assert bytes[2] == 99
+    var sum = 0
+    sum += bytes[i].to_int() for i in 0..bytes.length
+    assert sum == 294
+    assert [b.to_int() for b in b'ab'] == [97, 98]
+    assert [b for b in b''].is_empty()
+
+  test 'throws below 0 and at the length or past it', ->
+    bytes := b'abc'
+    assert_throws INDEX, -> bytes[-1]
+    assert_throws INDEX, -> bytes[3]
+    assert_throws INDEX, -> b''[0]
+    assert_throws INDEX, -> bytes[1 << 40]
+    assert_throws INDEX, -> bytes[-9223372036854775807 - 1]
+
+  test 'of a Binary that an expression makes reads its bytes and throws out of range', ->
+    bytes := b'abc'
+    made := b'x' + bytes
+    assert [b.to_int() for b in made] == [120, 97, 98, 99]
+    assert_throws INDEX, -> (b'x' + bytes)[4]
+    assert_throws INDEX, -> (b'x' + bytes)[-1]
+
+  test 'of a global reads its byte and throws out of range', ->
+    assert GLOBAL_BYTES[1] == 98
+    assert_throws INDEX, -> GLOBAL_BYTES[3]
+
+  test 'of a field reads its byte and throws out of range', ->
+    holder := Holder(b'xy')
+    assert holder.data[1] == 121
+    assert_throws INDEX, -> holder.data[2]
+
+  test 'that throws itself throws its own error', ->
+    bytes := b'abc'
+    assert_throws ValueError('no index'), -> bytes[1 + refuse()]
+
+  # The condition compares the index itself with the length.
+  test 'kept below the length by a loop still throws where it is negative', ->
+    bytes := b'abc'
+    sum_direct := (from: Int) ->
+      var total = 0
+      var i = from
+      while i < bytes.length
+        total += bytes[i].to_int()
+        i += 1
+      total
+    assert sum_direct(0) == 294
+    assert sum_direct(1) == 197
+    assert_throws INDEX, -> sum_direct(-1)
+
+  # Where the condition compares another with the length.
+  test 'ahead of one kept below the length throws where it is negative or past the end', ->
+    bytes := b'abc'
+    sum_from := (from: Int, ahead: Int) ->
+      var total = 0
+      var i = from
+      while i < bytes.length
+        total += bytes[i + ahead].to_int()
+        i += 1
+      total
+    assert sum_from(0, 0) == 294
+    assert_throws INDEX, -> sum_from(-1, 0)
+    assert_throws INDEX, -> sum_from(0, 1)
+    assert sum_from(1, -1) == 195
+
+  # Where the other alone is out of range too.
+  test 'stepped by a literal reads the byte at the sum', ->
+    bytes := b'abc'
+    assert bytes[at(0) + 2] == 99
+    assert bytes[at(2) - 2] == 97
+    assert bytes[at(1) + 0] == 98
+    assert bytes[at(-1) + 1] == 97
+    assert bytes[at(3) - 1] == 99
+    assert bytes[1 + 1] == 99
+
+  test 'stepped by a literal throws where the sum is out of range or overflows', ->
+    bytes := b'abc'
+    assert_throws INDEX, -> bytes[at(1) + 2]
+    assert_throws INDEX, -> bytes[at(1) - 2]
+    assert_throws OVERFLOW, -> bytes[at(9223372036854775807) + 1]
+    assert_throws ValueError('no index'), -> bytes[refuse() + 1]
+
+  test 'stepped by a literal in a Binary that an expression makes', ->
+    bytes := b'abc'
+    assert (b'x' + bytes)[at(2) + 1] == 99
+    assert_throws INDEX, -> (b'x' + bytes)[at(2) + 2]
+    start := 2
+    assert (b'x' + bytes)[start + 1] == 99
+
+  test 'at one place and its neighbours reads a word', ->
+    word_at := (data: Binary, index: Int) ->
+      start := index * 4
+      data[start].to_int() |
+        data[start + 1].to_int() << 8 |
+        data[start + 2].to_int() << 16 |
+        data[start + 3].to_int() << 24
+    words: Byte[] = [0x01, 0x02, 0x03, 0x04, 0xFF, 0xFF, 0xFF, 0xFF]
+    assert word_at(words.to_binary(), 0) == 0x04030201
+    assert word_at(words.to_binary(), 1) == 0xFFFFFFFF
+
+describe 'a range index of a Binary', ->
+  test 'copies the bytes from its start up to its end', ->
+    bytes := b'héllo'
+    assert bytes[1..3] == b'é'
+    assert bytes[3..6].length == 3
+    assert bytes[3..6][0] == b'l'
+    assert [byte for byte in bytes[3..5]] == [108, 108]
+
+  test 'copies an empty part, or the whole', ->
+    bytes := b'héllo'
+    assert bytes[..0].is_empty()
+    assert bytes[bytes.length..].is_empty()
+    assert bytes[2..2].is_empty()
+    assert bytes[0..].text() == 'héllo'
+
+  test 'without one end or with an inclusive end', ->
+    b := b'abcde'
+    assert
+      [b[2..].text()!, b[..2].text()!, b[..=2].text()!, b[5..].text()!] == ['cde', 'ab', 'abc', '']
+    assert b[1..=3].text() == 'bcd'
+    assert b[2..=1].is_empty()
+    assert b[4..=4].text() == 'e'
+
+  test 'evaluates each end once', ->
+    bytes := b'héllo'
+    var calls = 0
+    counted := (place: Int) ->
+      calls += 1
+      place
+    assert bytes[counted(3)..counted(6)].text() == 'llo'
+    assert calls == 2
+
+  test 'throws past the end, reversed or below 0', ->
+    bytes := b'héllo'
+    assert_throws SLICE, -> bytes[2..9]
+    assert_throws SLICE, -> bytes[3..1]
+    assert_throws SLICE, -> bytes[-1..2]
+    assert_throws SLICE, -> bytes[..9223372036854775807]
+    ab := b'ab'
+    assert_throws SLICE, -> ab[1..3]
+    assert_throws SLICE, -> ab[2..1]
+
+  test 'that is inclusive throws past the end, and at the largest Int', ->
+    ab := b'ab'
+    assert_throws SLICE, -> ab[1..=2]
+    assert_throws SLICE, -> ab[..=9223372036854775807]
+
+  test 'of a Binary that an expression makes copies its part', ->
+    bytes := b'héllo'
+    assert (b'ab' + bytes)[1..4].length == 3
+
+  # The start is evaluated before the end throws.
+  test 'whose end throws throws its error', ->
+    bytes := b'héllo'
+    fail := (): Int -> throw IndexError('from the end')
+    assert_throws IndexError('from the end'), -> bytes[..fail()]
+    assert_throws IndexError('from the end'), -> (b'ab' + bytes)[..fail()]
+    var calls = 0
+    counted := (place: Int) ->
+      calls += 1
+      place
+    assert_throws IndexError('from the end'), -> bytes[counted(1)..fail()]
+    assert calls == 1
+
+describe 'uint32_at of a Binary', ->
+  # Three UInt32s: 0x04030201, 0xFFFFFFFF and 0x80000000.
+  three_words := ->
+    bytes: Byte[] = [0x01, 0x02, 0x03, 0x04, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x80]
+    bytes.to_binary()
+
+  # The last whole UInt32 included.
+  test 'reads the UInt32s little-endian, counted in UInt32s', ->
+    words := three_words()
+    assert words.uint32_at(0) == 0x04030201
+    assert words.uint32_at(1) == 0xFFFFFFFF
+    assert words.uint32_at(2) == 0x80000000
+    assert words.uint32_at(0) + 1 == 67305986
+
+  # However large it is.
+  test 'throws below 0, past the whole ones and into bytes left over that make none', ->
+    words := three_words() + b"\xAA"
+    assert_throws INDEX, -> words.uint32_at(3)
+    assert_throws INDEX, -> words.uint32_at(4)
+    assert_throws INDEX, -> words.uint32_at(-1)
+    assert_throws INDEX, -> words.uint32_at(1 << 61)
+    assert_throws INDEX, -> words.uint32_at(9223372036854775807)
+    assert_throws INDEX, -> b''.uint32_at(0)
+    assert_throws INDEX, -> b'abc'.uint32_at(0)
+
+  # Which it releases where it throws too.
+  test 'throws for a Binary that the call owns', ->
+    words := b'abcdabcd'
+    assert_throws INDEX, -> (words + b'').uint32_at(4)
+
+  test 'is reached through an interface, a union, a bound, ?. and an extend', ->
+    words := three_words()
+    through: Words = words
+    assert through.uint32_at(1) == 0xFFFFFFFF
+    assert_throws INDEX, -> through.uint32_at(3)
+    either := (source: Binary | Fixed, index: Int) -> source.uint32_at(index)
+    assert either(words, 2) == 0x80000000
+    assert_throws INDEX, -> either(words, -1)
+    assert either(Fixed(), 0) == 7
+    maybe := (source: Binary?) -> source?.uint32_at(2)
+    assert maybe(words) == 0x80000000
+    assert maybe(nil) == nil
+    assert words.second_word() == 0xFFFFFFFF
+    assert bounded(words, 0) == 0x04030201
+
+await run_tests()

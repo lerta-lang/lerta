@@ -1,0 +1,261 @@
+# Bytes: their literals, their arithmetic, bitwise operators and shifts, the type that the context
+# gives a literal, their classes, and where their operations throw.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+OVERFLOW := ArithmeticError('integer overflow')
+
+BY_ZERO := ArithmeticError('division by zero')
+
+SHIFT := ArithmeticError('shift out of range')
+
+# A constant, whose operations are constant expressions, which the compiler folds.
+TOP: Byte = 0xF0
+
+class Counter
+  var count: Byte = 255
+
+identity := <T>(x: T) -> x
+
+first := <T>(x: T, y: T) -> x
+
+describe 'a Byte', ->
+  test 'is read from a Binary, and compares with a byte literal', ->
+    b := b'héllo'
+    assert b[0] == 104
+    assert b[1] == 195
+    assert b[0] == b'h'
+    assert b'h' == b[0]
+    assert b[1] > 0x7F
+
+  test 'wraps by its wrapping methods', ->
+    var c: Byte = 250
+    c = c.wrapping_add(10)
+    assert c == 4
+    assert c.wrapping_sub(5) == 255
+
+  test 'converts to an Int, and is shown as its number', ->
+    d: Byte = b'z'
+    assert d.to_int() - b'a'[0].to_int() == 25
+    assert "byte #{d}" == 'byte 122'
+    assert d.to_string() == '122'
+
+  test 'is pushed to an array of Bytes', ->
+    bytes: Byte[] = [1, 255]
+    bytes.push b'x'
+    assert bytes[2] == 120
+
+  test 'is divided, which never overflows', ->
+    b: Byte = 255
+    assert [b / 2, b % 7, b / 255] == [127, 3, 1]
+
+  test 'has its wrapping methods reached through a type parameter, a closure and an index', ->
+    b: Byte = 255
+    bump := (y: Byte) -> y.wrapping_add(10)
+    assert [identity<Byte>(b).wrapping_mul(2), bump(250)] == [254, 4]
+    items: Byte[] = [1]
+    items[0] = items[0].wrapping_sub(2)
+    assert items[0] == 255
+
+describe 'the bitwise operators of Bytes', ->
+  test 'and, or, xor and shift right', ->
+    b: Byte = 0xF0
+    assert [b & 0x3C, b | 0x0F, b ^ 0xFF, b >> 4, b >> 7] == [48, 255, 15, 15, 1]
+
+  test 'shift left, dropping the bits shifted out', ->
+    b: Byte = 0xF0
+    assert [b << 1, b << 4, b << 7] == [224, 0, 0]
+
+  test 'are operator assignments, of a local and of an item', ->
+    var c: Byte = 1
+    c <<= 7
+    c |= 1
+    assert c == 129
+    bytes: Byte[] = [0xFF]
+    bytes[0] ^= 0x0F
+    bytes[0] &= 0x3C
+    assert bytes[0] == 48
+
+  test 'take their type from the context', ->
+    top: Byte = 1 << 7
+    assert top == 128
+
+describe 'the operations of a constant Byte', ->
+  # As at run time, the bits that `<<` shifts out are dropped.
+  test 'are folded as they are done at run time', ->
+    assert TOP << 1 == 224
+    assert TOP << 4 == 0
+    assert TOP >> 7 == 1
+    assert TOP & 0x3C == 48
+    assert TOP / 7 == 34
+    assert TOP % 7 == 2
+
+describe 'a byte literal', ->
+  test 'is a Byte where one is expected, and in ranges, arrays and cases', ->
+    c: Byte = b'a'
+    assert c == 97
+    d: Byte? = b"\xFF"
+    assert d! == 255
+    assert c == b'a' and c in b'0'..=b'z'
+    assert [b'x', b'y', c] == [120, 121, 97]
+    xs: Byte[] = [b"\n", 0x20]
+    assert xs == [10, 32]
+    assert c in [b'a', b'b']
+    matched :=
+      case c  # fmt: skip
+        when b'a' then 'a'
+        else 'other'
+    assert matched == 'a'
+    tab: Byte = b"\t"
+    assert tab == 9
+
+  test 'is a Binary where no Byte is expected', ->
+    c: Byte = b'a'
+    assert b'ab'.length == 2
+    assert (b'ab' + c).length == 3
+    assert (b'a' + c).length == 2
+    length_of := (bytes: Binary) -> bytes.length
+    assert length_of(b'a') == 1
+    assert (b'a' + b'b').length == 2
+    assert b'x'[0] == b'x'  # fmt: skip
+    either: Byte | Binary = b'a'
+    assert either is not Byte
+
+  test 'is a Byte as an argument, a fallback, a result, a key, a type argument and a branch', ->
+    m: Byte? = nil
+    assert m else b'q' == 113
+    takes_byte := (b: Byte) -> b
+    assert takes_byte(b'z') == 122
+    byte_of := (): Byte -> b'a'
+    assert byte_of() == 97
+    counts: Map<Byte, Int>
+    counts[b'a'] = 1
+    assert counts[b'a']! == 1
+    five: Byte = b'5'
+    assert first(five, b'a') == 53
+    assert [five].contains(b'5')
+    answer: Byte = five > 0 then b'y' else b'n'
+    assert answer == 121
+
+  test 'is a Byte in arithmetic and comparisons with a Byte', ->
+    c: Byte = b'a'
+    five: Byte = b'5'
+    assert five - b'0' == 5
+    assert b'9' - five == 4
+    assert b'a' == c and b'a' <= c
+    assert [b'a', five] == [97, 53]
+    assert five + b'a' == 150
+    assert five * b"\x02" == 106
+    sum: Byte = 1 + b'a'
+    assert sum == 98
+    maybe: Byte? = 1
+    assert maybe != b'a'
+    assert b'a' - five == 44
+    assert b"\x02" * five == 106
+    assert five + b'a' + b"\x02" == 152
+
+describe 'the expected type Byte', ->
+  test 'reaches the literals of arithmetic, cases, arrays and results', ->
+    c: Byte = 200
+    assert c != 1 + 2
+    assert c < 100 + 101
+    d: Byte =
+      case  # fmt: skip
+        when c == 1 then 2
+        else 3
+    assert d == 3
+    assert [3, c][1] == 200
+    as_byte := (): Byte -> 3
+    letter := (b: Bool): Byte ->
+      return b'y' if b
+      b'z'
+    assert as_byte() == 3
+    assert letter(true) == 121
+    assert letter(false) == 122
+
+  test 'reaches the literals of division, remainders and wrapping methods', ->
+    c: Byte = 200
+    assert 200 / 3 == c / 3
+    var k: Byte = 3
+    k = k.wrapping_mul(100)
+    assert k == 44
+    assert c % 7 == 4
+    assert c / 3 == 66
+    ys: Byte[] = [10]
+    ys[0] = ys[0].wrapping_add(250)
+    assert ys[0] == 4
+    assert c.wrapping_mul(255) == 56
+
+describe 'the classes of a Byte', ->
+  # The bytes of the Binary that are in the class.
+  in_class := (bytes: Binary, is_in: (Byte) -> Bool) ->
+    [byte for byte in bytes when is_in(byte)].to_binary()
+
+  test 'tell digits, letters, alphanumerics and spaces at their edges', ->
+    edges := b'/09:@AZ[`az{_ '
+    assert in_class(edges, (c) -> c.is_digit()) == b'09'
+    assert in_class(edges, (c) -> c.is_letter()) == b'AZaz'
+    assert in_class(edges, (c) -> c.is_alphanumeric()) == b'09AZaz'
+    assert in_class(edges, (c) -> c.is_space()) == b' '
+
+  test 'tell the control bytes that are spaces', ->
+    controls := b"\x08\t\n\x0B\x0C\r\x0E"
+    assert in_class(controls, (c) -> c.is_space()) == b"\t\n\x0B\x0C\r"
+    assert in_class(controls, (c) -> c.is_alphanumeric()).is_empty()
+
+  test 'tell lower and upper letters at their edges', ->
+    edges := b'@AZ[`az{1'
+    assert in_class(edges, (c) -> c.is_lower()) == b'az'
+    assert in_class(edges, (c) -> c.is_upper()) == b'AZ'
+
+  # Though the Chars of the same numbers may be: NEL and NBSP are spaces.
+  test 'hold no byte beyond ASCII', ->
+    accented := b'é'
+    assert in_class(accented, (c) -> c.is_alphanumeric() or c.is_space()).is_empty()
+    assert in_class(accented, (c) -> c.is_lower() or c.is_upper()).is_empty()
+    wide_spaces: Byte[] = [0x85, 0xA0]
+    assert not wide_spaces.any((b) -> b.is_space())
+
+  test 'tell the continuations of UTF-8 at their edges', ->
+    edges: Byte[] = [0x7F, 0x80, 0xBF, 0xC0]
+    assert [b.is_utf8_continuation() for b in edges] == [false, true, true, false]
+    assert [b.is_utf8_continuation() for b in b'é'] == [false, true]
+
+describe 'the operations of Bytes', ->
+  # Each takes a value of a local, which is no constant expression, so that the program, not the
+  # checker, does the operation.
+  test 'throw past 255 and below 0', ->
+    c: Byte = 250
+    assert_throws OVERFLOW, -> c + 10
+    one: Byte = 1
+    assert_throws OVERFLOW, -> one - 2
+    sixteen: Byte = 16
+    assert_throws OVERFLOW, -> sixteen * 16
+
+  test 'throw past 255 as operator assignments, of a local, a field and an item', ->
+    var c: Byte = 250
+    assert_throws OVERFLOW, ->
+      c += 10
+      c
+    counter := Counter()
+    assert_throws OVERFLOW, ->
+      counter.count += 1
+      counter.count
+    ys: Byte[] = [10]
+    assert_throws OVERFLOW, ->
+      ys[0] += 250
+      ys[0]
+
+  test 'throw for a division by zero', ->
+    c: Byte = 1
+    assert_throws BY_ZERO, -> c / (c - 1)
+
+  test 'throw for a shift of 8 bits or more, of a type from the context too', ->
+    n: Byte = 8
+    b: Byte = 1
+    high: Byte = 128
+    assert_throws SHIFT, -> b << n
+    assert_throws SHIFT, -> high >> n
+    shifted := (count: Byte): Byte -> 1 << count
+    assert_throws SHIFT, -> shifted(n)
+
+await run_tests()
