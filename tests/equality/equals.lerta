@@ -1,0 +1,269 @@
+# Equality and order: the equals, hash and compare that the builtin types have; a class or struct's
+# own equals, or own compare, which gives its ==, as a whole, as a part and as a map key; unions,
+# generic classes and types of another module.
+import Box as ImportedBox, Rank as ImportedRank from './lib/ranks'
+import describe, run_tests, test from '../lib/test'
+
+struct Point
+  x: Int
+
+class Node
+  args
+    n: Int
+
+enum Color
+  RED
+  GREEN
+
+struct Version
+  major: Int
+  minor: Int
+  compare := (other: Version) ->
+    return @major.compare(other.major) if @major != other.major
+    @minor.compare(other.minor)
+
+# Its own compare gives its ==, with its own hash.
+struct KeyedVersion
+  major: Int
+  compare := (other: KeyedVersion) -> @major.compare(other.major)
+  hash := -> @major
+
+struct Rank
+  n: Int
+  compare := (other: Rank) -> @n.compare(other.n)
+  hash := -> @n
+
+struct Card
+  rank: Rank
+  suit: String
+
+class Joker
+  args
+    name: String
+
+class OrderedBox<T>
+  args
+    v: Int
+  compare := (other: OrderedBox<T>) -> @v.compare(other.v)
+  hash := -> @v
+
+class EqualBox<T: Equatable>
+  args
+    v: T
+  equals := (other: EqualBox<T>) -> @v == other.v
+  hash := -> 7
+
+class Name
+  args
+    text: String
+    note: String
+  equals := (other: Name) -> @text == other.text
+  hash := -> @text.hash()
+
+class Plain
+  args
+    text: String
+
+struct Tagged
+  name: Name
+  count: Int
+
+class A
+  args
+    n: Int
+  equals := (other: A) -> @n == other.n
+  hash := -> @n
+
+class B
+  args
+    n: Int
+
+class C
+  args
+    n: Int
+  equals := (other: C) -> @n == other.n
+  hash := -> @n
+
+struct V
+  n: Int
+  compare := (other: V): Ordering ->
+    @n < other.n then LESS else @n == other.n then EQUAL else GREATER  # fmt: skip
+
+alike := <T: Hashable>(a: T, b: T) -> a.equals(b) and a.hash() == b.hash()
+
+largest := <T: Comparable>(xs: T[]) ->
+  var best = xs[0]
+  for x in xs
+    best = x if x > best
+  best
+
+same := <T: Equatable>(a: T, b: T) -> a.equals(b)
+
+hashes_alike := <T: Hashable>(a: T, b: T) -> a.hash() == b.hash()
+
+distinct := <T: Hashable>(xs: T[]) -> Set(xs).length
+
+describe 'the builtin types', ->
+  # So they satisfy Equatable and Hashable.
+  test 'have equals and hash that agree with ==', ->
+    assert alike(Point(1), Point(1))
+    node := Node(1)
+    assert alike(node, node)
+    assert not alike(Node(1), Node(1))
+    assert alike((1, 'a'), (1, 'a'))
+    assert alike([1, 2], [1, 2])
+    assert alike(Color.RED, Color.RED)
+    assert alike(b'ab', b'ab')
+    assert 'a'.equals('a')
+    assert 'a'.hash() == 'a'.hash()
+    assert not 1.equals(2)
+    assert same(true, true)
+
+  test 'that are numbers and Strings have compare, and order by it', ->
+    assert 'a' < 'b'
+    assert not 'b' <= 'a'
+    assert 'ab' > 'a'
+    assert 'a' >= 'a'
+    assert largest(['b', 'c', 'a']) == 'c'
+    assert largest([3, 9, 2]) == 9
+    assert largest([1.5, -2.0]) == 1.5
+    assert 65535.to_uint16()!.compare(1.to_uint16()!) == GREATER
+    assert -1.to_int8()!.compare(1.to_int8()!) == LESS
+    assert -0.0.compare(0.0) == EQUAL
+    assert 2.compare(3) == LESS
+    assert 3.0.compare(3.0) == EQUAL
+    assert 255.to_byte()!.compare(1.to_byte()!) == GREATER
+
+describe 'an own compare', ->
+  # Its == is compare's EQUAL.
+  test 'orders a struct, and gives its ==', ->
+    a := Version(major: 1, minor: 2)
+    b := Version(major: 1, minor: 10)
+    assert a < b
+    assert a <= b
+    assert not a > b
+    assert not a >= b
+    assert a == { major: 1, minor: 2 }
+    assert a != b
+    assert largest([a, b]).minor == 10
+    assert same(a, Version(major: 1, minor: 2))
+
+  test 'sorts', ->
+    a := Version(major: 1, minor: 2)
+    b := Version(major: 1, minor: 10)
+    versions: Version[] = [b, a, { major: 0, minor: 9 }]
+    assert ["#{v.major}.#{v.minor}" for v in versions.sorted()] == ['0.9', '1.2', '1.10']
+
+  test 'with a hash makes a map key', ->
+    names: Map<KeyedVersion, String>
+    names[{ major: 1 }] = 'one'
+    names[{ major: 1 }] = 'uno'
+    assert names.length == 1
+    assert names[{ major: 1 }] == 'uno'
+
+  test 'gives the == of a part of a struct and an array', ->
+    assert Card(rank: { n: 1 }, suit: 'a') == { rank: { n: 1 }, suit: 'a' }
+    assert [Rank(2)] == [{ n: 2 }]
+
+  test 'of a generic class orders an instance, which keys a map', ->
+    assert OrderedBox<String>(1) < OrderedBox<String>(2)
+    boxes: Map<OrderedBox<String>, Int>
+    boxes[OrderedBox<String>(1)] = 10
+    assert boxes[OrderedBox<String>(1)] == 10
+
+  test 'with a hash makes a type Hashable', -> assert distinct([Rank(1), Rank(1), Rank(2)]) == 2
+
+  test 'gives the == of an optional, a tuple, an array that holds it and a union with a class', ->
+    none: Rank? = nil
+    assert none == nil
+    assert none != { n: 1 }
+    some: Rank? = { n: 1 }
+    assert some == { n: 1 }
+    assert (Rank(1), 'a') == ({ n: 1 }, 'a')
+    assert Set([(Rank(1), 'a'), (Rank(1), 'a')]).length == 1
+    assert [Rank(1), Rank(2)].contains(Rank(2))
+    card: Rank | Joker = Rank(3)
+    assert card == Rank(3)
+    joker: Rank | Joker = Joker('j')
+    assert joker != card
+
+  test 'names the members of Ordering', -> assert V(1) < { n: 2 }
+
+describe 'an own equals', ->
+  # A class without one compares as the same object.
+  test 'compares a class by it', ->
+    assert Name(text: 'Ann', note: '') == Name(text: 'Ann', note: 'again')
+    assert Name(text: 'Ann', note: '') != Name(text: 'Bob', note: '')
+    assert Plain('a') != Plain('a')
+    assert Name(text: 'q', note: '').equals(Name(text: 'q', note: 'n'))
+
+  test 'compares a part of a struct, an array and an optional value', ->
+    expected: Tagged = { name: Name(text: 'a', note: 'n'), count: 1 }
+    assert Tagged(name: Name(text: 'a', note: ''), count: 1) == expected
+    assert [Name(text: 'a', note: '')] == [Name(text: 'a', note: 'n')]
+    maybe: Name? = Name(text: 'x', note: '')
+    assert maybe == Name(text: 'x', note: 'n')
+
+  test 'with a hash keys sets and maps', ->
+    names := Set([Name(text: 'a', note: ''), Name(text: 'a', note: 'n'), Name(text: 'b', note: '')])
+    assert names.length == 2
+    counts: Map<Name, Int>
+    counts[Name(text: 'k', note: '')] = 1
+    assert counts[Name(text: 'k', note: 'n')] == 1
+
+  test 'of a generic class is that of its instance', ->
+    assert EqualBox(1) == EqualBox(1)
+    assert Set([EqualBox('a'), EqualBox('a')]).length == 1
+
+describe 'a union', ->
+  # A member without one compares as the same object.
+  test 'holding a class with its own equals compares by it', ->
+    u: A | B = A(1)
+    w: A | B = A(1)
+    assert u == w
+    assert u == A(1)
+    b1: A | B = B(1)
+    assert b1 != B(1)
+    assert b1 == b1
+    assert Set<A | B>([u, w, b1]).length == 2
+
+  # Though its members' own are each of their own type.
+  test 'satisfies Equatable and Hashable by the equals and hash that == and map keys give it', ->
+    u: A | B = A(1)
+    w: A | B = A(1)
+    b: A | B = B(1)
+    assert same(u, w)
+    assert not same(u, b)
+    assert hashes_alike(u, w)
+    assert not hashes_alike(u, A(2))
+    assert u.equals(w)
+    assert u.hash() == A(1).hash()
+
+  test 'of members without equals of their own satisfies them too', ->
+    v: A | Int = 3
+    assert same(v, 3)
+    assert not same(v, 4)
+    assert hashes_alike(v, 3)
+
+  test 'of members with equals and hash of their own, each of its own type, keys a map', ->
+    x: A | C = C(5)
+    assert same(x, C(5))
+    assert not same(x, A(5))
+    counts: Map<A | C, Int> = { A(1): 1, C(1): 2 }
+    assert counts[C(1)] == 2
+    assert counts[A(1)] == 1
+
+describe 'the types of another module', ->
+  test 'compare by their own compare, of an instance of a generic one too', ->
+    assert ImportedRank(1) < { n: 2 }
+    assert ImportedRank(1) == { n: 1 }
+    assert Set([ImportedRank(1), ImportedRank(1)]).length == 1
+    assert ImportedBox<String>(1) == ImportedBox<String>(1)
+    assert Set([ImportedBox<String>(1), ImportedBox<String>(1)]).length == 1
+
+  test 'give equals and hash called directly, and > through a bound', ->
+    assert ImportedRank(3).equals({ n: 3 })
+    assert ImportedRank(3).hash() == 3
+    assert largest([ImportedRank(2), ImportedRank(5), ImportedRank(1)]).n == 5
+
+await run_tests()
