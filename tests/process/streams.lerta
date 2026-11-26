@@ -1,0 +1,209 @@
+# The Readers and Writers given to a run: a program reads a Reader and writes to Writers, which get
+# what it writes as it comes and are ended after it, however the run ends; the error of a Writer or
+# of a Reader fails the run, once the program has ended.
+import Deferred from 'std:async'
+import Buffer, Reader from 'std:io'
+import run from 'std:process'
+import sleep from 'std:time'
+import assert_rejects, describe, run_tests, test from '../lib/test'
+
+CANCELLED := CancelledError('cancelled')
+
+# Writes down what it gets, and its end.
+class Collected
+  var written = b''
+  var ended = false
+
+  write := (data: String | Binary): Promise -> @written += data is String then data.binary else data
+
+  end := (): Promise -> @ended = true
+
+# Ends a while after it is asked to.
+class SlowEnd
+  var ended = false
+
+  write := (data: String | Binary): Promise -> return
+
+  end := ->
+    await sleep(0.01)
+    @ended = true
+
+# Writes slower still than LateCancelling fails.
+class SlowCollected
+  var ended = false
+  write := (data: String | Binary) -> await sleep(0.5)
+  end := (): Promise -> @ended = true
+
+# Its writes wait for ever.
+class Waiting
+  var ended = false
+  write := (data: String | Binary): Promise -> await Deferred<Int>().promise()
+  end := (): Promise -> @ended = true
+
+struct Refusing
+  write := (data: String | Binary): Promise -> throw IOError('the writer refuses')
+  end := (): Promise -> return
+
+struct RefusingCounted
+  ends: Int[]
+  write := (data: String | Binary): Promise -> throw IOError('refused again')
+  end := (): Promise -> @ends.push 1
+
+struct FailingEnd
+  write := (data: String | Binary): Promise -> return
+  end := (): Promise -> throw IOError('the end fails')
+
+struct Cancelling
+  write := (data: String | Binary): Promise -> throw CancelledError('of the writer')
+  end := (): Promise -> return
+
+struct LateCancelling
+  write := (data: String | Binary): Promise ->
+    await sleep(0.2)
+    throw CancelledError('of the writer, late')
+  end := (): Promise -> return
+
+# A Reader of the chunks, one at a time.
+reader_of := (chunks: String[]) ->
+  var left = chunks
+  Reader(->
+    return nil if left.is_empty()
+    chunk := left[0]
+    left = left[1..]
+    chunk.binary
+  )
+
+# A Reader whose first chunk never comes.
+pending_reader := -> Reader(-> await Deferred<Binary?>().promise())
+
+describe 'a run given a Reader and Writers', ->
+  test 'gives the Writers what the program writes, and ends them', ->
+    output := Collected()
+    errors := Collected()
+    input := reader_of(['one ', 'two ', 'three'])
+    exit := await run('echo_input', 'argument', stdin: input, stdout: output, stderr: errors)
+    assert exit.code == 0
+    assert output.written.text() == 'one two three'
+    assert output.ended
+    assert errors.written.text() == "argument\n"
+    assert errors.ended
+
+  test 'writes nothing for an empty chunk of the Reader', ->
+    gapped := Collected()
+    await run('echo_input', stdin: reader_of(['', 'after an empty chunk']), stdout: gapped)
+    assert gapped.written.text() == 'after an empty chunk'
+    assert gapped.ended
+
+  test 'gives a Buffer and another Writer each its stream', ->
+    output := Buffer()
+    errors := Collected()
+    await run('echo_input', 'to stderr', stdin: b'to stdout', stdout: output, stderr: errors)
+    assert output.text() == 'to stdout'
+    assert errors.written.text() == "to stderr\n"
+    assert errors.ended
+
+  # exit_with reads nothing of the input, which a pipe would not hold whole.
+  test 'fails no write of an input that the program does not read', ->
+    unread := 'x'.repeat(1000000).binary
+    assert (await run('exit_with', '0', stdin: unread)).code == 0
+
+  test 'ends with a program that ends while its Reader has yet to give a chunk', ->
+    assert (await run('exit_with', '0', stdin: pending_reader())).code == 0
+
+  test 'returns only once the end of a Writer has finished', ->
+    writer := SlowEnd()
+    await run('echo_input', stdin: b'data', stdout: writer)
+    assert writer.ended
+
+describe 'a run whose Writer or Reader fails', ->
+  test 'is rejected with the error of the Writer', ->
+    refused := run('echo_input', stdin: b'refused', stdout: Refusing())
+    await assert_rejects(IOError('the writer refuses'), refused)
+
+  test 'is rejected with the error of the Reader', ->
+    failing := Reader(-> throw IOError('the reader fails'))
+    await assert_rejects(
+      IOError('the reader fails')
+      run('echo_input', stdin: failing, stdout: Collected())
+    )
+
+  # Which would wait for ever.
+  test 'stops a program that writes more than a pipe holds, and ends the Writer', ->
+    ends: Int[]
+    await assert_rejects(
+      IOError('refused again')
+      run('repeat', '100000', 'many bytes', stdout: RefusingCounted(ends))
+    )
+    assert ends.length == 1
+
+  test 'is rejected with the error of the end of the Writer', ->
+    await assert_rejects(
+      IOError('the end fails')
+      run('echo_input', stdin: b'o', stdout: FailingEnd())
+    )
+
+  test 'is rejected with the first error', ->
+    await assert_rejects(
+      IOError('the writer refuses')
+      run('echo_input', 'e', stdin: b'o', stdout: FailingEnd(), stderr: Refusing())
+    )
+
+  test 'takes a CancelledError that the Writer throws for its failure, not a cancel of the run', ->
+    await assert_rejects(
+      CancelledError('of the writer')
+      run('echo_input', stdin: b'x', stdout: Cancelling())
+    )
+
+  # Its stderr is given up and ended before the run fails, as it would not be if the CancelledError
+  # were taken for a cancel of the run.
+  test 'takes one thrown once the program has ended for its failure too', ->
+    slow := SlowCollected()
+    await assert_rejects(
+      CancelledError('of the writer, late')
+      run('echo_input', 'e', stdin: b'x', stdout: LateCancelling(), stderr: slow)
+    )
+    assert slow.ended
+
+describe 'a run that ends otherwise', ->
+  test 'past the limit of the Buffer of stdout ends the Writer of stderr', ->
+    errors := Collected()
+    input := 'b'.repeat(100).binary
+    await assert_rejects(
+      IOError('more than 10 bytes written to a buffer')
+      run('echo_input', 'a', stdin: input, stdout: Buffer(limit: 10), stderr: errors)
+    )
+    assert errors.ended
+
+  test 'cancelled ends the Writer', ->
+    cancelled := Collected()
+    running := run('repeat', '100000000', 'line', stdout: cancelled)
+    await sleep(0.1)
+    running.cancel()
+    await assert_rejects(CANCELLED, running)
+    assert cancelled.ended
+
+  test 'cancelled while a write of the Writer waits ends the Writer', ->
+    waiting := Waiting()
+    running := run('echo_input', stdin: b'x', stdout: waiting)
+    await sleep(0.1)
+    running.cancel()
+    await assert_rejects(CANCELLED, running)
+    assert waiting.ended
+
+  test 'cancelled returns only once the end of a Writer has finished', ->
+    writer := SlowEnd()
+    running := run('echo_input', stdin: pending_reader(), stdout: writer)
+    running.cancel()
+    await assert_rejects(CANCELLED, running)
+    assert writer.ended
+
+  # With no pipe left behind.
+  test 'that cannot start leaves its Writer as it was', ->
+    unstarted := Collected()
+    await assert_rejects(
+      IOError('cannot run: lerta-no-such-command')
+      run('lerta-no-such-command', stdin: b'x', stdout: Buffer(), stderr: unstarted)
+    )
+    assert not unstarted.ended
+
+await run_tests()

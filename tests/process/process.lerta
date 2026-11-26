@@ -1,0 +1,59 @@
+# The process itself: its id, its environment, its executable, the processors it may use, and its
+# exit.
+import Buffer from 'std:io'
+import is_absolute from 'std:path'
+import argv, cpu_count, env, executable, exit, is_running, process_id, run from 'std:process'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+# Run again by the test of executable.
+if argv == ['again']
+  print 'run again'
+  exit 0
+
+describe 'env', ->
+  test 'gives a variable that is set', -> assert env('PATH') != nil
+
+  test 'is nil for a variable that is not set, and for a name that is none', ->
+    assert env('LERTA_TEST_SURELY_UNSET') == nil
+    assert env("PA\0TH") == nil
+    assert env('') == nil
+    assert env('PATH=') == nil
+
+  # Longer than the first buffer that the runtime reads one into.
+  test 'gives a long value whole', ->
+    value := 'v'.repeat(1000)
+    printed := Buffer()
+    await run('print_place', 'LERTA_TEST_LONG', env: { 'LERTA_TEST_LONG': value }, stdout: printed)
+    assert printed.text() == "LERTA_TEST_LONG=#{value}\n"
+
+describe 'executable', ->
+  test 'is absolute', -> assert is_absolute(executable())
+
+  test 'can be run again from another directory', ->
+    output := Buffer()
+    again := await run(executable(), 'again', cwd: '..', stdout: output)
+    assert again.code == 0
+    assert output.text() == "run again\n"
+
+describe 'process_id', ->
+  test 'is that of a process that is running', ->
+    assert process_id > 0
+    assert is_running(process_id)
+
+describe 'is_running', ->
+  test 'is false for 0, a negative id, and ids past an Int32 and a UInt32', ->
+    assert not is_running(0)
+    assert not is_running(-1)
+    assert not is_running(2147483648)
+    assert not is_running(4294967296)
+
+describe 'cpu_count', -> test('is at least 1', -> assert(cpu_count >= 1))
+
+describe 'exit', ->
+  # Its types written, as exit returns nothing to infer T from.
+  test 'refuses a code out of 0 to 255', ->
+    out_of_range := ValueError('exit code out of range (0 to 255)')
+    assert_throws<ValueError, Int> out_of_range, -> exit(256)
+    assert_throws<ValueError, Int> out_of_range, -> exit(-1)
+
+await run_tests()

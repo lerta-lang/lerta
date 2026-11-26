@@ -1,0 +1,276 @@
+# Programs that run starts: their arguments, input, directory and variables, their output kept,
+# merged or dropped, the limit of a Buffer they write to, and the runs that fail.
+import Buffer, create, make_dir, Pipe, read_file, rename from 'std:io'
+import run from 'std:process'
+import monotonic from 'std:time'
+import assert_rejects, describe, new_dir, run_tests, test from '../lib/test'
+
+PAST_LIMIT := IOError('more than 1000 bytes written to a buffer')
+
+# A Writer that keeps what any number of runs write, where a Buffer would be ended by the first to
+# end.
+class Written
+  var binary = b''
+  write := (data: String | Binary): Promise -> @binary += data is String then data.binary else data
+  end := (): Promise -> return
+
+# A Writer whose end fails.
+class FailingEnd
+  write := (data: String | Binary): Promise -> return
+  end := (): Promise -> throw IOError('cannot end')
+
+describe 'a program that run starts', ->
+  # Whatever the system makes of spaces, quotes and backslashes on its command line.
+  test 'gets each argument as it is', ->
+    args :=
+      'plain'
+      ''
+      'two words'
+      "tab\there"
+      'say "hi"'
+      'back\slash'
+      'trailing\'
+      'before quote\"'
+      'héllo'
+    printed := Buffer()
+    assert (await run('print_args', args..., stdout: printed)).code == 0
+    assert printed.text() == args.map((arg) -> "[#{arg}]\n").join()
+
+  test 'whose name holds a space is found', ->
+    printed := Buffer()
+    assert (await run('count args', 'one', stdout: printed)).code == 0
+    assert printed.text() == "1\n"
+
+  test 'gives its exit code, and no signal', ->
+    failed := await run('exit_with', '3')
+    assert failed.code == 3
+    assert failed.signal == nil
+    assert (await run('exit_with', '3', stdout: Buffer())).code == 3
+
+  test 'reads the input given, its output and errors read apart', ->
+    output := Buffer()
+    errors := Buffer()
+    exit :=
+      await run('echo_input', 'a', 'b', stdin: b"input\nlines", stdout: output, stderr: errors)
+    assert exit.code == 0
+    assert output.text() == "input\nlines"
+    assert errors.text() == "a\nb\n"
+
+  test 'given no input reads that of this program, which is empty here', ->
+    nothing := Buffer()
+    await run('echo_input', stdout: nothing)
+    assert nothing.binary.is_empty()
+
+  test 'reads an input larger than a pipe holds, or an empty one, whole', ->
+    large := 'abcdefghij'.repeat(100000).binary
+    large_output := Buffer()
+    await run('echo_input', stdin: large, stdout: large_output)
+    assert large_output.binary.length == 1000000
+    empty_output := Buffer()
+    errors := Buffer()
+    await run('echo_input', 'e', stdin: b'', stdout: empty_output, stderr: errors)
+    assert empty_output.binary.is_empty()
+    assert errors.text() == "e\n"
+
+  test 'runs in the directory that cwd names', ->
+    place := "#{new_dir()}/place"
+    make_dir place
+    printed := Buffer()
+    await run('print_place', cwd: place, stdout: printed)
+    assert printed.text() == "place\n"
+
+  # The outer with_env sets the variables that the inner one, through run, keeps, replaces and
+  # removes; a value holding `=` is kept whole.
+  test 'has the variables of this program, but those that env sets and unset_env removes', ->
+    outer := ['LERTA_TEST_KEPT=kept=1', 'LERTA_TEST_REPLACED=old', 'LERTA_TEST_REMOVED=removed']
+    inner := ['-u', 'LERTA_TEST_REMOVED', 'LERTA_TEST_REPLACED=new', 'LERTA_TEST_SET=set']
+    names := ['LERTA_TEST_KEPT', 'LERTA_TEST_REPLACED', 'LERTA_TEST_REMOVED', 'LERTA_TEST_SET']
+    printed := Buffer()
+    await run('with_env', outer..., 'with_env', inner..., 'print_place', names..., stdout: printed)
+    assert
+      printed.text()!.split("\n") ==
+        [
+          'LERTA_TEST_KEPT=kept=1'
+          'LERTA_TEST_REPLACED=new'
+          'LERTA_TEST_REMOVED=unset'
+          'LERTA_TEST_SET=set'
+          ''
+        ]
+
+  test 'runs at the same time as another, which ends first as it waits less', ->
+    printed := Written()
+    slow := run('print_after', '0.5', 'slow', stdout: printed)
+    fast := run('print_after', '0', 'fast', stdout: printed)
+    assert (await slow).code == 0
+    assert (await fast).code == 0
+    assert printed.binary.text() == "fast\nslow\n"
+
+  # Two that each wait two seconds end well within four.
+  test 'running at the same time as another keeps its own output', ->
+    started := monotonic()
+    first := Buffer()
+    second := Buffer()
+    first_run := run('print_after', '2', 'first', stdout: first)
+    second_run := run('print_after', '2', 'second', stdout: second)
+    await first_run
+    await second_run
+    assert first.text() == "first\n"
+    assert second.text() == "second\n"
+    assert monotonic() - started < 3.5
+
+describe 'the output of a run', ->
+  test 'is kept by a Buffer, and the errors by another', ->
+    output := Buffer()
+    errors := Buffer()
+    assert (await run('print_both', stdout: output, stderr: errors)).code == 0
+    assert output.text() == "out 1\nout 2\n"
+    assert errors.text() == "err 1\n"
+
+  test 'takes the errors that stderr: STDOUT sends, in the order the program writes them', ->
+    merged := Buffer()
+    await run('print_both', stdout: merged, stderr: STDOUT)
+    assert merged.text() == "out 1\nerr 1\nout 2\n"
+    pipe := Pipe()
+    running := run('print_both', stdout: pipe, stderr: STDOUT)
+    assert (await pipe.reader.read_all()).text() == "out 1\nerr 1\nout 2\n"
+    await running
+
+  test 'is dropped by DISCARD, as are the errors', ->
+    errors := Buffer()
+    await run('print_both', stdout: DISCARD, stderr: errors)
+    assert errors.text() == "err 1\n"
+    output := Buffer()
+    await run('print_both', stdout: output, stderr: DISCARD)
+    assert output.text() == "out 1\nout 2\n"
+    assert (await run('print_both', stdout: DISCARD, stderr: STDOUT)).code == 0
+
+  test 'of nothing leaves the Buffer empty', ->
+    empty := Buffer()
+    await run('exit_with', '0', stdout: empty)
+    assert empty.binary.is_empty()
+
+  test 'is kept whole past what a pipe holds', ->
+    many := Buffer()
+    await run('repeat', '20000', 'abcdefghi', stdout: many)
+    assert many.binary.length == 200000
+
+  test 'and the errors may go to one Buffer', ->
+    together := Buffer()
+    await run('print_both', stdout: together, stderr: together)
+    assert together.binary.length == 18
+
+  # Past the file's buffer, so that it can be read and renamed at once.
+  test 'into a file is written and closed by the time the run returns', ->
+    dir := new_dir()
+    output := 'x'.repeat(100001).binary
+    await run('echo_input', stdin: output, stdout: create("#{dir}/out.txt"))
+    rename "#{dir}/out.txt", "#{dir}/renamed.txt"
+    assert await read_file("#{dir}/renamed.txt") == output
+
+  test 'and the errors into one file, which is ended twice, are written whole', ->
+    dir := new_dir()
+    output := 'x'.repeat(100001).binary
+    both := create("#{dir}/both.txt")
+    await run('echo_input', 'e', stdin: output, stdout: both, stderr: both)
+    assert (await read_file("#{dir}/both.txt")).length == output.length + 2
+
+describe 'a Buffer with a limit that a run writes to', ->
+  test 'keeps the output up to its limit', ->
+    within := Buffer(limit: 1000)
+    await run('repeat', '100', 'abcdefghi', stdout: within)
+    assert within.binary.length == 1000
+
+  test 'stops the program past its limit, fails the run and keeps no more', ->
+    past := Buffer(limit: 1000)
+    await assert_rejects(PAST_LIMIT, run('repeat', '20000', 'abcdefghi', stdout: past))
+    assert past.binary.length <= 1000
+
+  test 'fails the run one byte past its limit, on stderr alone', ->
+    input := 'a'.repeat(1000)
+    await assert_rejects(
+      PAST_LIMIT
+      run('echo_input', input, stdout: Buffer(limit: 1000), stderr: Buffer(limit: 1000))
+    )
+
+  test 'of 0 lets a program that writes nothing run, and stops one that writes', ->
+    assert (await run('exit_with', '0', stdout: Buffer(limit: 0))).code == 0
+    await assert_rejects(
+      IOError('more than 0 bytes written to a buffer')
+      run('print_args', 'a', stdout: Buffer(limit: 0))
+    )
+
+  test 'lets both streams reach their limits', ->
+    output := Buffer(limit: 1000)
+    errors := Buffer(limit: 1000)
+    input := 'b'.repeat(1000).binary
+    at_limit :=
+      await run('echo_input', 'a'.repeat(999), stdin: input, stdout: output, stderr: errors)
+    assert at_limit.code == 0
+    assert output.binary.length == 1000
+    assert errors.binary.length == 1000
+
+  test 'of stderr stops the program while its output is that of this program', ->
+    await assert_rejects(
+      PAST_LIMIT
+      run('echo_input', 'a'.repeat(1000), stderr: Buffer(limit: 1000))
+    )
+
+  test 'counts the errors merged into the output', ->
+    await assert_rejects(
+      IOError('more than 12 bytes written to a buffer')
+      run('print_both', stdout: Buffer(limit: 12), stderr: STDOUT)
+    )
+
+  test 'fails the run with its error, not that of a Writer that fails after it', ->
+    await assert_rejects(
+      PAST_LIMIT
+      run('repeat', '20000', 'abcdefghi', stdout: Buffer(limit: 1000), stderr: FailingEnd())
+    )
+
+describe 'a run that cannot start', ->
+  test 'is rejected for a command that is not there', ->
+    missing := IOError('cannot run: lerta-no-such-command')
+    await assert_rejects(missing, run('lerta-no-such-command'))
+    await assert_rejects(missing, run('lerta-no-such-command', stdout: Buffer()))
+
+  test 'is rejected for a directory that is not there', ->
+    await assert_rejects(
+      IOError('cannot run: exit_with')
+      run('exit_with', '0', cwd: 'lerta-no-such-dir')
+    )
+
+  # Each would run but for the NUL byte.
+  test 'is rejected for a NUL byte in the command, an argument, the directory or a value', ->
+    await assert_rejects(IOError("cannot run: exit_with\0x"), run("exit_with\0x", '0'))
+    cannot_run := IOError('cannot run: exit_with')
+    await assert_rejects(cannot_run, run('exit_with', "0\0x"))
+    await assert_rejects(cannot_run, run('exit_with', '0', "y\0"))
+    await assert_rejects(cannot_run, run('exit_with', '0', cwd: ".\0"))
+    await assert_rejects(cannot_run, run('exit_with', '0', env: { 'A': "b\0c" }))
+
+  test 'is rejected for a name of a variable that is none', ->
+    not_named := (name: String) -> ValueError("not a name of an environment variable: '#{name}'")
+    await assert_rejects(not_named('A=B'), run('exit_with', '0', env: { 'A=B': 'c' }))
+    await assert_rejects(not_named("A\0"), run('exit_with', '0', env: { "A\0": "b\0" }))
+    await assert_rejects(not_named(''), run('exit_with', '0', unset_env: ['']))
+    await assert_rejects(not_named("A\0B"), run('exit_with', '0', unset_env: ["A\0B"]))
+
+  test 'is rejected for a variable both set and removed', ->
+    await assert_rejects(
+      ValueError('the environment variable A is both set and removed')
+      run('exit_with', '0', env: { 'A': 'b' }, unset_env: ['A'])
+    )
+
+  test 'is rejected for a negative kill_after', ->
+    await assert_rejects(
+      ValueError('kill a program after a negative time')
+      run('exit_with', '0', kill_after: -1.0)
+    )
+
+  test 'is rejected for stdout: STDOUT', ->
+    await assert_rejects(
+      ValueError('stdout cannot be Output.STDOUT')
+      run('print_both', stdout: STDOUT)
+    )
+
+await run_tests()
