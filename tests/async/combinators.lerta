@@ -1,0 +1,254 @@
+# all gives the values in order once all are resolved, or the first error at once; race gives the
+# first to be settled and cancels the promises that lose; timeout cancels the promise that runs out
+# of time. Each is settled once the promises it cancels have ended, cleanup that awaits included,
+# and cancels those it was given once it is cancelled, with a value or without one. spawn lets a
+# promise's work go on without awaiting it.
+import all, race, spawn, Signal, timeout, TimeoutError from 'std:async'
+import read_file, write_file from 'std:io'
+import monotonic, sleep from 'std:time'
+import assert_rejects, describe, new_dir, run_tests, test from '../lib/test'
+
+# What the bodies that the tests run saw, in order.
+var seen: String[]
+
+after := (seconds: Float, value: Int) ->
+  await sleep(seconds)
+  value
+
+fail_after := (seconds: Float, message: String): Promise<Int> ->
+  await sleep(seconds)
+  throw ValueError(message)
+
+fail_text_after := (seconds: Float, message: String): Promise<String> ->
+  await sleep(seconds)
+  throw ValueError(message)
+
+fail_void_after := (seconds: Float, message: String): Promise ->
+  await sleep(seconds)
+  throw ValueError(message)
+
+fast := ->
+  await sleep(0.01)
+  'fast'
+
+slow := ->
+  try
+    await sleep(5)
+    'slow'
+  finally
+    seen.push 'slow cleaned up'
+
+slow_void := ->
+  try
+    await sleep(5)
+  finally
+    seen.push 'slow_void cleaned up'
+
+# Those whose cleanup awaits.
+slow_cleanup := (name: String) ->
+  try
+    await sleep(5)
+    name
+  finally
+    await sleep(0.02)
+    seen.push "#{name} cleaned up"
+
+slow_void_cleanup := (name: String) ->
+  try
+    await sleep(5)
+  finally
+    await sleep(0.02)
+    seen.push "#{name} cleaned up"
+
+throwing_cleanup := ->
+  try
+    await sleep(5)
+    'never'
+  finally
+    await sleep(0.02)
+    throw ValueError('cleanup failed')
+
+going_on := ->
+  await sleep(0.3)
+  seen.push 'went on'
+  'went on'
+
+going_on_void := ->
+  await sleep(0.3)
+  seen.push 'went on without a value'
+
+# The message of the CancelledError that the promise, cancelled after a while, throws.
+cancelled := <T>(promise: Promise<T>) ->
+  await sleep(0.01)
+  promise.cancel()
+  try
+    await promise
+    'settled'
+  catch error: CancelledError
+    error.message
+
+waiting_all := -> await all([slow_void()])
+
+var sum = 0
+
+add := (n: Int): Promise<Int> ->
+  sum += n
+  n
+
+describe 'all', ->
+  test 'gives the values in order once all are resolved', ->
+    assert await all([after(0.03, 1), after(0.01, 2), after(0.02, 3)]) == [1, 2, 3]
+    none: Promise<Int>[]
+    assert await all(none) == []
+
+  test 'of promises without a value gives none once all are resolved', ->
+    dir := new_dir()
+    await all([write_file("#{dir}/a.txt", b'a'), write_file("#{dir}/b.txt", b'b')])
+    text := (await read_file("#{dir}/a.txt")).text()! + (await read_file("#{dir}/b.txt")).text()!
+    assert text == 'ab'
+    none: Promise[]
+    await all(none)
+
+  test 'gives the first error', ->
+    await assert_rejects(
+      ValueError('first')
+      all([after(0.05, 1), fail_after(0.01, 'first'), fail_after(0.02, 'second')])
+    )
+    await assert_rejects(ValueError('failed'), all([sleep(0.3), fail_void_after(0.01, 'failed')]))
+    await sleep(0.05)
+
+  test 'gives the first error at once, and leaves the others going on', ->
+    seen = []
+    others := going_on()
+    await assert_rejects(ValueError('failed'), all([fail_text_after(0.01, 'failed'), others]))
+    seen.push 'rejected'
+    assert await others == 'went on'
+    others_void := going_on_void()
+    await assert_rejects(
+      ValueError('failed without a value')
+      all([fail_void_after(0.01, 'failed without a value'), others_void])
+    )
+    seen.push 'rejected'
+    await others_void
+    assert seen == ['rejected', 'went on', 'rejected', 'went on without a value']
+
+describe 'race', ->
+  test 'gives the first to be settled, and cancels those that lose', ->
+    seen = []
+    assert await race([after(0.03, 1), after(0.01, 2), fail_after(0.02, 'lost')]) == 2
+    await assert_rejects(ValueError('won'), race([after(0.03, 1), fail_after(0.01, 'won')]))
+    seen.push await race([slow(), fast()])
+    await race([slow_void(), sleep(0.01)])
+    await race([sleep(0.01), fail_void_after(0.3, 'lost')])
+    await assert_rejects(ValueError('won'), race([sleep(0.3), fail_void_after(0.01, 'won')]))
+    await sleep(0.05)
+    assert seen == ['slow cleaned up', 'fast', 'slow_void cleaned up']
+
+  test 'is settled once those that lose have ended their cleanup', ->
+    seen = []
+    seen.push await race([slow_cleanup('race'), fast()])
+    await race([slow_void_cleanup('race without a value'), sleep(0.01)])
+    seen.push 'raced'
+    assert seen == ['race cleaned up', 'fast', 'race without a value cleaned up', 'raced']
+
+  # And a winner's error comes after the cleanup.
+  test 'ends nothing for a loser that throws in its cleanup', ->
+    seen = []
+    seen.push await race([throwing_cleanup(), fast()])
+    await assert_rejects(
+      ValueError('failed')
+      race([slow_cleanup('loser of a failure'), fail_text_after(0.01, 'failed')])
+    )
+    assert seen == ['fast', 'loser of a failure cleaned up']
+
+  test 'cancelled is settled once those it cancels have ended their cleanup', ->
+    seen = []
+    racing := race([slow_cleanup('cancelled'), slow_cleanup('also cancelled')])
+    await sleep(0.01)
+    racing.cancel()
+    try
+      await racing
+    catch error: CancelledError
+      seen.push error.message
+    assert seen == ['cancelled cleaned up', 'also cancelled cleaned up', 'cancelled']
+
+describe 'timeout', ->
+  test 'cancels the promise that runs out of time', ->
+    seen = []
+    await assert_rejects(TimeoutError('timed out after 0.01 seconds'), timeout(slow(), 0.01))
+    seen.push 'rejected'
+    await assert_rejects(TimeoutError('timed out after 0.01 seconds'), timeout(slow_void(), 0.01))
+    seen.push 'rejected'
+    assert seen == ['slow cleaned up', 'rejected', 'slow_void cleaned up', 'rejected']
+
+  test 'gives the value of one in time', ->
+    assert await timeout(fast(), 1) == 'fast'
+    await timeout(sleep(0.01), 1)
+
+  test 'of a negative time cancels the promise', ->
+    seen = []
+    await assert_rejects(ValueError('sleep for a negative time'), timeout(slow(), -1))
+    seen.push 'rejected'
+    await assert_rejects(ValueError('sleep for a negative time'), timeout(slow_void(), -1))
+    seen.push 'rejected'
+    assert seen == ['slow cleaned up', 'rejected', 'slow_void cleaned up', 'rejected']
+
+  test 'is settled once the promise it cancels has ended its cleanup', ->
+    seen = []
+    await assert_rejects(
+      TimeoutError('timed out after 0.01 seconds')
+      timeout(slow_cleanup('timeout'), 0.01)
+    )
+    seen.push 'rejected'
+    await assert_rejects(
+      TimeoutError('timed out after 0.01 seconds')
+      timeout(slow_void_cleanup('timeout without a value'), 0.01)
+    )
+    seen.push 'rejected'
+    assert
+      seen == ['timeout cleaned up', 'rejected', 'timeout without a value cleaned up', 'rejected']
+
+describe 'all, race and timeout cancelled', ->
+  test 'cancel the promises they were given', ->
+    seen = []
+    started := monotonic()
+    seen.push await cancelled(all([slow(), slow()]))
+    seen.push await cancelled(race([slow(), slow()]))
+    seen.push await cancelled(timeout(slow(), 5))
+    seen.push await cancelled(waiting_all())
+    assert
+      seen ==
+        [
+          'slow cleaned up'
+          'slow cleaned up'
+          'cancelled'
+          'slow cleaned up'
+          'slow cleaned up'
+          'cancelled'
+          'slow cleaned up'
+          'cancelled'
+          'slow_void cleaned up'
+          'cancelled'
+        ]
+    assert monotonic() - started < 4
+
+describe 'spawn', ->
+  # It runs as the code that spawned it goes on and waits.
+  test "lets a promise's work go on without awaiting it", ->
+    seen = []
+    done := Signal()
+    work := (name: String) ->
+      await sleep(0.01)
+      seen.push "#{name} done"
+      done.resolve()
+    spawn work('spawned')
+    seen.push 'went on'
+    await done.promise()
+    assert seen == ['went on', 'spawned done']
+
+  test 'of a value, in a loop, each ending before the spawner waits', ->
+    spawn add(n) for n in [1, 2, 3]
+    await sleep(0.01)
+    assert sum == 6
+
+await run_tests()

@@ -1,0 +1,290 @@
+# How a Promise is settled: by a function that returns one without awaiting, with its result, where
+# its return type is written or expected, or by a throw, which rejects it; by a function value of a
+# function that returns no Promise, which becomes one that does where one is expected; and by a
+# Deferred or a Signal, whose first resolve or reject settles it.
+import Deferred, Signal, all, spawn from 'std:async'
+import sleep from 'std:time'
+import assert_rejects, describe, run_tests, test from '../lib/test'
+
+# What the bodies that the tests run saw, in order.
+var seen: String[]
+
+run := (f: (Int) -> Promise<String>, n: Int) -> await f(n)
+
+run_void := (f: () -> Promise) -> await f()
+
+twice := (n: Int): Promise<String> -> "#{n * 2}"
+
+plain := (n: Int) -> "plain #{n}"
+
+say := -> seen.push 'void value'
+
+later := (n: Int) ->
+  await sleep(0.01)
+  "later #{n}"
+
+fails := (n: Int): Promise<String> ->
+  throw ValueError("failed #{n}") if n > 0
+  'fine'
+
+class Counter
+  var count = 0
+  next := (): Promise<Int> ->
+    @count += 1
+    @count
+
+prefix := 'captured'
+
+early := (n: Int): Promise<String> ->
+  return 'early' if n > 0
+  'late'
+
+empty := (): Promise<Int[]> -> []
+
+wait_if := (wait: Bool) ->
+  return sleep(0.01) if wait
+  sleep(0)
+
+bad := (n: Int): String -> throw ValueError("bad #{n}")
+
+greet := (name = 'you'): Promise<String> -> "hi #{name}"
+
+find := (n: Int): Promise<String?> ->
+  return nil if n < 0
+  "found #{n}"
+
+check := (n: Int): Promise ->
+  return if n < 0
+  seen.push "checked #{n}"
+
+interface Source
+  read: () -> Promise<String>
+
+struct Fixed
+  text: String
+  read := (): Promise<String> -> @text
+
+call := (f: ((Int) -> Promise<String>)? = nil) ->
+  seen.push await f(13) if f
+  seen.push 'no function' unless f
+
+boom := (): Promise<Int> -> throw ValueError('boom')
+
+rejected := (f: () -> Promise<Int>) ->
+  try
+    seen.push "#{await f()}"
+  catch error: ValueError
+    seen.push error.message
+
+both := (left: Bool): Promise<Int> ->
+  if left
+    throw ValueError('left boom')
+  else
+    throw ValueError('right boom')
+
+void_boom := (): Promise -> throw ValueError('void boom')
+
+at_once := (): Promise<Int> -> 1
+
+pause := -> await sleep(10)
+
+waits := (signal: Signal, name: String) ->
+  await signal.promise()
+  seen.push "#{name} went on"
+
+# A Deferred or a Signal that is never settled, or whose promise is never asked for, held until the
+# program ends, leaves nothing waiting.
+_unsettled_deferred := Deferred<Int>()
+
+unasked_deferred := Deferred<String>()
+
+unasked_deferred.resolve 'unasked'
+
+_unsettled_signal := Signal()
+
+unasked_signal := Signal()
+
+unasked_signal.resolve()
+
+describe 'a function that returns a Promise without awaiting', ->
+  test 'settles it with its result, where its return type is written or expected', ->
+    assert await twice(2) == '4'
+    assert await run((n) -> "#{n + 1}", 1) == '2'
+    local := (n: Int) -> "local #{n}"
+    assert await run(local, 4) == 'local 4'
+    assert await run((n) -> "#{prefix} #{n}", 8) == 'captured 8'
+    counter := Counter()
+    assert await counter.next() + await counter.next() == 3
+
+  test 'becomes one, as a function value of a function that returns no Promise', ->
+    seen = []
+    assert await run(plain, 3) == 'plain 3'
+    await run_void(-> seen.push('void literal'))
+    await run_void(say)
+    var maybe: ((Int) -> Promise<String>)?
+    maybe = plain
+    var called = ''
+    called = await maybe(10) if maybe
+    assert called == 'plain 10'
+    assert seen == ['void literal', 'void value']
+
+  # A Promise of the expected type is returned as it is, as a function that does not await gives it.
+  test 'returns a Promise it is given', ->
+    assert await run((n) -> later(n), 5) == 'later 5'
+    await run_void(-> sleep(0.01))
+    await wait_if(true)
+
+  test 'may return early, take a default, give nil or no value, and be a method of an interface', ->
+    seen = []
+    assert "#{await early(1)} #{await early(0)}" == 'early late'
+    assert (await empty()).is_empty()
+    assert await greet() == 'hi you'
+    assert await find(-1) == nil
+    await check(-1)
+    await check(11)
+    source: Source = Fixed('fixed')
+    assert await source.read() == 'fixed'
+    assert seen == ['checked 11']
+
+  test 'that throws rejects the Promise, which the call gives', ->
+    seen = []
+    promise := fails(6)
+    seen.push 'called'
+    try
+      seen.push await promise
+    catch error: ValueError
+      seen.push error.message
+    try
+      seen.push await run((n) -> n > 0 then (throw ValueError("thrown #{n}")) else 'fine', 7)
+    catch error: ValueError
+      seen.push error.message
+    try
+      seen.push await run(bad, 9)
+    catch error: ValueError
+      seen.push error.message
+    assert seen == ['called', 'failed 6', 'thrown 7', 'bad 9']
+
+  test 'whose only result is a throw rejects it', ->
+    seen = []
+    exploding := boom()
+    seen.push 'boom called'
+    try
+      seen.push "#{await exploding}"
+    catch error: ValueError
+      seen.push error.message
+    await rejected(-> throw ValueError('literal boom'))
+    await rejected(-> both(true))
+    void_rejection := void_boom()
+    try
+      await void_rejection
+    catch error: ValueError
+      seen.push error.message
+    assert seen == ['boom called', 'boom', 'literal boom', 'left boom', 'void boom']
+
+  # An optional parameter takes a function value, and a void function fits where an optional
+  # function of a Promise of no value is.
+  test 'settles its Promise as a literal where an optional function is expected', ->
+    seen = []
+    held: ((Int) -> Promise<String>)? = (n) -> "literal #{n}"
+    seen.push await held!(12)
+    await call(plain)
+    await call()
+    var void_value: (() -> Promise)? = say
+    await void_value!()
+    void_value = nil
+    assert void_value == nil
+    optional_functions: ((Int) -> Promise<String>)?[] = [plain, nil]
+    seen.push await optional_functions[0]!(14)
+    assert seen == ['literal 12', 'plain 13', 'no function', 'void value', 'plain 14']
+
+describe 'is_settled', ->
+  test 'is true at once for a function that does not wait, and once the work ends otherwise', ->
+    assert at_once().is_settled()
+    waiting := later(2)
+    assert not waiting.is_settled()
+    await waiting
+    assert waiting.is_settled()
+    failing := fails(1)
+    assert failing.is_settled()
+    await assert_rejects(ValueError('failed 1'), failing)
+
+  test 'is true for a promise of no value once a cancel rejects it', ->
+    paused := pause()
+    assert not paused.is_settled()
+    paused.cancel()
+    var cancelled = false
+    try
+      await paused
+    catch _: CancelledError
+      cancelled = paused.is_settled()
+    assert cancelled
+
+describe 'a Deferred', ->
+  test 'is settled by its first resolve or reject', ->
+    resolved := Deferred<Int>()
+    settle_later := ->
+      await sleep(0.01)
+      resolved.resolve 1
+      resolved.resolve 2
+      resolved.reject ValueError('too late')
+    spawn settle_later()
+    assert await resolved.promise() == 1
+    refused := Deferred<String>()
+    refused.reject ValueError('refused')
+    refused.resolve 'too late'
+    var message = ''
+    try
+      message = await refused.promise()
+    catch error: ValueError
+      message = error.message
+    assert message == 'refused'
+
+  test 'of an optional is settled by nil, which a later value does not change', ->
+    optional := Deferred<String?>()
+    optional.resolve nil
+    assert await optional.promise() == nil
+    optional_int := Deferred<Int?>()
+    optional_int.resolve 3
+    assert (await optional_int.promise())! == 3
+    nil_first := Deferred<Int?>()
+    nil_first.resolve nil
+    nil_first.resolve 5
+    assert await nil_first.promise() == nil
+
+  test 'gives one promise, however many times it is asked for', ->
+    twice_asked := Deferred<Int>()
+    first_ask := twice_asked.promise()
+    twice_asked.resolve 4
+    assert await first_ask + await twice_asked.promise() == 8
+
+describe 'a Signal', ->
+  test 'is settled by its first resolve or reject', ->
+    resolved := Signal()
+    settle_later := ->
+      await sleep(0.01)
+      resolved.resolve()
+      resolved.reject ValueError('too late')
+    spawn settle_later()
+    first_ask := resolved.promise()
+    await resolved.promise()
+    await first_ask
+    refused := Signal()
+    refused.reject ValueError('refused')
+    refused.resolve()
+    var message = ''
+    try
+      await refused.promise()
+    catch error: ValueError
+      message = error.message
+    assert message == 'refused'
+
+  test 'lets every task that waits for it go on once resolved', ->
+    seen = []
+    together := Signal()
+    first := waits(together, 'first')
+    second := waits(together, 'second')
+    together.resolve()
+    await all([first, second])
+    assert seen == ['first went on', 'second went on']
+
+await run_tests()

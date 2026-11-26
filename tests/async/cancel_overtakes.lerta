@@ -1,0 +1,79 @@
+# A cancel that overtakes what a task awaits, before the task resumes, takes its place: the task
+# throws the CancelledError. A value is discarded and released. A rejection, of a promise that only
+# the await held, is given up, not left to end the program; of one that the program holds besides,
+# it is given up for the task alone, and for good once no other await takes it.
+#
+# The awaited body and `cancelling` both wait for the gate, in that order, so what the awaited body
+# gives makes the task ready only after `cancelling`, which cancels it first.
+import Deferred from 'std:async'
+import describe, run_tests, test from '../lib/test'
+
+giving := (gate: Deferred<Int>) ->
+  await gate.promise()
+  b'bytes'
+
+failing := (gate: Deferred<Int>, message: String): Promise<Int> ->
+  await gate.promise()
+  throw IOError(message)
+
+awaiting_value := (gate: Deferred<Int>) ->
+  try
+    (await giving(gate)).length
+  catch error: CancelledError
+    -1
+
+# Awaits the promise of failing, which only the await holds.
+awaiting_failing := (gate: Deferred<Int>) ->
+  try
+    await failing(gate, 'given up')
+    'resolved'
+  catch error: CancelledError
+    error.message
+
+awaiting := (promise: Promise<Int>) ->
+  try
+    await promise
+    'resolved'
+  catch error: CancelledError
+    error.message
+
+# Opens the gate after the task waits for what it awaits, and cancels the task before it resumes.
+overtake := <T>(gate: Deferred<Int>, task: Promise<T>) ->
+  cancelling := ->
+    await gate.promise()
+    task.cancel()
+  cancelled := cancelling()
+  gate.resolve 0
+  await cancelled
+  await task
+
+dropped_gate := Deferred<Int>()
+
+# Held by the program besides the task, and never awaited again.
+dropped := failing(dropped_gate, 'given up for good')
+
+describe 'a cancel that overtakes', ->
+  test 'a value discards it', ->
+    gate := Deferred<Int>()
+    assert await overtake(gate, awaiting_value(gate)) == -1
+
+  test 'a rejection that only the await held gives it up', ->
+    gate := Deferred<Int>()
+    assert await overtake(gate, awaiting_failing(gate)) == 'cancelled'
+
+  test 'a rejection that the program holds gives it up for the task alone', ->
+    gate := Deferred<Int>()
+    kept := failing(gate, 'kept for another await')
+    assert await overtake(gate, awaiting(kept)) == 'cancelled'
+    var message = ''
+    try
+      await kept
+    catch error: IOError
+      message = error.message
+    assert message == 'kept for another await'
+
+  # Dropping the promise at the end of the program then ends nothing.
+  test 'a rejection that the program holds, and no other await takes, gives it up for good', ->
+    assert await overtake(dropped_gate, awaiting(dropped)) == 'cancelled'
+
+await run_tests()
