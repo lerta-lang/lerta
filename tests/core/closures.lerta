@@ -326,9 +326,8 @@ apply_float := (f: (Float) -> Float, x: Float) -> f(x)
 
 rooted := -> apply_float(sqrt, 16.0)
 
-# Functions generated without Core: a weak literal's, a function that yields, whose closure Core
-# makes, and a function with a call that codegen generates in place, not lowered yet, whose
-# literal's function is lowered.
+# Functions generated without Core: a weak literal's and a function that yields, whose closure Core
+# makes.
 class Clock
   var ticks = 0
 
@@ -345,13 +344,17 @@ yielding := (n: Int) ->
     yield n
     yield n + seen
 
+# Calls of methods of std:builtins that codegen generates in place, which Core calls as any method
+# until it inlines: in a function, in one that makes a literal, and one whose literal throws, whose
+# release of what the call holds the leak checks see.
+total := (xs: Int[]) -> xs.sum()
+
 summed_reader := (xs: Int[]) ->
   var total = 0
   total = xs.sum()
   -> total
 
-# A call of a method of std:builtins that codegen generates in place, which Core does not yet.
-total := (xs: Int[]) -> xs.sum()
+throwing_count := (xs: Int[]) -> xs.filter((x) -> 10 / x > 0).count()
 
 # Captures of a name that a block hides, and of a value read where it is narrowed.
 hidden := (c: Bool) ->
@@ -441,7 +444,6 @@ describe 'shared vars', ->
     next := escaping_counter()
     next()
     assert next() == 2
-    assert summed_reader([1, 2, 3])() == 6
 
   test 'of a loop have a cell for each turn, which a jump releases', ->
     assert cells() == '1 11'
@@ -478,7 +480,12 @@ describe 'literals generated without Core', ->
     assert [x for x in held_yielding(7)] == [7, 8]
     assert await settled('done') == 'done!'
 
-  test 'in a function that calls a method of std:builtins generated in place', ->
+describe 'calls of methods of std:builtins that codegen generates in place', ->
+  test 'in a function and in one that makes a literal', ->
     assert total([4, 5]) == 9
+    assert summed_reader([1, 2, 3])() == 6
+
+  test 'whose literal throws', ->
+    assert_throws ArithmeticError('division by zero'), -> throwing_count([1, 0])
 
 await run_tests()

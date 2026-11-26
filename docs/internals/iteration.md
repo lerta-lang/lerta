@@ -99,7 +99,7 @@ Fusion generates the loop's source in place (`compiler/codegen/fusion.lerta`), s
 
 ## Inlined methods
 
-`compiler/codegen/inlined_methods.lerta` generates a method's instance body in place, so that the method's loop goes through the receiver in place and no `Iter` is made.
+`compiler/codegen/inlined_methods.lerta` generates a method's instance body in place, so that the method's loop goes through the receiver in place and no `Iter` is made. This holds for the functions that codegen generates without Core: Core calls such a method as any other until it inlines (see [the architecture](architecture.md)).
 
 ### When
 
