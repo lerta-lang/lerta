@@ -1,0 +1,181 @@
+# The functions and constants of std:math, of Floats, at their edges too, and where they throw
+# rather than give a NaN, which no Float is.
+import
+  abs, acos, asin, atan, atan2, ceil, cos, E, exp, floor, hypot, INFINITY, log, log10, log2, PI,
+  remainder, round, sin, sqrt, tan
+from 'std:math'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+NOT_A_NUMBER := ArithmeticError('not a number')
+
+# The text of the Float, which tells -0.0 from 0.0.
+text := (x: Float) -> x.to_string()
+
+# To 6 places, as libm's last digit may differ by system.
+shown := (x: Float) -> x.to_fixed(6)
+
+describe 'abs', ->
+  test 'takes the absolute value', ->
+    assert abs(-2.5) == 2.5
+    assert text(abs(-0.0)) == '0.0'
+
+describe 'the rounding functions', ->
+  test 'round down, up and half away from zero', ->
+    assert floor(2.7) == 2.0
+    assert floor(-2.5) == -3.0
+    assert ceil(2.1) == 3.0
+    assert round(2.5) == 3.0
+    assert round(-2.5) == -3.0
+    assert round(2.4) == 2.0
+
+  test 'keep the sign of a zero', ->
+    assert text(ceil(-0.5)) == '-0.0'
+    assert text(round(-0.4)) == '-0.0'
+
+  test 'take a floor beyond 2^53', -> assert floor(1e300) == 1e300
+
+describe 'sqrt', ->
+  test 'takes the square root, of a zero of either sign too', ->
+    assert sqrt(16.0) == 4.0
+    assert text(sqrt(0.0)) == '0.0'
+    assert text(sqrt(-0.0)) == '-0.0'
+
+  test 'throws for a negative number', ->
+    negative := ArithmeticError('square root of a negative number')
+    assert_throws negative, -> sqrt(-1.0)
+    assert_throws negative, -> sqrt(-4.0)
+
+describe '** of Floats', ->
+  test 'raises to a power', ->
+    assert 2.0 ** 10.0 == 1024.0
+    assert (-2.0) ** 3.0 == -8.0
+    assert 4.0 ** 0.5 == 2.0
+    assert 0.0 ** 0.0 == 1.0
+
+  test 'of -1.0 to a huge even power is 1.0', -> assert (-1.0) ** 1e300 == 1.0
+
+  test "underflows to zero and overflows to an infinity of the base's sign", ->
+    assert text(2.0 ** -1076.0) == '0.0'
+    assert 10.0 ** 400.0 == INFINITY
+    assert (-10.0) ** 401.0 == -INFINITY
+
+  test "of a zero to a negative power is an infinity of the zero's sign", ->
+    assert 0.0 ** -1.0 == INFINITY
+    assert (-0.0) ** -1.0 == -INFINITY
+
+  # As C's pow does, the negative infinity to a fractional power too.
+  test 'takes the infinities, and goes to them', ->
+    assert (-INFINITY) ** 0.5 == INFINITY
+    assert (-INFINITY) ** 3.0 == -INFINITY
+    assert (-8.0) ** INFINITY == INFINITY
+    assert text((-0.5) ** INFINITY) == '0.0'
+
+  test 'throws for a negative number to a fractional power', ->
+    assert_throws ArithmeticError('a negative number to a fractional power'), -> (-8.0) ** 0.5
+
+describe 'remainder', ->
+  test 'keeps the sign of the dividend', ->
+    assert remainder(7.5, 2.0) == 1.5
+    assert remainder(-7.5, 2.0) == -1.5
+    assert remainder(7.5, -2.0) == 1.5
+    assert text(remainder(-0.0, 3.0)) == '-0.0'
+
+  test 'by a tiny divisor is below it, and of a number by an infinity is the number', ->
+    assert remainder(1.0, 1e-300) < 1e-300
+    assert remainder(2.0, INFINITY) == 2.0
+
+  test 'throws for a zero divisor, of either sign', ->
+    by_zero := ArithmeticError('division by zero')
+    assert_throws by_zero, -> remainder(1.0, 0.0)
+    assert_throws by_zero, -> remainder(1.0, -0.0)
+
+  test 'throws for an infinity divided', ->
+    assert_throws NOT_A_NUMBER, -> remainder(INFINITY, 2.0)
+    assert_throws NOT_A_NUMBER, -> remainder(-INFINITY, 2.0)
+
+describe 'the constants', ->
+  test 'are pi, e and the infinities', ->
+    assert "#{PI} #{E} #{INFINITY} #{-INFINITY}" == '3.141592653589793 2.718281828459045 inf -inf'
+
+  test 'that are infinities compare beyond every other Float', ->
+    assert INFINITY > 1.797_693_134_862_315_7e308
+    assert -INFINITY < -1.797_693_134_862_315_7e308
+    assert INFINITY == INFINITY
+    assert INFINITY.compare(-INFINITY) == GREATER
+
+  test 'that is the infinity is written as its name in a literal', ->
+    assert INFINITY.to_literal() == 'INFINITY'
+
+describe 'the trigonometric functions', ->
+  test 'take angles in radians', ->
+    assert shown(sin(PI / 6.0)) == '0.500000'
+    assert shown(cos(PI / 3.0)) == '0.500000'
+    assert shown(tan(PI / 4.0)) == '1.000000'
+    assert shown(sin(-PI / 6.0)) == '-0.500000'
+    assert shown(cos(-PI / 3.0)) == '0.500000'
+    assert shown(tan(-PI / 4.0)) == '-1.000000'
+
+  test 'have inverses', ->
+    assert shown(asin(1.0)) == '1.570796'
+    assert shown(asin(-1.0)) == '-1.570796'
+    assert shown(acos(-1.0)) == '3.141593'
+    assert text(acos(1.0)) == '0.0'
+    assert shown(atan(1.0)) == '0.785398'
+    assert shown(atan(INFINITY)) == '1.570796'
+    assert shown(atan(-INFINITY)) == '-1.570796'
+
+  test 'have atan2, of zeros of either sign too', ->
+    assert shown(atan2(1.0, -1.0)) == '2.356194'
+    assert shown(atan2(-0.0, -1.0)) == '-3.141593'
+    assert text(atan2(0.0, 0.0)) == '0.0'
+    assert text(atan2(-0.0, 0.0)) == '-0.0'
+    assert shown(atan2(0.0, -0.0)) == '3.141593'
+    assert shown(atan2(-0.0, -0.0)) == '-3.141593'
+
+  test 'throw for an infinity', ->
+    assert_throws NOT_A_NUMBER, -> sin(INFINITY)
+    assert_throws NOT_A_NUMBER, -> cos(-INFINITY)
+    assert_throws NOT_A_NUMBER, -> tan(INFINITY)
+    assert_throws NOT_A_NUMBER, -> sin(-INFINITY)
+
+  test 'that are inverse throw for a sine or cosine out of -1.0..=1.0', ->
+    not_sine := ArithmeticError('a sine or cosine out of -1.0..=1.0')
+    assert_throws not_sine, -> asin(1.5)
+    assert_throws not_sine, -> asin(1.0000000000000002)
+    assert_throws not_sine, -> acos(-1.5)
+
+describe 'the exponential and the logarithms', ->
+  test 'are those of e, 2 and 10', ->
+    assert shown(exp(1.0)) == '2.718282'
+    assert shown(exp(0.0)) == '1.000000'
+    assert shown(log(E)) == '1.000000'
+    assert shown(log2(8.0)) == '3.000000'
+    assert shown(log10(1000.0)) == '3.000000'
+
+  test 'of a huge or tiny argument, the exponential is an infinity or zero', ->
+    assert text(exp(-1000.0)) == '0.0'
+    assert exp(1000.0) == INFINITY
+
+  test 'are an infinity or zero at the ends of their ranges', ->
+    assert log(0.0) == -INFINITY
+    assert log(-0.0) == -INFINITY
+    assert log2(0.0) == -INFINITY
+    assert log10(0.0) == -INFINITY
+    assert exp(INFINITY) == INFINITY
+    assert text(exp(-INFINITY)) == '0.0'
+
+  test 'throw for a logarithm of a negative number', ->
+    negative := ArithmeticError('logarithm of a negative number')
+    assert_throws negative, -> log(-1.0)
+    assert_throws negative, -> log2(-0.5)
+    assert_throws negative, -> log10(-INFINITY)
+
+describe 'hypot', ->
+  test 'gives the length of the hypotenuse', -> assert shown(hypot(3.0, 4.0)) == '5.000000'
+
+  test 'overflows only where its result does', ->
+    assert hypot(INFINITY, 1.0) == INFINITY
+    assert hypot(1e300, 1e300) < INFINITY
+    assert hypot(1.5e308, 1.5e308) == INFINITY
+
+await run_tests()
