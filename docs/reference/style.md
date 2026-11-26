@@ -59,6 +59,12 @@ In a literal, and in the lines of a `"""` literal but its interpolations:
 - Where only a member call after the closing bracket keeps them, put it on the line after the block (`.join()`).
 - A function returning one ends with `return` and the block, since a body is not a literal.
 
+### Joined lines
+
+- Write the lines that a list of string literals joins by line feeds as one multi-line literal, `'''`, or `"""` where an item needs its escapes or interpolates. An empty last item is the line feed that ends the text, after which the closing quotes go on a line of their own.
+- So too the list of a constant, not exported and of no written type, that is only read to be joined so, which is then read as it is.
+- Lines that a literal cannot write stay a list: fewer than two, each indented, which it leaves out, or one of spaces only or ending with a space.
+
 ## Lines and spacing
 
 ### Layout

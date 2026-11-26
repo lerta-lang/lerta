@@ -330,6 +330,7 @@ The rewrites below depend on the checking of a program that holds the file.
 | [Default separators left out](#default-separators-left-out) | [Default separators](style.md#default-separators) |
 | [Last items written with `last`](#last-items-written-with-last) | [Last items](style.md#last-items) |
 | [Pushes of each item written with `append`](#pushes-of-each-item-written-with-append) | [Appends](style.md#appends) |
+| [Constants of joined lines written as literals](#constants-of-joined-lines-written-as-literals) | [Joined lines](style.md#joined-lines) |
 | [Bytes compared as literals](#bytes-compared-as-literals) | [Binary literals](style.md#binary-literals) |
 | [Arrays of Iterables left out](#arrays-of-iterables-left-out) | [Iterable arguments](style.md#iterable-arguments) |
 | [Chars added themselves](#chars-added-themselves) | [Char concatenations](style.md#char-concatenations) |
@@ -428,6 +429,11 @@ Besides:
 - It writes `xs.push y for y in ys` as `xs.append ys`, where `xs` runs no code and is an array of the items of the array `ys`.
 - Only of the postfix form; a loop in a block takes it first (see [Postfix forms](style.md#postfix-forms)).
 - Not where `xs` is written as `ys`, a push of each item onto the array itself, which never ends, while `append` ends; one through another name, as `b := a` before `b.push x for x in a`, is not told apart, and ends once written so.
+
+#### Constants of joined lines written as literals
+
+- It writes the list of a constant whose every read is `name.join("\n")` as one multi-line literal, and each read as `name`; a list joined at once is written so wherever the program does not check too.
+- Not a top-level constant that the body of a generic function names, which its checking goes through only for its instances, where it may not see a read.
 
 #### Bytes compared as literals
 

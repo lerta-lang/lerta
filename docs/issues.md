@@ -79,3 +79,27 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: `result_calls` and `possible_result_calls` in `compiler/format/typed.lerta`, which find the calls that give a function's result, but not those that give the value of an `if` or a `try` in a declaration.
 - How to see it: `n :=` over an `if` whose branches end with `make(1)` and `make(2)`, too long for `c then a else b`: `lerta fmt` asks for `make 1` and `make 2`, which no longer give the value; so does it for a `try` whose block ends with a call.
 - How to fix it: count the last values of an `if`, a `case` or a `try` that is a value among the results, as `add_result_calls` does for the arms of one that gives a function's result.
+
+## fmt cannot fix a postfix statement whose condition holds a multi-line literal
+
+- Where: Postfix forms, in `compiler/format/`: a statement written postfix whose condition holds a `'''` or `"""` literal is only reported, as is one that Joined lines writes so.
+- How to see it: `print 1 if ['a', 'b'].join("\n") == 'x'` in a function: `lerta fmt --fix` writes the literal, then reports `write a statement of three leaves at most postfix if it fits, and otherwise in a block (Postfix forms)`.
+- How to fix it: write such a statement in a block, its condition on the line of `if`.
+
+## fmt cannot lay out a multi-line literal in a function body inside brackets
+
+- Where: the layout of a function literal inside the brackets of its statement whose body, on the line of `->`, holds a `'''` or `"""` literal, which Function bodies would move below the `->`.
+- How to see it: `print [1, 2].map((n) -> '''` with the lines `  a` and `  b'''` and a `)` after: `lerta fmt` says its layout would not parse. Joined lines leaves a list inside brackets as it is for this.
+- How to fix it: keep such a body on the line of `->`, or close the brackets on the line after the block.
+
+## Joined lines leaves a list in a block inside a body of one statement in brackets
+
+- Where: `bracketed_body` in `compiler/format/joined_lines.lerta` takes the whole body of a function of one statement inside brackets, the blocks in it too: those of a function nested in it, or of a `for`, an `if` or a `while` that is that statement.
+- How to see it: in `[1].map((n) -> [2].map((q) ->` with a body of `y := q` and `['h', 'i'].join("\n")`, or in `[1].each((n) ->` with a body of `for i in 0..2` and `print ['a', 'b'].join("\n")`, the list stays a list, unreported, though a literal would lay out there.
+- How to fix it: test only a body that the layout may write on the line of its `->`: the innermost function that holds the list, of a statement that is no block.
+
+## Joined lines reports a list that a round puts inside brackets, and leaves it
+
+- Where: `bracketed_body` in `compiler/format/joined_lines.lerta` reads the brackets of the source of the round, which another rewrite of that round may change.
+- How to see it: `handlers: ((Int) -> String)[] =` with the items `(n) -> ['a', 'b'].join("\n")` and `(n) -> 'x'` below it: `lerta fmt` reports Joined lines, but `--fix` writes the list in brackets first, inside which the rewrite is left out, and nothing is reported after.
+- How to fix it: leave out the report of a function that is an item of a list or a map written without brackets too.

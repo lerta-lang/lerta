@@ -1,0 +1,229 @@
+# The lines of a list of string literals joined by line feeds as one multi-line literal (see Joined
+# lines): those of a list joined at once, or of a constant that is only read to be joined so.
+import
+  ArrayLiteral, Call, Declaration, Expression, FunctionLiteral, Identifier, Interpolation, Member,
+  Position, Statement, StringLiteral
+from '../ast'
+import NodeFacts from '../checker/shared'
+import depth_change from '../lexer/tokens'
+import dump_ast_without_positions from '../dumps'
+import Change, Edit from './edits'
+import needs_no_escapes from './escapes'
+import first_position, text_of from './expression_tokens'
+import places_of from './places'
+import JOINED_LINES from './rules'
+import Tokens from './tokens'
+
+# The literal for `[...].join("\n")`, but not in one of the bodies.
+export joined_list := (tokens: Tokens, call: Call, bodies: BracketedBody[]) ->
+  joined := joined_lines_of(call) else return nil
+  list := joined as ArrayLiteral else return nil
+  literal := multi_line_literal(tokens, list) else return nil
+  first := tokens.at(first_position(list)) else return nil
+  return nil if bodies.any((body) -> first in body.arrow..=body.last)
+  list_end := list_last(tokens, list, first) else return nil
+  close := join_close(tokens, list_end) else return nil
+  change := Change(from: tokens.start(first), to: tokens.end(close), text: literal)
+  tokens.edit_at(JOINED_LINES, call.position, [change])
+
+# The literal for the list of each constant whose every read is `name.join("\n")`, and `name` for
+# each of those reads, in one edit, as either alone would not check. The reads are those that the
+# checking found: one in a function whose body it did not go through as written, as a generic,
+# which it goes through for each of its instances, may read a top-level constant unseen, which is
+# left as it is where its name is in one, as a field of that name too, or in an interpolation.
+export joined_constants := (tokens: Tokens, program: Statement[], facts: NodeFacts): Edit?[] ->
+  joins: Map<Identifier, Call>
+  constants: Declaration[]
+  unchecked: FunctionLiteral[]
+  places_of program, {
+    before: (value) ->
+      if value is Call
+        joined := joined_lines_of(value)
+        joins[joined] = value if joined is Identifier
+      unchecked.push value if value is FunctionLiteral and value not in facts.types
+    statement: (statement, _) ->
+      constants.push constant if constant := constant_of(statement)
+  }
+  reads: Map<Identifier, Identifier[]>
+  for (read, declared) in facts.local_declarations
+    of_declared := reads.get_or_add(declared, -> [])
+    of_declared.push read
+  top_level := Set(program)
+  unchecked_code := [dump_ast_without_positions([literal]) for literal in unchecked]
+  may_be_read_unseen := (constant: Declaration) ->
+    name := "name: \"#{constant.name.name}\""
+    constant in top_level and unchecked_code.any((code) -> name in code)
+  reported: Edit?[]
+  rewritten: Position[]
+  changes: Change[]
+  for constant in constants
+    continue if may_be_read_unseen(constant)
+    constant_reads := reads[constant.name] else continue
+    of_constant := constant_changes(tokens, constant, constant_reads, joins) else continue
+    if tokens.edit(JOINED_LINES, of_constant) == nil
+      reported.push tokens.report(JOINED_LINES, constant.position)
+    else
+      rewritten.push constant.position
+      changes.append of_constant
+  return reported if rewritten.is_empty()
+
+  # One edit for them all, as that of each spans the source from its declaration to its last read,
+  # which those of the others would overlap, and wait a round each.
+  whole := tokens.edit(JOINED_LINES, changes.sorted_by((change) -> change.from))!
+  others := [
+    for at in rewritten[1..]
+      tokens.report(JOINED_LINES, at)
+  ]
+  [{ at: rewritten[0], rule: JOINED_LINES, change: whole.change }, others..., reported...]
+
+# A declaration of a constant of a list, which nothing outside the module reads, nor a type writes.
+constant_of := (statement: Statement) ->
+  declaration := statement as Declaration else return nil
+  { mutable, type, exported, weak, of_loop, value } := declaration
+  plain := not mutable and type == nil and not exported and not weak and not of_loop
+  plain and value is ArrayLiteral then declaration
+
+# The changes of the constant and its reads, but none where one would change a line kept as it is
+# written, which the constant, written apart from its reads, could not then be.
+constant_changes := (
+  tokens: Tokens, constant: Declaration, reads: Identifier[], joins: Map<Identifier, Call>
+) ->
+  return nil unless reads.all((read) -> read in joins)
+  list := constant.value as ArrayLiteral else return nil
+  literal := multi_line_literal(tokens, list) else return nil
+  first := tokens.at(first_position(list)) else return nil
+  last := list_last(tokens, list, first) else return nil
+  changes: Change[] = [{ from: tokens.start(first), to: tokens.end(last), text: literal }]
+  for read in reads
+    name := tokens.at(read.position) else return nil
+    close := join_close(tokens, name) else return nil
+    changes.push { from: tokens.end(name), to: tokens.end(close), text: '' }
+  return nil if changes.any((change) -> tokens.changes_kept(change))
+  changes.sorted_by((change) -> change.from)
+
+# The closing bracket of a list that opens with one at `first`, or the last item of one in a block,
+# whose items are string literals, each a token.
+list_last := (tokens: Tokens, list: ArrayLiteral, first: Int) ->
+  return tokens.matching(first) if tokens.is_kind(first, '[')
+  tokens.at(list.elements.last()!.position)
+
+# The tokens of the body of a function of one statement inside brackets, from its `->` to the
+# token before the `,` or the bracket that ends it there, which the layout may write on the line of
+# the `->`, where it cannot put a multi-line literal.
+export struct BracketedBody
+  arrow: Int
+  last: Int
+
+# Of the function, whose tokens are at the depths of brackets of `depths` (see bracket_depths).
+export bracketed_body := (
+  tokens: Tokens, literal: FunctionLiteral, depths: Int[]
+): BracketedBody? ->
+  return nil if literal.body.length != 1
+  arrow := arrow_of(tokens, literal) else return nil
+  return nil if depths[arrow] == 0
+  var depth = 0
+  var index = arrow + 1
+  while index < tokens.code.length
+    kind := tokens.code[index].kind
+    depth += depth_change(kind)
+    if depth < 0 or (depth == 0 and kind == ',')
+      return { arrow, last: index - 1 }
+    index += 1
+  nil
+
+# The `->` of the function: the first outside the brackets of its parameters.
+arrow_of := (tokens: Tokens, literal: FunctionLiteral) ->
+  var depth = 0
+  var index = tokens.at(literal.position) else return nil
+  while index < tokens.code.length
+    kind := tokens.code[index].kind
+    return index if depth == 0 and kind == '->'
+    depth += depth_change(kind)
+    index += 1
+  nil
+
+# The number of brackets that hold each token.
+export bracket_depths := (tokens: Tokens) ->
+  depths: Int[]
+  var depth = 0
+  for token in tokens.code
+    depths.push depth
+    depth += depth_change(token.kind)
+  depths
+
+# The `)` of `.join(...)` right after the token at `last`; nil where a parenthesis is between them.
+join_close := (tokens: Tokens, last: Int) ->
+  return nil if not tokens.is_kind(last + 1, '.') or not tokens.is_word(last + 2, 'join')
+  return nil unless tokens.is_kind(last + 3, '(')
+  tokens.matching(last + 3)
+
+# What `x.join("\n")` joins: x.
+joined_lines_of := (call: Call): Expression? ->
+  member := call.callee as Member else return nil
+  return nil if member.name.name != 'join' or call.args.length != 1
+  return nil unless call.named_args.is_empty()
+  separator := call.args[0] as StringLiteral else return nil
+  separator.value == "\n" then member.object
+
+# The items as the lines of a `'''` literal, or of a `"""` one where `'''` cannot write them, which
+# ends with a line feed where the last item is empty. Nil for fewer than two lines, and where a
+# literal would not give the text: where each line is indented, which a literal leaves out, or one
+# is spaces only, which it writes empty, or ends with a space, which it holds unseen.
+multi_line_literal := (tokens: Tokens, list: ArrayLiteral) ->
+  items := list.elements
+  last_item := items.last() else return nil
+  ends_with_line_feed := last_item is StringLiteral and last_item.value.is_empty()
+  line_items := ends_with_line_feed then items.all_but_last() else items
+  return nil if line_items.length < 2
+  raw := raw_lines(tokens, line_items, ends_with_line_feed)
+  quote := raw then "'''" else '"""'
+  lines := raw else escaped_lines(tokens, line_items) else return nil
+  written := [line for line in lines when not line.is_empty()]
+  return nil if written.all((line) -> line.starts_with(' '))
+  return nil if written.any((line) -> line.trim_end() != line)
+  first := tokens.at(first_position(list)) else return nil
+  indentation := ' '.repeat((tokens.line_indentation(tokens.code[first].line) else 0) + 2)
+  indented := [
+    for line in lines
+      line.is_empty() then line else indentation + line
+  ]
+  ending := ends_with_line_feed then "\n#{indentation}#{quote}" else quote
+  "#{quote}\n#{indented.join("\n")}#{ending}"
+
+# The texts of the items as `'''` writes them, which has no escapes: of string literals that need
+# none, that hold no `'''`, the last no `'` that the closing quotes would follow.
+raw_lines := (tokens: Tokens, items: Expression[], ends_with_line_feed: Bool) ->
+  lines := [
+    for item in items
+      literal := item as StringLiteral else return nil
+      spelling := text_of(tokens, item) else return nil
+      { value } := literal
+      return nil if value.any(is_control) or "'''" in value
+      return nil if not spelling.starts_with("'") and not needs_no_escapes(spelling, value)
+      value
+  ]
+  return nil if not ends_with_line_feed and lines.last()!.ends_with("'")
+  lines
+
+is_control := (char: Char) -> char.to_int() < 0x20 or char.to_int() == 0x7F
+
+# The texts of the items as `"""` writes them: as written in `"..."`, and with the escapes that
+# their text needs of those written in `'...'`: of `\` and of `#{`, and of each `"` in one that
+# holds `""` or ends with one, which the closing quotes could follow. Nil for a Binary literal.
+escaped_lines := (tokens: Tokens, items: Expression[]): String[]? ->
+  [
+    for item in items
+      escaped_line(tokens, item) else return nil
+  ]
+
+escaped_line := (tokens: Tokens, item: Expression) ->
+  return nil if item is not StringLiteral and (item is not Interpolation or item.binary)
+  spelling := text_of(tokens, item) else return nil
+
+  # One of several lines, as a `'''` or `"""` literal, is no line of the literal.
+  return nil if "\n" in spelling
+  return inner.without_suffix('"') if inner := spelling.without_prefix('"')
+  text := spelling.without_prefix("'")?.without_suffix("'") else return nil
+  escaped := text.replace('\', '\\').replace('#{', '\#{')
+  closes := '""' in text or text.ends_with('"')
+  closes then escaped.replace('"', '\"') else escaped
