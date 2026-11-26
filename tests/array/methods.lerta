@@ -1,0 +1,457 @@
+# The operators and the methods of arrays.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+interface Named
+  name: String
+
+add_of := <T: Add<T, T>>(a: T, b: T) -> a + b
+
+describe '+', ->
+  test 'makes an array of the items of both', ->
+    empty: String[]
+    assert [1] + [2, 3] == [1, 2, 3]
+    assert empty + empty == []
+    assert empty + ['a'] == ['a']
+    assert ['a'] + empty == ['a']
+
+  test 'makes a new array, so += leaves another name for the old one as it was', ->
+    var xs = [1]
+    ys := xs
+    xs += [2]
+    assert xs == [1, 2]
+    assert ys == [1]
+    xs += xs
+    assert xs == [1, 2, 1, 2]
+
+  test 'adds arrays as an Add', -> assert add_of([[1]], [[2, 3]]) == [[1], [2, 3]]
+
+describe 'all_but_last', ->
+  test 'gives a new array of the items but the last', ->
+    xs := [1, 2, 3]
+    assert xs.all_but_last() == [1, 2]
+    assert xs == [1, 2, 3]
+
+  test 'gives none for one item or none', ->
+    empty: Int[]
+    assert [1].all_but_last() == []
+    assert empty.all_but_last() == []
+
+  test 'gives an array that a push onto leaves the receiver as it was', ->
+    xs := [1, 2, 3]
+    kept := xs.all_but_last()
+    kept.push 9
+    assert kept == [1, 2, 9]
+    assert xs == [1, 2, 3]
+
+describe 'an array', ->
+  test 'reads, writes, pushes and pops its items', ->
+    xs := [10, 20, 30]
+    assert xs.length == 3
+    assert xs[0] == 10
+    assert xs[2] == 30
+    xs[1] = 21
+    xs[1] += 1
+    assert xs[1] == 22
+    xs.push 40
+    assert xs.length == 4
+    assert xs.pop() == 40
+    assert xs == [10, 22, 30]
+
+  test 'of no items is empty, and a loop over it runs no time', ->
+    empty: Int[]
+    var runs = 0
+    runs += 1 for _ in empty
+    assert empty.is_empty()
+    assert runs == 0
+
+  test 'holds Bools and arrays', ->
+    flags := [true, false]
+    nested := [[1, 2], [3]]
+    assert not flags[1]
+    assert nested[1][0] == 3
+    assert nested[0].length == 2
+
+  test 'gives its items to a loop', ->
+    var total = 0
+    total += x for x in [10, 22, 30]
+    assert total == 62
+
+describe 'in and contains', ->
+  test 'find an array among arrays', -> assert [[1]].contains([1])
+
+  test 'tell whether an item is there', ->
+    xs := ['a', 'b', 'c']
+    none: Int[]
+    assert 'b' in xs
+    assert 'd' not in xs
+    assert 1 not in none
+
+describe 'reverse, insert, remove_at and clear', ->
+  test 'reverse reverses the items in place', ->
+    xs := [1, 2, 3, 4, 5]
+    pair := ['a', 'b']
+    none: Int[]
+    one := [7]
+    xs.reverse()
+    pair.reverse()
+    none.reverse()
+    one.reverse()
+    assert xs == [5, 4, 3, 2, 1]
+    assert pair == ['b', 'a']
+    assert none == []
+    assert one == [7]
+
+  test 'insert puts an item at a place in 0..=length', ->
+    xs := [5, 4, 3, 2, 1]
+    xs.insert 0, 9
+    xs.insert xs.length, 8
+    xs.insert 3, 7
+    assert xs == [9, 5, 4, 7, 3, 2, 1, 8]
+
+  test 'remove_at removes an item and gives it', ->
+    xs := [9, 5, 4, 7, 3, 2, 1, 8]
+    assert xs.remove_at(0) == 9
+    assert xs.remove_at(xs.length - 1) == 8
+    assert xs == [5, 4, 7, 3, 2, 1]
+
+  test 'clear removes all', ->
+    xs := [1, 2]
+    xs.clear()
+    assert xs == []
+
+  test 'a place out of range throws an IndexError', ->
+    none: Int[]
+    items := [1, 2]
+    assert_throws IndexError('insert at 1, of 0 items'), -> none.insert(1, 0)
+    assert_throws IndexError('insert at -1, of 0 items'), -> none.insert(-1, 0)
+    assert_throws IndexError('remove_at 0, of 0 items'), -> none.remove_at(0)
+    assert_throws IndexError('remove_at -1, of 0 items'), -> none.remove_at(-1)
+    assert_throws IndexError('insert at 3, of 2 items'), -> items.insert(3, 0)
+    assert items == [1, 2]
+
+  test 'move Strings, which the array holds by reference', ->
+    words := ['a', 'b', 'c', 'd', 'e']
+    four := ['p', 'q', 'r', 's']
+    words.reverse()
+    words.insert 2, 'x'
+    four.reverse()
+    assert words.remove_at(0) == 'e'
+    assert words == ['d', 'x', 'c', 'b', 'a']
+    assert four == ['s', 'r', 'q', 'p']
+
+describe 'first and last', ->
+  test 'give the first item and the last', ->
+    xs := [3, 4, 5]
+    one := ['only']
+    assert xs.first()! == 3
+    assert xs.last()! == 5
+    assert one.first() == 'only'
+    assert one.last() == 'only'
+
+  test 'give nil for an empty array', ->
+    empty: Int[]
+    assert empty.first() == nil
+    assert empty.last() == nil
+
+  test 'last of optional items gives the item, nil for a nil item as for no item', ->
+    xs: String?[] = [nil, 'a']
+    nils: String?[] = ['a', nil]
+    none: String?[]
+    assert xs.last() == 'a'
+    assert nils.last() == nil
+    assert none.last() == nil
+
+describe 'get', ->
+  test 'gives the item at an index, or nil for one out of range', ->
+    xs := [10, 20, 30]
+    empty: String[]
+    names := ['a', 'b']
+    assert xs.get(0) == 10
+    assert xs.get(2) == 30
+    assert xs.get(3) == nil
+    assert xs.get(-1) == nil
+    assert empty.get(0) == nil
+    assert names.get(1) == 'b'
+
+  test 'gives the byte of a Binary, or nil', ->
+    bytes := b'ab'
+    assert bytes.get(1) == 98
+    assert bytes.get(2) == nil
+    assert bytes.get(-1) == nil
+    assert b''.get(0) == nil
+
+  test 'gives a Byte, even with the default: it wraps around', ->
+    assert (b'ab'.get(1) else 0).wrapping_add(250) == 92
+
+  test 'gives nil for a nil item as for a missing one', ->
+    xs: String?[] = [nil, 'a']
+    assert xs.get(0) else 'z' == 'z'
+
+describe 'index_of', ->
+  test 'gives the index of the first item equal to the one given', ->
+    assert [3, 5, 5].index_of(5)! == 1
+    assert [3, 5].index_of(3)! == 0
+    assert ['a', 'b'].index_of('b')! == 1
+
+  test 'gives nil for none', ->
+    none: Int[]
+    assert [3, 5].index_of(4) == nil
+    assert none.index_of(1) == nil
+
+test 'find_index gives the index of the first item that holds, or nil', ->
+  xs := ['a', 'b', 'c']
+  assert xs.find_index((x) -> x == 'c') == 2
+  assert xs.find_index((x) -> x == 'd') == nil
+
+test 'is_empty tells whether an array, a map, a set, a String or a Binary holds nothing', ->
+  none: Int[]
+  nothing: Map<String, Int>
+  assert none.is_empty()
+  assert not [1].is_empty()
+  assert nothing.is_empty()
+  assert not { 'a': 1 }.is_empty()
+  assert Set<Int>().is_empty()
+  assert not Set([1]).is_empty()
+  assert ''.is_empty()
+  assert not 'a'.is_empty()
+  assert b''.is_empty()
+  assert not b'a'.is_empty()
+
+describe 'append', ->
+  test 'adds the items of an array', ->
+    xs := [1, 2]
+    none: Int[]
+    xs.append [3, 4]
+    assert xs.length == 4
+    assert xs.last()! == 4
+    xs.append none
+    assert xs.last()! == 4
+
+  test 'adds the items of the array itself', ->
+    ys := [1, 2]
+    ys.append ys
+    assert ys.length == 4
+
+struct NamedItem
+  name: String
+
+struct Pair
+  key: String
+  value: Int
+
+# A part of an array is a new array of the items within its bounds; one of references holds the
+# same items, each counted once more, as do parts of interface values and of optional ones.
+describe 'a part of an array', ->
+  test 'holds the same items', ->
+    names := ['a' + 'b', 'c' + 'd', 'e' + 'f']
+    lists := [[1], [2]]
+    first := lists[..1]
+    first[0].push(3)
+    assert names[1..] == ['cd', 'ef']
+    assert names[3..] == []
+    assert names[(1 + 1)..] == ['ef']
+    assert names == ['ab', 'cd', 'ef']
+    assert lists == [[1, 3], [2]]
+
+  test 'holds interface values, optional ones, structs and tuples', ->
+    named: Named[] = [NamedItem('x'), NamedItem('y')]
+    optional: String?[] = ['g', nil]
+    a := 'x'
+    pairs: Pair[] = [{ key: a + '1', value: 1 }, { key: a + '2', value: 2 }]
+    tuples := [(a + '3', 3), (a + '4', 4)]
+    assert [each.name for each in named[1..]] == ['y']
+    assert optional[..=0][0] == 'g'
+    assert [a + 'y', a + 'z'][1..] == ['xz']
+    assert [pair.key for pair in pairs[1..]] == ['x2']
+    assert [key for (key, _) in tuples[..=0]] == ['x3']
+
+  test 'is of the bounds given', ->
+    xs := [1, 2, 3, 4]
+    empty: Int[]
+    assert xs[1..] == [2, 3, 4]
+    assert xs[1..3] == [2, 3]
+    assert xs[4..] == []
+    assert xs[..0] == []
+    assert xs[2..2] == []
+    assert xs[1..=2] == [2, 3]
+    assert xs[..=1] == [1, 2]
+    assert empty[0..] == []
+    assert empty[..0] == []
+    assert [1, 2, 3][..(-1 + 2)] == [1]
+
+  test 'is a new array', ->
+    xs := [1, 2, 3, 4]
+    part := xs[..2]
+    part.push 9
+    assert xs == [1, 2, 3, 4]
+    assert part == [1, 2, 9]
+
+describe 'reversed and truncate', ->
+  test 'reversed gives the items in the reverse order', ->
+    none: Int[]
+    assert [1, 2, 3, 4].reversed() == [4, 3, 2, 1]
+    assert none.reversed() == []
+
+  test 'truncate cuts the array to a length', ->
+    ys := [5, 6, 7]
+    names := ['a', 'b' + 'c', 'd']
+    ys.truncate 1
+    assert ys == [5]
+    ys.truncate 5
+    assert ys == [5]
+    ys.truncate 0
+    assert ys == []
+    names.truncate 1
+    assert names == ['a']
+
+  test 'truncate to a negative length throws, as a length is no place', ->
+    assert_throws ValueError('truncate to a negative length'), -> [1].truncate(-1)
+
+describe 'remove', ->
+  test 'takes out the first item equal to the one given, and tells that there was one', ->
+    xs := [1, 2, 3, 2]
+    names := ['a']
+    rows := [[1], [2]]
+    assert xs.remove(2)
+    assert xs == [1, 3, 2]
+    assert xs.remove(2)
+    assert xs == [1, 3]
+    assert names.remove('a')
+    assert names.is_empty()
+    assert rows.remove([2])
+    assert rows == [[1]]
+
+  test 'tells that there was none', ->
+    xs := [1, 3, 2]
+    empty: String[]
+    assert not xs.remove(5)
+    assert xs == [1, 3, 2]
+    assert not empty.remove('a')
+
+describe 'sort', ->
+  test 'orders the array itself, equal items in order, after an even or an odd number of merges', ->
+    orders: String[]
+    for count in [4, 5]
+      pairs := [[2, 0], [1, 1], [2, 2], [1, 3], [1, 4]].take(count).to_array()
+      pairs.sort (a, b) -> a[0].compare(b[0])
+      orders.push ["#{p[0]}:#{p[1]}" for p in pairs].join(' ')
+    assert orders == ['1:1 1:3 2:0 2:2', '1:1 1:3 1:4 2:0 2:2']
+
+  test 'orders by a compare, or else as Comparable', ->
+    numbers := [3, 1, 2]
+    names := ['b', 'c', 'a']
+    empty: Int[]
+    one := [1]
+    numbers.sort()
+    assert numbers == [1, 2, 3]
+    numbers.sort (a, b) -> b.compare(a)
+    names.sort()
+    empty.sort()
+    one.sort()
+    assert numbers == [3, 2, 1]
+    assert names == ['a', 'b', 'c']
+    assert empty == []
+    assert one == [1]
+
+  # As the last merge may leave the items in the other array.
+  test 'orders after many merges, of an odd number of them and of an even one', ->
+    for count in [100, 200]
+      many := [
+        for i in 0..count
+          i % 7 * 1000 + (count - i)
+      ]
+      many.sort()
+      pairs_in_order := [
+        for i in 0..(count - 1)
+          many[i] < many[i + 1]
+      ]
+
+      # The items are distinct, so that as many distinct ones are all of them.
+      assert pairs_in_order.all((x) -> x)
+      assert Set<Int>(many).length == count
+
+  test 'sort_by orders by a key', ->
+    words := ['dd', 'a', 'ccc', 'bb']
+    words.sort_by (word) -> word.binary.length
+    assert words == ['a', 'dd', 'bb', 'ccc']
+
+  test 'leaves the items in some order where the compare throws, none lost or repeated', ->
+    for failing_call in 1..5
+      falling := [4, 3, 2, 1]
+      var calls = 0
+      compare := (a: Int, b: Int) ->
+        calls += 1
+        throw ValueError('compare') if calls == failing_call
+        a.compare(b)
+      assert_throws ValueError('compare'), -> falling.sort compare
+      assert falling.sorted() == [1, 2, 3, 4]
+
+describe 'sorted', ->
+  test 'keeps equal items in their order and leaves the array as it is', ->
+    pairs := [[2, 0], [1, 1], [2, 2], [1, 3]]
+    by_first := pairs.sorted((a, b) -> a[0].compare(b[0]))
+    assert ["#{p[0]}:#{p[1]}" for p in by_first] == ['1:1', '1:3', '2:0', '2:2']
+    assert pairs[0][0] == 2
+
+  test 'orders Comparable items by their compare, without a function', ->
+    empty: Int[]
+    assert [3, 1, 2].sorted() == [1, 2, 3]
+    assert ['b', 'c', 'a'].sorted() == ['a', 'b', 'c']
+    assert empty.sorted() == []
+
+  # A group of each item, taken from i % 7, with the items falling in each group.
+  test 'orders past many merges', ->
+    group := (n: Int) -> n / 1000
+    many := [
+      for i in 0..100
+        i % 7 * 1000 + (99 - i)
+    ]
+    ascending := many.sorted()
+    rising := [
+      for i in 0..99
+        ascending[i] < ascending[i + 1]
+    ]
+    by_group := many.sorted((a, b) -> group(a).compare(group(b)))
+    in_order := (a: Int, b: Int) -> group(a) < group(b) or (group(a) == group(b) and a > b)
+    grouped := [
+      for i in 0..99
+        in_order(by_group[i], by_group[i + 1])
+    ]
+    assert rising.all((x) -> x)
+    assert grouped.all((x) -> x)
+
+  test
+    'sorted_by gives the items in the order of their keys, those of equal keys in their order'
+    ->
+      words := ['bb', 'a', 'ccc', 'dd']
+      none: String[]
+      assert words.sorted_by((word) -> word.binary.length) == ['a', 'bb', 'dd', 'ccc']
+      assert words == ['bb', 'a', 'ccc', 'dd']
+      assert [3, 1, 2].sorted_by((x) -> -x) == [3, 2, 1]
+      assert none.sorted_by((x) -> x) == []
+      assert [[2], [1, 1]].sorted_by((items) -> items.length.to_string()) == [[2], [1, 1]]
+
+describe 'split_off', ->
+  test 'removes the items from a place on and gives them, in order', ->
+    xs := [1, 2, 3, 4]
+    assert xs.split_off(2) == [3, 4]
+    assert xs == [1, 2]
+    assert xs.split_off(2) == []
+    assert xs == [1, 2]
+    assert xs.split_off(0) == [1, 2]
+    assert xs == []
+
+  test 'gives an array that a push onto leaves the receiver as it was', ->
+    ys := [1, 2, 3]
+    taken := ys.split_off(1)
+    taken.push 4
+    assert taken == [2, 3, 4]
+    assert ys == [1]
+
+  test 'at a place before the start or beyond the end throws, and leaves the array', ->
+    xs := [1, 2]
+    for at in [-1, 3]
+      assert_throws IndexError('slice out of range'), -> xs.split_off(at)
+    assert xs == [1, 2]
+
+await run_tests()

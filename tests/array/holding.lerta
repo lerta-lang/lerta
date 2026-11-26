@@ -1,0 +1,376 @@
+# How arrays and their items are held and released: borrowed by an index, held by a top-level value,
+# kept where an index or a value throws, and changed meanwhile by what their items run.
+import sleep from 'std:time'
+import heap_string from '../lib/heap'
+import assert_throws, describe, run_tests, test from '../lib/test'
+import WORDS from './lib/words'
+
+class Other
+  args
+    a: Int
+    b: Int
+
+# An array or a map that a local other than a var holds, as a parameter, a loop variable or a const,
+# is borrowed by an index and by an assignment to one, and stays held by its local, even when the
+# index, the key or the value throws, or across an await. A var stays owned, as it may be reassigned
+# meanwhile: the assignment then writes to the array that it held before.
+fill := (xs: String[], word: String) ->
+  xs[i] = word for i in 0..xs.length
+  xs[0]
+
+count := (rows: Int[][]) ->
+  var total = 0
+  for row in rows
+    row[0] += 1
+    total += row[0]
+  total
+
+fail := (): String -> throw IndexError('fail')
+
+reset := ->
+  var xs = [heap_string('a')]
+  replace := ->
+    xs = [heap_string('b'), heap_string('c')]
+    0
+  xs[replace()] = heap_string('d')
+  xs[0] + xs[1]
+
+later := (xs: String[]) ->
+  ys := [heap_string('e')]
+  await sleep(0)
+  xs[0] + ys[0]
+
+bytes_of_binary := (data: Binary) -> data[1]
+
+top_kept := [heap_string('j')]
+
+var swapped = [heap_string('m')]
+
+top := ->
+  top_kept[0] = top_kept[0] + 'k'
+  WORDS[0] = WORDS[0] + 'n'
+  swap := ->
+    swapped = [heap_string('o')]
+    0
+  swapped[swap()] = heap_string('p')
+  top_kept[0] + WORDS[0] + swapped[0]
+
+owned := (maybe: Int[]?) ->
+  var counts: Map<String, Int>
+  counts['h'] = 4
+  return counts['h']! if maybe == nil
+  maybe[0] = counts['h']!
+  maybe[0]
+
+describe 'an array indexed in place', ->
+  test 'held by a parameter is written', ->
+    assert fill([heap_string('x'), heap_string('y')], heap_string('z')) == 'z'
+
+  test 'held by a loop variable is written', -> assert count([[1], [2, 3]]) == 5
+
+  # The tests of a const index it in their own body, where the const borrows it, and not in a
+  # closure, which would capture the const; what they catch is the message that they keep.
+  test 'held by a const stays held where a read out of range throws', ->
+    words := [heap_string('a'), heap_string('b')]
+    caught: String[]
+    try
+      caught.push words[2]
+    catch error
+      caught.push error.message
+    assert caught == ['index out of range']
+    assert words == ['a', 'b']
+
+  test 'held by a const stays held where a write out of range throws', ->
+    words := [heap_string('a'), heap_string('b')]
+    caught: String[]
+    try
+      words[2] = heap_string('c')
+    catch error
+      caught.push error.message
+    assert caught == ['index out of range']
+    assert words == ['a', 'b']
+
+  test 'held by a const stays held where the value written throws', ->
+    words := [heap_string('a'), heap_string('b')]
+    caught: String[]
+    try
+      words[0] = fail()
+    catch error
+      caught.push error.message
+    assert caught == ['fail']
+    assert words == ['a', 'b']
+
+  test 'held by a const is written by a closure that captures it', ->
+    words := [heap_string('a'), heap_string('b')]
+    first := ->
+      words[0] = heap_string('i')
+      words[0]
+    words[1] = heap_string('g')
+    assert first() == 'i'
+    assert words == ['i', 'g']
+
+  test 'held by a var is written as it was before the index reassigns the var', ->
+    assert reset() == 'bc'
+
+  test 'held by a parameter stays held across an await', ->
+    assert await later([heap_string('f')]) == 'fe'
+
+  test 'that is a Binary, held by a parameter, is read', -> assert bytes_of_binary(b'ab') == 98
+
+  test
+    'at the top level, or imported, is written, a var as it was before the index reassigns it'
+    -> assert top() == 'jklno'
+
+  test 'that is optional is written', ->
+    assert owned(nil) == 4
+    assert owned([0]) == 4
+
+# As the tests of an array held by a const do, these index the map in their own body.
+describe 'a map indexed in place', ->
+  test 'held by a const stays held where the key written throws', ->
+    words := [heap_string('a'), heap_string('b')]
+    counts: Map<String, Int>
+    counts[words[1]] = 2
+    caught: String[]
+    try
+      counts[fail()] = 3
+    catch error
+      caught.push error.message
+    assert caught == ['fail']
+    assert counts == { 'b': 2 }
+
+  test 'held by a const stays held where the key read with a default throws', ->
+    counts: Map<String, Int>
+    counts[heap_string('b')] = 2
+    caught: String[]
+    try
+      caught.push (counts[fail()] else 0).to_string()
+    catch error
+      caught.push error.message
+    assert caught == ['fail']
+    assert counts == { 'b': 2 }
+
+describe 'an index out of range', ->
+  words_and_flags := -> ([heap_string('a')], [true])
+
+  test 'throws where an item is read', ->
+    (words, _) := words_and_flags()
+    values: Stringable[] = [heap_string('v')]
+    assert_throws IndexError('index out of range'), -> values[1].to_string()
+    assert_throws IndexError('index out of range'), -> words[1]
+
+  test 'throws before an item is written, which leaves the array as it was', ->
+    (words, flags) := words_and_flags()
+    assert_throws IndexError('index out of range'), -> words[-1] = heap_string('b')
+    assert_throws IndexError('index out of range'), -> flags[1] = false
+    words[0] = heap_string('c')
+    assert words == ['c']
+    assert flags == [true]
+
+  test 'throws where other values are held, and on a temporary array', ->
+    show := (label: String, index: Int) -> "#{label} #{index}"
+    make := -> [heap_string('a'), heap_string('b')]
+    words := make()
+    assert_throws IndexError('index out of range'), ->
+      show(words[0] + 'held', words[9].binary.length)
+    assert_throws IndexError('index out of range'), -> make()[5]
+    assert_throws IndexError('index out of range'), -> words[2] = heap_string('c')
+    assert words.join(',') == 'a,b'
+
+describe 'an operator assignment to an item that overflows', ->
+  test 'releases an array that only the assignment holds', ->
+    get := -> [9223372036854775807]
+    assert_throws ArithmeticError('integer overflow'), -> get()[0] += 1
+
+  test 'leaves an array that a name holds as it was', ->
+    xs := [9223372036854775807]
+    assert_throws ArithmeticError('integer overflow'), -> xs[0] += 1
+    assert xs[0] == 9223372036854775807
+
+# Arrays that top-level values hold, which the code reaches through their global slots and never
+# borrows, unlike those of locals; one test alone changes each.
+TOP_COUNTS := [9223372036854775807]
+
+top_words := [heap_string('a')]
+
+TOP_FLAGS := [true]
+
+TOP_GROWN := [1]
+
+TOP_INT16S: Int16[] = [-32768, -1, 0, 32767]
+
+describe 'an array that a top-level value holds', ->
+  test 'is left as it was where an operator assignment to an item overflows', ->
+    assert_throws ArithmeticError('integer overflow'), -> TOP_COUNTS[0] += 1
+    assert TOP_COUNTS == [9223372036854775807]
+
+  test 'is left as it was where an index out of range is caught', ->
+    assert_throws IndexError('index out of range'), -> top_words[-1] = heap_string('b')
+    assert_throws IndexError('index out of range'), -> TOP_FLAGS[1] = false
+    top_words[0] = heap_string('c')
+    assert top_words == ['c']
+    assert TOP_FLAGS == [true]
+
+  test 'is set after the value, which may grow it, is computed', ->
+    grow := (xs: Int[]) ->
+      xs.push i for i in 0..100
+      7
+    TOP_GROWN[0] = grow(TOP_GROWN)
+    assert TOP_GROWN[0] + TOP_GROWN.length == 108
+
+  test 'holds Int16s through push, set and pop', ->
+    TOP_INT16S.push -2
+    TOP_INT16S[0] = 12345
+    assert TOP_INT16S.pop() == -2
+    assert TOP_INT16S[0] == 12345
+    assert TOP_INT16S[1] == -1
+    assert TOP_INT16S.length == 4
+
+# The items whose `equals`, `hash` or `deinit` changes an array reach it as a top-level value, as a
+# method reaches no local, and an item that held it in a field would make a cycle that the test of
+# its release does not have; one test alone reads each.
+
+# An item's `equals` that adds an item to the right array, as `==` compares two arrays.
+class Lengthening
+  args
+    s: String
+  equals := (other: Lengthening) ->
+    lengthened.push Lengthening('c')
+    @s == other.s
+
+lengthened := [Lengthening('a'), Lengthening('b')]
+
+# An item's `equals` that removes the last item of the left array, as `==` compares two arrays.
+class Shortening
+  args
+    s: String
+  equals := (other: Shortening) ->
+    shortened.pop() if shortened.length > 1
+    compared.push @s
+    @s == other.s
+
+shortened := [Shortening('a'), Shortening('b'), Shortening('c')]
+
+compared: String[]
+
+# An item's `equals` that empties the right array, as `==` compares two arrays.
+class Emptying
+  args
+    s: String
+  equals := (other: Emptying) ->
+    emptied.clear()
+    for i in 0..100
+      sprayed.push Other(a: 0x41414141, b: 0x42424242)
+    given.push other.s
+    true
+
+sprayed: Other[]
+
+emptied := [Emptying('b0'), Emptying('b1')]
+
+given: String[]
+
+describe '== of items whose equals changes the arrays', ->
+  test 'finds them unequal where the right array lengthens, though each pair is equal', ->
+    assert [Lengthening('a'), Lengthening('b')] != lengthened
+    assert lengthened.length == 4
+
+  test 'finds them unequal where the left array ends', ->
+    assert shortened != [Shortening('a'), Shortening('b'), Shortening('c')]
+    assert compared == ['a', 'b']
+    assert shortened == [Shortening('a')]
+
+  test 'leaves alive the item that it gives, where the right array empties', ->
+    assert [Emptying('a0'), Emptying('a1')] != emptied
+    assert given == ['b0']
+    assert emptied.is_empty()
+
+# An item's `hash` that empties the array that it is hashed in, as the array is a map key.
+class Hashed
+  args
+    s: String
+  equals := (other: Hashed) -> @s == other.s
+  hash := ->
+    hashed.clear()
+    for i in 0..100
+      sprayed.push Other(a: 0x41414141, b: 0x42424242)
+    hashes.push @s
+    0
+
+hashed := [Hashed('b0'), Hashed('b1')]
+
+hashes: String[]
+
+test "an item's hash that empties its array leaves the item alive, and the hash ends there", ->
+  m: Map<Hashed[], Int>
+  m[hashed] = 1
+  assert hashes == ['b0']
+  assert m.length == 1
+
+describe 'leaving a loop over an array early', ->
+  test 'by a return gives the item', ->
+    first_long := (words: String[]) ->
+      for word in words
+        return word if word != 'a'
+      'none'
+    assert first_long(['a', heap_string('bb'), 'c']) == 'bb'
+
+  test 'by a break or a continue goes on after it', ->
+    var broken = 0
+    for word in ['x', heap_string('y')]
+      break if word == 'x'
+      broken += 1
+    var count = 0
+    seconds: Int[]
+    for xs in [[1], [2, 3]]
+      count += 1
+      continue if xs.length < 2
+      seconds.push xs[1]
+    assert broken == 0
+    assert seconds == [3]
+    assert count == 2
+
+# An item whose deinit may grow the array that holds it.
+class Growing
+  args
+    grows: Bool
+  deinit := ->
+    if @grows
+      growing.push Growing(false) for _ in 0..10
+
+growing := [Growing(true)]
+
+# A set checks the index and finds the items after its value is computed, and releases the old item
+# after storing the new one.
+describe 'a set of an item', ->
+  test 'lets the array grow as its value is computed', ->
+    grow := (xs: Int[]) ->
+      xs.push i for i in 0..100
+      7
+    xs := [1]
+    xs[0] = grow(xs)
+    assert xs[0] + xs.length == 108
+
+  test 'lets the array grow by a deinit that the release of the old item runs', ->
+    growing[0] = Growing(false)
+    assert growing.length == 11
+
+  test 'out of range leaves the item as it was', ->
+    words := [heap_string('a')]
+    assert_throws IndexError('index out of range'), -> words[1] += 'b'
+    assert words == ['a']
+
+class Dropped
+  args
+    n: Int
+  deinit := -> drops.push @n
+
+drops: Int[]
+
+test 'a spread that throws releases the items made before it', ->
+  failing := (n: Int) -> n < 2 then Dropped(n) else throw ValueError('stop')
+  make := -> [Dropped(0), [failing(n) for n in 0..3]...].length  # fmt: skip
+  assert_throws ValueError('stop'), make
+  assert drops == [1, 0, 0]
+
+await run_tests()

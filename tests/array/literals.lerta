@@ -1,0 +1,382 @@
+# The literals of arrays, where their types come from, `Array(n, value)`, spreads, the lines of an
+# index, the types of arrays and their text.
+import parse from 'std:enums'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+interface Named
+  name: String
+
+describe '[]', ->
+  test 'takes its type from an argument, a return and an assignment', ->
+    sizes := (xs: Int[]) -> xs.length
+    make := (): Int[] -> []
+    make_early := (b: Bool): String[] ->
+      return [] if b
+      ['x']
+    var v = [1]
+    v = []
+    assert sizes([]) == 0
+    assert make().is_empty()
+    assert make_early(true).is_empty()
+    assert make_early(false)[0] == 'x'
+    assert v.is_empty()
+
+  test 'takes its type from an item, a push and a case', ->
+    grid := [[1]]
+    grid[0] = []
+    grid.push []
+    chosen: Int[] =
+      case  # fmt: skip
+        when true then []
+        else [1]
+    nested := (): Int[][] -> [[], [1]]
+    assert grid.length == 2
+    assert chosen.is_empty()
+    assert nested()[1][0] == 1
+
+enum Suit
+  CLUBS
+  HEARTS
+
+class Node
+  value := 0
+
+struct Link
+  value: Int
+  next: Link?
+
+struct Point
+  x: Int
+  y: Int
+
+describe 'Array(n, value)', ->
+  test 'makes n copies of the value', ->
+    flags := Array(4, false)
+    counts := Array(3, 7)
+    flags[1] = true
+    counts[0] += 1
+    assert flags == [false, true, false, false]
+    assert counts == [8, 7, 7]
+
+  test 'makes items of the expected item type', ->
+    halves: Float[] = Array(2, 1)
+    small: Int32[] = Array(3, -2)
+    bytes: Byte[] = Array(2, 0xFF)
+    thirds: Float32[] = Array(2, 0.25)
+    assert halves == [1.0, 1.0]
+    assert small == [-2, -2, -2]
+    assert bytes == [255, 255]
+    assert thirds == [0.25, 0.25]
+
+  test 'makes an array of its own each time', ->
+    rounds: Int[][]
+    for round in 0..3
+      fresh := Array(2, round)
+      fresh[0] += 10
+      rounds.push fresh
+    assert rounds == [[10, 0], [11, 1], [12, 2]]
+
+  test 'takes an n computed as the program runs', ->
+    counts := [1, 2, 3]
+    assert Array(counts.length * 2, 'x').length == 6
+
+  test 'makes copies of a value that may be shared', ->
+    names := Array(3, 'a')
+    names[2] = 'b'
+    assert names == ['a', 'a', 'b']
+    assert [point.x + point.y for point in Array(2, Point(x: 1, y: 2))] == [3, 3]
+    assert [word for (_, word) in Array(2, (1, 'one'))] == ['one', 'one']
+    assert [line.x + line.y for line in Array(2, { x: 3, y: 4 })] == [7, 7]
+    assert
+      [link.value for link in Array(2, Link(value: 1, next: { value: 2, next: nil }))] == [1, 1]
+    assert Array(2, Suit.HEARTS) == [HEARTS, HEARTS]
+
+  test 'makes copies of nil', ->
+    maybe: String?[] = Array(2, nil)
+    nodes: Node?[] = Array(2, nil)
+    nodes[0] = Node()
+    values := [
+      for node in nodes
+        node then node.value else -1
+    ]
+    assert values == [0, -1]
+    assert [word else 'nil' for word in maybe] == ['nil', 'nil']
+
+  test 'makes none, which grows', ->
+    none := Array(0, 'x')
+    grown := Array(1, 5)
+    assert none.is_empty()
+    none.push 'y'
+    grown.push 6 for _ in 0..3
+    assert none == ['y']
+    assert grown == [5, 6, 6, 6]
+
+  test 'makes an optional array and an Iterable', ->
+    maybe_counts: Int[]? = Array(2, 0)
+    nines: Iterable<Int> = Array(2, 9)
+    assert maybe_counts! == [0, 0]
+    assert [nine for nine in nines] == [9, 9]
+
+  test 'of a negative n throws', ->
+    suffix := 'a'
+    assert Array(0, 'x' + suffix).is_empty()
+    message := 'an array of a negative length'
+    assert_throws ValueError(message), -> Array(-1, 'x' + suffix)
+    assert_throws ValueError(message), -> Array(-1, 0)
+
+  test 'is indexed in loops that run to n, a constant or a value known as the program runs', ->
+    marked := (n: Int, step: Int) ->
+      flags := Array(n, false)
+      var j = 0
+      while j < n
+        flags[j] = true
+        j += step
+      var count = 0
+      for i in 0..n
+        count += 1 if flags[i]
+      count
+    assert marked(10, 3) == 4
+    assert marked(0, 1) == 0
+    assert marked(['a', 'b', 'c', 'd', 'e'].length * 1000, 7) == 715
+
+describe 'the lines of an index', ->
+  test 'continue it', ->
+    xs := [1, 2, 3, 4]
+    a := 1
+    # fmt: off
+    assert xs[a +
+      1] == 3
+    assert xs[
+      a
+    ] == 2
+    # fmt: on
+
+  test 'end a key before its default, as a comma does', ->
+    m: Map<String, Int>
+    # fmt: off
+    m[
+      'k'
+      default: 3
+    ] += 1
+    # fmt: on
+    assert m['k']! == 4
+
+  # fmt: off
+  test 'may end after a range without an end', -> assert [1, 2][1..
+  ] == [2]
+
+# fmt: on
+
+describe 'a literal where an optional array is expected', ->
+  test 'takes its item type from a declaration', ->
+    bytes: Byte[]? = [1, 255]
+    none: Int[]? = []
+    nested: Int[][]? = [[], [1]]
+    spread: Byte[]? = [bytes!..., 2]
+    assert (bytes else []).length == 2
+    assert (none else [1]).is_empty()
+    assert (nested else []).length == 2
+    assert (spread else []).length == 3
+
+  test 'takes its item type from an argument and a return', ->
+    count := (xs: Byte[]?) -> (xs else []).length
+    made := (): Byte[]? -> [4]
+    assert count([3]) == 1
+    assert (made() else []).length == 1
+
+class Countdown
+  args
+    from: Int
+  iter := -> (@from - i for i in 0..@from)
+
+struct Dog: Named
+  name := 'dog'
+
+describe 'a spread', ->
+  test 'puts the items of an array among others', ->
+    first := [1, 2]
+    rest := [3]
+    words := ['b', 'c']
+    nested := [[1], [2, 3]]
+    empty: Int[]
+    xs := [1, 2]
+    make := (more: Int[]) -> [xs..., more...]
+    assert [first..., 0, rest...].length == 4
+    assert ["#{n}" for n in [first..., rest...]].join(',') == '1,2,3'
+    assert ['a', words..., 'd'].join(',') == 'a,b,c,d'
+    assert [nested..., [4]].length == 3
+    assert [empty...].is_empty()
+    assert [[xs...]..., 9].length == 3
+    assert make([5]).length == 3
+
+  test 'puts the items of an Iterable', ->
+    words := ['b', 'c']
+    assert [(w for w in words when w != 'b')..., 'x'].join(',') == 'c,x'  # fmt: skip
+    assert ["#{n}" for n in [Countdown(3)..., 0]].join(',') == '3,2,1,0'
+
+  test 'may be an item on a line of its own', ->
+    first := [1, 2]
+    rest := [3]
+    ranged := [  # fmt: skip
+      first...
+      rest...
+    ]
+    assert ranged.length == 3
+
+  test 'takes its item type from what is expected', ->
+    bytes: Byte[] = [b'a'..., 0x21]
+    named: Named[] = [[Dog()]...]
+    small: Int8[] = [[1, 2]..., 3]
+    deep: Int8[] = [[1, [2]...]..., 3]
+    give := (): Int8[] -> [[1, 2]...]
+    c: Byte = 3
+    before: Byte[] = [c, [1, 2]...]
+    assert bytes.to_binary().text()! == 'a!'
+    assert named[0].name == 'dog'
+    assert small.length == 3
+    assert deep.length == 3
+    assert give().length == 2
+    assert [[1, 2]..., c].length + before.length == 6
+
+  test 'takes its item type from the other items', ->
+    n: Int8 = 2
+    c: Byte = 3
+    assert n in [[1, 2]..., 3]
+    assert [[2.5]..., 1][1] / 2 == 0.5
+    assert [[1]..., 2.5][0] / 2 == 0.5
+    assert n in [[]..., 2]
+    assert c in [[b'a']..., 3]
+    assert [[1, 2]..., 3][0] + 1000 == 1001
+
+enum Hue
+  red
+  'light blue'
+
+enum Size
+  small
+  large
+
+enum Mark
+  "it's"
+  '('
+
+struct P
+  v: Int
+  to_literal := -> "P(v: #{@v})"
+
+struct A
+  x: Int
+
+struct B
+  y: Int
+
+text_of := <T: Literal>(xs: T[]) -> xs.to_string()
+
+describe 'the text of an array', ->
+  test 'writes its items as literals', ->
+    empty: Int[]
+    assert [1, 2, 3].to_string() == '[1, 2, 3]'
+    assert [[1, 2], [], [3]].to_string() == '[[1, 2], [], [3]]'
+    assert [true, false].to_string() == '[true, false]'
+    assert [0.5, -1.0].to_string() == '[0.5, -1.0]'
+    assert [b'a'[0], 255.to_byte()!].to_string() == '[97, 255]'
+    assert empty.to_string() == '[]'
+    assert [1e300, 1e-300, 0.1 + 0.2].to_string() == '[1e+300, 1e-300, 0.30000000000000004]'
+
+  # '...' if it can be, and otherwise "..." with escapes.
+  test 'writes a String as a literal that gives it', ->
+    strings := ['a', "it's", "a\nb\tc\r", 'back\\slash', 'x#{1}y', "q\"", "\u{1}\u{7F}\0", 'é']  # fmt: skip
+    assert strings.to_string() == '''
+      ['a', "it's", "a\nb\tc\r", 'back\\slash', 'x#{1}y', 'q"', "\u{1}\u{7F}\0", 'é']'''
+    assert [["it's"], ['b']].to_string() == "[[\"it's\"], ['b']]"
+
+  test 'writes enum members by their names, as literals where they need to be', ->
+    assert [Hue.red, parse<Hue>('light blue')!].to_string() == "[red, 'light blue']"
+    assert [Size.small, large].to_string() == '[small, large]'
+    assert [[Size.large]].to_string() == '[[large]]'
+    assert [parse<Mark>("it's")!, parse<Mark>('(')!].to_string() == "[\"it's\", '(']"
+    assert [[Hue.red], [parse<Hue>('light blue')!]].to_string() == "[[red], ['light blue']]"
+
+  test 'writes the items of arrays of arrays', ->
+    nested_empty: Int[][] = [[]]
+    assert nested_empty.to_string() == '[[]]'
+    assert [[true], [false]].to_string() == '[[true], [false]]'
+    assert [[0.5]].to_string() == '[[0.5]]'
+    assert [[b'a'[0]]].to_string() == '[[97]]'
+
+  test 'is interpolated', -> assert "#{[1]} and #{['s']}" == "[1] and ['s']"
+
+  test 'writes the items of a type with a to_literal of its own by it', ->
+    assert [P(1)].to_string() == '[P(v: 1)]'
+
+  test 'writes nil, and the members of a union', ->
+    optionals: String?[] = ['a', nil]
+    members: (A | B)[] = [A(1)]
+    assert optionals.to_string() == "['a', nil]"
+    assert members.to_string() == '[A(x: 1)]'
+
+  test 'is written for a type parameter', -> assert text_of([1]) == '[1]'
+
+class ClassA
+  args
+    x: Int
+
+class ClassB
+  args
+    y: Int
+
+extend<T> T[]
+  second := (): T -> @[1]
+
+first_of := <T>(xs: T[]): T -> xs[0]
+
+# `T[]` is an array of T, and `T[]?` an optional array.
+describe 'the type of an array', ->
+  test 'is of any type of item', ->
+    ints: Int[] = [1, 2]  # fmt: skip
+    grid: Int[][] = [[1], [2, 3]]  # fmt: skip
+    pairs: (Int, String)[] = [(1, 'one')]  # fmt: skip
+    doubles: ((Int) -> Int)[] = [(n) -> n * 2]
+    members: (ClassA | ClassB)[] = [ClassA(4), ClassB(5)]
+    values := [
+      for member in members
+        case member
+          when ClassA then member.x
+          when ClassB then member.y
+    ]
+    assert ints.second() == 2
+    assert grid[1].second() == 3
+    assert ["#{n} #{name}" for (n, name) in pairs] == ['1 one']
+    assert doubles[0](21) == 42
+    assert values == [4, 5]
+
+  test 'is optional, or of optional items', ->
+    absent: Int[]? = nil
+    nested: Int[][]? = [[6]]
+    optional_lists: Int[]?[] = [nil, [8]]
+    triple := (n: Int) -> n * 3
+    maybe_functions: ((Int) -> Int)?[] = [nil, triple]
+    assert absent?.length else -1 == -1
+    assert nested?.length else -1 == 1
+    assert optional_lists[1]?.length else -1 == 1
+    results: Int[]
+    results.push function(2) if function := maybe_functions[1]
+    assert results == [6]
+
+  test 'is written as a return type and a type argument', ->
+    to_list := (n: Int): Int[] -> [n]  # fmt: skip
+    assert to_list(7)[0] == 7
+    assert first_of<String[]>([['a']])[0] == 'a'
+
+# An array is a member of a union, held as it is, with no box, which a test and a cast tell from
+# a class.
+test 'an array in a union is told from a class by a test and a cast', ->
+  u: ClassA | Int[] = [1, 2]
+  lengths: Int[]
+  lengths.push u.length if u is Int[]
+  assert lengths == [2]
+  assert (u as Int[]!).length == 2
+  assert (u as ClassA?)?.x else 0 == 0
+  assert u is not ClassA
+
+await run_tests()

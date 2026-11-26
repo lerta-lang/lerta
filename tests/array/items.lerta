@@ -1,0 +1,463 @@
+# The items of arrays of each kind: their sizes, their equality, optional ones and Strings.
+import decode_json, encode_json from 'std:json'
+import sleep from 'std:time'
+import heap_string from '../lib/heap'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+enum Color
+  RED
+  GREEN
+
+interface Named
+  name: String
+
+describe 'Byte and Bool items', ->
+  test 'that are Bytes are read and written past the growth of the array', ->
+    bytes: Byte[]
+    bytes.push i.to_byte()! for i in 250..256
+    bytes.push 0
+    bytes[1] = 7
+    assert bytes.pop() == 0
+    assert bytes == [250, 7, 252, 253, 254, 255]
+    assert bytes.to_binary().length == 6
+
+  test 'that are Bools are read and written', ->
+    flags := [true, false, true, true, false]
+    flags[0] = false
+    assert not flags.pop()
+    assert flags == [false, false, true, true]
+    assert [true] == [true]
+
+  test 'are the keys and values of a map', ->
+    counts: Map<Byte, Bool> = { b'a': true, b'b': false }
+    flag_keys: Map<Bool, Byte> = { true: 1, false: 2 }
+    assert counts.keys().to_array() == [97, 98]
+    assert not counts[b'b'] else true
+    assert flag_keys.keys().to_array() == [true, false]
+
+  test 'make arrays that are keys of a map and compare', ->
+    by_bytes: Map<Byte[], Int>
+    bytes_of := (text: String) -> [b for b in text.binary]
+    by_bytes[bytes_of('ab')] = 1
+    by_bytes[bytes_of('ac')] = 2
+    assert by_bytes[bytes_of('ac')] else 0 == 2
+    assert bytes_of('ab') != bytes_of('ac')
+    assert [[true, false]] != [[true, true]]
+
+interface Shape
+  area: () -> Int
+
+struct Square: Shape
+  side: Int
+  area := -> @side * @side
+
+# Arrays and map values compare and hash their items through the runtime, which gives each form of
+# item as its word or by its address.
+describe 'equality of items', ->
+  optionals := (): Int?[] -> [1, nil]
+  pairs := -> [(1, 'a')]
+  flagged := (): (Int, Int)?[] -> [(1, 2), nil]
+  nil_by_null := (): (String, Int)?[] -> [('c', 1), nil]
+
+  test 'compares integers, words and references', ->
+    small: Int8[] = [3, -1]
+    assert [1, 2] == [1, 2]
+    assert [1, 2] != [2, 1]
+    assert [1.5] == [1.5]
+    assert [b'a'] == [b'a']
+    assert ['a', 'b'] == ['a', 'b']
+    assert ['a'] != ['b']
+    assert small == [3, -1]
+    assert [true, false] == [true, false]
+    assert [true] != [false]
+    assert [1] != [1, 2]
+
+  test 'compares optional values, and values in place and in a box', ->
+    empty: Int[]
+    assert optionals() == [1, nil]
+    assert optionals() != [nil, 1]
+    assert pairs() == [(1, 'a')]
+    assert pairs() != [(1, 'b')]
+    assert flagged() == [(1, 2), nil]
+    assert nil_by_null() == [('c', 1), nil]
+    assert empty == []
+
+  test 'hashes the items', ->
+    assert Set([[1, 2], [1, 2], [2]]).length == 2
+    assert Set([['a'], ['a'], ['b']]).length == 2
+    assert Set([optionals(), [1, nil]]).length == 1
+    assert Set([pairs(), [(1, 'a')]]).length == 1
+    assert Set([flagged(), [(1, 2), nil]]).length == 1
+    assert Set([nil_by_null(), [('c', 1), nil]]).length == 1
+
+  test 'compares the values of maps', ->
+    counts := { 'a': 1 }
+    names := { 1: 'x' }
+    maybe: Map<String, Int?> = { 'a': nil }
+    flagged_by_name: Map<String, (Int, Int)?> = { 'a': nil }
+    small_by_name: Map<String, Int8> = { 'a': -1 }
+    assert counts == { 'a': 1 }
+    assert counts != { 'a': 2 }
+    assert names == { 1: 'x' }
+    assert names != { 1: 'y' }
+    assert maybe == { 'a': nil }
+    assert { 'a': (1, 'b') } == { 'a': (1, 'b') }
+    assert flagged_by_name == { 'a': nil }
+    assert small_by_name == { 'a': -1 }
+
+class Tag
+  args
+    name: String
+
+struct Label
+  name: String
+
+# Items of every kind are read, written and pushed in place: Floats, enums, objects, and interface
+# values, which the array retains and releases as they are replaced, even by themselves.
+describe 'items of each kind', ->
+  test 'are interface values of a struct, set, pushed and popped', ->
+    shapes: Shape[] = [Square(2), Square(3)]
+    shapes.push Square(4)
+    shapes[0] = Square(5)
+    assert [shape.area() for shape in shapes] == [25, 9, 16]
+    assert shapes.pop().area() == 16
+
+  test 'are Floats', ->
+    floats := [1.5, -2.0]
+    floats[1] = floats[0] * 2.0
+    floats.push floats[1] + 1.0
+    assert floats == [1.5, 3.0, 4.0]
+
+  test 'are enum members', ->
+    colors := [Color.RED]
+    colors[0] = GREEN
+    colors.push RED
+    assert colors == [GREEN, RED]
+
+  test 'are objects, replaced by themselves', ->
+    tags := [Tag(heap_string('a'))]
+    tags[0] = tags[0]
+    assert tags[0].name == 'a'
+    tags[0] = Tag(heap_string('b'))
+    tags.push tags[0]
+    assert tags[0].name + tags[1].name == 'bb'
+
+  test 'are interface values, replaced by themselves and taken from another array', ->
+    tags := [Tag(heap_string('b'))]
+    names: Named[] = [Tag(heap_string('c')), Label(heap_string('d'))]
+    names[1] = names[1]
+    names[0] = names[1]
+    assert names[0].name + names[1].name == 'dd'
+    names.push tags[0]
+    names.push Label(heap_string('q'))
+    names.push Label("#{i}") for i in 0..10
+    assert names[2].name + names[3].name == 'bq'
+    assert names.length == 14
+
+interface Titled
+  name: () -> String
+
+struct Cat
+  id: Int
+  name := -> "cat #{@id}"
+
+# Writing the items of an array or the values of a map in a loop leaves the array's length and its
+# other items as they were, for items of each size.
+describe 'items written in a loop', ->
+  test 'are Bools', ->
+    flags := [false for _ in 0..6]
+    for i in 0..flags.length
+      if flags.length == 6
+        flags[i] = i % 2 == 0
+    assert flags == [true, false, true, false, true, false]
+
+  test 'are Int32s and Float32s', ->
+    small: Int32[] = [0, 0, 0]
+    halves: Float32[] = [0.0, 0.0]
+    for i in 0..small.length
+      small[i] = (i * 3).to_int32()!
+    for i in 0..halves.length
+      halves[i] = (i.to_float() / 2.0).to_float32()
+    assert small == [0, 3, 6]
+    assert halves == [0.0, 0.5]
+
+  test 'are Ints', ->
+    counts := [0, 0, 0, 0]
+    for i in 0..10
+      counts[i % 4] += i
+    assert counts == [12, 15, 8, 10]
+
+  test 'are Strings', ->
+    words := ['a', 'b']
+    for i in 0..words.length
+      words[i] = words[i] + words[1 - i]
+    assert words == ['ab', 'bab']
+
+  test 'are interface values', ->
+    named: Titled[] = [Cat(1), Cat(2)]
+    for i in 0..named.length
+      named[i] = Cat(named.length + i)
+    assert [each.name() for each in named] == ['cat 2', 'cat 3']
+
+  test 'are the values of a map', ->
+    totals := { 'x': 0, 'y': 0 }
+    for word in ['x', 'y', 'x']
+      totals[word] = totals[word]! + totals.length
+    assert ["#{word}=#{total}" for (word, total) in totals] == ['x=4', 'y=2']
+
+struct Person
+  name: String
+
+shown_named := (items: Named?[]) -> [item?.name else 'nil' for item in items].join(',')
+
+describe 'optional interface items', ->
+  people := ->
+    var people: Named?[] = [nil, Person('Ann')]
+    people.push nil
+    people.push Person('Bob')
+    people[0] = Person('Cy')
+    people
+
+  test 'are written and read', -> assert shown_named(people()) == 'Cy,Ann,nil,Bob'
+
+  test 'are popped and sliced', ->
+    popped := people()
+    assert popped.pop()?.name == 'Bob'
+    assert shown_named(popped[1..]) == 'Ann,nil'
+    assert [person for person in popped when person != nil].length == 2
+
+  test 'are filled and inserted', ->
+    filled: Named?[] = Array(3, nil)
+    filled[1] = Person('Di')
+    inserted := people()
+    inserted.insert 1, nil
+    nested: Named?[][] = [inserted, filled]
+    assert shown_named(filled) == 'nil,Di,nil'
+    assert
+      ["#{i} #{person?.name else 'nil'}" for person at i in inserted] ==
+        ['0 Cy', '1 nil', '2 Ann', '3 nil', '4 Bob']
+    assert nested[1][1]?.name == 'Di'
+
+  test 'are mapped and made', ->
+    found := (name: String): Named? -> name.is_empty() then nil else Person(name)
+    assert people().iter().map((person) -> person != nil).to_array() == [true, true, false, true]
+    assert shown_named([found(name) for name in ['Ed', '']]) == 'Ed,nil'
+
+shown := <T: Stringable>(items: T?[]) -> [item?.to_string() else 'nil' for item in items]
+
+# Arrays of optional values that are not references: numbers, Bool, Char and enums.
+describe 'optional items', ->
+  ints := ->
+    ints: Int?[] = [1, nil, 3]
+    ints.push nil
+    ints[0] = nil
+    ints[1] = 7
+    ints
+
+  test 'are written and read', ->
+    given: Int?[] = [1, nil, 3]
+    assert shown(given) == ['1', 'nil', '3']
+    assert shown(ints()) == ['nil', '7', '3', 'nil']
+
+  test 'are popped and looped over', ->
+    popped := ints()
+    assert popped.pop() == nil
+    assert shown(popped) == ['nil', '7', '3']
+    assert [n else -1 for n in popped] == [-1, 7, 3]
+
+  test 'are of each kind', ->
+    bytes: Byte?[] = [1, nil]
+    bools: Bool?[] = [true, nil, false]
+    chars: Char?[] = ['a', nil]
+    floats: Float?[] = [1.5, nil]
+    colors: Color?[] = [nil, GREEN]
+    assert shown([byte.hex_value() for byte in b'0x']) == ['0', 'nil']
+    assert shown(bytes) == ['1', 'nil']
+    assert shown(bools) == ['true', 'nil', 'false']
+    assert shown(chars) == ['a', 'nil']
+    assert shown(floats) == ['1.5', 'nil']
+    assert shown(colors) == ['nil', 'GREEN']
+
+  test 'are compared and hashed', ->
+    a: Int?[] = [1, nil]
+    b: Int?[] = [1, nil]
+    c: Int?[] = [nil, 1]
+    seen: Set<Int?[]>
+    seen.add a
+    assert a == b
+    assert a != c
+    assert a.hash() == b.hash()
+    assert b in seen
+    assert c not in seen
+
+  test 'are found and sorted by the methods of std', ->
+    some := ints()
+    some.pop()
+    assert some.contains(nil)
+    assert 5 not in some
+    assert shown(some.sorted((x, y) -> (x else -1).compare(y else -1))) == ['nil', '3', '7']
+
+  test 'are filled, sliced, reversed and appended', ->
+    none: Int? = nil
+    filled := Array(3, none)
+    assert shown(filled) == ['nil', 'nil', 'nil']
+    filled[1] = 5
+    var appended: Int?[] = [1]
+    appended.append filled
+    assert shown(filled) == ['nil', '5', 'nil']
+    assert shown(filled[1..]) == ['5', 'nil']
+    assert shown(filled.reversed()) == ['nil', '5', 'nil']
+    assert shown(appended) == ['1', 'nil', '5', 'nil']
+
+  test 'are converted to JSON and from it', ->
+    counts: Int?[] = [1, nil, 2]
+    assert encode_json(counts) == '[1,null,2]'
+    assert shown(decode_json<Int?[]>('[null, 4, null]')) == ['nil', '4', 'nil']
+    assert shown(decode_json<Bool?[]>('[true, null]')) == ['true', 'nil']
+
+  test 'are read in a function that a value of the array outlives', ->
+    last_of := (items: Float?[]) -> items[items.length - 1]?.to_string() else 'none'
+    nested: Int?[][] = [[nil], [1, nil]]
+    assert last_of([nil, 2.5]) == '2.5'
+    assert [shown(items) for items in nested] == [['nil'], ['1', 'nil']]
+
+  # Items narrower than a word, moved by the runtime.
+  test 'narrower than a word are popped, appended, sliced, reversed, compared and found', ->
+    var small: Byte?[] = [1, nil, 3]
+    other: Byte?[] = [1, nil, nil, 8]
+    assert small.pop() == 3
+    assert shown(small) == ['1', 'nil']
+    small.append [nil, 9]
+    assert shown(small) == ['1', 'nil', 'nil', '9']
+    assert shown(small[1..]) == ['nil', 'nil', '9']
+    assert shown(small.reversed()) == ['9', 'nil', 'nil', '1']
+    assert small != other
+    assert small.hash() != other.hash()
+    assert 9 in small
+    assert shown(small.sorted((x, y) -> (x else 0).compare(y else 0))) == ['nil', 'nil', '1', '9']
+
+  test 'narrower than a word are filled, reversed, sliced and popped', ->
+    yes: Bool? = true
+    chars: Char?[] = [nil, 'b']
+    halves: Float32?[] = [nil, 0.5]
+    assert shown(Array(2, yes)) == ['true', 'true']
+    assert shown(chars.reversed()) == ['b', 'nil']
+    assert shown(halves[1..]) == ['0.5']
+    assert shown([chars.pop(), chars.pop()]) == ['b', 'nil']
+
+  test 'are the value of a Promise', ->
+    maybe := (n: Int) ->
+      await sleep(0)
+      n > 0 then n
+    assert await maybe(4) == 4
+    assert await maybe(0) == nil
+
+  test 'pop of none throws', ->
+    empty: Int?[]
+    assert_throws IndexError('pop from an empty array'), -> empty.pop()
+
+later_int16 := (): Promise<Int16> ->
+  await sleep(0)
+  -32768
+
+# Arrays, maps, sets and promises hold each integer type at its own size: the items keep their
+# bounds and signs through each operation.
+describe 'integers of each size', ->
+  int8s := (): Int8[] -> [-128, -1, 0, 127]
+  int16s := (): Int16[] -> [-32768, -1, 0, 32767]
+  int32s := (): Int32[] -> [-2147483648, -1, 0, 2147483647]
+  uint16s := (): UInt16[] -> [0, 1, 65535]
+  uint32s := (): UInt32[] -> [0, 1, 4294967295]
+
+  test 'keep their bounds in an array', ->
+    assert int8s().to_string() == '[-128, -1, 0, 127]'
+    assert int16s().to_string() == '[-32768, -1, 0, 32767]'
+    assert int32s().to_string() == '[-2147483648, -1, 0, 2147483647]'
+    assert uint16s().to_string() == '[0, 1, 65535]'
+    assert uint32s().to_string() == '[0, 1, 4294967295]'
+
+  test 'keep their bounds through each operation', ->
+    changed := int16s()
+    changed.push -2
+    changed[0] = 12345
+    assert changed.pop() == -2
+    assert changed[0] == 12345
+    assert changed[1] == -1
+    assert changed.length == 4
+    assert int8s() == [-128, -1, 0, 127]
+    assert int8s() != [-128, -1, 0, 126]
+    assert [x.to_int() * 2 for x in int32s()] == [-4294967296, -2, 0, 4294967294]
+    assert [x for x in uint32s() when x > 1] == [4294967295]
+
+  test 'keep their bounds in a map, a set and a Promise', ->
+    counts: Map<Int16, Int8>
+    seen: Set<UInt16>
+    by_array: Map<Int8[], String> = { [-1, 2]: 'pair' }
+    counts[-300] = -5
+    counts[300] = 5
+    seen.add 65535
+    seen.add 1
+    assert counts[-300] == -5
+    assert counts[300] == 5
+    assert counts[1] == nil
+    assert counts.keys().to_array() == [-300, 300]
+    assert 65535 in seen
+    assert 0 not in seen
+    assert [x for x in seen] == [65535, 1]
+    assert by_array[[-1, 2]]! == 'pair'
+    assert await later_int16() == -32768
+
+  # Through removals and the rebuild that compacts the entries.
+  test 'come back from keys() as they went in', ->
+    wide: Map<UInt32, Int32>
+    small: Map<Int8, Int32>
+    edges: Int8[] = [-128, -1, 0, 1, 127]
+    middle: Int8[] = [-1, 0, 1]
+    negatives := Set<Int32>([-2147483648, -7, 7])
+    wide[4294967295] = -2147483648
+    wide[0] = 1
+    for k in edges
+      small[k] = k.to_int32() * -1000
+    small.remove k for k in middle
+    small[i.to_int8()!] = -i.to_int32()! for i in 2..40
+    negatives.remove 7
+    assert wide[4294967295] == -2147483648
+    assert wide[0] == 1
+    assert wide.keys().to_array() == [4294967295, 0]
+    assert small[-128] == 128000
+    assert small[127] == -127000
+    assert small[39] == -39
+    assert small.keys().to_array().length == 40
+    assert ["#{k}: #{v}" for (k, v) in small when k < 0] == ['-128: 128000']
+    assert [x for x in negatives] == [-2147483648, -7]
+
+# Arrays of Strings retain their items and release them when dropped or replaced.
+describe 'Strings', ->
+  test 'are pushed, written and popped', ->
+    words := ['a', heap_string('b'), 3.to_string()]
+    words.push "#{4}"
+    words[0] = heap_string('z')
+    assert words.join('-') == 'z-b-3-4'
+    assert words.pop() == '4'
+    assert words.join() == 'zb3'
+
+  test 'are joined', ->
+    lines: String[]
+    parts: String[]
+    lines.push "line #{i}" for i in 0..3
+    assert lines == ['line 0', 'line 1', 'line 2']
+    assert lines.join(', ') == 'line 0, line 1, line 2'
+    assert parts.join(',').is_empty()
+
+  test 'are held by an array that two names share', ->
+    lines := ['a', 'b', 'c']
+    copy := lines
+    copy.push 'shared'
+    assert lines.length == 4
+
+  test 'are pushed onto an array that an array holds', ->
+    grid: String[][] = [[], ['x']]
+    grid[0].push('y')
+    assert grid[0][0] + grid[1][0] == 'yx'
+
+await run_tests()
