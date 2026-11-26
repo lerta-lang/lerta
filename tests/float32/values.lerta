@@ -1,0 +1,255 @@
+# Float32s: floats of 32 bits, which a literal is where one is expected; their arithmetic in 32
+# bits, their edges and infinities, their text, and to_fixed; and Float32s through functions,
+# structs, optionals, globals and keys.
+import INFINITY from 'std:math'
+import sleep from 'std:time'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+INFINITY_32 := INFINITY.to_float32()
+
+# Globals, which are no constants, as only integer and String literals are.
+TENTH_32: Float32 = 0.1
+BIG_32: Float32 = 3.4028234e38
+
+struct Point
+  x: Float32
+
+struct Pair<T>
+  first: T
+  second: T
+
+extend Float32
+  doubled := -> @ * 2
+
+# A C function that takes and gives a Float32 as a float.
+extern sqrtf as square_root: (Float32) -> Float32
+
+# The texts of the Float32s, which tell -0.0 from 0.0.
+texts_of := (xs: Float32[]) -> [x.to_string() for x in xs]
+
+# The first of the items, through a type parameter.
+first := <T>(items: T[]) -> items[0]
+
+# The second of the two, of the type that both take.
+pick := <T>(x: T, y: T) -> y
+
+describe 'a Float32', ->
+  test 'is a literal where one is expected, and its arithmetic is in 32 bits', ->
+    tenth: Float32 = 0.1
+    three: Float32 = 3
+    assert
+      [tenth, three, tenth + three, tenth * three, three - tenth, three / 2, -tenth] ==
+        [0.1, 3.0, 3.1, 0.3, 2.9, 1.5, -0.1]
+    assert tenth == 0.1
+    differs := tenth != 0.1
+    assert not differs
+    assert tenth < three
+    assert not tenth >= three
+
+  test 'has a largest finite value, a least positive one, and both zeros', ->
+    edges: Float32[] = [3.4028234e38, -3.4028234e38, 1e-45, 0.0, -0.0]
+    assert texts_of(edges) == ['3.4028235e+38', '-3.4028235e+38', '1e-45', '0.0', '-0.0']
+    largest: Float32 = 340282346638528859811704183484516925440
+    assert largest == edges[0]
+
+  # Just below the halfway point to the next power of two.
+  test 'is the largest Float32 for a literal that rounds to it', ->
+    near: Float32 = 3.40282356e38
+    assert near == 3.4028234e38
+
+  # Through a double, this one would round to the double halfway between 1.0 and the next Float32,
+  # and then down to 1.0.
+  test 'rounds a literal to a Float32 at once', ->
+    rounded: Float32 = 1.0000000596046447753906250000001
+    assert rounded.to_string() == '1.0000001'
+
+  test 'rounds a literal too small to its least value, or to zero', ->
+    tiny: Float32[] = [8e-46, 7e-46, -1e-46]
+    assert texts_of(tiny) == ['1e-45', '0.0', '-0.0']
+
+  # Without throwing.
+  test 'rounds a result too small toward zero', ->
+    least: Float32 = 1e-45
+    assert texts_of([least / 2, -least / 4]) == ['0.0', '-0.0']
+
+  test 'is a hexadecimal literal where one is expected', ->
+    hex: Float32 = 0x10
+    assert hex == 16.0
+
+  test 'goes to and from a C function as a float', ->
+    assert square_root(0.25) == 0.5
+    assert square_root(2.25) == 1.5
+
+  test 'is assigned by compound assignments', ->
+    tenth: Float32 = 0.1
+    var total: Float32 = 1
+    total += 0.5
+    total *= tenth
+    assert total == 0.15
+
+  test 'is held in 4 bytes by an array, through each operation', ->
+    xs: Float32[] = [0.25]
+    xs.push -1.5
+    xs[0] += 1
+    assert xs.pop() == -1.5
+    assert xs[0] == 1.25
+    assert [x * 2 for x in xs][0] == 2.5
+
+  test 'is held by a struct and an optional', ->
+    maybe: Float32? = Point(2.5).x
+    none: Float32? = nil
+    is_half := maybe == 2.5
+    is_set := maybe != nil
+    assert is_half
+    assert is_set
+    assert none == nil
+
+  test 'that is a global is read and worked out in 32 bits', ->
+    assert TENTH_32 + TENTH_32 == 0.2
+    assert BIG_32 * 2 == INFINITY_32
+
+  test 'passes through functions, generics, an extend and a promise', ->
+    halve := (x: Float32): Float32 -> x / 2
+    xs: Float32[] = [1.25]
+    assert halve(first(xs)) == 0.625
+    tenth: Float32 = 0.1
+    assert tenth.doubled() == 0.2
+    later := (): Promise<Float32> ->
+      await sleep(0)
+      0.75
+    assert await later() == 0.75
+
+describe 'a Float32 as a key', ->
+  test 'of a map is one for -0.0 and 0.0', ->
+    counts: Map<Float32, Int>
+    counts[0.0] = 1
+    counts[-0.0] = 2
+    assert texts_of(counts.keys().to_array()) == ['0.0']
+    assert counts[0.0] == 2
+
+  test 'is one item of a set', ->
+    halves := Set<Float32>([0.5, 0.5, 0.25])
+    assert [x for x in halves] == [0.5, 0.25]
+
+  test 'is part of a key in an array, a tuple and a struct', ->
+    pairs: Map<Float32[], String> = { [1.5, 2.5]: 'pair' }
+    assert pairs[[1.5, 2.5]] == 'pair'
+    by_tuple: Map<(Float32, Int), String> = { (-0.0, 1): 'zero' }
+    assert by_tuple[(0.0, 1)] == 'zero'
+    by_point := { Point(0.5): 'half' }
+    assert by_point[{ x: 0.5 }] == 'half'
+
+describe 'a float literal', ->
+  # As an integer literal does.
+  test 'takes its type from what it meets', ->
+    tenth: Float32 = 0.1
+    three: Float32 = 3
+    assert texts_of([1.5 + tenth, -1.5 * 2.0 + three, pick(three, 2.5)]) == ['1.6', '0.0', '2.5']
+    mixed := [1.5, tenth]
+    xs: Float32[] = [1.25]
+    assert [mixed[0], [x for x in xs][0]] == [1.5, 1.25]
+    assert 1.25 in xs
+    assert xs == [1.25]
+    assert xs != [1.5]
+    nested: Float32[][] = [[0.5], []]
+    assert nested == [[0.5], []]
+
+  test 'makes the integer literals it meets Floats where nothing else decides', ->
+    pair := Pair(first: 1, second: 2.5)
+    floats := [[1, 1.5][0], pick(1, 2.5), pair.first, 9223372036854775808 + 0.5]
+    assert floats.to_string() == '[1.0, 2.5, 1.0, 9.223372036854776e+18]'
+
+describe 'the comparisons of Float32s', ->
+  # As a Float is.
+  test 'is Comparable and Hashable', ->
+    tenth: Float32 = 0.1
+    three: Float32 = 3
+    assert
+      [tenth.compare(three), three.compare(tenth), tenth.compare(0.1)] == [LESS, GREATER, EQUAL]
+    negative: Float32 = -1.5
+    assert negative.compare(-0.5) == LESS
+    also_tenth: Float32 = 0.1
+    assert tenth.equals(0.1)
+    assert tenth.hash() == also_tenth.hash()
+
+  test 'takes -0.0 for 0.0', ->
+    zero: Float32 = 0.0
+    negative_zero: Float32 = -0.0
+    assert zero.compare(-0.0) == EQUAL
+    assert zero.equals(-0.0)
+    assert zero.hash() == negative_zero.hash()
+
+describe 'the text of a Float32', ->
+  test 'is the fewest digits that read back as it', ->
+    tenth: Float32 = 0.1
+    assert tenth.to_string() == '0.1'
+    assert "#{tenth} of #{tenth.to_float()}" == '0.1 of 0.10000000149011612'
+    third: Float32 = 1.0 / 3.0
+    assert [third.to_string(), (1.0 / 3.0).to_string()] == ['0.33333334', '0.3333333333333333']
+
+  test 'of an array writes each as its text', ->
+    edges: Float32[] = [3.4028234e38, -3.4028234e38, 1e-45, 0.0, -0.0]
+    assert edges.to_string() == '[3.4028235e+38, -3.4028235e+38, 1e-45, 0.0, -0.0]'
+    nested: Float32[][] = [[0.5], []]
+    assert nested.to_string() == '[[0.5], []]'
+
+  test 'is positional or scientific as that of a Float is', ->
+    edges: Float32[] = [3.4028234e38, 1e-45, -0.0, 16777216, 1e16, 0.0001]
+    assert texts_of(edges) == ['3.4028235e+38', '1e-45', '-0.0', '16777216.0', '1e+16', '0.0001']
+
+describe 'a Float converted to a Float32', ->
+  test 'rounds to the nearest Float32', ->
+    tenth: Float32 = 0.1
+    assert 0.1.to_float32() == tenth
+    assert
+      texts_of([3.4028235e38.to_float32(), 16777217.0.to_float32()]) ==
+        ['3.4028235e+38', '16777216.0']
+    assert
+      texts_of([(3.4028235e38 + 1e30).to_float32(), 3e-45.to_float32(), 1e-45.to_float32()]) ==
+        ['3.4028235e+38', '3e-45', '1e-45']
+
+  test 'rounds to zero below the least', ->
+    assert texts_of([1e-50.to_float32(), -1e-50.to_float32()]) == ['0.0', '-0.0']
+
+describe 'an infinity of Float32s', ->
+  # As it would not be for a Float.
+  test 'is a result too large for a Float32', ->
+    big: Float32 = 3.4028234e38
+    small: Float32 = 0.001
+    assert 3e38 / small == INFINITY_32
+    assert big * 3.5 == INFINITY_32
+    assert big * 2 == INFINITY_32
+    assert -big * 2 == -INFINITY_32
+    assert -big - big == -INFINITY_32
+    cube := (x: Float32) -> x * x * x
+    assert cube(1e30) == INFINITY_32
+
+  test 'is a nonzero Float32 divided by zero', ->
+    zero: Float32 = 0
+    one: Float32 = 1
+    assert one / zero == INFINITY_32
+    assert -one / zero == -INFINITY_32
+
+  test 'is written inf, of either sign', ->
+    zero: Float32 = 0
+    one: Float32 = 1
+    assert "#{one / zero} #{-one / zero}" == 'inf -inf'
+
+  test 'is written by an array as a literal would be', ->
+    zero: Float32 = 0
+    one: Float32 = 1
+    assert [one / zero, 1.5].to_literal() == '[INFINITY.to_float32(), 1.5]'
+
+describe 'to_fixed of a Float32', ->
+  # Which may differ from the decimal it was written as.
+  test "shows the Float32's own value", ->
+    values: Float32[] = [1.5, -2.25, 0.1, 0.0, -0.001]
+    assert [x.to_fixed(2) for x in values] == ['1.50', '-2.25', '0.10', '0.00', '0.00']
+    assert [values[2].to_fixed(10), values[0].to_fixed(0)] == ['0.1000000015', '2']
+
+  test 'throws for a count of digits out of 0 to 18', ->
+    x: Float32 = 1.5
+    assert_throws ValueError('to_fixed of 19 digits, not 0 to 18'), -> x.to_fixed(19)
+    assert_throws ValueError('to_fixed of -1 digits, not 0 to 18'), -> x.to_fixed(-1)
+
+await run_tests()
