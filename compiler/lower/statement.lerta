@@ -2,16 +2,18 @@
 # `while` bind.
 import
   Assignment, Binding, Declaration, EnumDeclaration, Expression, Extend, Extern, For,
-  FunctionLiteral, If, Import, Index, InterfaceDeclaration, Intrinsic, Member, NilLiteral, Pass,
-  Statement, statement_else_body, TypeAlias, TypeDeclaration, While
+  FunctionLiteral, Identifier, If, Import, Index, InterfaceDeclaration, Intrinsic, Member,
+  NilLiteral, Pass, Statement, statement_else_body, TypeAlias, TypeDeclaration, While
 from '../ast'
 import '../core/core' as core
 import boolean, bound, empty_block, ending, negation from './nodes'
 import conversion_of, lower_expression from './expression'
-import Lowering, type_of, unsupported, variable_of from './lower'
+import field_of, Lowering, type_of, unsupported, variable_of from './lower'
 import lower_local_function from './closure'
 import is_fused, lower_for from './loop'
-import bool_type, is_float, is_kind, never_type, OptionalType, Type, void_type from '../types'
+import
+  bool_type, is_float, is_kind, never_type, ObjectType, OptionalType, Type, void_type
+from '../types'
 
 # The statements as a block that gives a value of the type, or none for void.
 export lower_body := (l: Lowering, statements: Statement[], type: Type) ->
@@ -78,14 +80,28 @@ lower_declared_value := (l: Lowering, declaration: Declaration) ->
 
 lower_assignment := (l: Lowering, assignment: Assignment) ->
   unsupported 'assignment by method' if assignment in l.facts.operator_calls
-  target := assignment.target
-  unsupported 'assignment of an item' if target is Index
-  unsupported 'assignment of a member' if target is Member
-  variable := variable_of(l, target) else unsupported('assignment of a top-level value')
-  unsupported 'float arithmetic' if assignment.operator != '=' and is_float(variable.type)
-  read := core.Read(variable, type: variable.type, position: target.position)
+  target := lower_target(l, assignment.target)
+  unsupported 'float arithmetic' if assignment.operator != '=' and is_float(target.type)
   value := lower_expression(l, assignment.value)
-  core.Assign(value, target: read, operator: assignment.operator, position: assignment.position)
+  core.Assign(value, target, operator: assignment.operator, position: assignment.position)
+
+# A variable of the function, or a field of an object of a class or of a union of classes, of the
+# type that the checker gives the field (see field_target).
+lower_target := (l: Lowering, target: Expression): core.Read | core.Field ->
+  position := target.position
+  case target
+    when Index then unsupported('assignment of an item')
+    when Member
+      object := lower_expression(l, target.object)
+      name := target.name.name
+      object_type := object.type
+      unsupported 'weak field' if object_type is ObjectType and field_of(l, object_type, name).weak
+      type := type_of(l, target)
+      core.Field(type, position, object, name, declared: type)
+    else
+      identifier := target as Identifier!
+      variable := variable_of(l, identifier) else unsupported('assignment of a top-level value')
+      core.Read(variable, position, type: variable.type)
 
 # A loop whose condition binds a name runs while the name's value is not nil, which the loop's body
 # binds as it starts: plain nodes rather than a condition node of its own, as core-design.md's

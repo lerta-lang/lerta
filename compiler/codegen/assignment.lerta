@@ -55,12 +55,7 @@ generate_field_assignment := (g: Generator, assignment: Assignment, target: Memb
   object_type := type_of(g, target.object)
   (object, owned) := generate_borrowed(g, target.object, [assignment.value])
   name := target.name.name
-  pointer_of := (type: Type) -> field_pointer(g, object, type, name)
-  pointer :=
-    if object_type is UnionType
-      emit_member_dispatch g.ir, object, object_type.members, 'ptr', pointer_of
-    else
-      pointer_of object_type
+  pointer := field_place(g, object, object_type, name)
   field_type := type_of(g, target)
   weak := is_weak_field(g, object_type, name)
   assign := ->
@@ -91,6 +86,12 @@ assign_weak := (g: Generator, assignment: Assignment, pointer: String, type: Typ
   replaced := ir.load('ptr', pointer)
   ir.store 'ptr', box, pointer
   emit_release ir, replaced
+
+# The pointer to the field of the object, of a class or of a union of classes.
+export field_place := (g: Generator, object: String, object_type: Type, name: String) ->
+  pointer_of := (type: Type) -> field_pointer(g, object, type, name)
+  return pointer_of(object_type) unless object_type is UnionType
+  emit_member_dispatch(g.ir, object, object_type.members, 'ptr', pointer_of)
 
 export field_pointer := (g: Generator, object: String, type: Type, name: String) ->
   assert type is ObjectType

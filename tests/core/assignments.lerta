@@ -1,0 +1,304 @@
+# The Core of the assignments to fields that dump-core prints (see
+# tests/cli/dump_core_assignments.args), which the tests below run.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+boom := (n: Int) -> n + 9223372036854775807
+
+# The words noted so far, in the order their values were evaluated.
+notes: String[]
+
+noted := <T>(word: String, value: T) ->
+  notes.push word
+  value
+
+taken_notes := ->
+  taken := notes[0..]
+  notes.clear()
+  taken
+
+class Tag
+  args
+    name: String
+
+class Counter
+  var count = 0
+  var label = ''
+  var tag: Tag?
+  var inner: Counter?
+  var amount: Int?
+  var either: Int | String = 0
+
+  bump := ->
+    @count += 1
+    @count
+
+class Box<T>
+  args
+    var value: T
+
+# Fields assigned by `=` and by an operator, a String grown, a reference replaced, a field of a
+# field, a field of `@` and fields of instances of a generic class.
+counted := (counter: Counter, n: Int) ->
+  counter.count = n
+  counter.count += 2
+  counter.count
+
+labelled := (counter: Counter, words: String[]) ->
+  counter.label += word for word in words
+  counter.label
+
+tagged := (counter: Counter, names: String[]) ->
+  counter.tag = Tag(name) for name in names
+  counter.tag?.name
+
+nested := (counter: Counter, n: Int) ->
+  inner := Counter()
+  counter.inner = inner
+  inner.count = n
+  counter.inner!.count
+
+bumped := (counter: Counter) ->
+  counter.bump()
+  counter.bump()
+
+boxed := (box: Box<String>, word: String) ->
+  box.value += word
+  box.value
+
+boxed_int := (box: Box<Int>, n: Int) ->
+  box.value += n
+  box.value
+
+boxed_maybe := (box: Box<Int?>) ->
+  box.value = nil
+  box.value
+
+# Fields of an optional value and of a union, set and then cleared or changed, and a field whose
+# old value is the object itself.
+amounts := (counter: Counter, n: Int) ->
+  counter.amount = n
+  set := counter.amount
+  counter.amount = nil
+  set == n and counter.amount == nil
+
+changed := (counter: Counter) ->
+  counter.either = 'a'
+  set := counter.either
+  counter.either = 1
+  "#{set} #{counter.either}"
+
+cycled := ->
+  counter := Counter()
+  counter.inner = counter
+  counter.inner = nil
+  counter.inner == nil
+
+# A Float field assigned directly and through a union, a field of an object that a top-level value
+# holds, of one that a captured var holds, and of `@` in a closure.
+class Gauge
+  var level = 0.0
+
+class Dial
+  var level = 1.0
+
+leveled := (gauge: Gauge, either: Gauge | Dial, x: Float, y: Float) ->
+  gauge.level = x
+  either.level = y
+
+shared_counter := Counter()
+
+counted_shared := ->
+  shared_counter.count += 1
+  shared_counter.count
+
+captured := ->
+  var counter = Counter()
+  add := (n: Int) -> counter.count += n
+  add 1
+  counter = Counter()
+  add 2
+  counter.count
+
+class Account
+  var balance = 0
+
+  depositor := -> (n: Int) -> @balance += n
+
+deposited := (account: Account) ->
+  deposit := account.depositor()
+  deposit 3
+  deposit 4
+  account.balance
+
+# Fields assigned through a union of classes: an Int, a String grown and a reference.
+class Circle
+  var size = 1
+  var label = 'c'
+  var tag: Tag?
+
+class Square
+  var size = 2
+  var label = 's'
+  var tag: Tag?
+
+grown := (shape: Circle | Square, n: Int) ->
+  shape.size += n
+  shape.size
+
+renamed := (shape: Circle | Square, word: String) ->
+  shape.label += word
+  shape.tag = Tag(word)
+  "#{shape.label} #{shape.tag?.name else ''}"
+
+# The object evaluated before the value, the old value read after it, which sees what the value
+# did to the field, and a value or an operator that throws while a new object is held.
+ordered := (counter: Counter) ->
+  noted('object', counter).count = noted('value', 5)
+  counter.count
+
+reset := (counter: Counter) ->
+  counter.count = 10
+  1
+
+seen := (counter: Counter) ->
+  counter.count += reset(counter)
+  counter.count
+
+# A value that drops the only other reference to the object whose field it is assigned, which
+# matters once the object is borrowed rather than retained.
+dropped := (counter: Counter) ->
+  counter.inner = Counter()
+  counter.inner!.count = cleared(counter)
+  counter.inner == nil
+
+cleared := (counter: Counter) ->
+  counter.inner = nil
+  7
+
+throwing_value := (n: Int) -> Counter().count = boom(n)
+
+full := ->
+  counter := Counter()
+  counter.count = 9223372036854775807
+  counter
+
+overflowing := -> full().count += 1
+
+# Fields of `@` assigned in init and in deinit, an init whose assignment throws by its value or by
+# its operator, and an operator that throws through a union.
+class Logged
+  args
+    log: String[]
+    start: Int
+  var count = 0
+  var note = ''
+
+  init := ->
+    @count = boom(@start) if @start == 1
+    @count = @start
+    @count += @start
+    @note += 'made'
+
+  deinit := -> @log.push "#{@note} #{@count}"
+
+logged := (start: Int) ->
+  log: String[]
+  made := Logged(log, start)
+  made.note += ' then dropped'
+  log
+
+overflowing_init := -> Logged(log: [], start: 2).count += 9223372036854775807
+
+class Wide
+  var size = 9223372036854775807
+
+overflowing_union := (shape: Circle | Wide) -> shape.size += 1
+
+# What is not lowered yet: an assignment to a weak field.
+class Node
+  weak var parent: Node?
+
+attached := (child: Node, parent: Node) ->
+  child.parent = parent
+  child.parent == parent
+
+orphaned := ->
+  child := Node()
+  child.parent = Node()
+  child.parent == nil
+
+overflow := ArithmeticError('integer overflow')
+
+describe 'assignments to fields', ->
+  test 'by = and by an operator', -> assert counted(Counter(), 3) == 5
+
+  test 'that grow a String', -> assert labelled(Counter(), ['a', 'b']) == 'ab'
+
+  test 'that replace a reference', -> assert tagged(Counter(), ['a', 'b']) == 'b'
+
+  test 'of a field of a field', -> assert nested(Counter(), 4) == 4
+
+  test 'of a field of the object itself', -> assert bumped(Counter()) == 2
+
+  test 'of instances of a generic class', ->
+    assert boxed(Box('a'), 'b') == 'ab'
+    assert boxed_int(Box(1), 2) == 3
+    assert boxed_maybe(Box<Int?>(1)) == nil
+
+  test 'of an optional value and of a union', ->
+    assert amounts(Counter(), 3)
+    assert changed(Counter()) == 'a 1'
+
+  test 'that release an old value that is the object itself', -> assert cycled()
+
+  test 'of a Float', ->
+    gauge := Gauge()
+    dial := Dial()
+    leveled gauge, dial, 1.5, 2.5
+    assert gauge.level == 1.5
+    assert dial.level == 2.5
+    other := Gauge()
+    leveled gauge, other, 3.5, 4.5
+    assert other.level == 4.5
+
+  test 'of objects that a top-level value, a captured var and the @ of a closure hold', ->
+    assert counted_shared() == 1
+    assert counted_shared() == 2
+    assert captured() == 2
+    assert deposited(Account()) == 7
+
+  test 'through a union', ->
+    assert grown(Circle(), 2) == 3
+    assert grown(Square(), 2) == 4
+    assert renamed(Circle(), 'x') == 'cx x'
+    assert renamed(Square(), 'y') == 'sy y'
+
+  test 'evaluate the object before the value', ->
+    notes.clear()
+    assert ordered(Counter()) == 5
+    assert taken_notes() == ['object', 'value']
+
+  test 'read the old value after the value', -> assert seen(Counter()) == 11
+
+  test 'hold the object while the value drops it elsewhere', -> assert dropped(Counter())
+
+  test 'release the object when the value or the operator throws', ->
+    assert_throws overflow, -> throwing_value 1
+    assert_throws overflow, overflowing
+
+describe 'assignments to fields in init and deinit', ->
+  test 'of the object made', -> assert logged(-2) == ['made then dropped -4']
+
+  test 'release the object when the value or the operator throws', ->
+    assert_throws overflow, -> logged(1)
+    assert_throws overflow, overflowing_init
+
+  test 'release the object when the operator throws through a union', ->
+    assert_throws overflow, -> overflowing_union Wide()
+
+describe 'what is not lowered yet', ->
+  test 'runs as before', ->
+    assert attached(Node(), Node())
+    assert orphaned()
+
+await run_tests()
