@@ -1,8 +1,18 @@
 # The Core of interpolations, of the literals of arrays, maps, anonymous structs and tuples, and of
-# indexes, that dump-core prints (see tests/cli/dump_core_values.args), which run as written.
+# indexes, that dump-core prints (see tests/cli/dump_core_values.args), which the tests below run.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+# The words noted so far, in the order their values were evaluated.
+notes: String[]
+
 noted := (word: String) ->
-  print word
+  notes.push word
   word
+
+taken_notes := ->
+  taken := notes[0..]
+  notes.clear()
+  taken
 
 boom := (n: Int) -> n + 9223372036854775807
 
@@ -152,48 +162,126 @@ struct Key
 
 keyed := (map: Map<Key, String>, id: Int) -> map[{ id }] else '-'
 
-print "#{greeting('ann', 3)} #{bytes('w', b'xy').length} #{byte()}"
-print listed('first')
-print mapped('w')
-print recorded('x')
-print paired('w')
-print "#{second(('a', 7))} #{array_item(['a', 'b'], 1)} #{binary_item(b'xyz', 2)}"
-print "#{map_item({ 'k': 5 }, 'k')} #{defaulted(Map(), 'k')} #{defaulted({ 'k': ['a', 'b'] }, 'k')}"
-print sliced(['a', 'b', 'c'], b'xyz')
-print binary_until(b'xyz')
-print "#{first(('a', 7))} #{binary_word(b'xyz', 1)} #{between(['a', 'b', 'c'])}"
-print "#{temporary_default('k', 1)} #{temporary_default('z', 0)} #{spread_items([1]).length}"
-print "#{optional_items(1).length} #{named_items('rex')[0].name} #{spread({ x: 1, y: 'y' }).z}"
-print keyed(Map([(Key(1), 'one')]), 1)
-(maybe, named) := converted_parts(5)
-print "#{named_values('rex')['a']?.name else '-'} #{maybe else 0} #{named.name} #{union_key(4)}"
-print optional_values({ 'a': nil }, 'a')
-print "#{fallback<Int?>(nil, 2) else 0} #{fallback<String?>('s', nil) else '-'}"
-print binary_back(b'xyz', 1)
-print "#{nested_text('w')} #{empty_items().length} #{binary_before(b'xyz', 1)}"
-print "#{temporary_items(1)} #{nested_items([[1], [2, 3]], [b'a', b'xyz'], 1)}"
-print map_item({ 'k': 1 }, 'z')
-for attempt in 0..19
-  try
-    case attempt
-      when 0 then print(array_item(['a'], 3))
-      when 1 then print(binary_item(b'x', -1))
-      when 2 then print(sliced(['a'], b'x'))
-      when 3 then print(throwing_literal('w'))
-      when 4 then print(throwing_values('w'))
-      when 5 then print(throwing_concat('w'))
-      when 6 then print(throwing_map('w'))
-      when 7 then print(throwing_default(Map(), 'w'))
-      when 8 then print(binary_from(b'x'))
-      when 9 then print(until_largest(['a']))
-      when 10 then print(temporary_default('z', 1))
-      when 11 then print(binary_word(b'xyz', 2))
-      when 12 then print(binary_word(b'xyz', 9223372036854775807))
-      when 13 then print(binary_word(b'xyz', -9223372036854775807 - 1))
-      when 14 then print(temporary_index('w'))
-      when 15 then print(temporary_bound('w'))
-      when 16 then print(binary_back(b'xyz', 0))
-      when 17 then print(throwing_record('w'))
-      else print(binary_before(b'xyz', -9223372036854775807 - 1))
-  catch error
-    print error.message
+out_of_range := IndexError('index out of range')
+
+slice_out_of_range := IndexError('slice out of range')
+
+overflow := ArithmeticError('integer overflow')
+
+describe 'interpolations', ->
+  test 'join texts and values, and a Binary as it is', ->
+    assert greeting('ann', 3) == 'hi ann, 3!'
+    assert bytes('w', b'xy').length == 5
+    assert byte().to_int() == 97
+
+  test 'release what they hold when a later part throws', ->
+    assert_throws overflow, -> throwing_concat('w')
+
+describe 'literals', ->
+  test 'of arrays evaluate their items in order', ->
+    notes.clear()
+    assert listed('first') == ['first', 'second', 'first!']
+    assert taken_notes() == ['first', 'second']
+
+  test 'of maps evaluate their keys and values in order, and keep a key where it first is', ->
+    notes.clear()
+    assert "#{mapped('w')}" == "{ 'a': 'w!', 'b': 'value' }"
+    assert taken_notes() == ['a', 'w', 'value']
+
+  test 'of anonymous structs and of tuples evaluate their values in order', ->
+    notes.clear()
+    record := recorded('x')
+    assert record.x == 'x'
+    assert record.y == 'y'
+    assert taken_notes() == ['y', 'x']
+    assert paired('w') == ('w', 'item', 3)
+    assert taken_notes() == ['w', 'item']
+
+  test 'convert their items', ->
+    assert optional_items(1).length == 3
+    assert named_items('rex')[0].name == 'rex'
+    assert named_values('rex')['a']?.name == 'rex'
+    (maybe, named) := converted_parts(5)
+    assert maybe == 5
+    assert named.name == 'q'
+    assert union_key(4) == '2 1'
+
+  test 'nest, and are empty', ->
+    assert nested_text('w') == "1w ['w']"
+    assert empty_items().is_empty()
+
+  test 'spread a record, and an array, which is not lowered yet', ->
+    assert spread({ x: 1, y: 'y' }).z == 1
+    assert spread_items([1]).length == 2
+
+  test 'release what they hold when a later value throws', ->
+    assert_throws overflow, -> throwing_literal('w')
+    assert_throws overflow, -> throwing_values('w')
+    assert_throws overflow, -> throwing_map('w')
+    assert_throws overflow, -> throwing_record('w')
+
+describe 'items', ->
+  test 'of tuples, arrays, Binaries and maps', ->
+    assert second(('a', 7)) == 7
+    assert first(('a', 7)) == 'a'
+    assert array_item(['a', 'b'], 1) == 'b'
+    assert binary_item(b'xyz', 2).to_int() == 122
+    assert map_item({ 'k': 5 }, 'k') == 5
+    assert map_item({ 'k': 1 }, 'z') == -1
+    assert optional_values({ 'a': nil }, 'a') == -1
+    assert keyed(Map([(Key(1), 'one')]), 1) == 'one'
+
+  test 'of temporaries and of items', ->
+    assert temporary_items(1) == '2 2 1'
+    assert nested_items([[1], [2, 3]], [b'a', b'xyz'], 1) == 125
+
+  test 'of a Binary at an index and a constant step on from it', ->
+    assert binary_word(b'xyz', 1) == 31352
+    assert binary_back(b'xyz', 1).to_int() == 120
+    assert binary_before(b'xyz', 1).to_int() == 120
+
+  test 'out of range throw', ->
+    assert_throws out_of_range, -> array_item(['a'], 3)
+    assert_throws out_of_range, -> binary_item(b'x', -1)
+    assert_throws out_of_range, -> binary_word(b'xyz', 2)
+    assert_throws out_of_range, -> binary_word(b'xyz', -9223372036854775807 - 1)
+    assert_throws out_of_range, -> binary_back(b'xyz', 0)
+
+  test 'whose index overflows or throws', ->
+    assert_throws overflow, -> binary_word(b'xyz', 9223372036854775807)
+    assert_throws overflow, -> binary_before(b'xyz', -9223372036854775807 - 1)
+    assert_throws overflow, -> temporary_index('w')
+
+describe 'a map default', ->
+  test 'is evaluated only where the key is not there', ->
+    notes.clear()
+    assert defaulted(Map(), 'k') == 2
+    assert taken_notes() == ['made']
+    assert defaulted({ 'k': ['a', 'b'] }, 'k') == 3
+    assert taken_notes().is_empty()
+    assert temporary_default('k', 1) == 'k'
+    assert temporary_default('z', 0) == 'z'
+
+  test 'that throws releases the map and the key', ->
+    assert_throws overflow, -> throwing_default(Map(), 'w')
+    assert_throws overflow, -> temporary_default('z', 1)
+
+describe 'slices', ->
+  test 'of arrays and Binaries, with and without bounds', ->
+    assert sliced(['a', 'b', 'c'], b'xyz') == [2, 1, 2, 1, 2]
+    assert binary_until(b'xyz') == 2
+    assert between(['a', 'b', 'c']) == [1, 2]
+
+  test 'out of range throw', ->
+    assert_throws slice_out_of_range, -> sliced(['a'], b'x')
+    assert_throws slice_out_of_range, -> binary_from(b'x')
+    assert_throws slice_out_of_range, -> until_largest(['a'])
+
+  test 'whose bound throws release the object', -> assert_throws(overflow, -> temporary_bound('w'))
+
+describe 'an else', ->
+  test 'takes the value of an optional type argument, or the fallback', ->
+    assert fallback<Int?>(nil, 2) == nil
+    assert fallback<String?>('s', nil) == 's'
+
+await run_tests()

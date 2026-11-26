@@ -1,5 +1,7 @@
 # The Core of the tests of nil and of types that dump-core prints (see
-# tests/cli/dump_core_optional.args), which run as written.
+# tests/cli/dump_core_optional.args), which the tests below run.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
 interface Shape
   sides: Int
 
@@ -63,9 +65,19 @@ skipped := (items: Iter<String?>) ->
 
 shouted := (word: String?) -> word! + '!'
 
+# The words noted so far, in the order their values were evaluated or their statements ran.
+notes: String[]
+
 noted := (word: String) ->
-  print word
+  notes.push word
   word
+
+told := (word: String) -> notes.push word
+
+taken_notes := ->
+  taken := notes[0..]
+  notes.clear()
+  taken
 
 # `else` evaluates its fallback only where the value is nil; `!` throws there.
 fallback := (word: String?) -> word else noted('fallback')
@@ -366,7 +378,7 @@ shape_sides := (items: Iter<Square | Dot>) ->
 mixed := (n: Int) ->
   case n
     when 1 then noted('one')
-    when 2 then print('two')
+    when 2 then told('two')
     else pass
   n
 
@@ -409,82 +421,187 @@ narrowed_unwrap := (shape: (Square | Circle)?) ->
 
 stated := (n: Int) ->
   case n
-    when 1 then print('one')
-    when 2 then print('two')
+    when 1 then told('one')
+    when 2 then told('two')
     else pass
   n
 
-print "#{fallback('w')} #{fallback(nil)}"
-print unwrapped(1)
-try
-  print unwrapped(nil)
-catch error
-  print error.message
-print "#{is_square(Square(1))} #{is_label(Label('l'))} #{is_circle(Circle(2))} #{maybe_circle(nil)}"
-print "#{as_square(Square(1))} #{as_label(Point(x: 3, y: 4))} #{as_circle(Square(2))}"
-print point_x(Point(x: 3, y: 4))
-try
-  print thrown(Square(1))
-catch error
-  print error.message
-print "#{bound('ab')} #{bound(nil)} #{safe_print(nil)}"
-print "#{safe_length('abc') else -1} #{safe_length(nil) else -1}"
-print counted([1, 2, 3].iter())
-print "#{graded(-1)} #{graded(0)} #{graded(5)}"
-print "#{sides(Circle(3))} #{maybe_sides(nil)} #{maybe_sides(Square(1))}"
-print "#{named(GREEN)} #{greeting('hello')} #{greeting('x')} #{pointed(Label('l'))}"
-print stated(2)
-words: String?[] = [nil, 'ab', nil, 'c']
-print "#{first_length('abc')} #{first_length(nil)} #{skipped(words.iter())}"
-print shouted('hey')
-try
-  print shouted(nil)
-catch error
-  print error.message
-print "#{is_tag(Tag('t'))} #{is_tag(Note('n'))} #{maybe_tag(nil)} #{maybe_tag_cast(Tag('t'))}"
-print "#{tag_text(Tag('t'))} #{strings(['a'])} #{strings(1)}"
-try
-  print tag_text(Note('n'))
-catch error
-  print error.message
-print boxed_bound(nil) is String
-print "#{lengths(['a', 'b', 'cd'].iter())} #{scanned(['x', 'skip', 'y', 'stop', 'z'].iter())}"
-print aliased(Point(x: 1, y: 2))
-print "#{maybe_greeting(nil)} #{maybe_greeting('b')} #{maybe_greeting('c')} #{side_of(Circle(5))}"
-print "#{until_stop(['a', 'b', 'stop', 'c'].iter())} #{narrowed_side(Square(3))}"
-print "#{narrowed_maybe(nil)} #{narrowed_maybe(Square(1))}"
-print "#{struct_x(Point(x: 7, y: 8))} #{struct_y(nil, Point(x: 1, y: 9))}"
-print "#{chained('a', nil)} #{chained(nil, 'b')} #{chained(nil, nil)}"
-try
-  print narrowed_side(nil)
-catch error
-  print error.message
-print "#{cast_else(Circle(1))} #{is_shape('s')} #{is_shape(Circle(1))} #{nil_last(nil)}"
-print "#{union_unwrap(Square(1))} #{interface_unwrap(Square(1))} #{fallback_shape(nil)}"
-print "#{case_throws('y')} #{loop_throws(['a'].iter())} #{bind_throws('y')} #{fallback_throws('w')}"
-print "#{maybe_tag_cast(nil)} #{note_text(Note('n'))} #{maybe_named(nil)} #{maybe_named(RED)}"
-chain := Link(name: 'a', next: Link(name: 'b', next: Link(name: 'c', next: nil)))
-print "#{linked(chain) else '-'} #{linked(nil) else '-'} #{method_link(chain) else '-'}"
-shapes: (Square | Dot)[] = [Square(2), Dot(3)]
-print "#{shape_sides(shapes.iter())} #{mixed(1)}"
-print "#{narrowed_value(1)} #{narrowed_value('s')}"
-print "#{every_color(nil)} #{every_color(BLUE)} #{lettered('b')} #{lettered('z')} #{flagged(true)}"
-print narrowed_unwrap(Square(6))
-print "#{kind_of(Label('l'))} #{kind_of(Square(1))} #{alias_case(Point(x: 1, y: 2))}"
-print "#{alias_case(Square(1))} #{alias_is(Label('l'))} #{alias_is(Square(1))}"
-print ordered()
-print "#{whole_union(nil) is Int} #{whole_shape(nil).sides} #{present_shape(nil)} #{byte_name(1)}"
-print "#{alias_maybe(Square(1))} #{alias_maybe(Label('l'))} #{alias_cast(Point(x: 1, y: 2))}"
-for attempt in 0..8
-  try
-    case attempt
-      when 0 then print(case_throws('x'))
-      when 1 then print(loop_throws(['a', 'b'].iter()))
-      when 2 then print(bind_throws('x'))
-      when 3 then print(fallback_throws(nil))
-      when 4 then print(cast_nil(nil))
-      when 5 then print(note_text(nil))
-      when 6 then print(note_text(Tag('t')))
-      else print(alias_cast(Square(1)))
-  catch error
-    print error.message
+unwrapped_nil := NilError('unwrapped nil')
+
+failed_cast := CastError('failed cast')
+
+halted := Halt('halt')
+
+describe '`else`', ->
+  test 'evaluates its fallback only where the value is nil', ->
+    notes.clear()
+    assert fallback('w') == 'w'
+    assert taken_notes().is_empty()
+    assert fallback(nil) == 'fallback'
+    assert taken_notes() == ['fallback']
+
+  test 'chains, and takes a fallback that gives no value', ->
+    assert chained('a', nil) == 'a'
+    assert chained(nil, 'b') == 'b!'
+    assert chained(nil, nil) == 'none'
+    assert maybe_greeting(nil) == 'nil'
+    assert maybe_greeting('b') == 'ab'
+    assert maybe_greeting('c') == 'c'
+
+  test 'of a union and of an interface', ->
+    assert union_unwrap(Square(1))
+    assert interface_unwrap(Square(1)) == 4
+    assert fallback_shape(nil) == 0
+
+describe '`!`', ->
+  test 'throws where the value is nil', ->
+    assert unwrapped(1) == 2
+    assert_throws unwrapped_nil, -> unwrapped(nil)
+    assert shouted('hey') == 'hey!'
+    assert_throws unwrapped_nil, -> shouted(nil)
+
+  test 'of a value narrowed to an optional member', ->
+    assert side_of(Circle(5)) == 5
+    assert narrowed_unwrap(Square(6)) == 6
+    assert not narrowed_maybe(nil)
+    assert narrowed_maybe(Square(1))
+
+describe '`is`', ->
+  test 'of members of a union and of interfaces', ->
+    assert is_square(Square(1))
+    assert is_label(Label('l'))
+    assert is_circle(Circle(2))
+    assert not maybe_circle(nil)
+    assert is_tag(Tag('t'))
+    assert not is_tag(Note('n'))
+    assert not maybe_tag(nil)
+    assert not is_shape('s')
+    assert is_shape(Circle(1))
+    assert boxed_bound(nil) is String
+
+  test 'of aliases', ->
+    assert alias_case(Square(1)) == 'square'
+    assert alias_is(Label('l'))
+    assert not alias_is(Square(1))
+    assert not alias_maybe(Square(1))
+    assert alias_maybe(Label('l'))
+
+describe 'casts', ->
+  test 'that give nil where they do not hold', ->
+    assert as_square(Square(1))
+    assert not as_label(Point(x: 3, y: 4))
+    assert not as_circle(Square(2))
+    assert strings(['a'])
+    assert not strings(1)
+    assert cast_else(Circle(1)) == 9
+    assert nil_last(nil) == 0
+    assert maybe_tag_cast(Tag('t'))
+    assert not maybe_tag_cast(nil)
+    assert maybe_named(nil) == 'nil'
+    assert maybe_named(RED) == 'red'
+
+  test 'that throw where they do not hold', ->
+    assert tag_text(Tag('t')) == 't'
+    assert note_text(Note('n')) == 'n'
+    assert alias_cast(Point(x: 1, y: 2))
+    assert_throws failed_cast, -> thrown(Square(1))
+    assert_throws failed_cast, -> tag_text(Note('n'))
+    assert_throws failed_cast, -> narrowed_side(nil)
+    assert_throws failed_cast, -> cast_nil(nil)
+    assert_throws failed_cast, -> note_text(nil)
+    assert_throws failed_cast, -> note_text(Tag('t'))
+    assert_throws failed_cast, -> alias_cast(Square(1))
+
+describe 'narrowing', ->
+  test 'of fields and of structs where they are read', ->
+    assert point_x(Point(x: 3, y: 4)) == 3
+    assert aliased(Point(x: 1, y: 2)) == 'point or label'
+    assert struct_x({ x: 7, y: 8 }) == 7
+    assert struct_y(nil, { x: 1, y: 9 }) == 9
+
+  test 'of optionals and of unions where they are read', ->
+    assert sides(Circle(3)) == 3
+    assert maybe_sides(nil) == -1
+    assert maybe_sides(Square(1)) == 4
+    assert whole_union(nil) is Int
+    assert whole_shape(nil).sides == 4
+    assert not present_shape(nil)
+    assert byte_name(1) == 'one'
+
+  test 'of a chain of optional fields, and of a method on one', ->
+    chain := Link(name: 'a', next: Link(name: 'b', next: Link(name: 'c', next: nil)))
+    assert linked(chain) == 'c'
+    assert linked(nil) == nil
+    assert method_link(chain) == 'a'
+
+describe 'bindings', ->
+  test 'of `if`', ->
+    assert bound('ab') == 2
+    assert bound(nil) == -1
+    assert first_length('abc') == 3
+    assert first_length(nil) == 0
+
+  test 'of loops, which end where the value is nil', ->
+    assert counted([1, 2, 3].iter()) == 4
+    words: String?[] = [nil, 'ab', nil, 'c']
+    assert skipped(words.iter()) == 3
+    assert lengths(['a', 'b', 'cd'].iter()) == 3
+    assert scanned(['x', 'skip', 'y', 'stop', 'z'].iter()) == 2
+    assert until_stop(['a', 'b', 'stop', 'c'].iter()) == 2
+    assert narrowed_side(Square(3)) == 3
+
+  test 'of loops over a union, read narrowed', ->
+    shapes: (Square | Dot)[] = [Square(2), Dot(3)]
+    assert shape_sides(shapes.iter()) == 5
+
+  test 'release what they hold when what they call throws', ->
+    assert case_throws('y') == 0
+    assert loop_throws(['a'].iter()) == 1
+    assert bind_throws('y') == 0
+    assert fallback_throws('w') == 'w!'
+    assert_throws halted, -> case_throws('x')
+    assert_throws halted, -> loop_throws(['a', 'b'].iter())
+    assert_throws halted, -> bind_throws('x')
+    assert_throws halted, -> fallback_throws(nil)
+
+describe '`?.`', ->
+  test 'as a value and as a statement', ->
+    assert safe_length('abc') == 3
+    assert safe_length(nil) == nil
+    assert safe_print(nil)
+
+describe 'case', ->
+  test 'on values, enums, Chars and Bools', ->
+    assert graded(-1) == 'negative'
+    assert graded(0) == 'zero'
+    assert graded(5) == 'positive'
+    assert named(GREEN) == 'cool'
+    assert greeting('hello') == 1
+    assert greeting('x') == 0
+    assert every_color(nil) == 'nil'
+    assert every_color(BLUE) == 'blue'
+    assert lettered('b') == 1
+    assert lettered('z') == 0
+    assert flagged(true) == 'yes'
+
+  test 'on subjects narrowed to members of a union', ->
+    assert pointed(Label('l')) == 'label'
+    assert narrowed_value(1) == 'one'
+    assert narrowed_value('s') == 'string'
+    assert kind_of(Label('l')) == 'value'
+    assert kind_of(Square(1)) == 'object'
+    assert alias_case(Point(x: 1, y: 2)) == 'point or label'
+
+  test 'as a statement, whose arms give values of different types', ->
+    notes.clear()
+    assert stated(2) == 2
+    assert taken_notes() == ['two']
+    assert mixed(1) == 1
+    assert taken_notes() == ['one']
+
+  test 'tests its arms in order, up to the one that matches', ->
+    notes.clear()
+    assert ordered() == 2
+    assert taken_notes() == ['a', 'c']
+
+await run_tests()

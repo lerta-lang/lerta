@@ -1,6 +1,7 @@
 # The Core of calls, constructions and reads of members that dump-core prints (see
-# tests/cli/dump_core_calls.args), which run as written.
+# tests/cli/dump_core_calls.args), which the tests below run.
 import './lib/values' as lib
+import assert_throws, describe, run_tests, test from '../lib/test'
 
 extern lerta_string_equals: (String, String) -> Bool
 
@@ -257,9 +258,16 @@ never_instance := -> repeated<Int>(halt())
 never_method := (square: Square) -> square.scaled(halt())
 
 # Arguments of a construction, evaluated in the order they are written.
+notes: String[]
+
 noted := (word: String) ->
-  print word
+  notes.push word
   word
+
+taken_notes := ->
+  taken := notes[0..]
+  notes.clear()
+  taken
 
 ordered := -> Trio(c: noted('c'), a: noted('a'), b: noted('b')).a
 
@@ -271,49 +279,97 @@ held_construction := (word: String, step: (Int) -> Int) ->
 
 inc := (n: Int) -> n + 1
 
-print methods(Square(3), Square(2), Circle(1), Counter(inc), [1, 2])
-print members(Counter(step: inc, label: 'abc'), { x: 1, y: 2 }, Square(1), Square(1))
-print made('w', inc)
-print values('w', Counter(inc), (n) -> n * 2, [1, 2])
-print stepped([1, 2, 3].iter())
-print host_name(Guest('g'))
-print "#{host_greet(Guest('g'))} #{record_name('r')} #{temporary_binary('ab')} #{first_step([7])}"
-print pushed(['a'], 'b')
-print square_area(3)
-print defaulted(5)
-print mapped(Box(4), (n) -> "#{n}!")
-print ordered()
-print "#{literal_of((1, 'a'))} #{listed_length(3)}"
-print "#{union_step(Stepper(inc))} #{set_length(Set([1, 2, 2]))}"
-print "#{qualified(1)} #{spread({ x: 1, y: 2 })} #{curried(1)}"
-print union_name(Titled(name: 't', title: 'x'))
-print "#{narrowed_object('ab')} #{narrowed_object(nil)} #{divided(3.0, 2.0)}"
-print with_arguments(Square(2), Circle(1), 3)
-print "#{boxed(5)} #{holder(Square(1))} #{called_top(1)}"
-print "#{converted(5)} #{converted(300)}"
-print narrowed({ count: 4 }, 'ab', [1], { 'a': 1 })
-print "#{first_present([nil])} #{first_present([1])} #{first_present([])}"
-parent := Parent('p')
-print guarded(Child(parent, guardian: parent))
-print parent_name(Child(parent, guardian: nil))
-print guarded(Child(parent, guardian: Parent('gone')))
-for attempt in 0..15
-  try
-    case attempt
-      when 0 then print(stopping(Square(1), 0))
-      when 1 then print(ended(0, halt))
-      when 2 then print(joined('x'))
-      when 3 then print(held_object(inc))
-      when 4 then print(held_function(adder(3)))
-      when 5 then print(held_construction('w', inc))
-      when 6 then print(parent_name(Child(parent: Parent('gone'), guardian: nil)))
-      when 7 then print(stepped(throwing()))
-      when 8 then print(never_instance())
-      when 9 then print(never_method(Square(1)))
-      when 10 then print(held_push([1]))
-      when 11 then print(held_extern('w'))
-      when 12 then print(divided(0.0, 0.0))
-      when 13 then print(held_struct('w'))
-      else print(held_instance('w'))
-  catch error
-    print error.message
+overflow := ArithmeticError('integer overflow')
+
+halted := Halt('halt')
+
+describe 'calls', ->
+  test 'of methods, of their own, of interfaces and of builtin types', ->
+    assert methods(Square(3), Square(2), Circle(1), Counter(inc), [1, 2]) == 28
+    assert stepped([1, 2, 3].iter()) == 6
+    assert mapped(Box(4), (n) -> "#{n}!") == '4!'
+    assert with_arguments(Square(2), Circle(1), 3) == 12
+
+  test 'of fields that hold functions, and of function values', ->
+    assert members(Counter(step: inc, label: 'abc'), { x: 1, y: 2 }, Square(1), Square(1)) == 13
+    assert values('w', Counter(inc), (n) -> n * 2, [1, 2]) == 16
+    assert curried(1) == 3
+
+  test 'of methods that every member of a union has', ->
+    assert host_name(Guest('g')) == 'g'
+    assert host_greet(Guest('g')) == 'g?'
+    assert union_name(Titled(name: 't', title: 'x')) == 't'
+    assert union_step(Stepper(inc)) == 2
+
+  test 'of builtin methods', ->
+    assert first_step([7]) == 7
+    assert pushed(['a'], 'b') == 2
+    assert literal_of((1, 'a')) == "(1, 'a')"
+    assert listed_length(3) == 2
+    assert set_length(Set([1, 2, 2])) == 2
+    assert temporary_binary('ab') == 3
+    assert converted(5)
+    assert not converted(300)
+
+  test 'of top-level functions, of this module and of another, and with defaults', ->
+    assert square_area(3) == 9
+    assert defaulted(5) == 5
+    assert qualified(1) == 13
+    assert called_top(1) == 2
+
+  test 'that convert their arguments and read anonymous structs', ->
+    assert record_name('r') == 'r'
+    assert spread({ x: 1, y: 2 }) == 9
+    assert boxed(5) == 5
+    assert holder(Square(1)) == 4
+
+  test 'of operator methods, and of generic functions with optional results', ->
+    assert divided(3.0, 2.0)
+    assert not first_present([nil])
+    assert first_present([1])
+    assert not first_present([])
+
+  test 'of fields narrowed where they are read', ->
+    assert narrowed_object('ab') == 2
+    assert narrowed_object(nil) == 0
+    assert narrowed({ count: 4 }, 'ab', [1], { 'a': 1 }) == 9
+
+  test 'of weak fields, whose objects may be gone', ->
+    parent := Parent('p')
+    assert guarded(Child(parent, guardian: parent))
+    assert parent_name(Child(parent, guardian: nil)) == 'p'
+    assert not guarded(Child(parent, guardian: Parent('gone')))
+    assert_throws WeakError('weak object is gone'), ->
+      parent_name(Child(parent: Parent('gone'), guardian: nil))
+
+describe 'constructions', ->
+  test 'evaluate their arguments in the order they are written', ->
+    notes.clear()
+    assert made('w', inc) == 2
+    assert ordered() == 'a'
+    assert taken_notes() == ['c', 'a', 'b']
+
+describe 'what throws', ->
+  test 'in a method, in a function value and in an Iter', ->
+    assert_throws Halt('stop'), -> stopping(Square(1), 0)
+    assert_throws halted, -> ended(0, halt)
+    assert_throws halted, -> joined('x')
+    assert_throws Halt('in the Iter'), -> stepped(throwing())
+    assert_throws halted, -> held_extern('w')
+
+  test 'in an argument of a call typed never', ->
+    assert_throws halted, -> never_instance()
+    assert_throws halted, -> never_method(Square(1))
+
+  test 'in an operator method', ->
+    assert_throws ArithmeticError('not a number'), -> divided(0.0, 0.0)
+
+  test 'in an argument, releasing what the call holds', ->
+    assert_throws overflow, -> held_object(inc)
+    assert_throws overflow, -> held_function(adder(3))
+    assert_throws overflow, -> held_construction('w', inc)
+    assert_throws overflow, -> held_push([1])
+    assert_throws overflow, -> held_struct('w')
+    assert_throws overflow, -> held_instance('w')
+
+await run_tests()

@@ -1,6 +1,7 @@
 # The Core of function literals and of the closures that hold what they capture, that dump-core
-# prints (see tests/cli/dump_core_closures.args), which run as written.
+# prints (see tests/cli/dump_core_closures.args), which the tests below run.
 import sqrt from 'std:math'
+import assert_throws, describe, run_tests, test from '../lib/test'
 
 boom := (n: Int) -> n + 9223372036854775807
 
@@ -354,11 +355,12 @@ total := (xs: Int[]) -> xs.sum()
 # Captures of a name that a block hides, and of a value read where it is narrowed.
 hidden := (c: Bool) ->
   x := 1
+  var inner = 0
   if c
     x := 2
-    print x
+    inner = x
   read := -> x
-  read()
+  read() * 10 + inner
 
 narrowed := (word: String?) ->
   if word
@@ -375,40 +377,107 @@ held_throwing := (word: String) ->
   f := -> word
   "#{f()}#{boom(1)}"
 
-print "#{plain(3)} #{captured('hi')} #{adder(2)(5)} #{applied('abc')}"
-print "#{counter()} #{counters()}"
-next := escaping_counter()
-next()
-print next()
-print "#{nested('w')} #{Box(4).scaled(3)} #{factorial(5)} #{parity(7)} #{parity(8)}"
-print looped(1)
-print "#{negated(4)} #{hidden(true)} #{narrowed('abc')} #{narrowed(nil)}"
-print "#{bound_hidden(5, nil)} #{bound_hidden(5, 6)}"
-print "#{bound_hidden_inside(5, nil)} #{bound_hidden_inside(5, 7)}"
-print "#{var_hidden(nil)} #{var_hidden('bound')} #{early(3)} #{deep_counter()} #{rooted()}"
-print "#{Clock().tick_twice()} #{summed_reader([1, 2, 3])()} #{total([4, 5])}"
-print x for x in yielding(5)()
-print "#{early_on_stack(10)} #{narrowed_limit()}"
-print x for x in held_yielding(7)
-account := Account()
-deposit := account.depositor()
-deposit 5
-deposit 7
-print "#{cells()} #{grown()} #{account.balance}"
-print "#{narrowed_int(4)} #{narrowed_int(nil)}"
-print "#{narrowed_member(Square(3))} #{narrowed_member(Circle(1))}"
-print "#{held_by_var(1)} #{converted_literal(1)} #{converted_value(2)}"
-print "#{broken_cells()} #{returned_cells()}"
-print "#{await settled('done')} #{countdown(4)} #{generic_value(9)}"
-print "#{held_generic(3)} #{held_generic('s')} #{4.doubled()} #{bound_in_loop([1, 2, 4])}"
-print "#{later_call(4)} #{Meter(6).doubled_value()}"
-print "#{relayed_cell()} #{continued_cells()} #{converted_itself(3)}"
-for attempt in 0..4
-  try
-    case attempt
-      when 0 then print(throwing(1))
-      when 1 then print(held_throwing('w'))
-      when 2 then print(held_closure(1))
-      else print(held_cell(1))
-  catch error
-    print error.message
+overflow := ArithmeticError('integer overflow')
+
+describe 'closures', ->
+  test 'of literals that capture nothing, or values, called where they are made', ->
+    assert plain(3) == 6
+    assert captured('hi') == 'hi, ann'
+    assert nested('w') == 'w2'
+
+  test 'that leave the function that makes them, or are passed to a function', ->
+    assert adder(2)(5) == 7
+    assert applied('abc') == 4
+    assert held_by_var(1) == 1
+    assert converted_literal(1) == 2
+    assert held_generic(3) == 3
+    assert held_generic('s') == 's'
+
+  test 'of `@`, of a const of it, and of `@` of a value type', ->
+    assert Box(4).scaled(3) == 12
+    assert Meter(6).doubled_value() == 12
+    assert 4.doubled() == 8
+    account := Account()
+    deposit := account.depositor()
+    deposit 5
+    deposit 7
+    assert account.balance == 12
+
+  test 'of values narrowed where they are captured', ->
+    assert narrowed('abc') == 3
+    assert narrowed(nil) == -1
+    assert narrowed_int(4) == 10
+    assert narrowed_int(nil) == 0
+    assert narrowed_member(Square(3)) == 6
+    assert narrowed_member(Circle(1)) == 0
+    assert narrowed_limit() == 6
+
+  test 'of names that a block or an `if` binding hides', ->
+    assert hidden(true) == 12
+    assert bound_hidden(5, nil) == 5
+    assert bound_hidden(5, 6) == 6
+    assert bound_hidden_inside(5, nil) == 5
+    assert bound_hidden_inside(5, 7) == 7
+    assert var_hidden(nil) == 'set'
+    assert var_hidden('bound') == 'bound'
+    assert bound_in_loop([1, 2, 4]) == 7
+
+  test 'release what they hold when what they call throws', ->
+    assert_throws overflow, -> throwing(1)
+    assert_throws overflow, -> held_throwing('w')
+    assert_throws overflow, -> held_closure(1)
+    assert_throws overflow, -> held_cell(1)
+
+describe 'shared vars', ->
+  test 'are read and written through their cells', ->
+    assert counter() == 2
+    assert counters() == '3 3'
+    assert deep_counter() == 2
+    assert grown() == 'abc'
+    assert relayed_cell() == 2
+
+  test 'outlive the function that declares them', ->
+    next := escaping_counter()
+    next()
+    assert next() == 2
+    assert summed_reader([1, 2, 3])() == 6
+
+  test 'of a loop have a cell for each turn, which a jump releases', ->
+    assert cells() == '1 11'
+    assert broken_cells() == 1
+    assert returned_cells() == 3
+    assert continued_cells() == 24
+
+describe 'local functions', ->
+  test 'that see themselves', ->
+    assert factorial(5) == 120
+    assert looped(1) == 2
+    assert countdown(4) == 4
+    assert converted_itself(3) == 3
+
+  test 'called or read before their declarations', ->
+    assert not parity(7)
+    assert parity(8)
+    assert early(3) == 6
+    assert early_on_stack(10) == 23
+    assert later_call(4) == 5
+
+describe 'functions as values', ->
+  test 'of the module, of another module, and generic', ->
+    assert negated(4) == -4
+    assert rooted() == 4.0
+    assert converted_value(2) == -2
+    assert generic_value(9) == 9
+
+describe 'literals generated without Core', ->
+  test 'that are weak', -> assert Clock().tick_twice() == 2
+
+  test 'that yield or settle a Promise, whose closures Core makes', ->
+    assert [x for x in yielding(5)()] == [5, 6]
+    assert [x for x in held_yielding(7)] == [7, 8]
+    assert await settled('done') == 'done!'
+
+  test 'in a function that calls a method of std:builtins generated in place', ->
+    assert total([4, 5]) == 9
+
+await run_tests()
