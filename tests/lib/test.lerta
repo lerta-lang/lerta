@@ -54,29 +54,39 @@ export run_tests := ->
       print_trace error
   exit 1 if registry.failed
 
-# The exception of type `E` that the body throws; it fails if the body throws another or none.
-export assert_throws := <E: Error, T>(body: () -> T): E ->
+# Passes if the body throws an error of type `E`, the declared type of `expected`, with the message
+# of `expected`; fails if it throws an error of another type or message, or none. `expected` is to
+# be of a type of error, not `Error`, which every error is. Its other fields are not compared, as an
+# Error need not be Equatable.
+export assert_throws := <E: Error, T>(expected: E, body: () -> T) ->
   try
     body()
   catch error
-    return expected<E>(error)
-  throw AssertionError(message: 'nothing was thrown')
+    return check_thrown(expected, error)
+  message := "nothing was thrown, but #{expected.message.to_literal()} was expected"
+  throw AssertionError(message)
 
-# The exception of type `E` that the promise is rejected with; it fails if it is rejected with
-# another or fulfilled.
-export assert_rejects := <E: Error, T>(promise: Promise<T>): Promise<E> ->
+# Passes if the promise is rejected with an exception that assert_throws would take; fails if it is
+# rejected with another or fulfilled.
+export assert_rejects := <E: Error, T>(expected: E, promise: Promise<T>) ->
   try
     await promise
   catch error
-    return expected<E>(error)
-  throw AssertionError(message: 'the promise was not rejected')
+    return check_thrown(expected, error)
+  message := "the promise was not rejected, but #{expected.message.to_literal()} was expected"
+  throw AssertionError(message)
 
-# The trace of another error tells where it was thrown, which only its catch can write.
-expected := <E: Error>(error: Error): E ->
-  return wanted if wanted := error as E?
+# Passes if the error is of type `E` and of the message of `expected`; otherwise it fails, after the
+# trace of the error, which tells where it was thrown, as only its catch can write it.
+check_thrown := <E: Error>(expected: E, error: Error) ->
+  thrown := error as E?
+  return if thrown?.message == expected.message
   registry.report_failure()
   print_trace error
-  throw AssertionError(message: 'another error was thrown, as above')
+  other := thrown then 'with another message' else 'of another type'
+  wanted := expected.message.to_literal()
+  message := "an error #{other} was thrown, as above, but #{wanted} was expected"
+  throw AssertionError(message)
 
 var dirs_made = 0
 

@@ -9,9 +9,6 @@ enum Color
   green
   light_blue
 
-# The message of the ValueError that a spec or a struct std:args cannot read throws.
-invalid := <T>(run: () -> T) -> assert_throws<ValueError>(run).message
-
 struct Options
   verbose: Bool
   n := 1
@@ -172,68 +169,68 @@ describe 'decode_args', ->
     assert bare.name == 'x'
 
   describe 'arguments that do not fit', ->
-    error_of := (args: String[]) ->
-      assert_throws<ArgsError>(-> decode_args<Errors>(args, ERRORS_SPEC)).message
+    # Checks that the arguments throw an ArgsError of the message.
+    fails_with := (args: String[], message: String) ->
+      assert_throws ArgsError(message), -> decode_args<Errors>(args, ERRORS_SPEC)
 
-    # The message for the arguments after `f --name x`, which fit but for what follows.
-    error_after := (args: String[]) -> error_of(['f', '--name', 'x', args...])
+    # Checks that the arguments after `f --name x`, which fit, throw an ArgsError of the message.
+    fails_after_with := (args: String[], message: String) ->
+      fails_with ['f', '--name', 'x', args...], message
 
     test 'name a positional argument that is missing', ->
-      assert error_of(['--name', 'x']) == 'missing <file>'
+      fails_with ['--name', 'x'], 'missing <file>'
 
-    test 'name an option that is missing', -> assert error_of(['f']) == 'missing --name'
+    test 'name an option that is missing', -> fails_with(['f'], 'missing --name')
 
     test 'name an argument that is unexpected', ->
-      assert error_of(['f', 'g', '--name', 'x']) == "unexpected argument 'g'"
+      fails_with ['f', 'g', '--name', 'x'], "unexpected argument 'g'"
 
     test 'name an argument after -- that is unexpected', ->
-      assert error_after(['--', 'g']) == "unexpected argument 'g'"
+      fails_after_with ['--', 'g'], "unexpected argument 'g'"
 
-    test 'name an option without its value', ->
-      assert error_of(['f', '--name']) == '--name needs a value'
+    test 'name an option without its value', -> fails_with(['f', '--name'], '--name needs a value')
 
-    test 'name an option given twice', ->
-      assert error_after(['--name', 'y']) == '--name is given twice'
+    test 'name an option given twice', -> fails_after_with(['--name', 'y'], '--name is given twice')
 
     test 'name a Bool given twice, by its two names', ->
-      assert error_after(['--verbose', '-v']) == '--verbose is given twice'
+      fails_after_with ['--verbose', '-v'], '--verbose is given twice'
 
     test 'name a set given the same value twice', ->
-      assert error_after(['--tags', 'a', '--tags', 'a']) == '--tags is given twice'
+      fails_after_with ['--tags', 'a', '--tags', 'a'], '--tags is given twice'
 
     test 'name a Bool given a value', ->
-      assert error_after(['--verbose=true']) == '--verbose takes no value'
+      fails_after_with ['--verbose=true'], '--verbose takes no value'
 
     for option in ['--nope', '-h', '-n=3']
       test "name an unknown option, #{option}", ->
-        assert error_after([option]) == "unknown option #{option}"
+        fails_after_with [option], "unknown option #{option}"
 
     test 'name an option that a field name only starts', ->
-      assert error_after(['--c', '1']) == 'unknown option --c'
+      fails_after_with ['--c', '1'], 'unknown option --c'
 
     describe 'a value that is no value of the field type', ->
       for text in ['one', '128']
         test "names an Int8, for '#{text}'", ->
-          assert error_after(['-n', text]) == "-n takes an Int8, not '#{text}'"
+          fails_after_with ['-n', text], "-n takes an Int8, not '#{text}'"
 
       for text in ['', '+5', ' 5', '0x10', "\u{661}"]
         test "names an Int, for '#{text}'", ->
-          assert error_after(['--count', text]) == "--count takes an Int, not '#{text}'"
+          fails_after_with ['--count', text], "--count takes an Int, not '#{text}'"
 
       for text in ['half', 'nan']
         test "names a Float, for '#{text}'", ->
-          assert error_after(['--ratio', text]) == "--ratio takes a Float, not '#{text}'"
+          fails_after_with ['--ratio', text], "--ratio takes a Float, not '#{text}'"
 
       for text in ['', '-1', '18446744073709551616', "\u{661}"]
         test "names a UInt64, for '#{text}'", ->
-          assert error_after(['--size', text]) == "--size takes a UInt64, not '#{text}'"
+          fails_after_with ['--size', text], "--size takes a UInt64, not '#{text}'"
 
       test 'names a Char', ->
-        assert error_after(['--mark', 'ab']) == "--mark takes one character, not 'ab'"
+        fails_after_with ['--mark', 'ab'], "--mark takes one character, not 'ab'"
 
       for text in ['blue', 'light_blue']
         test "names an enum, for '#{text}'", ->
-          assert error_after(['--color', text]) == "--color takes a Color, not '#{text}'"
+          fails_after_with ['--color', text], "--color takes a Color, not '#{text}'"
 
 struct Run
   optimize: Bool
@@ -326,8 +323,9 @@ enum Asking
 enum Helping
   help
 
-# The message of the ValueError that parse_command throws for the spec of Asking.
-invalid_commands := <S: Codable>(spec: S) -> invalid(-> parse_command<Asking>(['ask'], spec))
+# Checks that parse_command throws a ValueError of the message for the spec of Asking.
+commands_fail_with := <S: Codable>(spec: S, message: String) ->
+  assert_throws ValueError(message), -> parse_command<Asking>(['ask'], spec)
 
 describe 'parse_command', ->
   spec := -> { build: { help: 'build the program' } }
@@ -364,15 +362,16 @@ describe 'parse_command', ->
 
   describe 'a spec that it cannot read throws a ValueError', ->
     test 'for a command named --help', ->
-      message := invalid(-> parse_command<Helping>(['--help'], { help: { option: true } }))
-      assert message == 'std:args: --help names two options'
+      assert_throws ValueError('std:args: --help names two options'), ->
+        parse_command<Helping>(['--help'], { help: { option: true } })
 
     test 'for no command', ->
-      message := invalid_commands({ ask: { option: true }, tell: { option: true } })
-      assert message == 'std:args: no member is a command'
+      commands_fail_with
+        { ask: { option: true }, tell: { option: true } }
+        'std:args: no member is a command'
 
     test 'for an option that is no Bool', ->
-      assert invalid_commands({ ask: { option: 'yes' } }) == 'std:args: option of ask is no Bool'
+      commands_fail_with { ask: { option: 'yes' } }, 'std:args: option of ask is no Bool'
 
 struct Point
   x: Int
@@ -417,117 +416,123 @@ struct Letters
   all: Bool
 
 describe 'a spec that does not fit the struct throws a ValueError', ->
+  # The keys that the spec of a field takes.
+  keys := 'short, help, value, positional, after_dashes'
+
   test 'for a name that is no field', ->
-    assert
-      invalid(-> usage<Plain>({ nope: { help: 'x' } })) ==
-        "std:args: the spec names 'nope', which is not one of name, file, files, more, flag"
+    message := "std:args: the spec names 'nope', which is not one of name, file, files, more, flag"
+    assert_throws ValueError(message), -> usage<Plain>({ nope: { help: 'x' } })
 
   test 'for a key that a spec does not take', ->
-    message := invalid(-> usage<Plain>({ name: { hlep: 'x' } }))
-    keys := "std:args: the spec of name gives 'hlep', which is not one of short, help, value"
-    assert message.starts_with(keys)
+    message := "std:args: the spec of name gives 'hlep', which is not one of #{keys}"
+    assert_throws ValueError(message), -> usage<Plain>({ name: { hlep: 'x' } })
 
   test 'for option, which only a command takes', ->
-    message := invalid(-> usage<Plain>({ name: { option: true } }))
-    keys := "std:args: the spec of name gives 'option', which is not one of short, help, value"
-    assert message.starts_with(keys)
+    message := "std:args: the spec of name gives 'option', which is not one of #{keys}"
+    assert_throws ValueError(message), -> usage<Plain>({ name: { option: true } })
 
   test 'for a help that is no String', ->
-    message := invalid(-> usage<Plain>({ name: { help: true } }))
-    assert message == 'std:args: help of name is no String'
+    assert_throws ValueError('std:args: help of name is no String'), ->
+      usage<Plain>({ name: { help: true } })
 
   test 'for a short that is no String', ->
-    message := invalid(-> usage<Plain>({ name: { short: 5 } }))
-    assert message == 'std:args: short of name is no String'
+    assert_throws ValueError('std:args: short of name is no String'), ->
+      usage<Plain>({ name: { short: 5 } })
 
   test 'for a value that is no String', ->
-    message := invalid(-> usage<Plain>({ name: { value: 1.5 } }))
-    assert message == 'std:args: value of name is no String'
+    assert_throws ValueError('std:args: value of name is no String'), ->
+      usage<Plain>({ name: { value: 1.5 } })
 
   test 'for a positional that is no Bool', ->
-    message := invalid(-> usage<Plain>({ name: { positional: 'yes' } }))
-    assert message == 'std:args: positional of name is no Bool'
+    assert_throws ValueError('std:args: positional of name is no Bool'), ->
+      usage<Plain>({ name: { positional: 'yes' } })
 
   test 'for a spec of a field that is no struct', ->
-    assert invalid(-> usage<Plain>({ name: 1 })) == 'std:args: the spec of name is no struct'
+    assert_throws ValueError('std:args: the spec of name is no struct'), ->
+      usage<Plain>({ name: 1 })
 
   test 'for a short option of more than one character', ->
-    message := invalid(-> usage<Plain>({ name: { short: 'ab' } }))
-    assert message == "std:args: the short option of name is not one character: 'ab'"
+    assert_throws ValueError("std:args: the short option of name is not one character: 'ab'"), ->
+      usage<Plain>({ name: { short: 'ab' } })
 
 describe 'options that two fields would share, or positional arguments out of order, throw', ->
   test 'for a short option of two fields', ->
-    message := invalid(-> usage<Plain>({ name: { short: 'n' }, file: { short: 'n' } }))
-    assert message == 'std:args: -n names two options'
+    assert_throws ValueError('std:args: -n names two options'), ->
+      usage<Plain>({ name: { short: 'n' }, file: { short: 'n' } })
 
   test 'for the short option of --help', ->
-    assert invalid(-> usage<Plain>({ name: { short: 'h' } })) == 'std:args: -h names two options'
+    assert_throws ValueError('std:args: -h names two options'), ->
+      usage<Plain>({ name: { short: 'h' } })
 
   test 'for a short option of a positional field', ->
-    message := invalid(-> usage<Plain>({ file: { positional: true, short: 'f' } }))
-    assert message == 'std:args: file has a short option, as no positional argument does'
+    assert_throws
+      ValueError('std:args: file has a short option, as no positional argument does')
+      -> usage<Plain>({ file: { positional: true, short: 'f' } })
 
   test 'for a positional Bool', ->
-    message := invalid(-> usage<Plain>({ flag: { positional: true } }))
-    assert message == 'std:args: flag is positional, which a Bool cannot be'
+    assert_throws ValueError('std:args: flag is positional, which a Bool cannot be'), ->
+      usage<Plain>({ flag: { positional: true } })
 
   test 'for a positional field after a list that takes the rest', ->
-    message := invalid(-> usage<Plain>({ files: { positional: true }, more: { positional: true } }))
-    assert message == 'std:args: files takes the rest, so no positional argument can follow it'
+    assert_throws
+      ValueError('std:args: files takes the rest, so no positional argument can follow it')
+      -> usage<Plain>({ files: { positional: true }, more: { positional: true } })
 
   test 'for a field both positional and after_dashes', ->
-    message := invalid(-> usage<Plain>({ name: { positional: true, after_dashes: true } }))
-    assert message == 'std:args: name is both positional and after_dashes'
+    assert_throws ValueError('std:args: name is both positional and after_dashes'), ->
+      usage<Plain>({ name: { positional: true, after_dashes: true } })
 
   test 'for an after_dashes field that is no list', ->
-    message := invalid(-> usage<Plain>({ name: { after_dashes: true } }))
-    assert message == 'std:args: name is after_dashes, so it must be a list'
+    assert_throws ValueError('std:args: name is after_dashes, so it must be a list'), ->
+      usage<Plain>({ name: { after_dashes: true } })
 
   test 'for two after_dashes fields', ->
-    message :=
-      invalid(-> usage<Plain>({ files: { after_dashes: true }, more: { after_dashes: true } }))
-    assert message == 'std:args: more than one field is after_dashes'
+    assert_throws ValueError('std:args: more than one field is after_dashes'), ->
+      usage<Plain>({ files: { after_dashes: true }, more: { after_dashes: true } })
 
 describe 'a struct that std:args cannot read arguments into throws a ValueError', ->
   test 'for a required positional field after an optional one', ->
-    message :=
-      invalid(-> usage<Ordered>({ first: { positional: true }, second: { positional: true } }))
-    assert message == 'std:args: second is required, so it cannot follow first, which is not'
+    assert_throws
+      ValueError('std:args: second is required, so it cannot follow first, which is not')
+      -> usage<Ordered>({ first: { positional: true }, second: { positional: true } })
 
   test 'for a field of a struct', ->
-    message := invalid(-> usage<Nested>({ point: { help: 'x' } }))
-    assert message == 'std:args: point is a class or struct, which std:args does not read'
+    assert_throws
+      ValueError('std:args: point is a class or struct, which std:args does not read')
+      -> usage<Nested>({ point: { help: 'x' } })
 
   test 'for a map', ->
-    message := invalid(-> usage<Mapped>({ counts: { help: 'x' } }))
-    assert message == 'std:args: counts is a map, which std:args does not read'
+    assert_throws ValueError('std:args: counts is a map, which std:args does not read'), ->
+      usage<Mapped>({ counts: { help: 'x' } })
 
   test 'for a list of lists', ->
-    message := invalid(-> usage<Lists>({ lists: { help: 'x' } }))
-    assert message == 'std:args: lists is a list of lists, which std:args does not read'
+    assert_throws ValueError('std:args: lists is a list of lists, which std:args does not read'), ->
+      usage<Lists>({ lists: { help: 'x' } })
 
   test 'for an optional Bool', ->
-    message := invalid(-> usage<MaybeFlag>({ flag: { help: 'x' } }))
-    assert message == 'std:args: flag is an optional Bool, which std:args does not read'
+    assert_throws ValueError('std:args: flag is an optional Bool, which std:args does not read'), ->
+      usage<MaybeFlag>({ flag: { help: 'x' } })
 
   test 'for a field named help with a short option', ->
-    message := invalid(-> usage<Help>({ help: { short: 'x' } }))
-    assert message == 'std:args: --help names two options'
+    assert_throws ValueError('std:args: --help names two options'), ->
+      usage<Help>({ help: { short: 'x' } })
 
   test 'for a Bool that is true by default', ->
-    message := invalid(-> usage<TrueFlag>({ on: { help: 'x' } }))
-    assert message == 'std:args: on is a Bool, which cannot be true by default'
+    assert_throws ValueError('std:args: on is a Bool, which cannot be true by default'), ->
+      usage<TrueFlag>({ on: { help: 'x' } })
 
   test 'for a list of Bools', ->
-    message := invalid(-> usage<Flags>({ flags: { help: 'x' } }))
-    assert message == 'std:args: flags is a list of Bools, which a switch cannot be'
+    assert_throws ValueError('std:args: flags is a list of Bools, which a switch cannot be'), ->
+      usage<Flags>({ flags: { help: 'x' } })
 
   test 'for an enum without a default', ->
-    message := invalid(-> usage<RequiredEnum>({ order: { help: 'x' } }))
-    assert message == 'std:args: order is an enum without a default, which std:args does not read'
+    assert_throws
+      ValueError('std:args: order is an enum without a default, which std:args does not read')
+      -> usage<RequiredEnum>({ order: { help: 'x' } })
 
   test 'for a short option that a field of one letter has as its name', ->
-    assert invalid(-> usage<Letters>({ all: { short: 'a' } })) == 'std:args: -a names two options'
+    assert_throws ValueError('std:args: -a names two options'), ->
+      usage<Letters>({ all: { short: 'a' } })
 
 describe 'wants_help', ->
   spec := -> { name: { short: 'n' } }
