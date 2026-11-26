@@ -1,8 +1,5 @@
 # Emits what makes values of the builtin types and reads their items, in Core (see emit).
-import
-  Concat, Constant, Expr, Item, MakeArray, MakeMap, MakeValues, Operate, Slice
-from '../core/core'
-import apply_binary from './operator'
+import Concat, Expr, Item, MakeArray, MakeMap, MakeValues, Slice from '../core/core'
 import
   emit_array_new, emit_array_slice, emit_checked_items, emit_get_from, emit_is_out_of_range,
   emit_length, emit_push
@@ -98,33 +95,18 @@ emit_array_item := (g: Generator, array: String, index: String, type: Type) ->
   emit_exception_check_if g, emit_is_out_of_range(g.ir, items)
   taken
 
-# The byte is read from the base of a stepped index, its step on (see binary_step).
+# The byte at the index, which throws where it is out of the Binary. Each byte is read at its own
+# index: reading `b[x + c]` on from `x`'s address, as codegen does so that LLVM joins the reads of a
+# word (see binary_item), is left to a pass of Core, as emit decides no optimization.
 emit_binary_item := (e: Emitter, item: Item) ->
   g := e.g
-  ir := g.ir
-  (base, step) := binary_step(item.index)
-  reading_all(e, [item.object, base], (operands) ->
+  reading_all(e, [item.object, item.index], (operands) ->
     (binary, at) := (operands[0], operands[1])
-    position :=
-      if step == 0
-        at
-      else
-        apply_binary g, '+', at, "#{step}", base.type
-    outside := emit_binary_out_of_range(ir, binary, position)
-    byte := emit_binary_get_unless(ir, binary, at, step, outside)
+    outside := emit_binary_out_of_range(g.ir, binary, at)
+    byte := emit_binary_get_unless(g.ir, binary, at, 0, outside)
     throw_if g, outside, INDEX_OUT_OF_RANGE
     byte
   )
-
-# A Binary's index `x + c` or `x - c` of a constant `c` not below 0, as code that reads a word
-# writes it, is `x` and a step of `c` or `-c`, which the byte is read on from `x`'s address (see
-# emit_binary_get); another index is its own base.
-binary_step := (index: Expr): (Expr, Int) ->
-  operate := index as Operate else return (index, 0)
-  constant := operate.right as Constant else return (index, 0)
-  step := constant.text.parse_int() else return (index, 0)
-  return (index, 0) if operate.operator not in ['+', '-'] or step < 0
-  (operate.left, operate.operator == '+' then step else -step)
 
 # The runtime copies the items or the bytes, and throws where the range is not the array's or the
 # Binary's.
