@@ -1,0 +1,162 @@
+# The errors of decode_json, each a JsonError that names the path of the value: malformed texts,
+# values of the wrong type, numbers out of range, strings that are not JSON, objects that miss or
+# repeat keys, and nesting too deep.
+import decode_json, JsonError from 'std:json'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+enum Color
+  RED
+
+class Item
+  args
+    name: String
+    color: Color
+    sizes: Int[] = []
+
+struct Point
+  x: Int
+
+class Node
+  args
+    children: Node[]
+
+describe 'decode_json of an array of arrays of Ints', ->
+  fails := (text: String, message: String) ->
+    assert_throws JsonError(message), -> decode_json<Int[][]>(text)
+
+  test 'fails at the end of the text, and past it', ->
+    fails '', '$: expected an array, found the end of the text'
+    fails '[[1]', "$[0]: expected ',' or ']', found the end of the text"
+    fails '[[1]] x', "$: expected the end of the text, found 'x'"
+
+  test 'fails for a value that is no Int', ->
+    fails '[[1, 2.5]]', '$[0][1]: expected an Int, found 2.5'
+    fails '[[1], [2, 99999999999999999999]]', '$[1][1]: expected an Int, found 99999999999999999999'
+    fails '[[9223372036854775807, -9223372036854775808, 9223372036854775808]]', '$[0][2]: expected an Int, found 9223372036854775808'  # fmt: skip
+    fails '[[tru]]', "$[0][0]: expected an Int, found 't'"
+    fails '[[-]]', '$[0][0]: expected an Int, found a number that is not JSON'
+
+  test 'fails for a separator that is missing or out of place', ->
+    fails '[[1] 2]', "$[0]: expected ',' or ']', found 2"
+    fails '[[1,]]', "$[0][1]: expected an Int, found ']'"
+    fails '[[01]]', "$[0][0]: expected ',' or ']', found 1"
+    fails '[[-01]]', "$[0][0]: expected ',' or ']', found 1"
+
+  test 'fails for an object or an Int where an array is expected', ->
+    fails '{}', '$: expected an array, found an object'
+    fails '[[1], 2]', '$[1]: expected an array, found 2'
+
+  # A space, a tab, a newline and a carriage return alone.
+  test 'takes the whitespace of JSON alone', ->
+    assert decode_json<Int[][]>("[[1],\n\t\r [2]]") == [[1], [2]]
+    fails "[[1],\x0C[2]]", "$[1]: expected an array, found 'byte 12'"
+    fails "[[1]]\x0B", "$: expected the end of the text, found 'byte 11'"
+    fails " \t\n\r", '$: expected an array, found the end of the text'
+
+  test 'fails at the path of an item that is nil where it may be', ->
+    assert_throws JsonError("$[2][0]: expected an Int, found 'x'"), ->
+      decode_json<Int[]?[]>('[[1], null, [x]]')
+
+describe 'decode_json of a String', ->
+  fails := (text: String, message: String) ->
+    assert_throws JsonError(message), -> decode_json<String>(text)
+
+  test 'fails for a string that does not end', -> fails('"abc', '$: a string that does not end')
+
+  test 'fails for an escape that is not JSON', ->
+    fails '"a\qb"', '$: an escape that is not JSON, \q'
+    fails '"\u12"', '$: an escape \u without four hex digits'
+
+  test 'fails for a lone surrogate', ->
+    fails '"\ud800"', '$: a lone surrogate in a string, \ud800'
+    fails '"\udc00\udc00"', '$: a lone surrogate in a string, \udc00'
+    fails '"\ud800A"', '$: a lone surrogate in a string, \ud800'
+
+  test 'fails for a control character', ->
+    fails "\"a\tb\"", '$: a control character in a string, byte 9'
+
+  test 'fails for a number', -> fails('5', '$: expected a String, found 5')
+
+describe 'decode_json of a scalar', ->
+  test 'fails for a Bool cut short', ->
+    assert_throws JsonError("$: expected a Bool, found 'n'"), -> decode_json<Bool>('nul')
+
+  test 'fails for a Float too large', ->
+    assert_throws JsonError('$: expected a Float, found 1e400'), -> decode_json<Float>('1e400')
+
+  # As JSON holds no infinity.
+  test 'fails for a number too large for a Float32', ->
+    assert_throws JsonError('$: expected a Float32, found 1e39'), -> decode_json<Float32>('1e39')
+
+  test 'fails for a number that is not JSON', ->
+    assert_throws JsonError("$: expected a Float, found '+'"), -> decode_json<Float>('+1')
+    assert_throws JsonError("$: expected a Float, found '.'"), -> decode_json<Float>('.5')
+    not_json := JsonError('$: expected a Float, found a number that is not JSON')
+    assert_throws not_json, -> decode_json<Float>('1.')
+    assert_throws not_json, -> decode_json<Float>('-')
+
+describe 'decode_json of an object', ->
+  fails := (text: String, message: String) ->
+    assert_throws JsonError(message), -> decode_json<Item>(text)
+
+  test 'fails for a key missing, or twice', ->
+    fails '{"name": "x"}', '$: missing the key "color"'
+    fails '{"name": "x", "name": "y"}', '$.name: the key "name" twice'
+
+  test 'fails for a value of the wrong type', ->
+    fails '{"name": "x", "color": "BLUE"}', '$.color: expected a member of Color, found "BLUE"'
+    fails '{"name": 1}', '$.name: expected a String, found 1'
+    fails '[1]', '$: expected an object, found an array'
+    fails
+      '{"name": "x", "color": "RED", "sizes": [1, true]}'
+      '$.sizes[1]: expected an Int, found true'
+
+  test 'fails for a separator or a key that is not JSON', ->
+    fails '{"name": "x" "color": "RED"}', "$.name: expected ',' or '}', found a string"
+    fails '{"name": "x", 1: 2}', '$: expected a key, found 1'
+    fails '{"name" 1}', "$.name: expected ':', found 1"
+
+  test 'fails inside a value that it skips', ->
+    fails '{"skipped": [1, {"a": tru}]}', "$.skipped[1].a: expected a value, found 't'"
+    fails '{"skipped": {"a": 1, "a": 2}}', '$.skipped.a: the key "a" twice'
+
+  test 'fails at the path of an item of a map', ->
+    text := '{"a": [{"name": "x", "color": "RED"}, {"name": "y"}]}'
+    assert_throws JsonError('$.a[1]: missing the key "color"'), ->
+      decode_json<Map<String, Item[]>>(text)
+
+describe 'decode_json of a tuple', ->
+  test 'fails for an array of another length, or an object', ->
+    assert_throws JsonError('$: expected an array of 2 items, found fewer'), ->
+      decode_json<(Int, String)>('[1]')
+    assert_throws JsonError('$[2]: expected an array of 2 items, found more'), ->
+      decode_json<(Int, String)>('[1, "a", 2]')
+    assert_throws JsonError('$: expected an array, found an object'), ->
+      decode_json<(Int, String)>('{}')
+
+describe 'the nesting of a text', ->
+  # Arrays nested so deep as the value of a key that Point has no field for, within the object.
+  nested := (depth: Int) -> "{\"x\": 1, \"skipped\": #{'['.repeat(depth)}#{']'.repeat(depth)}}"
+
+  # Objects nested so deep, each in an array.
+  nodes := (depth: Int) -> "#{'{"children": ['.repeat(depth)}#{']}'.repeat(depth)}"
+
+  # The message names the path of the deepest value, which is long.
+  too_deep := (read: () -> Int) ->
+    try
+      read()
+      false
+    catch e: JsonError
+      e.message.ends_with(': nesting deeper than 128')
+
+  test 'is read to 127 arrays deep, past which it fails', ->
+    assert decode_json<Point>(nested(127)).x == 1
+    assert too_deep(-> decode_json<Point>(nested(128)).x)
+    assert too_deep(-> decode_json<Point>(nested(1000000)).x)
+
+  test 'is read to 64 objects deep, each in an array, past which it fails', ->
+    assert decode_json<Node>(nodes(64)).children.length == 1
+    assert too_deep(-> decode_json<Node>(nodes(65)).children.length)
+    assert too_deep(-> decode_json<Node>(nodes(1000000)).children.length)
+
+await run_tests()

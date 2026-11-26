@@ -1,4 +1,9 @@
-import decode_json, encode_json from 'std:json'
+# The JSON of objects: classes, structs, records and tuples, with fields that have defaults or are
+# optional; unions; keys in camel case; constructors that throw; and cycles and infinities, which
+# encode_json refuses by the path of the value.
+import decode_json, encode_json, JsonError from 'std:json'
+import INFINITY from 'std:math'
+import assert_throws, describe, run_tests, test from '../lib/test'
 
 enum Color
   RED
@@ -7,6 +12,10 @@ enum Color
 struct Position
   line: Int
   character: Int
+
+struct Point
+  x: Int
+  y: Int
 
 # Fields with a default, of an optional type, and given by an initializer alone.
 class Item
@@ -21,31 +30,361 @@ class Box<T>
   args
     value: T
 
-print encode_json(Item(name: 'a', color: GREEN, note: nil))
-item := decode_json<Item>('{"color": "RED", "count": 5, "extra": [1, {"x": null}], "name": "b"}')
-print "#{item.name} #{item.color} #{item.tags} #{item.note == nil} #{item.count}"
-tagged := decode_json<Item>('{"name": "c", "color": "GREEN", "tags": [], "note": "n"}')
-print "#{tagged.tags.length} #{tagged.note!}"
-print encode_json(Position(line: 1, character: 2))
-position := decode_json<Position>(' { "line" : 3 , "character" : 4 } ')
-print "#{position.line} #{position.character}"
-print encode_json(Box([Color.RED]))
-print decode_json<Box<Position?>>('{"value": null}').value == nil
+struct Failure: Error
+  code: Int
 
-counts: Map<String, Int[]>
-counts['x'] = [1]
-counts['y'] = []
-print encode_json(counts)
-read_counts := decode_json<Map<String, Int>>('{"b": 2, "a": 1}')
-print read_counts.keys().to_array()
-print encode_json(Map<String, Bool>())
+class Checked
+  args
+    value: Int
+  init := -> throw ValueError("a negative value, #{@value}") if @value < 0
 
-print encode_json((1, 'a', [true]))
-(number, text) := decode_json<(Int, String)>('[2, "b"]')
-print "#{number} #{text}"
+struct Tree
+  items: Tree[]
 
-print encode_json({ a: 1, b: 'x' })
-record := decode_json<{ a: Int, b: String? }>('{"a": 5}')
-print "#{record.a} #{record.b == nil}"
-print encode_json([Color.RED, GREEN])
-print decode_json<Color[]>('["GREEN"]')[0]
+# A constructor that throws after it has taken a field that holds a reference.
+class Named
+  args
+    names: String[]
+  init := -> throw ValueError('no names') if @names.is_empty()
+
+# A default left out by the text, before an object whose init throws.
+class Labeled
+  args
+    label := 'none'
+    names: String[]
+  init := -> throw ValueError('no names') if @names.is_empty()
+
+class Node
+  args
+    name: String
+    children: Node[] = []
+  var parent: Node?
+
+class A
+  args
+    name: String
+    var b: B?
+
+class B
+  args
+    a: A?
+
+# Cycles through a map value, a tuple item and an anonymous struct's field.
+class Holder
+  args
+    by_name := Map<String, Holder>()
+    pairs: (Int, Holder?)[] = []
+    records: { holder: Holder? }[] = []
+
+struct Reading
+  value: Float
+  small: Float32
+
+class Params
+  args
+    text_document: { uri: String }
+    position: Position
+    line_2: Int
+    _private: Bool
+    a__b: Int
+    trailing_: Int
+    by_name: Map<String, Int>
+
+# An uppercase letter or a digit after `_`, and an optional field.
+struct Edit
+  new_text: String
+  a_B: Int
+  x_1: Int
+  old_text: String?
+
+# A class that holds itself.
+class Branch
+  args
+    child_trees: Branch[]
+
+struct Pair
+  ab_c: Int
+  abC := 0
+
+class PairHolder
+  args
+    pair: Pair
+    next: PairHolder?
+
+struct Valued
+  x_value: Int
+
+class Message
+  args
+    id: Int | String
+    value: Bool | Float | Color | Point
+    extra: Int | Point?
+
+class Linked
+  args
+    name: String
+    var next: Linked | Int?
+
+enum Mode
+  ON
+
+describe 'an object', ->
+  test 'of a class is written with its fields, defaults and those an initializer gives', ->
+    assert encode_json(Item(name: 'a', color: GREEN, note: nil)) == '{"name":"a","color":"GREEN","tags":["new"],"note":null,"count":0}'  # fmt: skip
+
+  test 'of a class is read, past the keys it has no field for', ->
+    item :=
+      decode_json<Item>('{"color": "RED", "count": 5, "extra": [1, {"x": null}], "name": "b"}')
+    assert
+      "#{item.name} #{item.color} #{item.tags} #{item.note == nil} #{item.count}" ==
+        "b RED ['new'] true 0"
+    tagged := decode_json<Item>('{"name": "c", "color": "GREEN", "tags": [], "note": "n"}')
+    assert tagged.tags.is_empty()
+    assert tagged.note == 'n'
+
+  test 'of a struct is written and read past whitespace', ->
+    assert encode_json(Position(line: 1, character: 2)) == '{"line":1,"character":2}'
+    position := decode_json<Position>(' { "line" : 3 , "character" : 4 } ')
+    assert position.line == 3
+    assert position.character == 4
+
+  test 'of a generic class is written and read', ->
+    assert encode_json(Box([Color.RED])) == '{"value":["RED"]}'
+    assert decode_json<Box<Position?>>('{"value": null}').value == nil
+
+  test 'skips values of every kind, and reads keys with escapes', ->
+    skipped := '{"s": "x\"y", "n": -1.5e3, "t": true, "f": false, "z": null, "a": [], "o": {}, ' +
+      '"\u0078": 1, "\u0079": 2}'
+    assert decode_json<Point>(skipped).x == 1
+
+  test 'of a declared interface reads its fields', ->
+    failure := decode_json<Failure>('{"code": 2, "message": "m"}')
+    assert "#{failure.code} #{failure.message}" == '2 m'
+    assert encode_json(failure) == '{"message":"m","code":2}'
+
+  test 'is read through its constructor, which may throw', ->
+    assert decode_json<Checked>('{"value": 1}').value == 1
+    assert_throws ValueError('a negative value, -1'), ->
+      decode_json<Checked[]>('[{"value": 1}, {"value": -1}]')
+    assert_throws ValueError('no names'), ->
+      decode_json<Named[]>('[{"names": ["a"]}, {"names": []}]')
+    assert_throws ValueError('no names'), ->
+      decode_json<Labeled[]>('[{"names": ["a"]}, {"names": []}]')
+
+  test 'is read at its path in a tuple and a record', ->
+    text := '[{"x": 1, "y": 2}, {"p": {"x": 3, "y": 4}}]'
+    (point, record) := decode_json<(Point, { p: Point })>(text)
+    assert point.x == 1
+    assert record.p.y == 4
+    assert_throws JsonError('$[1]: missing the key "y"'), ->
+      decode_json<(Point, Point)>('[{"x": 1, "y": 2}, {"x": 3}]')
+
+  test 'fails for a member of an enum that is not there, in an array and a map', ->
+    assert_throws JsonError('$[1].c: expected a member of Color, found "BLUE"'), ->
+      decode_json<{ c: Color? }[]>('[{"c": null}, {"c": "BLUE"}]')
+    assert decode_json<{ c: Color? }[]>('[{"c": null}]')[0].c == nil
+    assert_throws JsonError('$.k: expected a member of Color, found "BLUE"'), ->
+      decode_json<Map<String, Color>>('{"k": "BLUE"}')
+
+describe 'a map of String keys', ->
+  test 'is an object, read in its order', ->
+    counts: Map<String, Int[]>
+    counts['x'] = [1]
+    counts['y'] = []
+    assert encode_json(counts) == '{"x":[1],"y":[]}'
+    assert decode_json<Map<String, Int>>('{"b": 2, "a": 1}').keys().to_array() == ['b', 'a']
+    assert encode_json(Map<String, Bool>()) == '{}'
+    points := { 'a': Point(x: 1, y: 2), 'b': Point(x: 3, y: 4) }
+    assert encode_json(points) == '{"a":{"x":1,"y":2},"b":{"x":3,"y":4}}'
+
+describe 'a tuple and a record', ->
+  test 'are an array and an object', ->
+    assert encode_json((1, 'a', [true])) == '[1,"a",[true]]'
+    (number, text) := decode_json<(Int, String)>('[2, "b"]')
+    assert number == 2
+    assert text == 'b'
+    assert encode_json({ a: 1, b: 'x' }) == '{"a":1,"b":"x"}'
+    record := decode_json<{ a: Int, b: String? }>('{"a": 5}')
+    assert record.a == 5
+    assert record.b == nil
+
+describe 'an enum', ->
+  test 'is written and read by its names', ->
+    assert encode_json([Color.RED, GREEN]) == '["RED","GREEN"]'
+    assert decode_json<Color[]>('["GREEN"]')[0] == GREEN
+
+describe 'a union', ->
+  test 'of fields is written by each member', ->
+    assert encode_json(Message(id: 1, value: Point(x: 1, y: 2), extra: nil)) == '{"id":1,"value":{"x":1,"y":2},"extra":null}'  # fmt: skip
+    assert
+      encode_json(Message(id: 'a', value: RED, extra: 3)) == '{"id":"a","value":"RED","extra":3}'
+    assert encode_json([Message(id: 'b', value: 1.5, extra: Point(x: 0, y: 0))]) == '[{"id":"b","value":1.5,"extra":{"x":0,"y":0}}]'  # fmt: skip
+
+  test 'of fields is read by each member', ->
+    read := (text: String) -> encode_json(decode_json<Message>(text))
+    assert read('{"id": 2, "value": true}') == '{"id":2,"value":true,"extra":null}'
+    assert read('{"id": "x", "value": 2.5, "extra": {"x": 1, "y": 2}}') == '{"id":"x","value":2.5,"extra":{"x":1,"y":2}}'  # fmt: skip
+    assert read('{"id": "x", "value": 3, "extra": null}') == '{"id":"x","value":3.0,"extra":null}'
+    assert read('{"id": "x", "value": "RED", "extra": 4}') == '{"id":"x","value":"RED","extra":4}'
+
+  test 'of fields fails for a value of no member', ->
+    fails := (text: String, message: String) ->
+      assert_throws JsonError(message), -> decode_json<Message>(text)
+    fails '{"id": [1], "value": true}', '$.id: expected Int | String, found an array'
+    fails '{"id": null, "value": true}', '$.id: expected Int | String, found null'
+    fails '{"id": 1, "value": "BLUE"}', '$.value: expected a member of Color, found "BLUE"'
+    fails '{"id": 1, "value": {"x": 1}}', '$.value: missing the key "y"'
+    fails '{"id": 1, "value": true, "extra": "a"}', '$.extra: expected Point | Int, found a string'
+
+  # Malformed values are taken for the member that their first byte names.
+  test 'at the top level is read past whitespace', ->
+    assert encode_json(decode_json<Bool | Int>(' 7')) == '7'
+    assert encode_json(decode_json<Bool | Int>("\ntrue ")) == 'true'
+    fails := (text: String, message: String) ->
+      assert_throws JsonError(message), -> decode_json<Bool | Int>(text)
+    fails 'tru', "$: expected a Bool, found 't'"
+    fails '-x', '$: expected an Int, found a number that is not JSON'
+    fails '', '$: expected Bool | Int, found the end of the text'
+    fails '[1]', '$: expected Bool | Int, found an array'
+
+  test 'is read in an array, in a map, and optional at the top level', ->
+    assert encode_json(decode_json<(Bool | Mode)[]>('[false, "ON", true]')) == '[false,"ON",true]'
+    assert
+      encode_json(decode_json<Map<String, Int | String>>('{"a": 1, "b": "x"}')) == '{"a":1,"b":"x"}'
+    assert decode_json<Int | String?>('null') == nil
+    assert encode_json(decode_json<Int | String?>('"y"')) == '"y"'
+
+describe 'keys in camel case', ->
+  params := ->
+    Params(
+      text_document: { uri: 'file:///a' }
+      position: { line: 1, character: 2 }
+      line_2: 3
+      _private: true
+      a__b: 4
+      trailing_: 5
+      by_name: { 'snake_key': 6 }
+    )
+
+  # Only the keys of fields change, not those of maps.
+  test 'are written for fields, and read back', ->
+    text := encode_json(params(), CAMEL_CASE)
+    assert text == '{"textDocument":{"uri":"file:///a"},"position":{"line":1,"character":2},"line_2":3,"_private":true,"a__b":4,"trailing_":5,"byName":{"snake_key":6}}'  # fmt: skip
+    assert encode_json(decode_json<Params>(text, CAMEL_CASE), CAMEL_CASE) == text
+
+  test 'are not written as names are, by default', ->
+    text := encode_json(params())
+    assert text == '{"text_document":{"uri":"file:///a"},"position":{"line":1,"character":2},"line_2":3,"_private":true,"a__b":4,"trailing_":5,"by_name":{"snake_key":6}}'  # fmt: skip
+    assert decode_json<Params>(text).text_document.uri == 'file:///a'
+
+  test 'are read, and fail where the key is missing or its value of the wrong type', ->
+    read := (text: String) ->
+      decode_json<{ text_document: { uri: String } }>(text, CAMEL_CASE).text_document.uri
+    assert read('{"textDocument": {"uri": "x"}}') == 'x'
+    assert_throws JsonError('$: missing the key "textDocument"'), ->
+      read('{"text_document": {"uri": "x"}}')
+    assert_throws JsonError('$.textDocument: missing the key "uri"'), ->
+      read('{"textDocument": {}}')
+    assert_throws JsonError('$.textDocument.uri: expected a String, found 1'), ->
+      read('{"textDocument": {"uri": 1}}')
+
+  # The other is skipped.
+  test "read the field's form of a key given in both", ->
+    text := '{"text_document": {"uri": "skipped"}, "textDocument": {"uri": "read"}}'
+    assert
+      decode_json<{ text_document: { uri: String } }>(text, CAMEL_CASE).text_document.uri == 'read'
+
+  test 'are not read where the names are expected', ->
+    assert_throws JsonError('$: missing the key "text_document"'), ->
+      decode_json<{ text_document: { uri: String } }>('{"textDocument": {"uri": "x"}}')
+
+  test 'keep an uppercase letter or a digit after _, in nested arrays, and an optional left out', ->
+    assert encode_json([(1, Edit(new_text: 'n', a_B: 2, x_1: 3, old_text: nil))], CAMEL_CASE) == '[[1,{"newText":"n","a_B":2,"x_1":3,"oldText":null}]]'  # fmt: skip
+    edits := decode_json<{ edits: Edit[] }[]>
+      '[{"edits": [{"newText": "t", "a_B": 1, "x_1": 2}]}]'
+      CAMEL_CASE
+    assert edits[0].edits[0].new_text == 't'
+    assert edits[0].edits[0].old_text == nil
+
+  test 'are written and read for a class that holds itself', ->
+    tree_text := encode_json(Branch([Branch([])]), CAMEL_CASE)
+    assert tree_text == '{"childTrees":[{"childTrees":[]}]}'
+    assert encode_json(decode_json<Branch>(tree_text, CAMEL_CASE), CAMEL_CASE) == tree_text
+
+  test 'join parts one after another, and after leading _s', ->
+    assert encode_json({ a_b_c: 1, __x_y: 2 }, CAMEL_CASE) == '{"__xY":2,"aBC":1}'
+
+  # Which would give the object two values of the key; decoding reads the key into the first.
+  test 'refuse two fields that they write as one key', ->
+    assert encode_json(Pair(ab_c: 1, abC: 2)) == '{"ab_c":1,"abC":2}'
+    assert_throws JsonError('$[0].pair: two fields of the key "abC"'), ->
+      encode_json([{ pair: Pair(ab_c: 1, abC: 2) }], CAMEL_CASE)
+    assert_throws JsonError('$.pair: two fields of the key "abC"'), ->
+      encode_json(PairHolder(pair: { ab_c: 1 }, next: nil), CAMEL_CASE)
+    pair := decode_json<Pair>('{"abC":3}', CAMEL_CASE)
+    assert pair.ab_c == 3
+    assert pair.abC == 0
+
+  test 'are those of each record, through a map too', ->
+    points := { points: [Valued(1), Valued(2)], by_name: { 'a': Valued(3) } }
+    assert
+      encode_json(points, CAMEL_CASE) ==
+        '{"byName":{"a":{"xValue":3}},"points":[{"xValue":1},{"xValue":2}]}'
+
+# Each test breaks its cycle at its end, so that the leak checks see the values freed.
+describe 'a cycle', ->
+  # One object reached twice without a cycle is written twice.
+  test 'is refused by the path of the value, and an object reached twice is written twice', ->
+    root := Node('root')
+    child := Node('child')
+    root.children.push child
+    root.children.push child
+    assert encode_json(root) == '{"name":"root","children":[{"name":"child","children":[],"parent":null},{"name":"child","children":[],"parent":null}],"parent":null}'  # fmt: skip
+    child.parent = root
+    assert_throws JsonError('$.children[0].parent: a cycle back to $'), -> encode_json(root)
+    child.parent = child
+    assert_throws JsonError('$[0].children[0].parent: a cycle back to $[0].children[0]'), ->
+      encode_json([root])
+    child.parent = nil
+
+  test 'through a struct is refused', ->
+    tree := Tree([])
+    tree.items.push tree
+    assert_throws JsonError('$.items[0].items: a cycle back to $.items'), -> encode_json(tree)
+    tree.items.pop()
+
+  test 'between two classes is refused', ->
+    a := A(name: 'a', b: nil)
+    a.b = B(a)
+    assert_throws JsonError('$.b.a: a cycle back to $'), -> encode_json(a)
+    a.b = nil
+
+  test 'through a map value, a tuple item and a record field is refused', ->
+    holder := Holder()
+    holder.by_name['self'] = holder
+    assert_throws JsonError('$.by_name.self: a cycle back to $'), -> encode_json(holder)
+    holder.by_name.remove 'self'
+    holder.pairs.push (1, holder)
+    assert_throws JsonError('$.pairs[0][1]: a cycle back to $'), -> encode_json(holder)
+    holder.pairs.pop()
+    holder.records.push { holder }
+    assert_throws JsonError('$.records[0].holder: a cycle back to $'), -> encode_json(holder)
+    holder.records.pop()
+
+  test 'through a union is refused', ->
+    node := Linked(name: 'a', next: 1)
+    assert encode_json(node) == '{"name":"a","next":1}'
+    node.next = node
+    assert_throws JsonError('$.next: a cycle back to $'), -> encode_json(node)
+    node.next = nil
+
+describe 'an infinity', ->
+  # JSON holds none, of a Float or a Float32.
+  test 'is refused by the path of the value', ->
+    assert encode_json(Reading(value: 1.5, small: 2.5)) == '{"value":1.5,"small":2.5}'
+    assert_throws JsonError('$.value: -inf, which JSON cannot hold'), ->
+      encode_json(Reading(value: -INFINITY, small: 2.5))
+    assert_throws JsonError('$[0].small: inf, which JSON cannot hold'), ->
+      encode_json([Reading(value: 1.5, small: INFINITY.to_float32())])
+
+await run_tests()

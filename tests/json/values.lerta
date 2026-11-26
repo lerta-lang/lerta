@@ -1,43 +1,250 @@
-import decode_json, encode_json from 'std:json'
+# The JSON of values that are no objects: numbers of every type at their limits, Bools, Strings and
+# their escapes, Binarys in base64, Chars, sets, maps of other keys than Strings, arrays, optionals
+# and generics passed a bound of Codable.
+import Codable from 'std:codable'
+import decode_json, encode_json, JsonError from 'std:json'
+import assert_throws, describe, run_tests, test from '../lib/test'
 
-print encode_json(42)
-print encode_json(-1.5)
-print encode_json(1e21)
-print encode_json(true)
-print encode_json("\x01é😀\x1F")
-print encode_json("quote \" backslash \\ newline \n tab \t control \x01 é")
-xs: String?[] = ['a', nil, 'c']
-print encode_json(xs)
-nested: String[][] = [['a'], [], ['b', 'c']]
-print encode_json(nested)
-none: Int? = nil
-print encode_json(none)
+enum Color
+  RED
+  GREEN
 
-print decode_json<Int>(' -7 ')
-print decode_json<Float>('3')
-print decode_json<Float>('-0.25e2')
-print decode_json<Bool>('false')
-escaped := decode_json<String>('"\u00e9 \ud83d\ude00 \/ \b\f\n\r\t \" \\"')
-print escaped == "é 😀 / \x08\x0C\n\r\t \" \\"
-print decode_json<Int?>('null') == nil
-print decode_json<Int?>('5')!
-read := decode_json<String?[][]>(" [ [\"x\" , null], [ ] ]\n")
-print read.length
-print read[0][0]!
-print read[0][1] == nil
-print read[1].length
-print decode_json<String[][]>(encode_json(nested)) == nested
+class Node
+  args
+    var next: Node?
 
-print decode_json<String>('"a\u0000b"').binary.length
-print decode_json<Float>('-0')
-print decode_json<Float>('1E2')
-print decode_json<Float>(encode_json(1e21)) == 1e21
-maybe_texts: String[]? = nil
-print encode_json(maybe_texts)
-print decode_json<String[]?>('null') == nil
-print decode_json<String[]?>('["a"]')![0]
-print decode_json<String?[]>('[null, "b"]')[1]!
-no_ints: Int[]
-optional_arrays: Int[]?[] = [[1], nil, no_ints]
-print encode_json(optional_arrays)
-print decode_json<Int[]?[]>(encode_json(optional_arrays))[1] == nil
+# Each integer type, and Float32.
+struct Numbers
+  a: Int8
+  b: Byte
+  c: UInt16
+  d: Int32
+  e: UInt64
+  f: Float32
+
+round_trip := <T: Codable>(value: T) -> decode_json<T>(encode_json(value))
+
+# Fails to decode the text as a T, with the message.
+fails := <T: Codable>(text: String, message: String) ->
+  assert_throws JsonError(message), -> decode_json<T>(text)
+
+describe 'encode_json of a scalar', ->
+  test 'writes numbers, Bools and nil', ->
+    assert encode_json(42) == '42'
+    assert encode_json(-1.5) == '-1.5'
+    assert encode_json(1e21) == '1e+21'
+    assert encode_json(true) == 'true'
+    none: Int? = nil
+    assert encode_json(none) == 'null'
+
+  # Also next to a character of several bytes, which is written as it is.
+  test 'escapes the control characters, a quote and a backslash of a String', ->
+    assert encode_json("\x01é😀\x1F") == '"\u0001é😀\u001f"'
+    assert encode_json("quote \" backslash \\ newline \n tab \t control \x01 é") == '"quote \" backslash \\ newline \n tab \t control \u0001 é"'  # fmt: skip
+    text := "é\x01😀\"\\\n\x1Fx"
+    json := encode_json(text)
+    assert json == '"é\u0001😀\"\\\n\u001fx"'
+    assert decode_json<String>(json) == text
+
+describe 'decode_json of a scalar', ->
+  test 'reads numbers, past whitespace', ->
+    assert decode_json<Int>(' -7 ') == -7
+    assert decode_json<Float>('3') == 3.0
+    assert decode_json<Float>('-0.25e2') == -25.0
+    assert "#{decode_json<Float>('-0')}" == '-0.0'
+    assert decode_json<Float>('1E2') == 100.0
+    assert decode_json<Float>(encode_json(1e21)) == 1e21
+
+  test 'reads a Bool, and nil or a value of an optional', ->
+    assert not decode_json<Bool>('false')
+    assert decode_json<Int?>('null') == nil
+    assert decode_json<Int?>('5') == 5
+
+  test 'reads the escapes of a String', ->
+    escaped := decode_json<String>('"\u00e9 \ud83d\ude00 \/ \b\f\n\r\t \" \\"')
+    assert escaped == "é 😀 / \x08\x0C\n\r\t \" \\"
+    assert decode_json<String>('"a\u0000b"').binary.length == 3
+
+describe 'the integer types', ->
+  test 'are written and read back at their limits', ->
+    zero: UInt64 = 0
+    numbers := Numbers
+      a: -128.to_int8()!
+      b: 255.to_byte()!
+      c: 65535.to_uint16()!
+      d: -5.to_int32()!
+      e: zero.wrapping_sub(1)
+      f: 1.5.to_float32()
+    text := encode_json(numbers)
+    assert text == '{"a":-128,"b":255,"c":65535,"d":-5,"e":18446744073709551615,"f":1.5}'
+    assert encode_json(decode_json<Numbers>(text)) == text
+    assert encode_json(decode_json<Int[]>('[-9223372036854775808, 9223372036854775807]')) == '[-9223372036854775808,9223372036854775807]'  # fmt: skip
+    assert decode_json<Int32>('2147483647') == 2147483647
+    assert decode_json<UInt32>('4294967295') == 4294967295
+    assert encode_json(decode_json<Map<String, UInt32>>('{"a": 4294967295}')) == '{"a":4294967295}'
+    assert encode_json(decode_json<Int8[]>('[-1, 127]')) == '[-1,127]'
+
+  test 'fail just past their limits, and for a fraction or an exponent', ->
+    fails<Int8> '128', '$: expected an Int8, found 128'
+    fails<Int8> '-129', '$: expected an Int8, found -129'
+    fails<Int8> '1.0', '$: expected an Int8, found 1.0'
+    fails<UInt64> '18446744073709551616', '$: expected a UInt64, found 18446744073709551616'
+    fails<UInt64> '-1', '$: expected a UInt64, found -1'
+    fails<UInt64> '1e2', '$: expected a UInt64, found 1e2'
+    fails<Byte> '256', '$: expected a Byte, found 256'
+    fails<Byte> '-1', '$: expected a Byte, found -1'
+    fails<UInt16> '65536', '$: expected a UInt16, found 65536'
+    fails<UInt16> '-1', '$: expected a UInt16, found -1'
+    fails<Int16> '-32769', '$: expected an Int16, found -32769'
+    fails<Int16> '32768', '$: expected an Int16, found 32768'
+    fails<Int32> '-2147483649', '$: expected an Int32, found -2147483649'
+    fails<Int32> '2147483648', '$: expected an Int32, found 2147483648'
+    fails<UInt32> '4294967296', '$: expected a UInt32, found 4294967296'
+
+describe 'a Float32', ->
+  # From half way past the largest one on.
+  test 'fails for a number that rounds to an infinity', ->
+    fails<Float32> '3.5e38', '$: expected a Float32, found 3.5e38'
+    fails<Float32> '3.4028235677973366e38', '$: expected a Float32, found 3.4028235677973366e38'
+
+  test
+    'reads a number just below, which rounds to the largest Float32, and one that rounds to 0'
+    ->
+      assert "#{decode_json<Float32>('-3.4e38')}" == '-3.4e+38'
+      assert "#{decode_json<Float32>('1e-50')}" == '0.0'
+      assert "#{decode_json<Float32>('3.4028235677973362e38')}" == '3.4028235e+38'
+      assert encode_json(decode_json<Float32>('3.4028235677973362e38')) == '3.4028235e+38'
+
+describe 'a Binary', ->
+  test 'is read from base64 with its padding', ->
+    texts := ['"aGk="', '""', '"YQ=="', '"YWI="', '"YWJj"', '"YWJjZA=="']
+    decoded := [
+      for text in texts
+        decode_json<Binary>(text).text()!
+    ]
+    assert decoded == ['hi', '', 'a', 'ab', 'abc', 'abcd']
+    assert [byte for byte in decode_json<Binary>('"+/8="')] == [251, 255]
+    assert decode_json<Binary>('"YW\u0049="').text()! == 'ab'
+
+  test 'is written in base64', ->
+    assert encode_json([b'hi', b'', b'abc', b"\xFF"]) == '["aGk=","","YWJj","/w=="]'
+
+  # Padding bits that are not zero too.
+  test 'fails for a string that is not base64', ->
+    not_base64 := '$: expected a Binary, found a string that is not base64'
+    for text in ['"YW"', '"Y==="', '"YQ==YQ=="', '"a b="', '"YR=="', '"YWJ="', '"YQ="']
+      fails<Binary> text, not_base64
+
+  test 'fails for a number or an array', ->
+    fails<Binary> '5', '$: expected a Binary, found 5'
+    fails<Binary> '[1]', '$: expected a Binary, found an array'
+
+describe 'a union of scalars', ->
+  test 'reads each member', ->
+    assert encode_json(decode_json<Int16 | String>('"x"')) == '"x"'
+    assert encode_json([decode_json<Int | Binary>('3'), decode_json<Int | Binary>('"YQ=="')]) == '[3,"YQ=="]'  # fmt: skip
+    assert encode_json(decode_json<Float32 | Bool>('2.5')) == '2.5'
+    assert encode_json(decode_json<UInt32 | String>('7')) == '7'
+
+  test 'that is optional reads nil and a value', ->
+    assert encode_json(decode_json<Binary?>('null')) == 'null'
+    assert encode_json(decode_json<Int8?>('null')) == 'null'
+    assert encode_json(decode_json<Float32?>('1.25')) == '1.25'
+
+describe 'a Char', ->
+  test 'is a string of it alone', ->
+    letter: Char = 'é'
+    assert encode_json(letter) == '"é"'
+    assert decode_json<Char>('"x"') == 'x'
+    quote: Char = '"'
+    far: Char = '😀'
+    assert encode_json([quote, far]) == '["\"","😀"]'
+    assert decode_json<Char[]>(encode_json([quote, far])) == [quote, far]
+
+  test 'fails for a string of more or fewer', ->
+    fails<Char> '"ab"', '$: expected a Char, found "ab"'
+    fails<Char> '""', '$: expected a Char, found ""'
+
+describe 'a set', ->
+  test 'is an array of its items', ->
+    assert encode_json(Set(['b', 'a'])) == '["b","a"]'
+    assert decode_json<Set<Char>>('["a","b"]').length == 2
+    assert encode_json(Set<Int>()) == '[]'
+    assert decode_json<Set<Int>>('[]').is_empty()
+
+  test 'fails for an item twice, or of the wrong type', ->
+    fails<Set<Int>> '[3,1,3]', '$[2]: the same as one before'
+    fails<Set<String>> '["a",1]', '$[1]: expected a String, found 1'
+    fails<Set<String>> '["a","a"]', '$[1]: the same as one before'
+
+describe 'a map of other keys than Strings', ->
+  test 'is an array of its entries, each of its key and its value', ->
+    by_id := { 1: 'one', 2: 'two' }
+    text := encode_json(by_id)
+    assert text == '[[1,"one"],[2,"two"]]'
+    assert decode_json<Map<Int, String>>(text)[2] == 'two'
+    assert encode_json({ (1, 'a'): true }) == '[[[1,"a"],true]]'
+    assert decode_json<Map<(Int, String), Bool>>('[[[1,"a"],true]]')[(1, 'a')] == true
+    assert decode_json<Map<Int, Set<Int>>>('[[1,[2,3]]]')[1]?.length == 2
+    assert encode_json(Map<Int, Int>()) == '[]'
+    assert decode_json<Map<Int, Int>>('[]').is_empty()
+
+  test 'of enums and Chars is an array of entries', ->
+    assert encode_json({ Color.GREEN: 1 }) == '[["GREEN",1]]'
+    assert decode_json<Map<Color, Int>>('[["RED",2]]')[RED] == 2
+    by_letter: Map<Char, Int> = { 'a': 1 }
+    assert encode_json(by_letter) == '[["a",1]]'
+    assert decode_json<Map<Char, Int>>('[["b",2]]')['b'] == 2
+
+  test 'fails for a key twice, or an entry that is not a pair', ->
+    fails<Map<Int, String>> '[[1,"a"],[1,"b"]]', '$[1][0]: the same as one before'
+    fails<Map<Int, String>> '[[1]]', '$[0]: expected an array of 2 items, found fewer'
+    fails<Map<Int, String>> '[[1,"a",2]]', '$[0][2]: expected an array of 2 items, found more'
+    fails<Map<Int, String>> '[[1,2]]', '$[0][1]: expected a String, found 2'
+    fails<Map<(Int, String), String>> '[[[1,"a"],2]]', '$[0][1]: expected a String, found 2'
+    fails<Map<Int, String>> '{"1":"a"}', '$: expected an array, found an object'
+
+  # As in any other value.
+  test 'finds a cycle in the value of an entry', ->
+    node := Node()
+    node.next = node
+    assert_throws JsonError('$[0][1].next: a cycle back to $[0][1]'), -> encode_json({ 1: node })
+    node.next = nil
+
+describe 'arrays and optionals', ->
+  test 'of Strings are written and read back', ->
+    xs: String?[] = ['a', nil, 'c']
+    assert encode_json(xs) == '["a",null,"c"]'
+    nested: String[][] = [['a'], [], ['b', 'c']]
+    assert encode_json(nested) == '[["a"],[],["b","c"]]'
+    assert decode_json<String[][]>(encode_json(nested)) == nested
+
+  test 'are read past whitespace, with nil items', ->
+    read := decode_json<String?[][]>(" [ [\"x\" , null], [ ] ]\n")
+    assert read.length == 2
+    assert read[0][0] == 'x'
+    assert read[0][1] == nil
+    assert read[1].is_empty()
+
+  test 'that are optional are written and read as null or an array', ->
+    maybe_texts: String[]? = nil
+    assert encode_json(maybe_texts) == 'null'
+    assert decode_json<String[]?>('null') == nil
+    assert decode_json<String[]?>('["a"]')![0] == 'a'
+    assert decode_json<String?[]>('[null, "b"]')[1] == 'b'
+    no_ints: Int[]
+    optional_arrays: Int[]?[] = [[1], nil, no_ints]
+    assert encode_json(optional_arrays) == '[[1],null,[]]'
+    assert decode_json<Int[]?[]>(encode_json(optional_arrays))[1] == nil
+
+describe 'a generic function', ->
+  test 'passes its bound on to encode_json and decode_json', ->
+    assert round_trip([1, 2])[1] == 2
+    assert round_trip('text') == 'text'
+
+describe 'an anonymous struct of no fields', ->
+  test 'is an object of no keys', ->
+    assert encode_json({}) == '{}'
+    assert decode_json<{}>('{"a": 1}') == {}
+
+await run_tests()
