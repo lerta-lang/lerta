@@ -1,0 +1,242 @@
+# The bounds of type parameters and the instances of generics: Comparable and Equatable, Stringable
+# by a method, an extend or a field, bodies checked at their definitions, instances that share a
+# body, and the generic methods of classes and structs.
+import Codable from 'std:codable'
+import parse from 'std:enums'
+import encode_json from 'std:json'
+import Box as ImportedBox from './lib/box'
+import describe, run_tests, test from '../lib/test'
+
+enum Shade
+  RED
+  BLUE
+
+class Point
+  args
+    x: Int
+    y: Int
+  to_string := -> "(#{@x}, #{@y})"
+
+struct Size
+  width: Int
+
+extend Size
+  to_string := -> "#{@width} wide"
+
+# A field that holds a function satisfies Stringable, as a method does.
+class WithField
+  args
+    to_string: () -> String
+
+class First
+  to_string := -> 'a'
+
+class Second
+  to_string := -> 'b'
+
+class Named
+  args
+    name: String
+  to_string := -> @name
+
+interface Shape
+  area: () -> Int
+
+struct Square: Shape
+  side: Int
+  area := -> @side * @side
+
+# A struct with the members of Shape, which it does not declare.
+struct Plain
+  side: Int
+  area := -> @side * @side
+
+extend Shape
+  big := -> @area() > 10
+
+class ComparableBox<T: Comparable>
+  args
+    v: T
+  pick := <U>(a: U, b: U) -> @v < @v then a else b
+
+# A method of a class or struct may have type parameters of its own, which its arguments give.
+class MethodBox
+  args
+    n: Int
+  apply := <T>(f: (Int) -> T): T -> f(@doubled())
+  doubled := -> @n * 2
+  repeat := <T>(x: T, times: Int): T[] ->
+    return [] if times == 0
+    rest := @repeat(x, times - 1)
+    rest.push x
+    rest
+  pair := <T>(x: T): T[] -> @repeat(x, 2)
+
+struct Label
+  name: String
+  show := <T: Stringable>(x: T): String -> "#{@name}: #{x}"
+
+# The type arguments of a method's own can be written, as a function's are.
+class WrittenBox
+  same := <T>(x: T): T -> x
+  none := <T>(): T[] -> []
+
+extend<T> T[]
+  mapped := <U>(f: (T) -> U): U[] -> [f(x) for x in @]
+
+same_equatable := <T: Equatable>(a: T, b: T) -> a == b
+
+compared := <T: Comparable>(a: T, b: T) -> [a == b, a < b, same_equatable(a, b), [a].contains(b)]
+
+arrays_equal := <T: Equatable>(a: T[], b: T[]) -> a == b
+
+tuples_equal := <T: Comparable>(a: (T, Int), b: (T, Int)) -> a == b
+
+equals_both := <T: Equatable>(a: T[], b: T[]) -> [a.equals(b), [a].contains(b)]
+
+angled := <T: Stringable>(x: T) -> "<#{x}>"
+
+relayed := <T: Stringable>(x: T) -> angled(x)
+
+relayed_twice := <T: Stringable>(x: T) -> relayed(x)
+
+large := <T: Shape>(x: T) -> x.big()
+
+# The value with the area of the shape, which converts to Shape, and the extra Int, or 0.
+measured := <T: Stringable>(value: T, shape: Shape, extra: Int?) ->
+  "#{value} #{shape.area()} #{extra else 0}"
+
+shown_stringable := (s: Stringable) -> s.to_string()
+
+shown_through := <T: Stringable>(x: T) -> shown_stringable(x)
+
+encoded := <T: Codable>(x: T) -> [encode_json([x]), encode_json({ a: x })]
+
+# The two lines that show the value, each by another call of a generic.
+labelled := <T: Stringable>(label: String, x: T) -> "#{label}: #{x}"
+
+twice_labelled := <T: Stringable>(x: T) -> [labelled('first', x), labelled('second', x)]
+
+draw := (p: { x: Int, y: Int }) -> p.x + p.y
+
+# A local function, a local var, an enum, an anonymous struct and a comprehension in one body.
+counted := <T: Stringable>(x: T) ->
+  var count = 0
+  add := -> count += 1
+  add()
+  add()
+  c: Shade = BLUE
+  "#{x}:#{count}:#{c}:#{draw(x: count, y: 1)}:#{[x for _ in 0..2].length}"
+
+maybe_of := <T>(x: T): T? -> x
+
+# An optional unwrapped and an enum parsed in one body.
+parsed := <T: Stringable>(x: T) ->
+  kept := maybe_of(x) else throw ValueError(message: 'nil')
+  "#{kept}:#{parse<Shade>('RED') else BLUE}"
+
+# The first if it is chosen, else the second, each with its to_string.
+chosen := (first: Bool): First | Second -> first then First() else Second()
+
+describe 'a type parameter bounded by Comparable or Equatable', ->
+  test 'compares by ==, and satisfies Equatable', ->
+    assert compared(1, 1) == [true, false, true, true]
+    assert compared('a', 'b') == [false, true, false, false]
+
+  test 'compares arrays of it', ->
+    assert arrays_equal([1], [1])
+    assert not arrays_equal([1], [2])
+
+  test 'compares tuples of it', ->
+    assert tuples_equal((1, 2), (1, 2))
+    assert not tuples_equal((1, 2), (2, 2))
+
+  test 'compares by equals, and is found by contains', ->
+    assert equals_both([1], [1]) == [true, true]
+    assert equals_both([1], [2]) == [false, false]
+
+# Each passes its value to angled, an instance of a generic bounded by Stringable.
+describe 'Stringable', ->
+  test 'is satisfied by a to_string of the class', ->
+    assert angled(Point(x: 1, y: 2)) == '<(1, 2)>'
+
+  test 'is satisfied by a to_string of an extend', -> assert angled(Size(3)) == '<3 wide>'
+
+  test 'is satisfied by a field that holds a function', ->
+    assert angled(WithField(-> 'a')) == '<a>'
+
+  test 'is satisfied by a union of Stringables', ->
+    assert angled(chosen(true)) == '<a>'
+    assert angled(chosen(false)) == '<b>'
+
+  test 'is satisfied by an optional narrowed to its type without nil', ->
+    x: Int? = 1
+    var shown = ''
+    shown = angled(x) if x
+    assert shown == '<1>'
+
+describe 'a body checked at its definition', ->
+  test 'reaches the members of the bound through a method of a generic class', ->
+    assert ComparableBox(1).pick('a', 'b') == 'b'
+
+  test 'reaches the members of the bound through calls of other generics', ->
+    assert relayed_twice(1) == '<1>'
+
+  test 'reaches a method of an extend of the bound', ->
+    assert not large(Square(2))
+    assert large(Square(4))
+
+  test 'converts to an interface value', -> assert shown_through(Named('n')) == 'n'
+
+  test 'passes a bound of Codable on', -> assert encoded(3) == ['[3]', '{"a":3}']
+
+describe 'a generic call', ->
+  test 'converts an argument to a parameter whose type names no type parameter', ->
+    maybe: Int? = nil
+    assert measured(1, Plain(3), 5) == '1 9 5'
+    assert measured('a', Plain(2), maybe) == 'a 4 0'
+
+describe 'an instance of a generic', ->
+  # Each distinct type argument makes an instance; a generic may call another.
+  test 'is made for each type argument', ->
+    assert twice_labelled(1) == ['first: 1', 'second: 1']
+    assert twice_labelled('a') == ['first: a', 'second: a']
+    assert twice_labelled(Point(x: 1, y: 2)) == ['first: (1, 2)', 'second: (1, 2)']
+    assert twice_labelled(1) == ['first: 1', 'second: 1']
+
+  test 'shares a body of locals, closures, enums and comprehensions with the others', ->
+    assert counted(1) == '1:2:BLUE:3:2'
+    assert counted('a') == 'a:2:BLUE:3:2'
+    assert counted(true) == 'true:2:BLUE:3:2'
+
+  test 'shares a body that unwraps and parses with the others', ->
+    assert parsed(2) == '2:RED'
+    assert parsed('b') == 'b:RED'
+
+describe 'a generic method', ->
+  test 'of a class takes its type arguments from its arguments', ->
+    b := MethodBox(2)
+    assert b.apply((x) -> x * 3) == 12
+    assert b.apply((x) -> "s#{x}") == 's4'
+    assert b.repeat('a', 3).join() == 'aaa'
+    assert b.pair(true).length == 2
+
+  test 'of a struct takes a bounded type argument', ->
+    assert Label('one').show(1) == 'one: 1'
+    assert Label('two').show([1, 2].length) == 'two: 2'
+
+  test 'of an imported class takes its type arguments from its arguments', ->
+    b := ImportedBox(4)
+    assert b.apply((x) -> x + 1) == 5
+    assert b.apply((x) -> "#{x}!") == '4!'
+
+  test 'takes its type arguments written', ->
+    b := WrittenBox()
+    assert b.same<Int?>(nil) == nil
+    assert b.same<Int?>(1) == 1
+    names := b.none<String>()
+    names.push 'a'
+    assert names[0] == 'a'
+    assert [1, 2].mapped<String>((x) -> "#{x}").join(',') == '1,2'
+
+await run_tests()

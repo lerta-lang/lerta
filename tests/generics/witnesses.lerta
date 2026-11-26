@@ -1,40 +1,56 @@
 # An instance sees the methods of the caller's extends that satisfy its bounds, and those that
-# satisfy the bounds of such a generic method in turn, at each type it applies to.
+# satisfy the bounds of such a generic method in turn, at each type it applies to. A program of its
+# own, as its extends of Int would reach the generics of other tests.
 import Box, greet, greet_held, Named from './lib/named'
 import greet_relayed from './lib/named_relay'
 import shown from './lib/shown'
+import describe, run_tests, test from '../lib/test'
 
 class C
   args
     n: Int
+
 extend C
   name := -> "C#{@n}"
   to_literal := -> "L#{@n}"
+
 extend<U: Named> U[]
   name := -> [x.name() for x in @].join(',')
+
 extend Int
   name := -> 'one'
 
-print greet([C(1), C(2)])
-print greet([[C(3)], [C(4)]])
-
-# The same type argument with another witness makes another instance.
-print [greet(1), greet_relayed()]
-
-# A builtin method of the type argument reaches the caller's extends of its items.
-print shown([C(5)])
-
-# The bound of a generic class's own method, and a bound that names another type parameter.
-print [greet(Box(C(6))), greet(Box([C(7)]))]
-
 struct Held
   held := -> C(8)
-print greet_held(Held())
 
-# A method of an extend of the bound, and a generic extend of a map.
 extend Named
   shout := -> "#{@name()}!"
+
 extend<U: Named> Map<String, U>
   name := -> [value.name() for value in @values()].join(',')
+
 loud := <T: Named>(x: T) -> x.shout()
-print [loud(C(9)), greet({ 'a': C(10) }), loud({ 'b': C(11) })]
+
+describe 'an instance of a generic', ->
+  test 'sees the extends of the caller that satisfy its bounds, of the items too', ->
+    assert greet([C(1), C(2)]) == 'hi C1,C2'
+    assert greet([[C(3)], [C(4)]]) == 'hi C3,C4'
+
+  test 'is made again for the same type argument with another witness', ->
+    assert greet(1) == 'hi one'
+    assert greet_relayed() == 'hi other'
+
+  test 'reaches the extends of the items from a builtin method of the type argument', ->
+    assert shown([C(5)]) == '<[L5]>'
+
+  test 'meets the bound of a generic class and one that names another type parameter', ->
+    assert greet(Box(C(6))) == 'hi box C6'
+    assert greet(Box([C(7)])) == 'hi box C7'
+    assert greet_held(Held()) == 'hi C8'
+
+  test 'sees a method of an extend of the bound, and a generic extend of a map', ->
+    assert loud(C(9)) == 'C9!'
+    assert greet({ 'a': C(10) }) == 'hi C10'
+    assert loud({ 'b': C(11) }) == 'C11!'
+
+await run_tests()

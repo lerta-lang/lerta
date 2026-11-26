@@ -1,16 +1,175 @@
-# Each distinct type argument makes an instance; a generic may call another.
-class Point
+# The type arguments of generic functions: inferred from the arguments, in their order and through
+# arrays, maps, anonymous structs, function types and optionals, or helped by the expected type;
+# written, all or the first alone; and the results that follow them.
+import describe, run_tests, test from '../lib/test'
+
+enum Color
+  RED
+  GREEN
+
+class ValueBox
   args
-    x: Int
-    y: Int
-  to_string := -> "(#{@x}, #{@y})"
+    value: Int
 
-show := <T: Stringable>(label: String, x: T) -> print("#{label}: #{x}")
-twice := <T: Stringable>(x: T) ->
-  show 'first', x
-  show 'second', x
+extend<T> T[]
+  painted := (color: Color, names: String[]) -> "#{@length} #{color} #{names.length}"
+  paired := <U, V>(other: V): (U?, V) -> (nil, other)
 
-twice 1
-twice 'a'
-twice Point(x: 1, y: 2)
-twice 1
+# The second of the two.
+pick := <T>(a: T, b: T): T -> b
+
+# The length of both arrays.
+total_length := <T>(xs: T[], ys: T[]) -> xs.length + ys.length
+
+# The array it is given.
+passed := <T>(xs: T[]): T[] -> xs
+
+wrap := <T>(x: T): T[] -> [x]
+
+id := <T>(x: T) -> x
+
+# The function applied to the value, which takes and gives its type.
+apply_same := <T>(x: T, f: (T) -> T): T -> f(x)
+
+# The function applied to the value, the function first.
+apply_first := <T>(f: (T) -> T, x: T): T -> f(x)
+
+# The function applied to the value, of types of their own.
+apply := <A, B>(f: (A) -> B, x: A): B -> f(x)
+
+value_at := <V>(m: Map<String, V>, k: String): V? -> m[k]
+
+field := <T>(r: { value: T }): T -> r.value
+
+or_else := <T>(a: T?, b: T): T -> a else b
+
+keys_of := <K, V>(m: Map<K, V>): K[] -> m.keys().to_array()
+
+empty_map := <K, V>(): Map<K, V> -> Map()
+
+with_options := <T>(x: T, options: { verbose: Bool }) -> x
+
+# The text of the value, with the color, or RED, and the count of the names.
+tagged := <T: Stringable>(value: T, color: Color?, names: String[]) ->
+  "#{value} #{color else RED} #{names.length}"
+
+none_of := <T>(): T[] -> []
+
+# The text of the value, with what the function shows of GREEN.
+shown_with := <T: Stringable>(value: T, show: (Color) -> String) -> "#{value} #{show(GREEN)}"
+
+# Nil, of the first type argument, whatever the items are.
+first_none := <T, U>(items: U[]): T? -> nil
+
+convert := <T, U>(value: U, f: (U) -> T): T -> f(value)
+
+first_of := <T>(xs: T[]): T -> xs[0]
+
+pair_of := <T>(a: T, b: T) -> [a, b]
+
+empty_list := <T>(): T[] -> []
+
+# The first of the two.
+first_given := <T>(x: T, fallback: T): T -> x
+
+# A recursive generic writes its return type, as any recursive function does.
+count_from := <T>(xs: T[], i: Int): Int ->
+  if i == xs.length
+    0
+  else
+    1 + count_from(xs, i + 1)
+
+describe 'the type arguments of a call', ->
+  # X? after X makes it X?.
+  test 'are bound by the arguments with types of their own first', ->
+    o: Int? = nil
+    i := 4
+    assert pick(o, 3) else 0 == 3
+    assert pick(3, o) else 0 == 0
+    assert pick(i, o) else 5 == 5
+    e := [1, 2]
+    assert total_length([], e) == 2
+
+  test 'are helped by the expected type of the call', ->
+    a: String[] = passed([])
+    a.push 's'
+    assert a[0] == 's'
+
+  test 'of an optional argument make an array of it', ->
+    n: Int? = 1
+    assert wrap(n).length == 1
+
+  test 'reach the calls inside a function literal argument', ->
+    assert apply_same(2, (n) -> id(n) * 3) == 6
+    assert apply_same('a', (s) -> id(s) + 'b') == 'ab'
+
+  test 'are inferred through a map', -> assert value_at({ 'a': 'x' }, 'a') == 'x'
+
+  test 'are inferred through an anonymous struct', -> assert field({ value: true })
+
+  # Which a later argument gives.
+  test 'are inferred for a function literal from the other arguments', ->
+    assert apply((x) -> x + 1, 2) == 3
+    assert apply_first((x) -> x + 1, 2) == 3
+
+  test 'are inferred through an optional', -> assert or_else(nil, 3) == 3
+
+  test 'are inferred with named arguments', -> assert with_options(1, verbose: true) == 1
+
+  test 'may stand for a map key', ->
+    assert keys_of({ 'a': 1, 'b': 2 }).join(' ') == 'a b'
+    assert keys_of({ 3: 'c' })[0] == 3
+    assert empty_map<Int, String>().is_empty()
+    assert empty_map<Bool, String>().is_empty()
+
+  # As `nil`, a member of an enum alone and a function literal take their types from it.
+  test 'are inferred from a parameter whose type names no type parameter', ->
+    assert tagged(1, GREEN, none_of()) == '1 GREEN 0'
+    assert tagged('a', nil, []) == 'a RED 0'
+    assert shown_with(2, (color) -> color.to_string()) == '2 GREEN'
+    assert [1].painted(RED, none_of()) == '1 RED 0'
+
+  # The others are inferred from the arguments.
+  test 'may be written, the first alone', ->
+    assert first_none<String>([1, 2]) == nil
+    assert convert<String>(3, (n) -> "#{n * 2}") == '6'
+    assert convert<String, Int>(4, (n) -> "#{n}") == '4'
+    (none, other) := [1].paired<Int>('x')
+    assert none == nil
+    assert other == 'x'
+
+  test 'that are optional are written', ->
+    assert first_given<Int?>(nil, 1) else 2 == 2
+    assert first_given<Int?>(3, nil) else 4 == 3
+
+describe 'the result of a generic function', ->
+  # Written or inferred from any part of a parameter's type.
+  test 'follows the type argument', ->
+    assert id(1) + 1 == 2
+    assert id('a') + 'b' == 'ab'
+    assert id(ValueBox(3)).value == 3
+    assert first_of(['x', 'y']) == 'x'
+    assert pair_of(1, 2).length == 2
+
+  test 'follows the types of a function argument', ->
+    square := (n: Int) -> n * n
+    length_of := (s: String) -> s.binary.length
+    assert apply(square, 5) == 25
+    assert apply(length_of, 'four') == 4
+
+  test 'follows an optional type argument', ->
+    missing: Int? = nil
+    assert or_else(missing, 7) == 7
+    assert or_else(8, 9) == 8
+    assert id<Int?>(nil) else 10 == 10
+
+  test 'follows a written type argument', ->
+    b: Byte = 200
+    assert id<Byte>(100).wrapping_add(b) == 44
+    xs := empty_list<String>()
+    xs.push 'a'
+    assert xs[0] == 'a'
+
+  test 'of a recursive generic is written', -> assert count_from(['a', 'b', 'c'], 0) == 3
+
+await run_tests()
