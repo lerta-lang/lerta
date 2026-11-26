@@ -1,0 +1,408 @@
+# Maps: made, read, written and removed from; compared; their keys of every kind, objects, structs,
+# unions and values; optional values; literals and their types; keys that hash under a seed; and
+# other values that compare as keys do.
+import monotonic from 'std:time'
+import describe, run_tests, test from '../lib/test'
+
+enum Color
+  RED
+  BLUE
+
+struct Point
+  x: Int
+  y: Int
+
+struct Pixel
+  on: Bool
+  level: Byte
+  data: Binary
+  color: Color
+
+struct Circle
+  r: Int
+
+struct Square
+  r: Int
+
+class Label
+  args
+    text: String
+
+type Shape = Circle | Square
+
+type Mark = Label | Circle
+
+class Node
+  args
+    name: String
+
+class Edge
+  args
+    from: Node
+
+type Element = Node | Edge
+
+class Box
+  args
+    value: String
+
+struct Key
+  name: String?
+  point: Point?
+  tags: String[]?
+  pair: { a: Int }?
+
+struct Linked
+  next: Linked[]
+
+# Compares by its own equals, which a map takes changes after.
+class V
+  args
+    n: Int
+  equals := (other: V) -> @n == other.n
+
+# Its equals assigns another map to the global that holds the map it is compared in.
+class Reassigning
+  args
+    s: String
+  equals := (other: Reassigning) ->
+    reassigned = Map()
+    @s == other.s
+  hash := -> 0
+
+var reassigned: Map<Reassigning, Int>
+
+# Its deinit writes to the global that holds it.
+class Writing
+  args
+    n: Int
+  deinit := -> written_back[2] = 0
+
+written_back: Map<Int, Writing | Int>
+
+# A key whose hash is given.
+class Id
+  args
+    hash_value: Int
+  equals := (other: Id) -> @hash_value == other.hash_value
+  hash := -> @hash_value
+
+# The inverse of the splitmix64 finalizer, which gives each key that finalizer's hash i << 32, the
+# same in the low 32 bits that pick a slot.
+unmixed := (i: UInt64) ->
+  var x = i << 32
+  x = x ^ x >> 31 ^ x >> 62
+  x = x.wrapping_mul(0x319642b2d24d8ec3)
+  x = x ^ x >> 27 ^ x >> 54
+  x = x.wrapping_mul(0x96de1b173f119089)
+  x ^ x >> 30 ^ x >> 60
+
+# The Int of the same bits.
+as_int := (x: UInt64) ->
+  low := (x & 0x7fffffffffffffff).to_int()!
+  if x >> 63 == 0
+    low
+  else
+    low - 0x7fffffffffffffff - 1
+
+describe 'a map', ->
+  test 'is read, written and removed from', ->
+    ages := { 'ann': 31, 'bob': 27 }
+    assert ages.length == 2
+    assert ages['ann'] else -1 == 31
+    assert ages['eve'] else -1 == -1
+    ages['eve'] = 40
+    ages['ann'] = 32
+    assert ages.length == 3
+    assert ages == { 'ann': 32, 'bob': 27, 'eve': 40 }
+    assert 'bob' in ages
+    ages.remove 'bob'
+    ages.remove 'nobody'
+    assert 'bob' not in ages
+    assert ages.keys().to_array() == ['ann', 'eve']
+
+  test 'keeps its keys in order past many removed', ->
+    squares: Map<Int, Int>
+    for i in 0..100
+      squares[i] = i * i
+    squares.remove i for i in 0..90
+    assert squares.length == 10
+    assert squares[95] else 0 == 9025
+    assert squares[5] else 0 == 0
+    squares[5] = 1
+    assert squares.keys().to_array()[10] == 5
+
+  test 'reads nil for a missing key, and takes a key in parentheses', ->
+    names := { 1: 'one', 2: 'two' }
+    assert names[2] == 'two'
+    assert names[3] else 'none' == 'none'
+    k := 1
+    assert { (k): true }[1] else false
+
+  test 'tells by remove whether the key was there', ->
+    m := { 'a': 1 }
+    assert m.remove('a')
+    assert not m.remove('a')
+    assert m.is_empty()
+
+  test "tells by remove whether the key was there though the value's deinit changes it", ->
+    written_back[1] = Writing(1)
+    assert written_back.remove(1)
+    assert written_back.length == 1
+
+  test 'of objects keeps one object under two keys, and lets the removed go', ->
+    boxes: Map<String, Box>
+    b := Box('a')
+    boxes['one'] = b
+    boxes['one'] = b
+    boxes['two'] = Box('b')
+    key := 'tw' + 'o'
+    assert key in boxes
+    boxes[key] = Box('c')
+    assert boxes['two']?.value == 'c'
+    boxes.remove 'one'
+    assert b.value == 'a'
+    boxes.remove 't' + 'wo'
+    assert boxes.is_empty()
+
+  test 'holds maps and is held by arrays', ->
+    nested: Map<Int, Map<String, Point>>
+    nested[1] = { 'p': { x: 7, y: 0 } }
+    nested[1]!['q'] = { x: 8, y: 0 }
+    assert nested[1]!['q']?.x == 8
+    grid := [{ 1: 'a' }, { 2: 'b' }]
+    assert grid[1][2] else '?' == 'b'
+
+  test 'of keys that spread far keeps their order past many removed', ->
+    spread: Map<Int, Int>
+    for i in 0..2000
+      spread[i * 1048576] = i
+    spread.remove i * 1048576 for i in 0..1990
+    assert spread.length == 10
+    assert spread.keys().to_array().length == 10
+    assert spread[1995 * 1048576] else -1 == 1995
+    assert spread.keys().to_array()[0] == 1990 * 1048576
+
+  test 'is made by Map() with its types written, and is optional', ->
+    squares := Map<Int, Int>()  # fmt: skip
+    squares[3] = 9
+    optional_map: Map<String, Int>? = Map()
+    assert squares[3] else 0 == 9
+    assert optional_map?.length == 0
+    nested := Map<String, Set<Int>>()  # fmt: skip
+    nested['a'] = Set([1])
+    assert nested.length == 1
+
+  # Which the lookup holds until it is done.
+  test 'is found by a key whose equals assigns another map to its global', ->
+    reassigned[Reassigning('stored')] = 1
+    assert reassigned[Reassigning('stored')] else -1 == 1
+
+describe 'the comparison of maps', ->
+  # The values as == compares them.
+  test 'is by their keys and values, in any order', ->
+    assert { 'a': 1, 'b': 2 } == { 'b': 2, 'a': 1 }
+    assert { 'a': 1 } != { 'a': 2 }
+    assert { 'a': 1 } != { 'b': 1 }
+    assert { 'a': 1 } != { 'a': 1, 'b': 2 }
+    assert Map<String, Int>() == Map()
+
+  test 'compares values of each kind', ->
+    points := { 1: Point(x: 1, y: 2) }
+    assert points == { 1: { x: 1, y: 2 } }
+    assert points != { 1: { x: 1, y: 3 } }
+    assert { 'a': [1, 2] } == { 'a': [1, 2] }
+    assert { 'a': { 'b': 1 } } == { 'a': { 'b': 1 } }
+    assert { 1: 0.5 } != { 1: 0.25 }
+    bytes: Map<Byte, Int8> = { 1: -1 }
+    assert bytes == { 1: -1 }
+    assert { [1, 2]: 'a', [3]: 'b' } == { [3]: 'b', [1, 2]: 'a' }
+    assert { 1: Set([1, 2]) } == { 1: Set([2, 1]) }
+
+  test 'of a union holding a map compares the map', ->
+    either: Map<String, Int> | Int = { 'a': 1 }
+
+    # Named, as an assert cannot yet show a side of such a union (see docs/issues.md).
+    is_map := either == { 'a': 1 }
+    is_one := either == 1
+    assert is_map
+    assert not is_one
+
+  test 'is by the entries there, past those removed and added again', ->
+    removed := { 'a': 1, 'b': 2, 'c': 3 }
+    removed.remove 'a'
+    removed['a'] = 1
+    assert removed == { 'a': 1, 'b': 2, 'c': 3 }
+    removed.remove 'b'
+    assert removed == { 'c': 3, 'a': 1 }
+
+  # Whether == finds the maps equal, or stops at a missing key or at values that differ.
+  test "by the program's own equals lets the map take changes again", ->
+    a := { 'k': V(1) }
+    assert a == a
+    a['j'] = V(2)
+    assert a != { 'k': V(1), 'h': V(2) }
+    a['i'] = V(3)
+    assert a != { 'k': V(1), 'j': V(2), 'i': V(4) }
+    a.remove 'i'
+    assert a.length == 2
+
+describe 'the keys of a map', ->
+  test 'are structs, with optional fields too', ->
+    m: Map<Point, Int>
+    m[{ x: 1, y: 0 }] = 2
+    assert m[{ x: 1, y: 0 }] else 0 == 2
+    keys: Map<Key, Int>
+    keys[{ name: nil, point: nil, tags: nil, pair: nil }] = 1
+    keys[{ name: 'n', point: { x: 1, y: 0 }, tags: ['t'], pair: { a: 1 } }] = 2
+    assert keys[{ name: nil, point: nil, tags: nil, pair: nil }] else 0 == 1
+    assert keys[{ name: 'n', point: { x: 1, y: 0 }, tags: ['t'], pair: { a: 1 } }] else 0 == 2
+    assert keys.length == 2
+
+  test 'are structs of values of each kind', ->
+    pixels: Map<Pixel, Int>
+    pixels[{ on: true, level: 3, data: b'ab', color: RED }] = 1
+    assert pixels[{ on: true, level: 3, data: b'ab', color: RED }] else 0 == 1
+    assert pixels[{ on: true, level: 3, data: b'ab', color: BLUE }] else 0 == 0
+
+  test 'are unions of structs, and of a class and a struct', ->
+    shapes: Map<Shape, String>
+    shapes[Circle(1)] = 'circle'
+    shapes[Square(1)] = 'square'
+    assert shapes.length == 2
+    assert shapes[Circle(1)] == 'circle'
+    label := Label('a')
+    marks: Map<Mark, Int>
+    marks[label] = 1
+    marks[Circle(2)] = 2
+    assert marks[label] else 0 == 1
+    assert marks[Label('a')] else 0 == 0
+    assert marks[Circle(2)] else 0 == 2
+
+  test 'are Bools and Binarys', ->
+    flags := { true: 1 }
+    bytes: Map<Binary, Int>
+    bytes[b'x'] = 2
+    assert flags[true] else 0 == 1
+    assert bytes[b'x'] else 0 == 2
+
+  test 'are objects, by their identity', ->
+    a := Node('a')
+    b := Node('a')
+    depths: Map<Node, Int>
+    depths[a] = 1
+    depths[b] = 2
+    assert depths[a] == 1
+    assert depths[b] == 2
+    assert depths.length == 2
+    depths.remove a
+    assert a not in depths
+    assert b in depths
+    assert [key.name for key in depths.keys()] == ['a']
+
+  test 'are objects of a union', ->
+    a := Node('a')
+    labels: Map<Element, String> = { (a): 'node', Edge(a): 'edge' }
+    element: Element = a
+    assert labels[element] == 'node'
+
+  # A key made only for it lives as long as the map.
+  test 'are held by the map', ->
+    kept: Map<Node, Int>
+    kept[Node('temporary')] = 1
+    assert [key.name for key in kept.keys()] == ['temporary']
+
+  # A seed that each run takes at random, so that keys that collide cannot be made ahead of time:
+  # Int keys, keys whose own hash gives such Ints, which would collide under the seedless splitmix64
+  # finalizer, and tuples or arrays whose parts trade 1 for 31. Without a seed, the keys took
+  # seconds, more than the slowest targets take with one.
+  test 'hash under a seed', ->
+    key_count := 80000
+    keys := [unmixed(i.to_uint64()!) for i in 1..=key_count]
+    start := monotonic()
+    counts: Map<UInt64, Int>
+    counts[key] = 1 for key in keys
+    assert monotonic() - start < 2.0
+    assert counts.length == key_count
+    id_start := monotonic()
+    ids: Set<Id>
+    for key in keys
+      ids.add Id(as_int(key))
+    assert monotonic() - id_start < 2.0
+    assert ids.length == key_count
+    assert (1, 100).hash() != (2, 69).hash()
+    assert [1, 100].hash() != [2, 69].hash()
+
+# Other values that compare as the keys of a map do.
+describe 'values beside maps', ->
+  # The node holds itself; letting go of it ends the cycle.
+  test 'compare a struct that holds itself', ->
+    node := Linked([])
+    node.next.push node
+    assert node == node
+    node.next.pop()
+
+  test 'compare in arrays', ->
+    assert [1, 2] != [1, 3]
+    assert [Circle(1), Circle(2)].contains(Circle(2))
+
+describe 'the values of a map', ->
+  # A nil value and a missing key both read as nil; `in` tells them apart.
+  test 'may be optional', ->
+    names: Map<Int, String?> = { 1: 'ann', 2: nil }
+    assert names[1] else '-' == 'ann'
+    assert names[2] else '-' == '-'
+    assert names[3] else '-' == '-'
+    assert 2 in names
+    assert 3 not in names
+    assert names.length == 2
+    assert names.to_string() == "{ 1: 'ann', 2: nil }"
+
+  test 'that are optional are written and gone through', ->
+    ages: Map<String, Int?> = { 'ann': nil }
+    ages['bob'] = 27
+    assert ages['ann'] else -1 == -1
+    assert ages['bob'] else -1 == 27
+    assert [age else 0 for age in ages.values()] == [0, 27]
+    assert ["#{name}=#{age else 0}" for (name, age) in ages] == ['ann=0', 'bob=27']
+
+  test 'that are optional are compared, added by get_or_add and removed', ->
+    value: Int? = 1
+    counts := Map([('a', value), ('b', nil)])
+    assert counts == { 'a': 1, 'b': nil }
+    assert counts != { 'a': 1, 'b': 2 }
+    assert counts.get_or_add('c', -> nil) else -1 == -1
+    assert counts.length == 3
+    assert counts.get_or_add('b', -> 5) else -1 == -1
+    assert counts['b'] else -1 == -1
+    labels: Map<Int, String?> = { 1: nil, 2: 'b' }
+    assert labels.remove(1)
+    assert not labels.remove(1)
+    assert [label else '-' for label in labels.values()] == ['b']
+
+describe 'a map literal', ->
+  # A key or a value that decides its own type, else one that holds a float literal, else the first.
+  test 'takes its key type and value type each from an anchor', ->
+    ratios := { 'a': 1, 'b': 2.5 }
+    assert [ratios['a']!, ratios['b']!].to_string() == '[1.0, 2.5]'
+    small: Int8 = 3
+    by_small := { 1: 'one', (small): 'three' }
+    assert [by_small[1]!, by_small[small]!] == ['one', 'three']
+    mixed := { 1: 2.5, (small): 3 }
+    assert [mixed[1]!, mixed[small]!].to_string() == '[2.5, 3.0]'
+
+  test 'takes both types from an expected type', ->
+    counts: Map<Int, Float> = { 1: 1, 2: 2 }
+    assert [counts[1]!, counts[2]!].to_string() == '[1.0, 2.0]'
+
+  # A throw gives no value, so the anchor is another value.
+  test 'takes no anchor from a throw', ->
+    failing := -> { 'a': throw ValueError('never made'), 'b': 2.5 }
+    _typed: () -> Map<String, Float> = failing  # fmt: skip
+
+  test 'takes a float literal key for an anchor', ->
+    by_float := { 1: 'one', 2.5: 'two and a half' }
+    assert by_float[1.0] == 'one'
+    assert by_float[2.5] == 'two and a half'
+
+await run_tests()

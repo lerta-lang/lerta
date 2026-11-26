@@ -1,0 +1,236 @@
+# `m[k, default: d]` is the key's value, or else `d`, which the map then holds, where the value is
+# written; `d` is evaluated only where the key is missing. `m[k] else d` reads the value without
+# changing the map, and `get_or_add` reads it, adding what its function makes where it is missing.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+struct Amount
+  cents: Int
+
+extend Amount
+  add := (other: Amount) -> Amount(@cents + other.cents)
+
+struct Refused
+  cents: Int
+
+extend Refused
+  add := (other: Refused): Refused -> throw ValueError("no add of #{other.cents}")
+
+# Whether Grower's add fills growers, as it adds.
+var grows = false
+
+growers: Map<Int, Grower>
+
+struct Grower
+  n: Int
+
+extend Grower
+  add := (other: Grower) ->
+    for i in 0..100
+      if grows
+        growers[i] = { n: i }
+    Grower(@n + other.n)
+
+struct Point
+  x: Int
+  y: Int
+
+class Holder
+  args
+    map: Map<String, Int>
+
+class Tally
+  var count = 0
+
+# The entries of the map, as key=value.
+entries_of := <K: Stringable, V: Stringable>(m: Map<K, V>) ->
+  ["#{key}=#{value}" for (key, value) in m]
+
+describe 'a default', ->
+  test 'is the value of a missing key, which an operator assignment writes', ->
+    counts: Map<String, Int>
+    for word in 'a b a c a b'.split(' ')
+      counts[word, default: 0] += 1
+    assert entries_of(counts) == ['a=3', 'b=2', 'c=1']
+
+  test 'is the value a method call is made on, which writes it', ->
+    groups: Map<Int, String[]>
+    for word in ['one', 'two', 'three', 'four']
+      groups[word.binary.length, default: []].push(word)
+    assert entries_of(groups) == ["3=['one', 'two']", "5=['three']", "4=['four']"]
+
+  test 'is evaluated only where the key is missing', ->
+    var made = 0
+    make := ->
+      made += 1
+      10
+    known := { 'k': 1 }
+    known['k', default: make()] += 1
+    known['new', default: make()] += 1
+    assert made == 1
+    assert known['k'] == 2
+    assert known['new'] == 11
+
+  test 'leaves the map as it was where the update throws', ->
+    small: Map<String, Int8>
+    assert_throws ArithmeticError('integer overflow'), -> small['a', default: 100] += 100
+    assert 'a' not in small
+
+  test 'leaves the map as it was where it throws', ->
+    counts: Map<String, Int>
+    fail := (): Int -> throw ValueError('no default')
+    assert_throws ValueError('no default'), -> counts['z', default: fail()] += 1
+    assert 'z' not in counts
+
+  test 'is a text that += appends to, or a Float', ->
+    texts: Map<Int, String>
+    texts[1, default: 'a'] += 'b'
+    texts[1, default: 'x'] += 'c'
+    assert texts[1] == 'abc'
+    sums: Map<String, Float>
+    for _ in 0..2
+      sums['s', default: 0.5] += 0.25
+    assert sums['s'] == 1.0
+
+  # It is put where the key is, found again.
+  test 'may change the map', ->
+    growing: Map<Int, Int>
+    fill := ->
+      growing[i] = i for i in 1..100
+      1000
+    growing[0, default: fill()] += 1
+    assert growing.length == 100
+    assert growing[0] == 1001
+
+  test "is read by += through the value's own add, evaluated once", ->
+    var zeros = 0
+    zero := ->
+      zeros += 1
+      Amount(0)
+    amounts: Map<String, Amount>
+    for _ in 0..2
+      amounts['a', default: zero()] += { cents: 5 }
+    assert amounts['a']?.cents == 10
+    assert zeros == 1
+
+  # By the operator and by a method alike.
+  test 'comes after the value, which is evaluated first and may write the key', ->
+    ints: Map<String, Int>
+    set_int := ->
+      ints['a'] = 100
+      1
+    ints['a', default: 0] += set_int()
+    assert ints['a'] == 101
+    zero := -> Amount(0)
+    amounts: Map<String, Amount>
+    set_amount := ->
+      amounts['b'] = { cents: 100 }
+      Amount(1)
+    amounts['b', default: zero()] += set_amount()
+    assert amounts['b']?.cents == 101
+
+  test "leaves the map as it was where the value's add throws", ->
+    refused: Map<String, Refused>
+    assert_throws ValueError('no add of 1'), -> refused['a', default: { cents: 0 }] += { cents: 1 }
+    assert 'a' not in refused
+
+  # The result is written where the key is then.
+  test 'is updated by an add that grows the map', ->
+    growers[1000, default: { n: 0 }] += { n: 1 }
+    grows = true
+    growers[1000, default: { n: 0 }] += { n: 1 }
+    assert growers.length == 101
+    assert growers[1000]?.n == 2
+
+  test 'takes the other operators, on a key that is there and on one that is not', ->
+    bits := { 'a': 3 }
+    bits['a', default: 1] <<= 2
+    bits['b', default: 1] <<= 3
+    bits['a', default: 100] -= 2
+    bits['c', default: 100] -= 2
+    assert entries_of(bits) == ['a=10', 'b=8', 'c=98']
+
+  test 'that adds a key itself leaves that key first', ->
+    nested: Map<String, Int>
+    nested['outer', default: nested.get_or_add('inner', -> 5) * 2] += 1
+    assert entries_of(nested) == ['inner=5', 'outer=11']
+
+  test 'takes struct keys', ->
+    by_point: Map<Point, Int>
+    by_point[{ x: 1, y: 2 }, default: 1] += 1
+    assert by_point[{ x: 1, y: 2 }] else 9 == 2
+    assert by_point[{ x: 2, y: 1 }] else 9 == 9
+
+  test 'reaches maps through a field, a call and the default of another map', ->
+    holder := Holder(Map())
+    holder.map['h', default: 1] *= 3
+    held: Map<String, String[]>
+    held_map := -> held
+    held_map()['k', default: []].push('v')
+    nested_maps: Map<String, Map<String, Int>>
+    nested_maps['a', default: Map()]['b', default: 0] += 1
+    nested_maps['a', default: Map()]['b', default: 0] += 1
+    assert holder.map['h'] == 3
+    assert held['k'] == ['v']
+    assert nested_maps['a']!['b'] == 2
+
+  test 'leaves the key expression run once', ->
+    var keys_made = 0
+    key := ->
+      keys_made += 1
+      'once'
+    counted: Map<String, Int>
+    counted[key(), default: 0] += 1
+    assert keys_made == 1
+
+  test 'takes line ends inside the brackets', ->
+    lines: Map<String, Int>
+    # fmt: skip
+    lines[
+      'key'
+      default: 3
+    ] += 1
+    assert lines['key'] == 4
+
+  # Which adds the key though the method only reads it.
+  test 'is taken by a field assignment and by a method call', ->
+    tallies: Map<String, Tally>
+    tallies['t', default: Tally()].count = 5
+    labels: Map<Int, Int>
+    assert labels[1, default: 7].to_string() == '7'
+    assert tallies['t']?.count == 5
+    assert 1 in labels
+
+  test 'is written by an assignment to an item of the value', ->
+    rows: Map<String, Int[]>
+    rows['r', default: [0, 0]][1] = 9
+    assert rows['r'] == [0, 9]
+
+describe 'else of a lookup', ->
+  test 'reads the value without changing the map', ->
+    seen: Map<String, Int>
+    assert seen['y'] else 8 == 8
+    assert 'y' not in seen
+
+describe 'get_or_add', ->
+  test 'adds what its function makes where the key is missing', ->
+    seen: Map<String, Int>
+    first := seen.get_or_add('x', -> 7)
+    again := seen.get_or_add('x', -> 9)
+    assert first == 7
+    assert again == 7
+    assert 'x' in seen
+
+  test 'makes the value only where the key is missing', ->
+    var makes = 0
+    made_value := ->
+      makes += 1
+      makes * 10
+    cache: Map<String, Int>
+    cached := [
+      for key in ['p', 'q', 'p']
+        cache.get_or_add(key, made_value)
+    ]
+    assert cached == [10, 20, 10]
+    assert makes == 2
+
+await run_tests()

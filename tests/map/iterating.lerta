@@ -1,0 +1,185 @@
+# Going through maps: their entries, keys and values, in insertion order, of the entries there when
+# the Iter is made; and Map() and Set() made from what a loop goes through.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+class Box
+  args
+    label: String
+
+# The entries of the map, as key=value.
+entries_of := <K: Stringable, V: Stringable>(m: Map<K, V>) ->
+  ["#{key}=#{value}" for (key, value) in m]
+
+# The sum of the values of the entries.
+total := <I: Iterable<(String, Int)>>(entries: I) ->
+  var sum = 0
+  sum += value for (_, value) in entries
+  sum
+
+key_list := <K, V>(m: Map<K, V>): K[] -> [key for key in m.keys()]
+
+describe 'a map', ->
+  test 'is Iterable, through its entries in the order of insertion', ->
+    m := { 'a': 1, 'b': 2 }
+    assert entries_of(m) == ['a=1', 'b=2']
+    assert [key for (key, _) in m] == ['a', 'b']
+    assert m.map((entry) -> entry).to_array() == [('a', 1), ('b', 2)]
+    assert m.iter().next() == ('a', 1)
+    assert total(m) == 3
+
+  test 'of Byte keys goes through them', ->
+    flags: Map<Byte, Bool> = { b'x': true, b'y': false }
+    assert entries_of(flags) == ['120=true', '121=false']
+
+  test 'that is empty goes through nothing', ->
+    empty: Map<String, Int>
+    assert empty.to_array().is_empty()
+
+describe 'the entries of a map', ->
+  test 'are those there when the Iter is made, but those removed since', ->
+    counts := { 'a': 1, 'b': 2, 'c': 3 }
+    seen: String[]
+    for (key, _) in counts
+      counts.remove 'b' if key == 'a'
+      counts["#{key}#{key}"] = 0
+      seen.push key
+    assert seen == ['a', 'c']
+    assert [key for (key, _) in counts] == ['a', 'c', 'aa', 'cc']
+
+  # The map does not compact its entries while an Iter of them is alive.
+  test 'keep their places while removed and added past the room for them', ->
+    many: Map<Int, String>
+    many[i] = "#{i}" for i in 0..6
+    var seen = 0
+    for (number, _) in many
+      many.remove number + 1
+      for _ in 0..1
+        many[number + 100] = 'new'
+      seen += 1
+    assert seen == 3
+    assert many.length == 6
+    assert [number for (number, _) in many].length == 6
+
+  test 'let the map compact again once an Iter is left before its end', ->
+    early := { 'p': [1], 'q': [2] }
+    first: String[]
+    for (key, list) in early
+      first.push "#{key}#{list[0]}"
+      break
+    assert first == ['p1']
+    early.remove 'p'
+    early["r#{i}"] = [i] for i in 0..20
+    assert early.length == 21
+
+describe 'the keys of a map', ->
+  # As iter() and values() are; it gives no array, and leaves the values held by the map.
+  test 'are an Iter of the keys in the order they were first added, of those there when made', ->
+    lists: Map<String, Int[]>
+    lists['b'] = [1]
+    lists['a'] = [2, 3]
+    lists['c'] = []
+    assert [key for key in lists.keys()] == ['b', 'a', 'c']
+    keys := lists.keys()
+    lists.remove 'a'
+    lists['d'] = [4]
+    assert [key for key in keys] == ['b', 'c']
+    assert lists['b'] == [1]
+
+  test 'that are tuples are given as themselves', ->
+    pairs := { (1, 'x'): true, (2, 'y'): false }
+    assert ["#{number}#{letter}" for (number, letter) in pairs.keys()] == ['1x', '2y']
+    assert pairs.keys().to_array().length == 2
+
+  test 'stopped partway leave the values not reached with the map', ->
+    lists := { 'd': [4] }
+    break for key in lists.keys()
+    assert lists['d'] == [4]
+    assert [key for key in Map<Int, String>().keys()].is_empty()
+
+  # It counts as new, and is not given.
+  test 'leave out a key removed and added again meanwhile', ->
+    lists := { 'b': [1], 'c': [2], 'd': [3] }
+    keys_now := lists.keys()
+    lists.remove 'b'
+    lists['b'] = [5]
+    assert [key for key in keys_now] == ['c', 'd']
+    assert [key_list(lists), key_list({ 'x': 1 })] == [['c', 'd', 'b'], ['x']]
+
+  # Values of other kinds stay with it.
+  test 'outlive the map they came from', ->
+    var ages = { 'ann': 31, 'bob': 27 }
+    names := ages.keys().to_array()
+    ages = Map()
+    assert names == ['ann', 'bob']
+
+  test 'are of each kind, and go through the methods of an Iter', ->
+    flags := { 'on': true, 'off': false }
+    small: Int8 = 1
+    tiny := { (small): small }
+    assert [key for key in flags.keys()] == ['on', 'off']
+    assert [key.to_int() for key in tiny.keys()] == [1]
+    shown: Map<String, Stringable> = { 'one': 'uno' }
+    assert [key for key in shown.keys()] == ['one']
+    assert flags.keys().all((key) -> not key.is_empty())
+    assert not flags.keys().all((key) -> key == 'on')
+    assert flags.keys().map((key) -> key.binary.length).to_array() == [2, 3]
+
+describe 'the values of a map', ->
+  test 'are those of the entries, as the entries are', ->
+    m := { 'a': 1, 'b': 2 }
+    m.remove 'a'
+    m['c'] = 3
+    assert [v for v in m.values()] == [2, 3]
+    empty: Map<String, Int>
+    assert empty.values().to_array().is_empty()
+
+  test 'are those there when the Iter is made, but those removed since', ->
+    later := { 'x': 1, 'y': 2 }
+    values := later.values()
+    later.remove 'y'
+    assert [v for v in values] == [1]
+    scores := { 'a': 1, 'b': 2 }
+    score_values := scores.values()
+    scores.remove 'b'
+    scores['b'] = 3
+    assert [v for v in score_values] == [1]
+
+describe 'Map()', ->
+  # Of the same key, the last one wins, in the place of the first.
+  test 'takes (key, value) tuples from anything that a loop goes through', ->
+    assert entries_of(Map([('a', 1), ('b', 2), ('a', 3)])) == ['a=3', 'b=2']
+    words := ['x', 'yy']
+    assert entries_of(Map(((word, word.binary.length) for word in words))) == ['x=1', 'yy=2']
+    assert entries_of(Map({ 'c': 4 })) == ['c=4']
+    typed := Map<String, Int>([])
+    assert typed.is_empty()
+
+  # Which it releases as it replaces them.
+  test 'holds heap keys and values made as it reads them', ->
+    entries := (count: Int) -> yield ("key #{i % 2}", Box("box #{i}")) for i in 0..count
+    boxes := Map(entries(3))
+    assert ["#{key}: #{box.label}" for (key, box) in boxes] == ['key 0: box 2', 'key 1: box 1']
+
+  # Leaving no map behind, and releasing what it read.
+  test 'throws the error of an Iter that throws after some entries', ->
+    failing := ->
+      yield ('a', Box('a'))
+      yield ('b', Box('b'))
+      throw ValueError('no more')
+    assert_throws ValueError('no more'), -> Map(failing()).length
+    entries := ->
+      yield ('a', 1)
+      throw ValueError('no more')
+    assert_throws ValueError('no more'), -> Map(entries()).length
+
+  test 'takes values that are sets', ->
+    nested := Map([(name, Set([name, name + '!'])) for name in ['x', 'y']])  # fmt: skip
+    assert [item for item in nested['y']!] == ['y', 'y!']
+    assert Set((Map([(i, i)]).length for i in 0..3)) == Set([1])  # fmt: skip
+
+describe 'Set()', ->
+  test 'holds heap items made as it reads them', ->
+    names := Set(("name #{i % 2}" for i in 0..4))
+    assert [name for name in names] == ['name 0', 'name 1']
+
+await run_tests()
