@@ -1,21 +1,161 @@
-# A link, to a file, a directory or nothing, which stat follows; a copy of a program keeps it
-# runnable.
-import copy_file, is_dir, is_file, make_dir, make_link, read_file, stat, write_file from 'std:io'
-import run from 'std:process'
+# Links: made by make_link, followed by stat, is_file, is_dir, read_file, copy_file and the
+# listings, and removed themselves by remove_file and remove_tree, not what they link to.
+import
+  copy_file, is_dir, is_file, list_dir, list_tree, make_dir, make_link, read_file, remove_file,
+  remove_tree, stat, write_file
+from 'std:io'
+import assert_throws, describe, new_dir, run_tests, test from '../../lib/test'
 
-await write_file('a.txt', b'hello')
-make_dir 'dir'
-make_link 'a.txt', 'to_file'
-make_link 'dir', 'to_dir'
-make_link 'missing', 'dangling'
-print is_file('to_file')
-print stat('to_file')!.size
-print [is_dir('to_dir'), stat('to_dir')!.kind == DIR]
-print stat('dangling') == nil
-print stat('/dev/null')!.kind == OTHER
-print (await read_file('to_file')).text()!
+describe 'a link', ->
+  test 'to a file is followed by stat, is_file and read_file', ->
+    dir := new_dir()
+    await write_file("#{dir}/a.txt", b'hello')
+    make_link 'a.txt', "#{dir}/to_file"
+    assert is_file("#{dir}/to_file")
+    assert stat("#{dir}/to_file")!.size == 5
+    assert (await read_file("#{dir}/to_file")).text() == 'hello'
 
-await write_file('script', b"#!/bin/sh\necho ran\n")
-await run('chmod', '+x', 'script')
-await copy_file('script', 'copied')
-await run('./copied')
+  test 'to a directory is followed by stat and is_dir', ->
+    dir := new_dir()
+    make_dir "#{dir}/dir"
+    make_link 'dir', "#{dir}/to_dir"
+    assert is_dir("#{dir}/to_dir")
+    assert stat("#{dir}/to_dir")!.kind == DIR
+
+  test 'with a relative target is read from its own directory', ->
+    dir := new_dir()
+    make_dir "#{dir}/sub"
+    await write_file("#{dir}/sub/target.txt", b'in sub')
+    make_link 'target.txt', "#{dir}/sub/link"
+    assert stat("#{dir}/sub/link")!.size == 6
+
+  test 'that leads nowhere is neither a file nor a directory', ->
+    dangling := "#{new_dir()}/dangling"
+    make_link 'missing', dangling
+    assert not is_file(dangling)
+    assert not is_dir(dangling)
+    assert stat(dangling) == nil
+
+  test 'in a loop is neither a file nor a directory', ->
+    dir := new_dir()
+    make_link 'loop_b', "#{dir}/loop_a"
+    make_link 'loop_a', "#{dir}/loop_b"
+    assert not is_file("#{dir}/loop_a")
+    assert not is_dir("#{dir}/loop_a")
+    assert stat("#{dir}/loop_a") == nil
+
+  test 'that leads nowhere is followed by copy_file, which makes its target', ->
+    dir := new_dir()
+    await write_file("#{dir}/a.txt", b'copied')
+    make_link 'made.txt', "#{dir}/to_made"
+    await copy_file("#{dir}/a.txt", "#{dir}/to_made")
+    assert stat("#{dir}/made.txt")!.size == 6
+
+describe 'make_link', ->
+  # Each path names one that make_link could make but for the NUL byte.
+  test 'fails at a path that is there, and at a NUL byte in either path', ->
+    dir := new_dir()
+    await write_file("#{dir}/a.txt", b'')
+    assert_throws IOError("cannot make link: #{dir}/a.txt"), ->
+      make_link 'missing', "#{dir}/a.txt"
+    assert_throws IOError("cannot make link: #{dir}/b\0"), -> make_link('a.txt', "#{dir}/b\0")
+    assert_throws IOError("cannot make link: #{dir}/c"), -> make_link("a.txt\0", "#{dir}/c")
+
+describe 'the listings', ->
+  test 'of a directory follow its links, and name one that leads nowhere', ->
+    top := "#{new_dir()}/top"
+    make_dir "#{top}/sub"
+    make_link 'sub', "#{top}/link"
+    make_link 'missing', "#{top}/dangling"
+    assert list_dir(top) == ['dangling', 'link', 'sub']
+    assert list_dir("#{top}/link").is_empty()
+
+  test 'of a link that leads nowhere fail', ->
+    dangling := "#{new_dir()}/dangling"
+    make_link 'missing', dangling
+    assert_throws IOError("cannot list directory: #{dangling}"), -> list_dir(dangling)
+
+  test 'of a tree follow its links, but not one back to a directory being listed', ->
+    top := "#{new_dir()}/top"
+    make_dir "#{top}/sub"
+    await write_file("#{top}/sub/a.txt", b'a')
+    make_link 'sub', "#{top}/link"
+    make_link '..', "#{top}/sub/up"
+    make_link 'missing', "#{top}/dangling"
+    assert list_tree(top) == ['dangling', 'link/a.txt', 'sub/a.txt']
+    assert list_tree(top, (name) -> name != 'link') == ['dangling', 'sub/a.txt']
+
+  test 'of a tree follow a link out of it, and the path given as a link', ->
+    dir := new_dir()
+    make_dir "#{dir}/outside"
+    await write_file("#{dir}/outside/o.txt", b'o')
+    make_dir "#{dir}/top"
+    make_link '../outside', "#{dir}/top/out"
+    make_link 'top', "#{dir}/top_link"
+    assert list_tree("#{dir}/top") == ['out/o.txt']
+    assert list_tree("#{dir}/top_link") == ['out/o.txt']
+
+describe 'remove_file of a link', ->
+  test 'removes the link, not the file', ->
+    dir := new_dir()
+    await write_file("#{dir}/target.txt", b't')
+    make_link 'target.txt', "#{dir}/link"
+    remove_file "#{dir}/link"
+    assert not is_file("#{dir}/link")
+    assert is_file("#{dir}/target.txt")
+
+  test 'removes the link, not the directory', ->
+    dir := new_dir()
+    make_dir "#{dir}/dir"
+    make_link 'dir', "#{dir}/dir_link"
+    remove_file "#{dir}/dir_link"
+    assert not is_dir("#{dir}/dir_link")
+    assert is_dir("#{dir}/dir")
+
+  # As the link can be made again.
+  test 'removes one that leads nowhere', ->
+    dangling := "#{new_dir()}/dangling"
+    make_link 'missing', dangling
+    remove_file dangling
+    make_link 'missing', dangling
+
+describe 'remove_tree of a link', ->
+  test 'in the tree removes the link, not what it links to', ->
+    dir := new_dir()
+    make_dir "#{dir}/kept"
+    await write_file("#{dir}/kept/f.txt", b'f')
+    make_dir "#{dir}/top"
+    make_link '../kept', "#{dir}/top/link"
+    await remove_tree("#{dir}/top")
+    assert not is_dir("#{dir}/top")
+    assert is_file("#{dir}/kept/f.txt")
+
+  test 'named with slashes after it or none removes the link, not what it links to', ->
+    dir := new_dir()
+    make_dir "#{dir}/target/inner"
+    make_link 'target', "#{dir}/#{link}" for link in ['bare', 'once', 'twice']
+    await remove_tree("#{dir}/bare")
+    await remove_tree("#{dir}/once/")
+    await remove_tree("#{dir}/twice//")
+    assert list_dir(dir) == ['target']
+    assert is_dir("#{dir}/target/inner")
+
+  test 'named without a directory and with a slash after it removes the link', ->
+    dir := new_dir()
+    make_dir "#{dir}/target/inner"
+    link := "#{dir}_link"
+    make_link "#{dir}/target", link
+    await remove_tree("#{link}/")
+    assert not is_dir(link)
+    assert is_dir("#{dir}/target/inner")
+
+  test 'to the parent of what is named removes that in the directory linked to', ->
+    dir := new_dir()
+    make_dir "#{dir}/real/sub"
+    await write_file("#{dir}/real/sub/f.txt", b'f')
+    make_link 'real', "#{dir}/link"
+    await remove_tree("#{dir}/link/sub")
+    assert not is_dir("#{dir}/real/sub")
+    assert is_dir("#{dir}/link")
+
+await run_tests()
