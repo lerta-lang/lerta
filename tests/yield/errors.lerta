@@ -1,0 +1,60 @@
+# The errors of a function that yields: an exception thrown in its body reaches the code that asks
+# for the item and ends the Iter, one caught in the body does not, and an Iter read while its
+# function runs throws.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+struct Odd: Error
+  message: String
+
+check := (n: Int) ->
+  throw Odd("#{n} is odd") if n % 2 == 1
+  n
+
+fail_second := (): Iter<String> ->
+  yield 'one'
+  throw Odd('no second')
+
+# The Iter that its own function reads.
+var me: Iter<Int>?
+
+reads_itself := ->
+  yield 1
+  yield me!.next()
+
+describe 'an exception in the body of a function that yields', ->
+  test 'caught in the body does not end the Iter', ->
+    halves := (numbers: Int[]) ->
+      for n in numbers
+        half :=
+          try
+            check(n) / 2
+          catch e: Odd
+            yield e.message
+            continue
+        yield "#{half}"
+    assert halves([4, 3, 8]).to_array() == ['2', '3 is odd', '4']
+
+  test 'reaches the code that asks for the item, and ends the Iter', ->
+    items := fail_second()
+    assert items.next() == 'one'
+    assert_throws Odd('no second'), -> items.next()
+    assert not items.has_next()
+
+  test 'reaches a for over the Iter', ->
+    seen: String[]
+    assert_throws Odd('no second'), -> seen.push item for item in fail_second()
+    assert seen == ['one']
+
+describe 'an Iter read while its function runs', ->
+  test 'throws', ->
+    it := reads_itself()
+    me = it
+    seen: Int[]
+    assert_throws IterError('an Iter cannot be read while its function runs'), ->
+      seen.push x for x in it
+    assert seen == [1]
+
+    # Breaks the cycle of the Iter, its function and me, so that the leak checks see it freed.
+    me = nil
+
+await run_tests()
