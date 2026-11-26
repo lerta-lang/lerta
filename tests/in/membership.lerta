@@ -1,0 +1,227 @@
+# `x in xs` and `x not in xs`, which test `xs.contains(x)`: of arrays, sets, maps, Strings, ranges,
+# lists of literals and types of their own; the type the item takes; the order of evaluation; and
+# containers that throw.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+enum Color
+  RED
+  GREEN
+  BLUE
+
+enum TokenKind
+  IDENTIFIER
+  '('
+  '['
+  'x'
+
+enum Kind
+  'a'
+  'b'
+
+struct Fixed
+  contains: (Int) -> Bool
+
+class Window
+  args
+    low: Int
+    high: Int
+  contains := (n: Int) -> n in @low..=@high
+
+class Evens
+  contains := (n: Int) -> n % 2 == 0
+
+# A contains that takes nil takes an optional item.
+class Maybes
+  contains := (n: Int?) -> n == nil
+
+class Picky
+  contains := (text: String): Bool -> throw ValueError("no #{text}")
+
+LIMIT := 7
+
+# Whether any of the items is in the container, through a bound of Contains.
+has_any := <T, C: Contains<T>>(items: T[], container: C) -> items.any((item) -> item in container)
+
+describe 'in', ->
+  test 'tests the items of an array, a set and the keys of a map', ->
+    assert [2 in [1, 2, 3], 4 in [1, 2, 3], 4 not in [1, 2, 3]] == [true, false, true]
+    assert
+      [3 in Set([1, 3]), 2 in Set([1, 3]), 'k' in { 'k': 1 }, 'v' in { 'k': 1 }] ==
+        [true, false, true, false]
+
+  test 'tests the parts and the Chars of a String', ->
+    c: Char = 'b'
+    assert
+      ['ell' in 'hello', '' in 'hello', c in 'abc', c not in 'xyz', 'é' in 'café'] ==
+        [true, true, true, true, true]
+
+    # Its value outside an assert.
+    found := c in 'xyz'
+    assert not found
+
+  test 'is a guard of a comprehension', ->
+    xs := [1, 2]
+    assert [x for x in [0, 1, 2, 3] when x in xs] == [1, 2]
+    assert [x for x in [0, 1, 2, 3] when x not in xs] == [0, 3]
+
+  test 'binds as comparisons do', ->
+    assert [1 in [1] and 2 in [1], 1 in [1] or 2 in [1], 2 not in [1]] == [false, true, true]
+
+describe 'in a range', ->
+  test 'tests Ints, inclusive or exclusive of the end', ->
+    n := 5
+    assert [n in 1..=5, n in 1..5, n in 5..=9, n in 6..=9, n not in 1..5, -n in -5..=0] == [true, false, true, false, true, true]  # fmt: skip
+
+  test 'tests Bytes and Chars', ->
+    byte: Byte = b'q'
+    assert byte in b'a'..=b'z'
+    assert byte not in b'A'..=b'Z'
+    char: Char = 'é'
+    assert char not in 'a'..='z'
+
+  test 'tests Floats, and mixed numbers', ->
+    ratio := 0.5
+    assert ratio in 0.0..=1.0
+    assert ratio not in 0.0..0.5
+    small: Int32 = 3
+    assert
+      [3 in small..=10, small in 0..=3, 0 in 0.0..=1.0, 1.0 in 0..1] == [true, true, true, false]
+    single: Float32 = 0.25
+    assert single not in 0.0..0.25
+    assert single in 0..=1
+
+describe 'the item of in', ->
+  # As an argument does, so that `[]` needs no type.
+  test 'takes the type of the parameter of contains', ->
+    lists := [[1]]
+    assert [] not in lists
+    assert [1] in lists
+
+  # Without nil, as the other operand of `==` does, when they all take their type from the context
+  # and that item does not.
+  test 'gives its type to the items of an array literal', ->
+    kind: TokenKind = '['
+    c: Char = 'b'
+    b: Byte = b'a'
+    small: Int8 = 3
+    half := 0.5
+    var maybe: TokenKind? = 'x'
+    assert [kind in ['(', '['], kind not in ['(', '[']] == [true, false]
+    assert [c in ['a', 'b'], b in [b'a', b'b'], b not in [], small in [[small]..., 1], half in [1, 2]] == [true, true, true, true, false]  # fmt: skip
+    assert
+      [maybe! in ['x'], 3 in [small], '(' in [kind, '('], [] in [[1]]] == [true, true, true, false]
+    is_open := (k: TokenKind) -> k in ['(', '[']
+    assert [is_open('('), is_open('x')] == [true, false]
+    assert (small in [1, 3]) in [true]
+    assert [kind in [IDENTIFIER, '('], IDENTIFIER in [kind]] == [false, false]
+
+  test "unwrapped first is tested as one of the array's own type", ->
+    m: Map<Int, Kind>
+    m[1] = 'a'
+    kinds: Kind[] = ['a']
+    assert m[1]! in kinds
+    counts := { 1: 2 }
+    assert not [1].contains(counts[1]!)
+
+  test 'is evaluated before the container, and both once', ->
+    log: String[]
+    say := (label: String, value: Int) ->
+      log.push label
+      value
+    assert say('item', 1) in [say('container', 1)]
+    assert say('item', 2) not in [say('container', 1)]
+    assert log == ['item', 'container', 'item', 'container']
+
+  test 'is evaluated before the ends of a range, and each once', ->
+    log: String[]
+    say := (label: String, value: Int) ->
+      log.push label
+      value
+    assert say('item', 1) in say('start', 0)..=say('end', 2)
+    assert log == ['item', 'start', 'end']
+
+describe 'a list of literals tested by in', ->
+  # Or members of enums or constants, which makes no array; so does one whose items run code,
+  # which makes one.
+  test 'gives what a test of an array does', ->
+    pick := (n: Int) -> n
+    check := (color: Color, c: Char, b: Byte, n: Int, flag: Bool, s: String) ->
+      [
+        color in [RED, BLUE]
+        color in [Color.GREEN]
+        c in ['a', 'b', 'c']
+        b in [b'x', 0x20]
+        n in [1, LIMIT]
+        flag in [true]
+        color not in [GREEN, BLUE]
+        n in [pick(3), 4]
+        s in ['a', 'b']
+        "#{s}?" in ['a?', 'c?']
+        "#{s}!" in ['a!', 'b!', 'c!']
+      ]
+    assert check(GREEN, 'b', 0x20, 7, true, 'b') == [false, true, true, true, true, true, false, false, true, false, true]  # fmt: skip
+    assert check(RED, 'z', b'y', 3, false, 'c') == [true, false, false, false, false, false, true, true, false, true, true]  # fmt: skip
+
+  test 'of members of an enum, Chars and Strings, joined by or', ->
+    listed := (color: Color, c: Char, s: String) ->
+      color in [RED, BLUE] or c not in ['a', 'b'] or s in ['x', 'y']
+    assert not listed(GREEN, 'a', 'z')
+    assert listed(GREEN, 'z', 'z')
+    assert listed(BLUE, 'a', 'z')
+    assert listed(GREEN, 'a', 'y')
+
+describe 'a type of its own', ->
+  test 'with contains takes in', ->
+    assert [2 in Evens(), 3 in Evens(), 3 not in Evens()] == [true, false, true]
+
+  test 'bound by Contains takes in', ->
+    assert not has_any([1, 3], Evens())
+    assert has_any([1, 4], Evens())
+    assert has_any(['x', 'b'], 'abc')
+    assert not has_any([5], [1, 2])
+    assert has_any(['k'], { 'k': 0 })
+
+  # As a method does; so does a value of the interface.
+  test 'whose contains is a field holding a function takes in', ->
+    fixed := Fixed((n) -> n == 1)
+    assert [1 in fixed, 2 in fixed, 2 not in fixed] == [true, false, true]
+    assert [1 in Fixed((n) -> n == 1), 1 not in Fixed((n) -> n == 2)] == [true, true]
+    counted := (c: Contains<Int>) -> [n for n in 0..5 when n in c]
+    assert counted(Window(low: 1, high: 3)) == [1, 2, 3]
+    assert counted([0, 4]) == [0, 4]
+
+  test 'whose contains takes nil takes an optional item', ->
+    none: Int? = nil
+    assert [none in Maybes(), 1 in Maybes(), none not in Maybes()] == [true, false, false]
+
+  test 'is tested through a fallback', ->
+    var text: String?
+    assert 'a' in text else 'abc'
+    assert 'a' not in text else ''
+
+describe 'a container that throws', ->
+  # After the item is evaluated, which it releases.
+  test 'throws its error', ->
+    failing := (): String[] -> throw ValueError('no container')
+    assert_throws ValueError('no container'), -> "#{'it'}em" in failing()
+
+  test 'whose contains throws throws its error', ->
+    assert_throws ValueError('no item'), -> "#{'it'}em" in Picky()
+    assert_throws ValueError('no 1'), -> 1 in Fixed((n) -> throw ValueError("no #{n}"))
+
+describe 'in as a name', ->
+  # It stays a name, though not an argument of a call without parentheses.
+  test 'is no keyword', ->
+    in := [1]
+    held: Int[][]
+    held.push(in)
+    assert held == [[1]]
+    assert 1 in in
+    seen: Bool[]
+    seen.push 1 in in
+    seen.push x == 1 for x in in
+    assert seen == [true, true]
+    assert [x for x in in] == [1]
+    assert [x for x in [0, 1, 2, 3] when x not in in] == [0, 2, 3]
+
+await run_tests()
