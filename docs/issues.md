@@ -127,3 +127,15 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: `found_test` in `compiler/format/typed_tests.lerta` rewrites `xs.find(f) == nil` as `not xs.any(f)`, and `!= nil` as `xs.any(f)`, for any Iterable, whatever its item type.
 - How to see it: `names: String?[] = ['ann', nil]` then `names.find((name) -> name == nil) == nil` is true, as the item found is nil, but `lerta fmt --fix` makes it `not names.any((name) -> name == nil)`, which is false.
 - How to fix it: leave the rewrite out where the items' type is optional, and correct the comment of `found_test`, which says that the items cannot be optional for `find`.
+
+## A type argument is not inferred from a function literal that never returns
+
+- Where: `bind_at` in `compiler/checker/type_argument_inference.lerta` binds nothing from `never`, as it tells nothing where other values give the type, but leaves the type argument unbound where `never` is all there is.
+- How to see it: `assert_throws ValueError('exit code out of range (0 to 255)'), -> exit(256)`, with `assert_throws` of `tests/lib/test.lerta`, fails with `cannot infer the type argument T of 'assert_throws'`, as `exit` ends with a call of `lerta_exit`, which returns `never`; `tests/process/process.lerta` writes `assert_throws<ValueError, Int>` for it.
+- How to fix it: bind a type argument that nothing else binds to `never`, then take the written types out of the test.
+
+## The check that dump-llvm reads platform passes on std's reads alone
+
+- Where: `platform_dump_check` in `test/cli/build.lerta` looks for any call of `lerta_platform_member` in the dump, which std makes on its own, in `std/io.lerta`, `std/process.lerta` and `std/path.lerta`.
+- How to see it: a program that imports `std:process` but never reads `platform` dumps such calls too, so the check would pass if a read of `platform` in the program were compiled to a constant.
+- How to fix it: look for the call in the function of the program's top level, or compare the count with that of a program that does not read `platform`.
