@@ -50,7 +50,7 @@ No intermediate data structures are made, but each item goes through calls of co
 
 ## Fused loops
 
-Fusion generates the loop's source in place (`compiler/codegen/fusion.lerta`), so that no `Iter`, closure or coroutine is made and LLVM sees one loop. This holds for the functions that codegen generates without Core: Core goes through the source as an `Iter` until a pass fuses loops (see [the architecture](architecture.md)), so that what a generator holds is released with its `Iter`, and a fused loop in a function that yields goes through its source as an `Iter` too; the order of release is one that the reference leaves open (see [deinit](../reference/objects.md#deinit)).
+Fusion generates the loop's source in place (`compiler/codegen/fusion.lerta`), so that no `Iter`, closure or coroutine is made and LLVM sees one loop. This holds for the top-level code and the defaults of parameters, which codegen generates without Core: Core goes through the source as an `Iter` until a pass fuses loops (see [the architecture](architecture.md)), so that what a generator holds is released with its `Iter`, and a fused loop in a function that yields goes through its source as an `Iter` too; the order of release is one that the reference leaves open (see [deinit](../reference/objects.md#deinit)).
 
 ### Over a function that yields
 
@@ -99,7 +99,7 @@ Fusion generates the loop's source in place (`compiler/codegen/fusion.lerta`), s
 
 ## Inlined methods
 
-`compiler/codegen/inlined_methods.lerta` generates a method's instance body in place, so that the method's loop goes through the receiver in place and no `Iter` is made. This holds for the functions that codegen generates without Core: Core calls such a method as any other until it inlines (see [the architecture](architecture.md)).
+`compiler/codegen/inlined_methods.lerta` generates a method's instance body in place, so that the method's loop goes through the receiver in place and no `Iter` is made. This holds for the top-level code and the defaults of parameters, which codegen generates without Core: Core calls such a method as any other until it inlines (see [the architecture](architecture.md)).
 
 ### When
 

@@ -13,7 +13,7 @@ import FunctionReference, LocalFunction, ScopedLocal, TopLevelValue from '../che
 import boxes_member_into, is_value_type from '../checker/value_layout'
 import '../core/core' as core
 import lower_call, lower_member from './call'
-import Lowering, type_of, unsupported, variable_of from './lower'
+import Lowering, type_of, variable_of from './lower'
 import literal_text from '../scalar_literals'
 import lower_case from './case'
 import lower_throw, lower_try from './exceptions'
@@ -35,8 +35,10 @@ from '../types'
 export lower_expression := (l: Lowering, expression: Expression): core.Expr ->
   target := conversion_of(l, expression)
   position := expression.position
+
+  # The checker gives every `nil` the type that it is used as.
   if expression is NilLiteral
-    return core.Nil(position, type: target else unsupported('nil of no type'))
+    return core.Nil(position, type: target!)
   converting(l, lower_value(l, expression), expression)
 
 # The value, lowered from the expression, converted as the checker converts the expression, if it
@@ -138,7 +140,7 @@ lower_value := (l: Lowering, written: Expression): core.Expr ->
     when RegexLiteral
       { pattern, flags } := expression
       core.Regex(type, position, pattern, flags, program: l.facts.regex_programs[expression]!)
-    else unsupported('expression')
+    else unreachable()
 
 # `x else y`: the value, held by a variable, where it is not nil, read narrowed, and otherwise the
 # fallback, evaluated only then.
@@ -191,7 +193,7 @@ lower_identifier := (l: Lowering, identifier: Identifier, type: Type): core.Expr
     when EnumValue then core.Constant(type, position, text: "#{reference.index}")
     when FunctionReference then core.FunctionValue(type, position, reference)
     when LocalFunction then lower_closure(l, reference.literal, false)
-    else unsupported('name')
+    else unreachable()
 
 export global_of := (l: Lowering, reference: TopLevelValue, name: String) ->
   return found if found := l.globals[reference]

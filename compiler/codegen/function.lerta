@@ -9,24 +9,21 @@ import
   emit_capture_pointer, emit_closure, emit_closure_call, emit_local_closure, emit_static_closure,
   function_type_of, slot_of_capture
 from './closure'
-import emit_suspend from './coroutine'
 import emit_function_body from './emit'
 import nan_free_operations from './float_ranges'
-import
-  emit_assume_no_exception, emit_exception_check, leave_scopes, while_holding
-from './exceptions'
+import emit_exception_check, leave_scopes, while_holding from './exceptions'
 import emit_deferred_check, held_value, read_borrowed, read_local from './local'
 import generate, type_at_use, type_of from './expression'
 import
-  CellSlot, CodegenLocal, function_generator, Generator, SlotLocal, TopLevelGlobal, ValueLocal
+  CodegenLocal, function_generator, Generator, SlotLocal, TopLevelGlobal, ValueLocal
 from './generator'
 import
-  access_tag, emit_cell_pointer, emit_weak_box_of, emit_weak_object, fixed, HeapField, value_field
+  access_tag, emit_weak_box_of, emit_weak_object, fixed, HeapField, value_field
 from './heap_object'
 import IrBuilder, IrModule from './ir_builder'
 import
-  default_entry_symbol, emit_release, emit_retain, emit_retain_value, ir_return_type, ir_type,
-  returns_nothing, typed_params
+  default_entry_symbol, emit_release, emit_retain, ir_return_type, ir_type, returns_nothing,
+  typed_params
 from './lerta_ir'
 import referred_local from './references'
 import call_void_runtime from './runtime_calls'
@@ -194,12 +191,6 @@ captured_value := (g: Generator, local: CodegenLocal, capture: Capture) ->
   emit_release g.ir, value
   box
 
-# A weak literal's `@`, captured as its box, is its object for the whole call, which does nothing if
-# the object is gone.
-hold_weak_this := (g: Generator, scope: Map<String, CodegenLocal>) ->
-  captured := scope['@'] else return
-  scope['@'] = emit_weak_this(g, captured)
-
 # The object of the weak box that the local holds, held in a slot, or a return of nothing if it is
 # gone.
 export emit_weak_this := (g: Generator, captured: CodegenLocal) ->
@@ -236,16 +227,17 @@ export generate_function := (
   params.push 'ptr %closure' if captures != nil
   params.push "#{ir_type(g.code.program, this_type)} %this" if this_type
   params.append typed_params(g.code.program, type.params)
-  generate_body := (result: Type) -> generate_function_body(g, literal, this_type, captures, result)
+  generate_body := ->
+    emit_function_body g, lower_function(g.code.program, g.facts, literal, this_type)
   if literal.yields
     item := iterable_item(type.result)!
-    generate_yielding_function g, linkage, symbol, params, item, -> generate_body void_type
+    generate_yielding_function g, linkage, symbol, params, item, generate_body
   else if is_awaiting(g, literal)
     value := (type.result as PromiseType!).value
-    generate_awaiting_function g, linkage, symbol, params, value, -> generate_body value
+    generate_awaiting_function g, linkage, symbol, params, value, generate_body
   else
     g.result_type = type.result
-    generate_body type.result
+    generate_body()
 
     # A function that never returns throws or ends the program: a cold path, kept out of its
     # callers, so that those stay short enough to be inlined themselves.
@@ -260,67 +252,6 @@ export generate_function := (
 
 # Whether the function returns a Promise that its body settles (see settles_promise).
 export is_awaiting := (g: Generator, literal: FunctionLiteral) -> settles_promise(g.facts, literal)
-
-# The body of a coroutine may run after its call returns, so it holds its parameters, its object
-# and its closure, which its scope releases; that of a function that yields waits for its first
-# item to be asked for before running its statements. `result` is what its last statement gives.
-generate_function_body := (
-  g: Generator, literal: FunctionLiteral, this_type: Type?, captures: Capture[]?, result: Type
-) ->
-  if function := lower_function(g.code.program, g.facts, literal, this_type)
-    emit_function_body g, function
-    return
-  type := function_type_of(type_of(g, literal))
-  ir := g.ir
-  g.nan_free = nan_free_operations(g.facts, literal.body, false)
-  holds := g.coroutine != nil
-  emit_assume_no_exception ir
-
-  # A local function that sees itself is its own closure, outside its parameters and locals, which
-  # may hide it; the closure outlives the call, held as `(closure)` by a coroutine.
-  itself := literal in g.facts.sees_itself then g.facts.local_function_names[literal]
-  if itself
-    g.locals.push()[itself.name] = ValueLocal(type, operand: '%closure')
-
-  scope := g.locals.push()
-  bind := (name: String, operand: String, local_type: Type) ->
-    unless holds
-      scope[name] = ValueLocal(operand, type: local_type)
-      return
-    emit_retain_value ir, operand, local_type
-    scope[name] = store_in_slot(g, operand, local_type)
-  if this_type
-    bind '@', '%this', this_type
-  for param at i in literal.params
-    bind param.name.name, "%p#{i}", type.params[i]
-
-  # The name cannot be written in the source, so no code can read it.
-  if holds and captures != nil
-    bind '(closure)', '%closure', type
-
-  # A captured var is its cell, which the closure holds; the literal reads and writes through it.
-  captured := captures else []
-  slots := [
-    for capture in captured
-      slot_of_capture(ir.program, capture.type, capture.is_var)
-  ]
-  for capture at i in captured
-    { name, type, is_var } := capture
-    pointer := emit_capture_pointer(ir, '%closure', slots, i)
-    value := ir.load(slots[i].ir_type, pointer, access_tag(ir, slots[i]))
-    cell := CellSlot(cell: value, is_owned: false)
-    weak := capture.is_weak
-    scope[name] =
-      if is_var
-        SlotLocal type, cell, weak, is_var, pointer: emit_cell_pointer(ir, type, value)
-      else
-        ValueLocal type, weak, operand: value
-
-  hold_weak_this g, scope if literal.weak
-  emit_suspend g if literal.yields
-  generate_body_returning_last g, literal.body, result
-  g.locals.pop()
-  g.locals.pop() if itself
 
 # The entry that takes the first `given` arguments, borrowed, and the object of a method; computes
 # the defaults of the others in order, each seeing `@` and the parameters before it; and calls the

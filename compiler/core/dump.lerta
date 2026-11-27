@@ -1,11 +1,10 @@
 # What `dump-core` prints (see docs/reference/compiler.md#dumps): the Core of the entry module's
-# functions, a node per line, with what it is made of indented under it; a function that is not
-# lowered yet says what stops it.
+# functions, a node per line, with what it is made of indented under it.
 import FunctionLiteral from '../ast'
 import Instance from '../checker/generics'
 import NodeFacts, ProgramWide from '../checker/shared'
 import module_functions, trace_name from '../module_functions'
-import lower_function_or_throw, Unsupported from '../lower/lower'
+import lower_function from '../lower/lower'
 import
   Assign, Await, Block, BuiltinCallee, Call, Callee, Cast, CharsSource, Closure, CodableCallee,
   Concat, Constant, Construct, Convert, ConvertKind, Discard, Do, Expr, ExternCallee, Field, For,
@@ -39,24 +38,21 @@ write_function := (
   d: Dump, literal: FunctionLiteral, this_type: Type?, name: String, indent: String
 ): void ->
   inner := indent + INDENT
-  try
-    function := lower_function_or_throw(d.program, d.facts, literal, this_type)
-    settles :=
-      case
-        when function.settles then ' settles'
-        when function.yields then ' yields'
-        else ''
-    d.lines.push "#{indent}function #{name}: #{format_type(function.type)}#{settles}"
-    params := [function.this, function.params...]
-    write_variables d, 'params', [param for param in params when param], inner
-    write_variables d, 'captures', function.captures, inner
-    if itself := function.itself
-      write_variables d, 'itself', [itself], inner
-    if held := function.held_this
-      write_variables d, 'holds', [held], inner
-    write_block d, function.body, inner
-  catch error: Unsupported
-    d.lines.push "#{indent}function #{name}: not lowered: #{error.message}"
+  function := lower_function(d.program, d.facts, literal, this_type)
+  settles :=
+    case
+      when function.settles then ' settles'
+      when function.yields then ' yields'
+      else ''
+  d.lines.push "#{indent}function #{name}: #{format_type(function.type)}#{settles}"
+  params := [function.this, function.params...]
+  write_variables d, 'params', [param for param in params when param], inner
+  write_variables d, 'captures', function.captures, inner
+  if itself := function.itself
+    write_variables d, 'itself', [itself], inner
+  if held := function.held_this
+    write_variables d, 'holds', [held], inner
+  write_block d, function.body, inner
 
 write_variables := (d: Dump, name: String, variables: Var[], indent: String) ->
   texts := [variable_text(variable) for variable in variables]
