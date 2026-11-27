@@ -17,7 +17,7 @@ import Lowering, type_of, unsupported, variable_of from './lower'
 import literal_text from '../scalar_literals'
 import lower_case from './case'
 import lower_throw, lower_try from './exceptions'
-import HIDDEN_CAPTURE, lower_closure from './closure'
+import lower_closure from './closure'
 import lower_in from './in_test'
 import lower_comprehension from './comprehension'
 import
@@ -37,9 +37,13 @@ export lower_expression := (l: Lowering, expression: Expression): core.Expr ->
   position := expression.position
   if expression is NilLiteral
     return core.Nil(position, type: target else unsupported('nil of no type'))
-  value := lower_value(l, expression)
-  converted := target else return value
-  convert(l, value, expression, converted)
+  converting(l, lower_value(l, expression), expression)
+
+# The value, lowered from the expression, converted as the checker converts the expression, if it
+# does.
+export converting := (l: Lowering, value: core.Expr, expression: Expression) ->
+  target := conversion_of(l, expression) else return value
+  convert(l, value, expression, target)
 
 # The value as one of the type that it is converted to.
 convert := (l: Lowering, value: core.Expr, expression: Expression, target: Type): core.Expr ->
@@ -180,7 +184,7 @@ lower_identifier := (l: Lowering, identifier: Identifier, type: Type): core.Expr
   reference := l.facts.references[identifier]
   case reference
     when ScopedLocal
-      variable := variable_of(l, identifier) else unsupported(HIDDEN_CAPTURE)
+      variable := variable_of(l, identifier)!
       core.Read(variable, type, position)
     when TopLevelValue
       core.Read(type, position, variable: global_of(l, reference, identifier.name))

@@ -338,16 +338,68 @@ default_changing := (map: Map<String, Int>) ->
   map['a', default: added(map)] += 1
   map
 
-# Assignments to weak fields, and what is not lowered yet: an update of a map's value with a
-# default through the method that an operator calls.
+# Assignments to weak fields, and updates of a map's values with a default through the method that
+# an operator calls, whose value is evaluated before the key's value is read.
 struct Money
   cents: Int
 
-  add := (other: Money) -> Money(@cents + other.cents)
+  add := (other: Money, bonus = 0) -> Money(@cents + other.cents + bonus)
+
+  mul := (n: Int) -> Money(@cents * n)
 
 paid := (wallets: Map<String, Money>) ->
   wallets['a', default: Money(0)] += Money(5)
   wallets['a']!.cents
+
+paid_after := (wallets: Map<String, Money>) ->
+  wallets['a', default: Money(0)] += deposit(wallets)
+  wallets['a']!.cents
+
+# The value evaluated before the key's value is read, and the default only for a missing key; and a
+# method that throws, which leaves the key out.
+noted_update := (wallets: Map<String, Money>, key: String) ->
+  wallets[key, default: noted('default', Money(1))] *= noted('value', 3)
+  wallets[key]!.cents
+
+overflowing_update := (wallets: Map<String, Money>) ->
+  try
+    wallets['a', default: Money(9223372036854775807)] *= 2
+  catch _: ArithmeticError
+    pass
+  wallets['a'] != nil
+
+# A method that changes the map, and top-level vars: a map updated through a
+# method and values assigned by operators and through methods, from functions.
+struct Purse
+  cents: Int
+
+  add := (other: Purse) ->
+    purses['spent'] = Purse(1)
+    Purse(@cents + other.cents)
+
+  mul := (n: Int) -> Purse(@cents * n)
+
+var purses: Map<String, Purse>
+var count = 0
+var total = Money(0)
+
+grown_later := ->
+  if purses['a']
+    grow := -> purses['a', default: Purse(0)] += Purse(1)
+    grow()
+  purses['a']!.cents
+
+spent := ->
+  purses = Map()
+  purses['a', default: Purse(0)] += Purse(5)
+  purses['a', default: Purse(1)] *= 3
+  count += 2
+  total += Money(3)
+  (purses['a']!.cents, purses['spent']!.cents, count, total.cents)
+
+deposit := (wallets: Map<String, Money>) ->
+  wallets['a'] = Money(100)
+  Money(5)
 
 class Node
   weak var parent: Node?
@@ -526,6 +578,29 @@ describe 'assignments to weak fields', ->
 
   test 'through a closure', -> assert parented_later(Node(), Node())
 
-describe 'what is not lowered yet', -> test('runs as before', -> assert(paid(Map()) == 5))
+describe 'updates through methods of values with defaults', ->
+  test 'of a missing key, of one there, and after the value changes the map', ->
+    assert paid(Map()) == 5
+    assert paid({ 'a': Money(7) }) == 12
+    assert paid_after(Map()) == 105
+
+  test 'that evaluate the value first, and the default only where the key is missing', ->
+    notes.clear()
+    assert noted_update(Map(), 'a') == 3
+    assert taken_notes() == ['value', 'default']
+    notes.clear()
+    assert noted_update({ 'a': Money(2) }, 'a') == 6
+    assert taken_notes() == ['value']
+
+  test 'whose method changes the map, and of top-level vars', ->
+    assert spent() == (15, 1, 2, 3)
+    assert grown_later() == 16
+
+  test 'whose method throws, which leaves the key out', -> assert not overflowing_update(Map())
+
+# A top-level var assigned in top-level code.
+var visits = 0
+visits = 40
+assert visits == 40
 
 await run_tests()

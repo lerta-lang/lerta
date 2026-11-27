@@ -120,7 +120,7 @@ reject_weak_result := (program: ProgramWide, literal: FunctionLiteral, result: T
     fail program, literal.position, message
 
 # A local of an enclosing function, seen from a function literal, which captures its value; a
-# top-level value is not captured but read where it is.
+# top-level value is read where it is, but a const that a check narrows, which is captured.
 export captured := (body: Body, name: String): Local? ->
   enclosing := body.enclosing else return nil
   local := enclosing.scopes.lookup_local(name) else captured(enclosing, name) else return nil
@@ -128,15 +128,21 @@ export captured := (body: Body, name: String): Local? ->
   # A local function before its declaration is not captured, but made where it is read.
   return local if local.original().pending
 
-  if top_level := body.shared.top_level.locals[name]
-    return nil if local == top_level
   origin := local.original()
+
+  # A top-level var, narrowed or not, is read and assigned where it is, as declared, not captured.
+  if top_level := body.shared.top_level.locals[name]
+    return nil if local == top_level or (origin == top_level and origin.mutable)
   body.facts.shared_vars.add origin.identifier if origin.mutable
 
   # A `var` may be assigned before the literal runs, so it reads as declared.
   type := origin.mutable then origin.type else local.type
 
-  unless body.captures.any((capture) -> capture.name == name)
+  if same_name := body.captures.find((capture) -> capture.name == name)
+    if same_name.declaration != origin.identifier
+      message := "this function literal captures two locals named '#{name}'; rename one"
+      fail body.program, body.context!.literal.position, message
+  else
     # A weak literal's `@` holds no reference to the object.
     weak_this := name == '@' and body.weak_this
     is_this := (name == '@' or origin.is_this) and not weak_this

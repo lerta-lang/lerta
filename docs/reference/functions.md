@@ -153,6 +153,17 @@ print [1, 2, 3].map((x) -> x * x).to_array().length
 - A function literal sees the locals around it.
 - It captures the value of a `const`, a parameter, a loop variable or, in a method, `@`, narrowed as it is there, when it is evaluated: `n` above keeps the value it had when `make_adder` was called.
 - It shares a `var` with the function that declares it, and with the other literals that capture it: each can read and assign it, and sees the others' assignments, even after that function has returned.
+- It reads and assigns a top-level `var` where it is, as declared, even where a check narrows it, rather than capturing it.
+- It cannot capture two locals of one name: `this function literal captures two locals named 'x'; rename one`. That happens where a block hides a name and its literal calls a local function declared after the block, which captures the outer one:
+
+  ```lerta
+  h := (x: Int) ->
+    if x > 0
+      x := 5
+      k := -> x * 10 + g()  # the inner x, and g's outer x
+      print k()
+    g := (): Int -> x
+  ```
 - The language does not prevent cycles through closures (`@button.listen -> @count += 1`), and there are no capture lists. The typical one gets a [warning](errors.md#cycles).
 
 ### Weak function literals

@@ -1,13 +1,17 @@
 # Lowers blocks and statements, `if`, which is a statement or a value, and the names that `if` and
 # `while` bind.
 import
-  Assignment, Binding, Declaration, EnumDeclaration, Expression, Extend, Extern, For,
+  Assignment, Binding, Call, Declaration, EnumDeclaration, Expression, Extend, Extern, For,
   FunctionLiteral, Identifier, If, Import, Index, InterfaceDeclaration, Intrinsic, Member,
   NilLiteral, Pass, Statement, statement_else_body, TypeAlias, TypeDeclaration, While
 from '../ast'
 import '../core/core' as core
-import boolean, bound, empty_block, ending, negation from './nodes'
-import conversion_of, lower_expression from './expression'
+import boolean, bound, empty_block, ending, held, negation, read, value_block from './nodes'
+import conversion_of, converting, global_of, lower_expression from './expression'
+import TopLevelValue from '../checker/references'
+import method_callee from './call'
+import Method from '../checker/member_targets'
+import arguments_of from '../checker/shared'
 import lower_optional from './values'
 import Lowering, type_of, unsupported, variable_of from './lower'
 import lower_local_function from './closure'
@@ -75,12 +79,13 @@ lower_declared_value := (l: Lowering, declaration: Declaration) ->
 
 # `a += b` through a method assigns the call of it that the checker made, `a.add(b)` (see
 # check_operator_assignment).
-lower_assignment := (l: Lowering, assignment: Assignment) ->
+lower_assignment := (l: Lowering, assignment: Assignment): core.Statement ->
   target := lower_target(l, assignment.target)
   position := assignment.position
   if call := l.facts.operator_calls[assignment]
-    if (assignment.target as Index?)?.default_value
-      unsupported 'assignment by method with a default'
+    if indexed := assignment.target as Index?
+      if indexed.default_value
+        return updated_by_method(l, assignment, indexed, call)
     return core.Assign(target, position, operator: '=', value: lower_expression(l, call))
   value := lower_expression(l, assignment.value)
   core.Assign(value, target, position, operator: assignment.operator)
@@ -105,7 +110,12 @@ lower_target := (l: Lowering, target: Expression): core.Read | core.Field | core
       core.Field(type, position, object, name, declared: type)
     else
       identifier := target as Identifier!
-      variable := variable_of(l, identifier) else unsupported('assignment of a top-level value')
+      reference := l.facts.references[identifier]
+      variable :=
+        if global := reference as TopLevelValue?
+          global_of l, global, identifier.name
+        else
+          variable_of(l, identifier)!
       core.Read(variable, position, type: variable.type)
 
 # A loop whose condition binds a name runs while the name's value is not nil, which the loop's body
@@ -162,3 +172,47 @@ export lower_condition := (l: Lowering, condition: Expression): core.Expr ->
   value := lower_expression(l, condition)
   return value unless value.type is OptionalType
   core.Present(value, type: bool_type, position: condition.position)
+
+# `m[k, default: d] += x` through a method: the map, the key and the value are evaluated once, in
+# order, then the key's value is read, or else `d` is evaluated, and the method's result is set.
+# The map holds the key only once the result is set, and the method may change the map, which the
+# setting sees.
+updated_by_method := (l: Lowering, assignment: Assignment, target: Index, call: Call) ->
+  position := assignment.position
+  (map, map_let) := held('(map)', lower_expression(l, target.object), position)
+  (key, key_let) := held('(key)', lower_expression(l, target.index), position)
+  (value, value_let) := held('(value)', lower_expression(l, assignment.value), position)
+  value_type := (map.type as MapType!).value
+  default := lower_expression(l, target.default_value!)
+
+  # The key's value is read as `m[k] else d`, which, unlike `m[k, default: d]`, puts nothing.
+  found_item := core.Item
+    position
+    type: OptionalType(value_type)
+    object: read(map)
+    index: read(key)
+    default: nil
+  (found, found_let, present) := bound('(found)', found_item, position)
+  old_value := core.If
+    position
+    type: value_type
+    condition: present
+    then_block: value_block(core.Read(variable: found, type: value_type))
+    else_block: value_block(default)
+  (old, old_let) := held('(old)', old_value, position)
+  member := call.callee as Member!
+  callee := method_callee(l, call, member, l.facts.members[member] as Method!)
+
+  # The call passes the value in place of the argument that it is; the callee fills the defaults of
+  # those left out (see arguments_of).
+  lower_argument := (argument: Expression) ->
+    return read(value) if argument == assignment.value
+    lower_expression(l, argument)
+  arguments := [lower_argument(argument) for argument in arguments_of(l.facts, call)]
+  result :=
+    core.Call(callee, position, type: type_of(l, call), arguments: [read(old), arguments...])
+  item := core.Item(position, type: value_type, object: read(map), index: read(key), default: nil)
+  set := core.Assign(position, target: item, operator: '=', value: converting(l, result, call))
+  block :=
+    core.Block(statements: [map_let, key_let, value_let, found_let, old_let, set], value: nil)
+  core.Discard(core.Do(block, position, type: void_type))
