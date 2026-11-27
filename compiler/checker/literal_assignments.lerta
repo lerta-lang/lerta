@@ -1,7 +1,6 @@
-# The names that code assigns, matched without their scopes: those that the function literals and
-# methods of a body assign, for narrowing, and those that expressions assign anywhere, for
-# borrowing in codegen.
-import Assignment, children_of, Expression, FunctionLiteral, Identifier, Statement from '../ast'
+# The names that the function literals and methods of a body assign, matched without their scopes,
+# for narrowing.
+import Assignment, children_of, FunctionLiteral, Identifier, Statement from '../ast'
 
 # The names that the function literals and methods in a body assign, found before the body is
 # checked, so that a `var` of one of them is not narrowed anywhere (see narrowable_local): a literal
@@ -14,20 +13,10 @@ export names_literals_assign := (statements: Statement[]) ->
     add_assigned names, statement, false
   names
 
-# The names that the expressions assign anywhere, in function literals or not, so that a `var` of
-# one of them is not borrowed while they are evaluated, for the ownership pass of Core.
-export names_assigned := (expressions: Expression[]) ->
-  names: Set<String>
-  for expression in expressions
-    add_assigned names, expression, true
-  names
-
-# `collects`: whether the assignments of the node are collected: those in a function literal of the
-# body, or every one (see names_assigned).
-add_assigned := (names: Set<String>, node: Statement, collects: Bool): void ->
-  if collects and node is Assignment
+# `inside`: whether the node is in a function literal of the body, whose assignments are collected.
+add_assigned := (names: Set<String>, node: Statement, inside: Bool): void ->
+  if inside and node is Assignment
     target := node.target
     names.add target.name if target is Identifier
-  inside := collects or node is FunctionLiteral
   for child in children_of(node)
-    add_assigned names, child, inside
+    add_assigned names, child, inside or node is FunctionLiteral

@@ -1,0 +1,234 @@
+# The reads that the ownership pass marks borrowed, which dump-core prints (see
+# tests/cli/dump_core_ownership.args), and the tests below run.
+import describe, run_tests, test from '../lib/test'
+
+class Box
+  args
+    name: String
+  var label = ''
+
+  # A field that no assignment in the program changes, though it is a var.
+  var kept = 'kept'
+
+  # Fields that the program assigns, which tests read in place.
+  var note: String?
+  var either: Box | Int = 0
+
+  # A default and a field's initial value, which read a top-level const.
+  sized := (extra: Int = length_of(top_taken.name)) -> extra
+  top_length := length_of(top_taken.name)
+
+class Holder
+  args
+    weak box: Box!
+
+class Taken
+  args
+    name: String
+
+# The program takes items out of arrays of Taken, so that none is borrowed from them.
+taken_out := (items: Taken[]) -> items.pop()
+
+var top_level = 'top'
+top_const := 'const'
+top_taken := Taken('taken')
+top_box := Box('top box')
+
+class Chain
+  args
+    var inner: Box
+
+length_of := (text: String) -> text.binary.length
+both := (first: String, second: String) -> first + second
+
+# A parameter, a const and a top-level const are borrowed; a top-level var is not.
+reads := (box: Box) ->
+  name := box.name
+  length_of(box.name) + length_of(name) + length_of(top_const) + length_of(top_level)
+
+# A var is borrowed where nothing later in its consumer assigns it, and not where something does; a
+# var that a closure captures, and a weak one, are never borrowed.
+vars := ->
+  var text = 'a'
+  plain := both(text, 'b')
+  # fmt: skip
+  assigned := both(text,
+    case
+      when text == 'a'
+        text = 'c'
+        'd'
+      else 'e'
+  )
+  var captured = 'f'
+  set := -> captured = 'g'
+  set()
+  box := Box('h')
+  weak held := box
+  [plain, assigned, both(captured, 'i'), held?.name else '']
+
+# A field that keeps its value as long as its object lives is borrowed; one that the program
+# assigns is borrowed only in place, as the object of a read; a weak one never.
+fields := (box: Box, holder: Holder) ->
+  box.label = 'labelled'
+  [box.name, box.kept, box.label, box.label.binary.length.to_string(), holder.box.name]
+
+# An array's item is borrowed where the program takes out no item of an array of its type.
+items := (boxes: Box[], taken: Taken[]) ->
+  length_of(boxes[0].name) + length_of(taken[0].name) + boxes.length
+
+# A top-level const that is no constant is borrowed.
+top := -> length_of(top_box.name)
+
+# The array and the index of an assignment to an item, the parts of a slice, the value of
+# `Array(n, v)` and the value of a test of a type are borrowed, as are the map and the key of `+=`
+# with a default; an array that a later part of its read reassigns is not.
+consumers := (names: String[], counts: Map<String, Int>, either: Box | Int) ->
+  names[0] = 'first'
+  counts['a'] = 1
+  sliced := names[..1]
+  filled := Array(2, names[0])
+  var list = [Box('a')]
+  # fmt: skip
+  taken := length_of(list[
+    case
+      when list.length > 0
+        list = [Box('b')]
+        0
+      else 0
+  ].name)
+  counts['b', default: 0] += 2
+  defaulted := counts['b'] else 0
+  [sliced.length, filled.length, taken, defaulted, either is Box then 1 else 0]
+
+# An Iter's next takes its object over, which is never borrowed.
+stepped := (boxes: Box[]) ->
+  iter := boxes.iter()
+  iter.next().name
+
+# A field that the program assigns is borrowed in place, as the object of a read, though what is
+# read of it is not.
+chained := (chain: Chain) ->
+  chain.inner = Box('replaced')
+  length_of(chain.inner.name)
+
+# A var that a later argument assigns in the source of an Iter comprehension, which is evaluated
+# before the call, is not borrowed.
+counted := (first: String, items: Iter<Int>) -> first.binary.length + items.count()
+
+lazily_assigned := (ns: Int[]) ->
+  var text = 'a' + ns.length.to_string()
+  # fmt: skip
+  counted(text, (
+    n for n in (
+      case
+        when ns.length > 0
+          text = 'c' + ns.length.to_string()
+          ns
+        else ns
+    )
+  ))
+
+# A test of nil and a test of a type borrow a field that the program assigns, in place.
+tested := (box: Box) ->
+  box.note = 'noted'
+  box.either = 1
+  [box.note != nil, box.either is Box]
+
+# A length of an item whose index runs code.
+first_length := (lists: Box[][]) -> lists[length_of('')].length
+
+# An item's array that the value assigned to it reassigns is not borrowed; the item is written in
+# the array as it was before the value.
+reassigned := ->
+  var list = [Taken('a')]
+  # fmt: skip
+  list[0] =
+    case
+      when list.length > 0
+        list = [Taken('b'), Taken('c')]
+        Taken('d')
+      else Taken('e')
+  list[0].name + list[1].name
+
+struct Size
+  width: Int
+
+class Shaped
+  args
+    shape: Size | Box
+
+width_of := (size: Size) -> size.width
+
+# A field narrowed to a member of a union in a box, which the read takes out, is not borrowed.
+narrowed_width := (shaped: Shaped) -> shaped.shape is Size then width_of(shaped.shape) else 0
+
+# The top-level code borrows a top-level const too.
+top_level_length := length_of(top_box.name)
+
+# A later argument that throws leaves the call, which releases what it holds but its borrowed
+# operands.
+failing := (text: String): String -> throw ValueError("no #{text}")
+
+thrown := (box: Box) ->
+  try
+    both(box.name, failing(box.name))
+  catch error: ValueError
+    error.message
+
+# A slice's array that its end reassigns is not borrowed; an item's field is borrowed in place by a
+# test of nil, though the item is borrowed as an item; and a field of what a call gives is not.
+sliced_after := ->
+  var names = ['a', 'b']
+  # fmt: skip
+  part := names[..
+    case
+      when names.length > 0
+        names = ['c']
+        1
+      else 0
+  ]
+  part[0] + names[0]
+
+noted_first := (boxes: Box[]) -> boxes[0].note != nil
+
+made := -> Box('made')
+made_length := -> length_of(made().name)
+
+describe 'reads that their consumers borrow', ->
+  test 'of variables give their values', ->
+    assert reads(Box('box')) == 3 + 3 + 5 + 3
+    assert vars() == ['ab', 'ad', 'gi', 'h']
+
+  test 'of fields and items give their values', ->
+    box := Box('b')
+    assert fields(box, Holder(box)) == ['b', 'kept', 'labelled', '8', 'b']
+    taken := [Taken('t')]
+    assert items([Box('n')], taken) == 3
+    assert taken_out(taken).name == 't'
+
+  test 'of other consumers give their values', ->
+    assert top() == 7
+    counts := { 'a': 0 }
+    assert consumers(['n', 'm'], counts, Box('e')) == [1, 2, 1, 2, 1]
+    assert counts == { 'a': 1, 'b': 2 }
+    assert stepped([Box('s')]) == 's'
+    assert chained(Chain(Box('c'))) == 8
+    assert lazily_assigned([1, 2]) == 4
+    assert tested(Box('t')) == [true, false]
+    assert first_length([[Box('l')]]) == 1
+    assert reassigned() == 'bc'
+    assert narrowed_width(Shaped(Size(3))) == 3
+
+  test 'of slices, items in place and fields of calls give their values', ->
+    assert sliced_after() == 'ac'
+    assert not noted_first([Box('n')])
+    assert made_length() == 4
+
+  test 'leave their consumers with the values held', -> assert thrown(Box('t')) == 'no t'
+
+  test 'in the top-level code, defaults and initial values give their values', ->
+    assert top_level_length == 7
+    assert Box('x').sized() == 5
+    assert Box('x').top_length == 5
+
+await run_tests()

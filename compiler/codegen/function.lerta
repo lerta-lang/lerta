@@ -7,7 +7,6 @@ import emit_await_owned, emit_loop_run, generate_awaiting_function from './await
 import call_user_function from './call'
 import emit_capture_pointer, emit_closure, emit_closure_call, function_type_of from './closure'
 import emit_function_body, emit_top_level from './emit'
-import lower_top_level from '../lower/statement'
 import emit_exception_check, leave_scopes, while_holding from './exceptions'
 import held_value from './local'
 import type_of from './expression'
@@ -21,7 +20,7 @@ from './lerta_ir'
 import call_void_runtime from './runtime_calls'
 import emit_release_globals from './top_level'
 import generate_yielding_function from './yielding'
-import lower_computed_value, lower_function from '../lower/lower'
+import core_computed_value, core_function, core_top_level from '../core/passes'
 import '../core/core' as core
 import FunctionType, is_kind, iterable_item, PromiseType, Type, void_type from '../types'
 import store_in_slot from './statement'
@@ -48,7 +47,7 @@ export generate_main := (
         g.ir.emit "call void #{first.symbol}()"
         emit_exception_check g
     module_index := g.code.module.index
-    emit_top_level(g, lower_top_level(g.code.program, g.facts, statements, module_index))
+    emit_top_level(g, core_top_level(g.code.program, g.facts, statements, module_index))
   unless code.awaits
     run()
     emit_loop_run g.ir if is_program
@@ -162,7 +161,7 @@ export generate_function := (
   params.push "#{ir_type(g.code.program, this_type)} %this" if this_type
   params.append typed_params(g.code.program, type.params)
   generate_body := ->
-    emit_function_body g, lower_function(g.code.program, g.facts, literal, this_type)
+    emit_function_body g, core_function(g.code.program, g.facts, literal, this_type)
   if literal.yields
     item := iterable_item(type.result)!
     generate_yielding_function g, linkage, symbol, params, item, generate_body
@@ -185,7 +184,7 @@ export generate_function := (
   # The default of the parameter at each place that an entry leaves out first, and the entry.
   for i in fewest..literal.params.length
     default := literal.params[i].default!
-    lowered := lower_computed_value
+    lowered := core_computed_value
       program
       g.facts
       default

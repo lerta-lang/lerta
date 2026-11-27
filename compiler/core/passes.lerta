@@ -1,0 +1,36 @@
+# What codegen emits and dump-core prints: Core as lowered from the syntax tree, after the passes,
+# in their order, so that no caller lowers without them.
+import Expression, FunctionLiteral, Parameter, Statement from '../ast'
+import NodeFacts, ProgramWide from '../checker/shared'
+import lower_computed_value, lower_function from '../lower/lower'
+import lower_top_level from '../lower/statement'
+import Block, Function from './core'
+import mark_ownership from './ownership'
+import Type from '../types'
+
+# The function's Core (see lower_function).
+export core_function := (
+  program: ProgramWide, facts: NodeFacts, literal: FunctionLiteral, this_type: Type?
+) -> passed(program, lower_function(program, facts, literal, this_type))
+
+# A default's or a field's initial value's Core (see lower_computed_value).
+export core_computed_value := (
+  program: ProgramWide, facts: NodeFacts, value: Expression, type: Type, this_type: Type?,
+  params: Parameter[], param_types: Type[]
+) ->
+  lowered := lower_computed_value(program, facts, value, type, this_type, params, param_types)
+  passed(program, lowered)
+
+# The module's top-level code's Core (see lower_top_level).
+export core_top_level := (
+  program: ProgramWide, facts: NodeFacts, statements: Statement[], module_index: Int
+) -> passed_block(program, lower_top_level(program, facts, statements, module_index))
+
+passed := (program: ProgramWide, function: Function) ->
+  passed_block program, function.body
+  function
+
+# Runs the passes, in order, on the block, a function's body or the top-level code.
+passed_block := (program: ProgramWide, block: Block) ->
+  mark_ownership program, block
+  block

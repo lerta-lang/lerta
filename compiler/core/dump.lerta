@@ -4,7 +4,7 @@ import FunctionLiteral from '../ast'
 import Instance from '../checker/generics'
 import NodeFacts, ProgramWide from '../checker/shared'
 import module_functions, trace_name from '../module_functions'
-import lower_function from '../lower/lower'
+import core_function from './passes'
 import
   Assign, Await, Block, BuiltinCallee, Call, Callee, Cast, CharsSource, Closure, CodableCallee,
   Concat, Constant, Construct, Convert, ConvertKind, Discard, Do, Expr, ExternCallee, Field, For,
@@ -38,7 +38,7 @@ write_function := (
   d: Dump, literal: FunctionLiteral, this_type: Type?, name: String, indent: String
 ): void ->
   inner := indent + INDENT
-  function := lower_function(d.program, d.facts, literal, this_type)
+  function := core_function(d.program, d.facts, literal, this_type)
   settles :=
     case
       when function.settles then ' settles'
@@ -130,7 +130,7 @@ write_expression := (d: Dump, expression: Expr, indent: String): void ->
     when Constant then line("constant #{expression.text}")
     when Text then line("text #{quote_bytes(expression.bytes)}")
     when Nil then line('nil')
-    when Read then line("read #{expression.variable.name}")
+    when Read then line("read #{expression.variable.name}#{marked(expression.borrowed)}")
     when Call
       line "call #{callee_text(expression.callee)}"
       for argument in expression.arguments
@@ -173,7 +173,7 @@ write_expression := (d: Dump, expression: Expr, indent: String): void ->
     when Field
       { declared } := expression
       narrowed := declared != expression.type then " (#{format_type(declared)})" else ''
-      line "field #{expression.name}#{narrowed}"
+      line "field #{expression.name}#{narrowed}#{marked(expression.borrowed)}"
       write_expression d, expression.object, inner
     when Property
       line "property #{expression.property == STRING_BINARY then 'binary' else 'length'}"
@@ -229,7 +229,7 @@ write_expression := (d: Dump, expression: Expr, indent: String): void ->
         d.lines.push "#{inner}value #{argument.name}"
         write_expression d, argument.value, inner + INDENT
     when Item
-      line 'item'
+      line "item#{marked(expression.borrowed)}"
       write_expression d, expression.object, inner
       write_expression d, expression.index, inner
       if default := expression.default
@@ -296,3 +296,6 @@ convert_text := (kind: ConvertKind) ->
 instance_text := (instance: Instance) ->
   arguments := [format_type(argument) for argument in instance.type_arguments]
   "#{instance.entry.name.name}<#{arguments.join(', ')}>"
+
+# How a read that the ownership pass marks borrowed ends its line.
+marked := (borrowed: Bool) -> borrowed then ' borrowed' else ''

@@ -1,0 +1,67 @@
+# What each node of Core is made of, for the passes that go through all of it. Each case names every
+# kind, with no `else`, so that a kind added to Core is a compile error here until it is added.
+import
+  Assign, Await, Block, Call, Cast, CharsSource, Closure, Concat, Constant, Construct, Convert,
+  Discard, Do, Expr, Field, FilledArray, For, ForSource, FunctionValue, Holds, If, InterfaceRead,
+  Intrinsic, Item, IterSource, Jump, Lazy, Let, MakeArray, MakeMap, MakeValues, Nil, Operate,
+  Present, Property, RangeSource, Read, Regex, Return, SequenceSource, Slice, Statement, Text,
+  Throw, Try, Unary, Unwrap, While, Yield
+from './core'
+
+# The expressions that the expression is made of, but blocks (see blocks_of). A closure's function
+# is lowered apart, and what it captures is read by no expression.
+export children_of := (expression: Expr): Expr[] ->
+  case expression
+    when Call then expression.arguments
+    when Item then [expression.object, expression.index, present(expression.default)...]
+    when Field, Property, InterfaceRead then [expression.object]
+    when Slice then [expression.object, present(expression.start)..., present(expression.end)...]
+    when FilledArray then [expression.length, expression.value]
+    when Present, Holds, Cast, Unwrap, Convert, Throw, Yield then [expression.value]
+    when Operate then [expression.left, expression.right]
+    when Unary then [expression.operand]
+    when Construct then [argument.value for argument in expression.arguments]
+    when Concat then expression.parts
+    when MakeArray then expression.items
+    when MakeMap then [part for entry in expression.entries for part in [entry.key, entry.value]]
+    when MakeValues then [value.value for value in expression.values]
+    when Return then present(expression.value)
+    when Await then [expression.promise]
+    when If then [expression.condition]
+    when Lazy then source_parts(expression.source)
+    when Do, Try, Constant, Text, Nil, Read, Jump, Regex, Intrinsic, Closure, FunctionValue then []
+
+# The blocks that the expression is made of, which children_of leaves out.
+export blocks_of := (expression: Expr): Block[] ->
+  case expression
+    when Do then [expression.block]
+    when If then [expression.then_block, expression.else_block]
+    when Try
+      handlers := [handler.body for handler in expression.catches]
+      [expression.body, handlers..., present_block(expression.finally_block)...]
+    else []
+
+# The expressions that the statement is made of, but blocks (see statement_blocks).
+export statement_children := (statement: Statement): Expr[] ->
+  case statement
+    when Let, Discard then [statement.value]
+    when Assign then [statement.target, statement.value]
+    when While then [statement.condition]
+    when For then source_parts(statement.source)
+
+# The blocks that the statement is made of.
+export statement_blocks := (statement: Statement): Block[] ->
+  statement is While | For then [statement.body] else []
+
+# The expressions that the source of a loop is made of.
+export source_parts := (source: ForSource): Expr[] ->
+  case source
+    when RangeSource then [source.start, source.end, present(source.step)...]
+    when SequenceSource then [source.sequence]
+    when CharsSource then [source.text]
+    when IterSource then [source.iter]
+
+# The expression, if any, as a list.
+export present := (expression: Expr?): Expr[] -> expression then [expression] else []
+
+present_block := (block: Block?): Block[] -> block then [block] else []

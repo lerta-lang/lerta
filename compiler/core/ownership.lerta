@@ -1,6 +1,184 @@
-# Which builtin methods take their object over rather than read it. The rules of the other nodes are
-# in emit (reading_all and taking_all) until the ownership pass.
+# The ownership pass: marks the reads that their consumers borrow rather than own, so that emit
+# retains and releases nothing for them (see docs/internals/memory.md#ownership-and-borrowing). A
+# consumer that only reads an operand, as a call reads its arguments, borrows a read that keeps its
+# value for as long as the consumer uses it: a variable that cannot change meanwhile, a field that
+# keeps its value as long as its object lives, or any field where the consumer runs no code of the
+# program before it is done, as for `a.b` in `a.b.c`; and an array's item that stays in its array.
+import is_assigned_field from '../checker/fields'
+import FieldInfo, info_of from '../checker/object_types'
+import ProgramWide from '../checker/shared'
+import are_items_taken from '../checker/taken_items'
 import BuiltinMember from '../checker/builtins'
+import is_boxed_narrowing from '../checker/value_layout'
+import
+  Assign, Block, BuiltinCallee, Call, Discard, Expr, Field, FilledArray, For, Holds, Item, Let,
+  Present, Property, Read, Slice, Statement, Var, While
+from './core'
+import
+  blocks_of, children_of, present, source_parts, statement_blocks, statement_children
+from './walk'
+import ArrayType, ObjectType from '../types'
 
 # Whether the builtin method takes its object over, as an Iter's do; the others read it.
 export takes_object := (member: BuiltinMember) -> member in [ITER_HAS_NEXT, ITER_NEXT]
+
+# Marks the reads of the block, a function's body or the top-level code, that their consumers
+# borrow.
+export mark_ownership := (program: ProgramWide, block: Block) -> visit_block(program, block)
+
+visit_block := (program: ProgramWide, block: Block): void ->
+  visit_statement program, statement for statement in block.statements
+  visit program, value if value := block.value
+
+visit_statement := (program: ProgramWide, statement: Statement) ->
+  case statement
+    when Let then visit(program, statement.value)
+    when Discard then visit(program, statement.value)
+    when Assign
+      { target, value } := statement
+      case target
+        when Item
+          # The object and the index are read while the value, and the default, are evaluated.
+          later := [value, present(target.default)...]
+          borrow_all program, [target.object, target.index], later
+          visit program, default if default := target.default
+        when Field then visit(program, target.object)
+        when Read then pass
+      visit program, value
+    when While
+      visit program, statement.condition
+      visit_block program, statement.body
+    when For
+      visit program, part for part in source_parts(statement.source)
+      visit_block program, statement.body
+
+# Marks what the expression's consumers borrow in it, and in what it is made of.
+visit := (program: ProgramWide, expression: Expr): void ->
+  case expression
+    when Call
+      { arguments } := expression
+      if reads_arguments(expression)
+        borrow_all program, arguments, []
+      else
+        visit program, argument for argument in arguments
+    when Item
+      { object, index, default } := expression
+      later := present(default)
+      borrow_all program, [object, index], later
+      visit program, default if default
+    when Slice
+      { object, start, end } := expression
+      parts := [object, present(start)..., present(end)...]
+      borrow_all program, parts, []
+    when FilledArray then borrow_all(program, [expression.length, expression.value], [])
+    when Present then borrow(program, expression.value, [], true)
+    when Holds then borrow(program, expression.value, [], true)
+    when Field then borrow(program, expression.object, [], true)
+    when Property
+      # A String's bytes are the String itself, which passes on owned.
+      if expression.property == STRING_BINARY
+        visit program, expression.object
+      else
+        borrow program, expression.object, [], true
+    else
+      visit program, child for child in children_of(expression)
+      visit_block program, block for block in blocks_of(expression)
+
+# Whether the call only reads its arguments: every callee but a builtin method that takes its
+# object over (see takes_object).
+reads_arguments := (call: Call) ->
+  callee := call.callee as BuiltinCallee else return true
+  not takes_object(callee.source.member)
+
+# Borrows each operand that it can, which the consumer reads while the operands after it, and
+# `later`, are evaluated. What each of them assigns is found once, from the last.
+borrow_all := (program: ProgramWide, operands: Expr[], later: Expr[]) ->
+  var assigned = assigned_in(later)
+  assigned_after: Var[][] = [[] for _ in operands]
+  for i in 0..operands.length reversed
+    assigned_after[i] = assigned
+    assigned = [assigned..., assigned_in([operands[i]])...]
+  for operand at i in operands
+    borrow program, operand, assigned_after[i], false
+
+# Marks the operand borrowed if it can be, with what it reads of; and what it is made of otherwise.
+# `assigned` are the variables that the code evaluated while the operand is used assigns. One
+# `in_place` is used before any code of the program runs.
+borrow := (program: ProgramWide, operand: Expr, assigned: Var[], in_place: Bool) ->
+  if is_borrowable(program, operand, assigned, in_place)
+    mark_borrowed operand
+  else
+    visit program, operand
+
+# Marks the read borrowed, with the object that it reads a field or an item of.
+mark_borrowed := (operand: Expr): void ->
+  case operand
+    when Read then operand.borrowed = true
+    when Field
+      operand.borrowed = true
+      mark_borrowed operand.object
+    when Item
+      operand.borrowed = true
+      mark_borrowed operand.object
+    else unreachable()
+
+# Whether the read keeps its value while its consumer uses it, as `assigned` are assigned: a
+# variable that cannot change meanwhile; a field of a class or a struct, of an object that is
+# borrowable in turn, that keeps its value as long as its object lives, or any field `in_place`; or
+# an array's item, of an array that is borrowable, that no code of the program takes out of an array
+# of its type, not in place, as the index may run code.
+is_borrowable := (program: ProgramWide, operand: Expr, assigned: Var[], in_place: Bool): Bool ->
+  case operand
+    when Read then keeps_variable(operand.variable, assigned)
+    when Field
+      field := plain_field(program, operand) else return false
+      object_type := operand.object.type as ObjectType!
+      keeps :=
+        in_place or not field.mutable or not is_assigned_field(program, object_type, operand.name)
+      keeps and is_borrowable(program, operand.object, assigned, in_place)
+    when Item
+      return false if operand.default != nil
+      array := operand.object.type as ArrayType else return false
+      return false if are_items_taken(program, array)
+      while_index := [assigned..., assigned_in([operand.index])...]
+      is_borrowable(program, operand.object, while_index, false)
+    else false
+
+# Whether the variable keeps its value while `assigned` are assigned: one that is not weak, whose
+# object may go, and not a var, but a var that no closure captures and that is not top-level, which
+# only its own function assigns, that is not among them. A top-level const keeps its value until the
+# program ends, when each value is unset before it is released.
+keeps_variable := (variable: Var, assigned: Var[]) ->
+  return false if variable.weak
+  return true unless variable.mutable
+  return false if variable.shared or variable.global != nil
+  variable not in assigned
+
+# The field of a class or a struct that the read reads as it is held: not weak, nor narrowed to a
+# member of a union in a box, which the read takes out. The codegen before Core borrowed no such
+# field either; borrowing it is left to the tuning of stage 5.
+plain_field := (program: ProgramWide, field: Field): FieldInfo? ->
+  object_type := field.object.type as ObjectType else return nil
+  info := info_of(program, object_type).fields.find((each) -> each.name.name == field.name)!
+  return nil if info.weak or is_boxed_narrowing(program, field.declared, field.type)
+  info
+
+# The variables that the expressions assign anywhere in them.
+assigned_in := (expressions: Expr[]) ->
+  assigned: Var[]
+  for expression in expressions
+    each_assign expression, (assign) ->
+      target := assign.target as Read else return
+      assigned.push target.variable
+  assigned
+
+each_assign := (expression: Expr, each: (Assign) -> void): void ->
+  each_assign child, each for child in children_of(expression)
+  each_assign_in_block block, each for block in blocks_of(expression)
+
+each_assign_in_block := (block: Block, each: (Assign) -> void): void ->
+  for statement in block.statements
+    each assign if assign := statement as Assign?
+    each_assign child, each for child in statement_children(statement)
+    each_assign_in_block body, each for body in statement_blocks(statement)
+  each_assign value, each if value := block.value

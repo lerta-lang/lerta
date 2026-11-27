@@ -26,7 +26,7 @@ import
   emit_concat_node, emit_filled_array, emit_item, emit_make_array, emit_make_map, emit_make_values,
   emit_slice
 from './emit_values'
-import read_any_field from './field'
+import held_field, read_any_field from './field'
 import branch_values, merge from './case'
 import
   emit_assume_no_exception, holding, leave_scopes, pop_temporaries, push_temporary
@@ -44,7 +44,7 @@ import
 from './lerta_ir'
 import top_level_tag from './alias_tags'
 import emit_mark_initialized from './top_level'
-import emit_box_value, emit_narrowed_owned, read_local from './local'
+import emit_box_value, emit_narrowed, emit_narrowed_owned, read_borrowed, read_local from './local'
 import emit_map_length from './map'
 import apply_binary, invert, negate from './operator'
 import emit_is_nil, emit_is_present, emit_unwrap, emit_wrap, nil_constant from './optional'
@@ -54,7 +54,8 @@ import release_scope, store_in_slot from './statement'
 import emit_binary_length, emit_extend from './string'
 import scalar_operand from './scalar'
 import
-  inner_of, InterfaceType, is_kind, is_one_of_kinds, IterType, PromiseType, Type, void_type
+  inner_of, InterfaceType, is_kind, is_one_of_kinds, IterType, ObjectType, PromiseType, Type,
+  void_type
 from '../types'
 
 # The emission of one function: where its variables are, which the generator's scopes hold too, so
@@ -212,7 +213,12 @@ emit_node := (e: Emitter, expression: Expr): String ->
     when Constant then scalar_operand(expression.text, expression.type)
     when Text then binary_constant(ir, expression.bytes)
     when Nil then nil_constant(ir.program, expression.type)
-    when Read then read_local(g, local_of(e, expression.variable), expression.type)
+    when Read
+      local := local_of(e, expression.variable)
+      if expression.borrowed
+        read_borrowed(g, local, expression.type)
+      else
+        read_local(g, local, expression.type)
     when Call then emit_call(e, expression)
     when Construct then emit_construct(e, expression)
     when Concat then emit_concat_node(e, expression)
@@ -227,30 +233,22 @@ emit_node := (e: Emitter, expression: Expr): String ->
     when FunctionValue
       symbol := function_reference_symbol(g, expression.reference)
       emit_function_closure(ir, symbol, expression.type)
-    when Field
-      { object, name, type } := expression
-      value := read_any_field(g, emit(e, object), object.type, name, type)
-      emit_narrowed_owned(ir, value, expression.declared, type)
+    when Field then emit_field(e, expression)
     when Property
       { object } := expression
-      emit_property(ir, emit(e, object), object.type, expression.property)
+      emit_property(ir, emit(e, object), object.type, expression.property, not is_borrowed(object))
     when InterfaceRead
       { object } := expression
       interface_type := object.type as InterfaceType!
       emit_interface_read(g, emit(e, object), interface_type, expression.index, expression.type)
     when Convert then emit_convert(e, expression)
     when Present
-      { value } := expression
-      operand := emit(e, value)
-      present := emit_is_present(ir, operand, value.type)
-      emit_release_value ir, operand, value.type
-      present
+      reading_all(e, [expression.value], (operands) ->
+        emit_is_present(ir, operands[0], expression.value.type)
+      )
     when Holds
-      { value } := expression
-      operand := emit(e, value)
-      holds := emit_member_test(g, operand, value.type, expression.tested)
-      emit_release_value ir, operand, value.type
-      holds
+      { value, tested } := expression
+      reading_all(e, [value], (operands) -> emit_member_test(g, operands[0], value.type, tested))
     when Cast
       { value, type, throws } := expression
       target := throws then type else inner_of(type)
@@ -293,6 +291,22 @@ emit_node := (e: Emitter, expression: Expr): String ->
       ir.branch is_break then loop.break_label else loop.continue_label
       ir.start_unreachable()
       'poison'
+
+# Whether the read is borrowed (see the ownership pass), which its consumer does not release.
+export is_borrowed := (expression: Expr) ->
+  expression is Read | Field | Item then expression.borrowed else false
+
+# A field's value: borrowed from a borrowed object, or owned, read from the object, which is
+# released if it is owned.
+emit_field := (e: Emitter, field: Field) ->
+  g := e.g
+  { object, name, type, declared } := field
+  operand := emit(e, object)
+  if field.borrowed
+    held := held_field(g, operand, object.type as ObjectType!, name)
+    return emit_narrowed(g.ir, held, declared, type)
+  value := read_any_field(g, operand, object.type, name, type, not is_borrowed(object))
+  emit_narrowed_owned(g.ir, value, declared, type)
 
 # Where the variable is: a top-level value's global, or a slot or a value of the function.
 export local_of := (e: Emitter, variable: Var) ->
@@ -337,14 +351,16 @@ holding_all := (e: Emitter, expressions: Expr[], use: (String[]) -> String, rele
   operands := [
     for expression in expressions
       operand := emit(e, expression)
-      push_temporary g, operand, expression.type
+      unless is_borrowed(expression)
+        push_temporary g, operand, expression.type
       operand
   ]
   result := use(operands)
   pop_temporaries g, depth
   if releases
     for (expression, operand) in expressions.zip(operands)
-      emit_release_value g.ir, operand, expression.type
+      unless is_borrowed(expression)
+        emit_release_value g.ir, operand, expression.type
   result
 
 emit_convert := (e: Emitter, convert: Convert) ->
@@ -360,11 +376,14 @@ emit_convert := (e: Emitter, convert: Convert) ->
       emit_adapter_iter(ir, operand, convert.itab!.target, (inner_of(type) as IterType!).item)
     when SETTLE then emit_settling_closure(g, operand, value.type, type)
 
-# The builtin property of the object, owned, which it releases: a String's bytes are the String
-# itself, whose reference passes on.
-emit_property := (ir: IrBuilder, object: String, object_type: Type, property: BuiltinProperty) ->
+# The builtin property of the object, which it releases if `owned`: a String's bytes are the String
+# itself, whose reference passes on, of an owned String alone (see the ownership pass).
+emit_property := (
+  ir: IrBuilder, object: String, object_type: Type, property: BuiltinProperty, owned: Bool
+) ->
   released := (value: String) ->
-    emit_release_value ir, object, object_type
+    if owned
+      emit_release_value ir, object, object_type
     value
   case property
     when STRING_BINARY then object

@@ -35,7 +35,27 @@
   - Arguments are borrowed, and released by the caller after the call, except a constructor's, which it takes over (see [objects](representation.md#objects)).
   - A discarded statement value is released at once.
   - An immortal literal is owned for free.
-- Core's emit holds even what it only reads owned (see [Core](architecture.md#core)). The codegen before Core borrowed a value where nothing could drop it meanwhile, as a `const`, a parameter, a field that no assignment changes or an item of an array that nothing takes out, so that a loop over an array, or a walk down a tree that passes its nodes on, retained and released nothing; the ownership pass of Core is to do so again.
+- The exceptions below are borrowed rather than owned: the ownership pass of Core (`compiler/core/ownership.lerta`) marks them, and emit reads them without retaining them and does not release them (`is_borrowed` in `compiler/codegen/emit.lerta`). So a call down a tree that passes its nodes on, or a read of an array's item, retains and releases nothing.
+
+### Where a value is borrowed
+
+A value is borrowed only by these consumers, which read it:
+
+- an argument of a call, the object of a method among them, but that of an `Iter`'s `has_next` and `next`, which take it over (`takes_object`);
+- the array or map of an index and the index, also as the target of an assignment, and the parts of a slice;
+- the length and the value of `Array(n, v)`;
+- in place, where the consumer runs no code of the program before it is done with it: the object of a field or a property read (`a.b` of `a.b.c`, but not the String whose `binary` passes it on), and the value of a test against nil or of a type. There, a field is borrowed even where the program assigns it, as nothing can meanwhile; what is read of it is owned or borrowed by its own consumer, so that in `f(a.b.c)`, where `b` is assigned somewhere, `a.b` is borrowed and `a.b.c` owned.
+
+### What is borrowed
+
+- **A variable that keeps its value while the consumer uses it** (`keeps_variable`): a parameter, `@`, a loop variable, a `const` or a top-level `const`, which keeps its value until the program ends, where each value is unset before it is released (see [top-level values](compiler.md#top-level-values)); and a `var` that no closure captures (not `shared`) and that is not top-level, which only its function's own statements assign, unless what its consumer evaluates while it uses it, such as later arguments, assigns that variable, as the block of a `case` may. Not a weak variable, whose object may go meanwhile.
+- **A field read** of a class or a struct, from an object that is borrowed (`plain_field`):
+  - where the field holds the same value as long as its object lives: a field that is not `var`, or one that no assignment in the program changes (`is_assigned_field`, which the checker records as it checks the assignments, all before codegen);
+  - or in place, where nothing can replace the field meanwhile;
+  - not a `weak` field, nor one narrowed to a member of a union in a box, nor a field of a union or an anonymous struct.
+- **An array's item**, from an array that is borrowed, where no code of the program takes out an item of an array of its type, by `xs[i] = x` or `pop`, which `truncate` calls, called directly or through an interface value that the array converts to (`are_items_taken`, which the checker records as it checks each instance of a generic function). The item then stays in its array as long as the array lives.
+
+Not borrowed: a value converted to another type, which the conversion makes anew, and any operand of a consumer that takes it over, as a constructor, an array literal, a `let` or a `return` do. The codegen before Core also held a `const` initialized by a borrowed value borrowed for its scope, and the variable of a `for` over an array; the ownership pass is to do so too.
 
 ## Leak checking
 
