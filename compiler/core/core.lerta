@@ -22,6 +22,9 @@ export class Var
     # A var that function literals capture, which lives in a cell that they share with it.
     shared := false
 
+    # The exception that a catch takes, which a throw of it throws again with its trace.
+    caught := false
+
     # Where it is a top-level value.
     global: TopLevelValue?
 
@@ -361,6 +364,30 @@ export enum JumpKind
   BREAK
   CONTINUE
 
+# A throw of the value, an Error; of a caught exception read as it is (see Var.caught), which goes
+# on with its trace.
+export class Throw
+  args
+    value: Expr
+    type: Type
+    position: Position?
+
+# A catch of a `try`: the variable of the exception it takes, of the type it takes, and its block.
+export class Catch
+  args
+    variable: Var
+    body: Block
+
+# The body's value, or that of the first catch that takes its exception; the finally block, if any,
+# runs after either, and after an exception that no catch takes, or that a catch throws.
+export class Try
+  args
+    body: Block
+    catches: Catch[]
+    finally_block: Block?
+    type: Type
+    position: Position?
+
 # `break` or `continue` of the innermost loop.
 export class Jump
   args
@@ -370,7 +397,8 @@ export class Jump
 
 export type Expr =
   Constant | Text | Nil | Read | Call | Convert | Present | Holds | Cast | Unwrap | Operate
-  Unary | Do | If | Return | Jump | Field | Property | InterfaceRead | Construct | Concat
+  Unary | Do | If | Return | Jump | Throw | Try | Field | Property | InterfaceRead | Construct
+  Concat
   MakeArray | FilledArray | MakeMap | MakeValues | Item | Slice | Closure | FunctionValue
 
 # The declaration of a variable with its first value.
@@ -441,3 +469,6 @@ export class IterSource
 export type ForSource = RangeSource | SequenceSource | CharsSource | IterSource
 
 export type Statement = Let | Assign | Discard | While | For
+
+# Whether the throw throws a caught exception again: the catch's variable read as it is.
+export rethrows := (node: Throw) -> (node.value as Read?)?.variable.caught == true

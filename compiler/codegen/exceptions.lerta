@@ -159,57 +159,81 @@ export emit_throw_error := (g: Generator, value: String, rethrows: Bool) ->
   g.ir.start_unreachable()
   'poison'
 
-# The try block's value, or that of the catch that takes its exception; the finally block runs
-# after either. An exception that no catch takes, or that a catch throws, runs the finally block
-# too, then unwinds further, while the finally block runs with it set aside, and its trace, which an
-# exception thrown and caught there would replace.
-export generate_try := (g: Generator, try_expression: Try) ->
+# A catch of a `try` (see emit_try): the type it takes, and what generates its block's value, or ''
+# for void, with the exception, owned, as that type.
+export struct CatchClause
+  type: Type
+  generate: (String) -> String
+
+# The try block's value, which `generate_body` gives, or '' for void, or that of the catch that
+# takes its exception; the finally block, which `run_finally` generates, runs after either. An
+# exception that no catch takes, or that a catch throws, runs the finally block too, then unwinds
+# further, while the finally block runs with it set aside, and its trace, which an exception thrown
+# and caught there would replace.
+export emit_try := (
+  g: Generator, type: Type, generate_body: () -> String, catches: CatchClause[],
+  run_finally: (() -> void)?
+) ->
   ir := g.ir
-  type := type_of(g, try_expression)
   catches_label := ir.fresh_label('try.catch')
   done_label := ir.fresh_label('try.done')
   rethrow_label := ir.fresh_label('try.rethrow')
-  finally_body := try_expression.finally_body
   finally_depth := g.finallies.length
-  if finally_body
-    scope_depth := g.locals.depth()
-    g.finallies.push { scope_depth, body: finally_body, handler_depth: g.handlers.length }
+  if run := run_finally
+    g.finallies.push { run, scope_depth: g.locals.depth(), handler_depth: g.handlers.length }
   incoming: String[]
-
-  # A try that gives no value runs its blocks as statements, which release the values they discard.
-  gives_value := not is_kind(type, 'void')
-  generate_value := (body: Statement[], define: (Map<String, CodegenLocal>) -> void) ->
-    value :=
-      if gives_value
-        generate_block_value g, body, define
-      else
-        generate_block g, body, define
-        ''
+  end_with := (value: String) ->
     incoming.push phi_incoming(value, ir.current_block)
     ir.branch done_label
 
-  with_handler g, catches_label, -> generate_value(try_expression.body, no_locals)
+  with_handler g, catches_label, -> end_with generate_body()
   ir.start_block catches_label
 
   # A catch's own exception goes through the finally block, if there is one.
-  catch_handler := finally_body then rethrow_label
-  for clause in try_expression.catches
-    generate_catch g, clause, catch_handler, generate_value
+  catch_handler := run_finally then rethrow_label
+  for clause in catches
+    emit_catch g, clause, catch_handler, end_with
 
   # No catch takes the exception.
   ir.branch rethrow_label
   g.finallies.pop() if g.finallies.length > finally_depth
   ir.start_block rethrow_label
-  run_finally_unwinding g, finally_body if finally_body
+  run_finally_unwinding g, run if run := run_finally
   emit_unwind g
 
   ir.start_block done_label
   result := merge(g, type, incoming)
 
   # The value is held while the finally block runs, which may throw.
-  run_finally := -> generate_block(g, finally_body else [])
-  while_holding g, result, type, run_finally
+  while_holding g, result, type, -> run() if run := run_finally
   result
+
+# The try expression of the syntax tree (see emit_try): a block that gives no value runs as
+# statements, which release the values they discard.
+export generate_try := (g: Generator, try_expression: Try) ->
+  type := type_of(g, try_expression)
+  gives_value := not is_kind(type, 'void')
+  generate_value := (body: Statement[], define: (Map<String, CodegenLocal>) -> void) ->
+    if gives_value
+      return generate_block_value(g, body, define)
+    generate_block g, body, define
+    ''
+  catch_clause := (clause: Catch) ->
+    caught_type := type_of(g, clause.name)
+    generate := (caught: String) ->
+      define := (scope: Map<String, CodegenLocal>) ->
+        slot := store_in_slot(g, caught, caught_type)
+        scope[clause.name.name] = SlotLocal(pointer: slot.pointer, type: slot.type, caught: true)
+      generate_value(clause.body, define)
+    CatchClause(generate, type: caught_type)
+  catches := [catch_clause(clause) for clause in try_expression.catches]
+  run_finally := finally_runner(g, try_expression.finally_body)
+  emit_try(g, type, -> generate_value(try_expression.body, no_locals), catches, run_finally)
+
+# What generates the finally block, if any.
+finally_runner := (g: Generator, body: Statement[]?): (() -> void)? ->
+  statements := body else return nil
+  -> generate_block(g, statements)
 
 # The exception's data, owned, as the caught type: the object, or the value in its box, retained, as
 # the box is released.
@@ -220,15 +244,12 @@ caught_object := (ir: IrBuilder, data: String, type: Type) ->
   emit_release ir, data
   value
 
-# Runs the catch's block where the exception is of the caught type, with the catch's name bound to
-# it; elsewhere, falls through to the next catch.
-generate_catch := (
-  g: Generator, clause: Catch, handler: String?,
-  generate_value: (Statement[], (Map<String, CodegenLocal>) -> void) -> void
-) ->
+# Runs the catch's block where the exception is of the caught type, which `end_with` ends with its
+# value; elsewhere, falls through to the next catch.
+emit_catch := (g: Generator, clause: CatchClause, handler: String?, end_with: (String) -> void) ->
   ir := g.ir
   exception := ir.load(INTERFACE_IR_TYPE, exception_global(ir))
-  caught_type := type_of(g, clause.name)
+  caught_type := clause.type
   data := emit_interface_data(ir, exception)
   takes_any := is_kind(caught_type, INTERFACE)
   matched := takes_any then 'true' else emit_type_test(ir, data, caught_type)
@@ -238,10 +259,7 @@ generate_catch := (
   ir.start_block clause_label
   emit_clear_exception ir
   caught := takes_any then exception else caught_object(ir, data, caught_type)
-  define := (scope: Map<String, CodegenLocal>) ->
-    slot := store_in_slot(g, caught, caught_type)
-    scope[clause.name.name] = SlotLocal(pointer: slot.pointer, type: slot.type, caught: true)
-  generate_clause := -> generate_value(clause.body, define)
+  generate_clause := -> end_with clause.generate(caught)
   if handler
     with_handler g, handler, generate_clause
   else
@@ -250,7 +268,7 @@ generate_catch := (
 
 # The finally block, run while an exception unwinds, which it sets aside with its trace and puts
 # back after.
-run_finally_unwinding := (g: Generator, finally_body: Statement[]) ->
+run_finally_unwinding := (g: Generator, run_finally: () -> void) ->
   ir := g.ir
   set_aside := ir.load(INTERFACE_IR_TYPE, exception_global(ir))
   trace := call_runtime(ir, 'ptr @lerta_trace_save()', '')
@@ -258,7 +276,7 @@ run_finally_unwinding := (g: Generator, finally_body: Statement[]) ->
   depth := g.temporaries.length
   g.temporaries.push { operand: set_aside, owned: INTERFACE }
   g.temporaries.push { operand: trace, owned: TRACE }
-  generate_block g, finally_body
+  run_finally()
   pop_temporaries g, depth
   ir.store INTERFACE_IR_TYPE, set_aside, exception_global(ir)
   call_void_runtime ir, 'void @lerta_trace_restore(ptr)', "ptr #{trace}"
@@ -286,7 +304,7 @@ run_finally_left := (g: Generator, left: Finally, finally_depth: Int) ->
   scopes := g.locals.set_aside(left.scope_depth)
   handlers := g.handlers.split_off(left.handler_depth)
   finallies := g.finallies.split_off(finally_depth)
-  generate_block g, left.body
+  left.run()
   g.locals.put_back scopes
   g.handlers.append handlers
   g.finallies.append finallies

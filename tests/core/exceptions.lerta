@@ -1,0 +1,215 @@
+# The Core of `throw`, `try` and `assert` that dump-core prints (see
+# tests/cli/dump_core_exceptions.args), which the tests below run.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+struct Missing: Error
+  name: String
+  message := "missing #{@name}"
+
+boom := (n: Int) -> n + 9223372036854775807
+
+# Throws of an error and of a struct, catches that take them by their types, and a try that gives a
+# value, whose catch gives it too.
+missing := (name: String): Int -> throw Missing(name)
+
+found := (name: String) ->
+  try
+    "#{missing(name)}"
+  catch error: Missing
+    "caught #{error.name}"
+
+overflowed := (n: Int) ->
+  try
+    boom(n)
+  catch _: Missing
+    -1
+  catch _: ArithmeticError
+    -2
+
+uncaught := (name: String) ->
+  try
+    missing(name)
+  catch _: ArithmeticError
+    1
+
+# Finally blocks that run after the body, after a catch, after an exception that no catch takes,
+# and after a return, a break and a continue that leave the try.
+logged := (log: String[], n: Int) ->
+  try
+    log.push 'body'
+    boom(n)
+  catch _: ArithmeticError
+    log.push 'catch'
+    -1
+  finally
+    log.push 'finally'
+
+logged_uncaught := (log: String[], name: String) ->
+  try
+    missing(name)
+  finally
+    log.push 'finally'
+
+left := (log: String[], items: Int[]) ->
+  for item in items
+    try
+      continue if item == 1
+      break if item == 3
+      return item if item == 4
+      log.push "#{item}"
+    finally
+      log.push "f#{item}"
+  0
+
+# A catch that throws again, which keeps the exception's trace, a catch that throws another, which
+# the finally block runs after, and Strings held while the body throws.
+rethrown := (name: String) ->
+  try
+    missing(name)
+  catch error: Missing
+    throw error
+
+replaced := (log: String[], name: String) ->
+  try
+    missing(name)
+  catch _: Missing
+    throw ValueError("replaced #{name}")
+  finally
+    log.push 'finally'
+
+# A catch whose block gives its exception, one that a closure captures, a try that is an operand
+# while a String is held, nested trys whose inner finally runs before the outer catch, and finally
+# blocks that throw or that catch an exception of their own.
+given_back := (name: String) ->
+  try
+    missing name
+    Missing('none')
+  catch error: Missing
+    error
+
+captured_error := (name: String) ->
+  try
+    missing name
+    ''
+  catch error: Missing
+    read := -> error.name
+    read()
+
+operand := (word: String, n: Int) ->
+  word + '!' + (try
+    "#{boom(n)}"
+  catch _: ArithmeticError
+    '?'
+  )
+
+nested := (log: String[], name: String) ->
+  try
+    try
+      missing(name)
+    finally
+      log.push 'inner'
+  catch _: Missing
+    log.push 'outer'
+    1
+
+throwing_finally := (log: String[]) ->
+  try
+    log.push 'body'
+  finally
+    throw ValueError('from finally')
+
+catching_finally := (log: String[], name: String) ->
+  try
+    missing(name)
+  catch _: Missing
+    log.push 'catch'
+    1
+  finally
+    try
+      missing name
+    catch _: Missing
+      log.push 'finally caught'
+
+held := (word: String, n: Int) ->
+  try
+    shouted := word + '!'
+    "#{shouted}#{boom(n)}"
+  catch _: ArithmeticError
+    word
+
+# A NaN caught by the try of the operation that makes it, and what is not lowered yet: an assert,
+# whose function is generated without Core, and caught where it is called.
+checked := (n: Int) ->
+  assert n > 0
+  n
+
+failed_assertion := (n: Int) ->
+  try
+    "#{checked(n)}"
+  catch error: AssertionError
+    error.message
+
+caught_nan := (big: Float) ->
+  try
+    x := big * big
+    x - x
+  catch _: ArithmeticError
+    0.0
+
+describe 'throws and catches', ->
+  test 'of an error, taken by its type', ->
+    assert found('a') == 'caught a'
+    assert overflowed(1) == -2
+    assert_throws Missing('b'), -> uncaught('b')
+
+  test 'that throw again, or another', ->
+    assert_throws Missing('c'), -> rethrown('c')
+    log: String[]
+    assert_throws ValueError('replaced d'), -> replaced(log, 'd')
+    assert log == ['finally']
+
+  test 'that release what the body holds', -> assert held('w', 1) == 'w'
+
+  test 'whose block gives the exception, or a closure that captures it', ->
+    assert given_back('f').name == 'f'
+    assert captured_error('g') == 'g'
+
+  test 'of a try that is an operand, and of nested trys', ->
+    assert operand('w', 1) == 'w!?'
+    log: String[]
+    assert nested(log, 'h') == 1
+    assert log == ['inner', 'outer']
+
+  test 'of finally blocks that throw or catch', ->
+    thrown: String[]
+    assert_throws ValueError('from finally'), -> throwing_finally thrown
+    assert thrown == ['body']
+    caught: String[]
+    assert catching_finally(caught, 'i') == 1
+    assert caught == ['catch', 'finally caught']
+
+describe 'finally blocks', ->
+  test 'after the body, a catch and an exception that no catch takes', ->
+    log: String[]
+    assert logged(log, 1) == -1
+    assert log == ['body', 'catch', 'finally']
+    uncaught_log: String[]
+    assert_throws Missing('e'), -> logged_uncaught(uncaught_log, 'e')
+    assert uncaught_log == ['finally']
+
+  test 'after a continue, a break and a return', ->
+    log: String[]
+    assert left(log, [1, 2, 3]) == 0
+    assert log == ['f1', '2', 'f2', 'f3']
+    returned: String[]
+    assert left(returned, [4]) == 4
+    assert returned == ['f4']
+
+describe 'assertions and NaNs', ->
+  test 'an assert that fails', ->
+    assert checked(1) == 1
+    assert 'assert n > 0' in failed_assertion(0)
+
+  test 'a NaN caught by the try of its operation', -> assert caught_nan(1e300) == 0.0
+
+await run_tests()

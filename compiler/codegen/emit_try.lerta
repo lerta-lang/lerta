@@ -1,0 +1,37 @@
+# Emits `throw` and `try` in Core (see emit), through codegen's exceptions, as generate_try does for
+# the syntax tree until every function goes through Core.
+import Block, Catch, rethrows, Throw, Try from '../core/core'
+import define, Emitter, emit, emit_block from './emit'
+import CatchClause, emit_throw_error, emit_try from './exceptions'
+import SlotLocal from './generator'
+import release_scope, store_in_slot from './statement'
+
+export emit_throw_node := (e: Emitter, node: Throw) ->
+  emit_throw_error(e.g, emit(e, node.value), rethrows(node))
+
+export emit_try_node := (e: Emitter, node: Try) ->
+  catches := [
+    for clause in node.catches
+      catch_clause(e, clause)
+  ]
+  run_finally := finally_runner(e, node.finally_block)
+  emit_try(e.g, node.type, -> emit_block(e, node.body), catches, run_finally)
+
+# The catch's variable holds the exception, in a scope of its own around the block.
+catch_clause := (e: Emitter, clause: Catch) ->
+  g := e.g
+  { variable } := clause
+  generate := (caught: String) ->
+    scope := g.locals.push()
+    slot := store_in_slot(g, caught, variable.type)
+    define e, variable, SlotLocal(pointer: slot.pointer, type: slot.type)
+    value := emit_block(e, clause.body)
+    release_scope g, scope
+    g.locals.pop()
+    value
+  CatchClause(generate, type: variable.type)
+
+# What emits the finally block, if any.
+finally_runner := (e: Emitter, block: Block?): (() -> void)? ->
+  finally_block := block else return nil
+  -> emit_block(e, finally_block)

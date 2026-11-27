@@ -5,7 +5,7 @@ import
   Assign, Block, BuiltinProperty, Call, Cast, Closure, Concat, Constant, Construct, Convert,
   Discard, Do, Expr, Field, For, Function, FunctionValue, Holds, If, InterfaceRead, Item, Jump, Let,
   FilledArray, MakeArray, MakeMap, MakeValues, Nil, Operate, Present, Property, Read, Return, Slice,
-  Statement, Text, Unary, Unwrap, Var, While
+  Statement, Text, Throw, Try, Unary, Unwrap, Var, While
 from '../core/core'
 import Position from '../ast'
 import emit_length from './array'
@@ -13,6 +13,7 @@ import emit_cast, emit_member_test from './cast'
 import emit_call, emit_construct from './emit_call'
 import emit_captures, emit_closure_node from './emit_closure'
 import emit_assign from './emit_assign'
+import emit_throw_node, emit_try_node from './emit_try'
 import emit_for from './emit_loop'
 import emit_function_closure from './closure'
 import emit_cell, emit_cell_pointer from './heap_object'
@@ -72,7 +73,7 @@ export emit_function_body := (g: Generator, function: Function) ->
   g.locals.pop()
 
 # The block's value, or '', computed before its variables are released, as it may be one of them.
-emit_block := (e: Emitter, block: Block) ->
+export emit_block := (e: Emitter, block: Block) ->
   g := e.g
   scope := g.locals.push()
   emit_statements e, block.statements
@@ -219,6 +220,8 @@ emit_node := (e: Emitter, expression: Expr): String ->
         emit_return g, '', void_type
       ir.start_unreachable()
       'poison'
+    when Throw then emit_throw_node(e, expression)
+    when Try then emit_try_node(e, expression)
     when Jump
       loop := g.loops.last()!
       is_break := expression.kind == BREAK
