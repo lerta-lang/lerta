@@ -2,17 +2,19 @@
 import is_value_type from '../checker/value_layout'
 import FieldInfo, is_argument, ObjectInfo from '../checker/object_types'
 import emit_exception_check from './exceptions'
-import generate from './expression'
-import Generator, ValueLocal from './generator'
+import Generator from './generator'
 import
   emit_allocate, emit_field_pointer, emit_slot_field_pointer, emit_weak_slot_or_null
 from './heap_object'
 import emit_when from './ir_builder'
 import
-  constructor_symbol, emit_release, emit_release_stored, ir_type, special_method_symbol
+  constructor_symbol, emit_release, emit_release_stored, ir_type, special_method_symbol,
+  suffixed_symbol
 from './lerta_ir'
 import call_runtime, call_void_runtime from './runtime_calls'
-import finish, weak_box_of from './function'
+import emit_computed_value, finish, generate_computed_value, weak_box_of from './function'
+import lower_computed_value from '../lower/lower'
+import FunctionType from '../types'
 
 # Takes the constructor arguments (see is_argument, in order) owned, unlike any other call, and
 # stores those given first, so that the fields own them before anything can throw; then computes
@@ -20,7 +22,8 @@ import finish, weak_box_of from './function'
 # Storing the arguments first does not show, as an initializer reads only the fields before it. An
 # exception on the way releases the fields, which start as nil, and frees the object without
 # running its deinit, or panics if init let it escape. An argument with a default comes with whether
-# it is given (see generate_construction). It has the linkage (see Definition).
+# it is given. A field's initial value, and a default, is a function of its own (see
+# generate_computed_value). It has the linkage (see Definition).
 # A struct that is a value (see value_layout) is built in a slot of its own, which `@` reads as it
 # is so far, and is returned whole.
 export generate_constructor := (g: Generator, linkage: String, info: ObjectInfo) ->
@@ -54,17 +57,22 @@ export generate_constructor := (g: Generator, linkage: String, info: ObjectInfo)
       emit_when ir, given(field), store_argument
     else
       store_argument()
-  scope := g.locals.push()
   for field in info.fields
     value := field.value else continue
+    symbol := suffixed_symbol(constructor_symbol(info.type), "value.#{field.name.name}")
+    field_type := field.type!
+    generate_computed_value
+      g
+      symbol
+      lower_computed_value(ir.program, g.facts, value, field_type, info.type, [], [])
     compute := ->
-      scope['@'] = ValueLocal(operand: this(), type: info.type)
-      store_field g, field_pointer(field), field, generate(g, value)
+      value_type := FunctionType(params: [], result: field_type)
+      computed := emit_computed_value(g, symbol, value_type, ["#{type} #{this()}"])
+      store_field g, field_pointer(field), field, computed
     if field.has_default
       emit_when ir, ir.negate(given(field)), compute
     else
       compute()
-  g.locals.pop()
   result := this()
   init := special_method_symbol(ir.program, info, 'init')
   if info.has_init

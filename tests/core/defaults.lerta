@@ -1,0 +1,118 @@
+# The defaults of parameters and the initial values of fields, each a function of its own in Core,
+# which the entries of the defaults and the constructors call, and the top-level code, which sets
+# the top-level values as it declares them.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+overflow := ArithmeticError('integer overflow')
+
+boom := (n: Int) -> n + 9223372036854775807
+
+# The names of the objects dropped so far, in order.
+drops: String[]
+
+class Noisy
+  args
+    name: String
+  deinit := -> drops.push @name
+
+taken_drops := ->
+  taken := drops[0..]
+  drops.clear()
+  taken
+
+# A value struct, whose `@` its method's defaults read as it is.
+struct Point
+  x: Int
+  y: Int
+
+  # The second default reads the first.
+  moved := (dx: Int = @x, dy: Int = dx + @y) -> Point(x: @x + dx, y: @y + dy)
+
+# The second default throws after the first has made an object, which the entry releases.
+noted := (first: Noisy = Noisy('first'), second: Int = boom(1)) -> "#{first.name} #{second}"
+
+class Built
+  args
+    start: Int
+  noisy := Noisy('built')
+  doubled := @start * 2
+
+  # A function literal of a field's initial value, which captures `@`, read after construction.
+  reader := -> @doubled + 1
+  overflowing := @start == 1 then boom(@start) else 0
+
+# A class's method, whose `@` its default reads.
+class Wallet
+  args
+    cents: Int
+  spent := (amount: Int = @cents / 2) -> @cents - amount
+
+# Instances of generic code, each with defaults and initial values of its own.
+class Box<T>
+  args
+    item: T
+  pair := (@item, @item)
+
+repeated := <T>(item: T, times: Int = 2, items: T[] = [item for _ in 0..times]) -> items
+
+struct Sized
+  width: Int
+  area := @width * boom(@width)
+
+describe 'defaults', ->
+  test 'read `@` of a value struct and the defaults before them', ->
+    assert Point(x: 1, y: 2).moved() == { x: 2, y: 5 }
+    assert Point(x: 1, y: 2).moved(3) == { x: 4, y: 7 }
+
+  test 'release what the defaults before them made when one throws', ->
+    assert_throws overflow, -> noted()
+    assert taken_drops() == ['first']
+    assert noted(Noisy('given'), 2) == 'given 2'
+    assert taken_drops() == ['given']
+
+  test 'read `@` of a class', -> assert Wallet(10).spent() == 5
+
+  test 'are computed for each instance of generic code', ->
+    assert repeated(1) == [1, 1]
+    assert repeated('a', 3) == ['a', 'a', 'a']
+
+describe 'initial values of fields', ->
+  test 'read the fields before them, and are captured with `@`', ->
+    built := Built(4)
+    assert built.doubled == 8
+    assert built.reader() == 9
+    taken_drops()
+
+  test 'are computed for each instance of a generic class', ->
+    assert Box(1).pair == (1, 1)
+    assert Box('a').pair == ('a', 'a')
+
+  test 'free the object made so far when one throws', ->
+    taken_drops()
+    assert_throws overflow, -> Built(1)
+    assert taken_drops() == ['built']
+    assert_throws overflow, -> Sized(2)
+
+# Top-level values, a constant among them, which functions read once they are set.
+greeting := 'hello'
+var visits = 0
+
+# A value converted to the type declared.
+var maybe: Int? = 5
+
+for n in 0..5
+  _held := Noisy("#{n}")
+  continue if n == 1
+  var seen = n
+  break if seen == 3
+  visits += seen
+loop_drops := taken_drops()
+
+describe 'top-level code', ->
+  test 'sets constants and values, and leaves nested scopes by break and continue', ->
+    assert greeting == 'hello'
+    assert visits == 2
+    assert maybe == 5
+    assert loop_drops == ['0', '1', '2', '3']
+
+await run_tests()

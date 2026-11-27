@@ -1,37 +1,30 @@
 # Generates a function of a program: its body and its returns; statement generates its
 # statements, control_flow control flow, and constructor constructors.
-import Expression, FunctionLiteral, Statement from '../ast'
+import FunctionLiteral, Statement from '../ast'
 import required_params from '../checker/functions'
 import Capture, settles_promise from '../checker/shared'
 import emit_await_owned, emit_loop_run, generate_awaiting_function from './awaiting'
 import call_user_function from './call'
-import
-  emit_capture_pointer, emit_closure, emit_closure_call, emit_local_closure, emit_static_closure,
-  function_type_of, slot_of_capture
-from './closure'
-import emit_function_body from './emit'
-import nan_free_operations from './float_ranges'
+import emit_capture_pointer, emit_closure, emit_closure_call, function_type_of from './closure'
+import emit_function_body, emit_top_level from './emit'
+import lower_top_level from '../lower/statement'
 import emit_exception_check, leave_scopes, while_holding from './exceptions'
-import emit_deferred_check, held_value, read_borrowed, read_local from './local'
-import generate, type_at_use, type_of from './expression'
-import
-  CodegenLocal, function_generator, Generator, SlotLocal, TopLevelGlobal, ValueLocal
-from './generator'
-import
-  access_tag, emit_weak_box_of, emit_weak_object, fixed, HeapField, value_field
-from './heap_object'
+import held_value from './local'
+import type_of from './expression'
+import CodegenLocal, function_generator, Generator, TopLevelGlobal from './generator'
+import access_tag, emit_weak_box_of, emit_weak_object, fixed, value_field from './heap_object'
 import IrBuilder, IrModule from './ir_builder'
 import
   default_entry_symbol, emit_release, emit_retain, ir_return_type, ir_type, returns_nothing,
-  typed_params
+  suffixed_symbol, typed_params
 from './lerta_ir'
-import referred_local from './references'
 import call_void_runtime from './runtime_calls'
 import emit_release_globals from './top_level'
 import generate_yielding_function from './yielding'
-import lower_function from '../lower/lower'
-import is_kind, iterable_item, PromiseType, Type, void_type from '../types'
-import generate_block, generate_statement, generate_statements, store_in_slot from './statement'
+import lower_computed_value, lower_function from '../lower/lower'
+import '../core/core' as core
+import FunctionType, is_kind, iterable_item, PromiseType, Type, void_type from '../types'
+import store_in_slot from './statement'
 
 # A module's top-level code: the symbol of its function, and whether it awaits, which makes the
 # function return a Promise.
@@ -47,7 +40,6 @@ export generate_main := (
   g: Generator, statements: Statement[], code: TopLevelCode, runs_first: TopLevelCode[],
   releases: TopLevelGlobal[], is_program: Bool
 ) ->
-  g.nan_free = nan_free_operations(g.facts, statements, true)
   run := ->
     for first in runs_first
       if first.awaits
@@ -55,7 +47,8 @@ export generate_main := (
       else
         g.ir.emit "call void #{first.symbol}()"
         emit_exception_check g
-    generate_block g, statements
+    module_index := g.code.module.index
+    emit_top_level(g, lower_top_level(g.code.program, g.facts, statements, module_index))
   unless code.awaits
     run()
     emit_loop_run g.ir if is_program
@@ -87,63 +80,18 @@ generate_program_main := (module: IrModule, body: String, releases: TopLevelGlob
 # The program's top-level code, which the runtime calls.
 PROGRAM_MAIN := 'external void @lerta_main()'
 
-# Defines nothing, for a block that declares no locals besides its statements'.
-export no_locals := (_scope: Map<String, CodegenLocal>) -> return
-
-# A function literal in an expression: its code, generated as a function of its own, and a new
-# closure of it with the values it captures. The closure of one that never outlives the call that
-# makes it, `is_local`, is on the stack (see emit_local_closure), unless it captures a weak local,
-# whose box it would have to make and hold, or it yields or awaits, as the Iter or the Promise that
-# a call of it gives holds the closure.
-export generate_closure := (g: Generator, literal: FunctionLiteral, is_local = false) ->
-  captures := g.facts.captures[literal]!
-  name := closure_name(g)
-  symbol := closure_symbol(g, literal)
-  return emit_static_closure(g.ir, symbol) if captures.is_empty()
-  local_of := (capture: Capture) -> referred_local(g, capture.source, capture.name)
-  is_weak := (capture: Capture) -> capture.is_weak or local_of(capture).weak
-  is_coroutine := literal.yields or is_awaiting(g, literal)
-  on_stack := is_local and not is_coroutine and not literal.weak and not captures.any(is_weak)
-
-  # A float that holds a NaN throws before any capture is retained, so that none is left held.
-  for capture in captures
-    unless capture.is_var
-      emit_deferred_check g, local_of(capture)
-
-  slots: HeapField[]
-  operands: String[]
-  for capture in captures
-    local := local_of(capture)
-    slots.push slot_of_capture(g.code.program, capture.type, capture.is_var)
-    unless capture.is_var
-      borrowed := -> read_borrowed(g, local, capture.type)
-      operand := on_stack then borrowed() else captured_value(g, local, capture)
-      operands.push operand
-      continue
-    owned := (local as SlotLocal!).cell!
-    emit_retain g.ir, owned.cell unless on_stack
-    operands.push owned.cell
-  if on_stack
-    return emit_local_closure(g.ir, symbol, slots, operands)
-  emit_closure(g.ir, symbol, name, slots, operands)
-
 # How traces name a function literal of the function.
 export closure_name := (g: Generator) -> "#{g.function_name}.<anonymous>"
 
-# The code of the literal, as a function of its own that takes its closure first, generated once
-# outside the loops that take functions in place; within them, as many times as the code it is in
-# is copied (see fusion).
+# The code of the literal, as a function of its own that takes its closure first, generated once.
 export closure_symbol := (g: Generator, literal: FunctionLiteral) ->
-  symbols: Map<FunctionLiteral, String>? = g.fusion.literals.is_empty() then shared_symbols(g)
-  if symbols
-    return found if found := symbols[literal]
+  symbols := shared_symbols(g)
+  return found if found := symbols[literal]
 
   # Its symbol is numbered within the module.
   symbol := g.code.ir_module.fresh_symbol('lerta.lambda')
-  symbols[literal] = symbol if symbols
-
+  symbols[literal] = symbol
   body_generator := function_generator(g.code, g.extensions, g.facts, closure_name(g))
-  body_generator.fusion = g.fusion
   captures := g.facts.captures[literal]!
   generate_function body_generator, 'private ', symbol, literal, nil, captures
   symbol
@@ -176,20 +124,6 @@ export emit_settling_closure := (g: Generator, closure: String, source: Type, ta
   all_params := ['ptr %closure', typed_params(g.code.program, params)...]
   generate_awaiting_function body_generator, 'private ', symbol, all_params, value, generate_body
   emit_closure(g.ir, symbol, name, slots, [closure])
-
-# The value a function literal captures, owned: the box of a weak local, or of `@` for a weak
-# literal, rather than its object.
-captured_value := (g: Generator, local: CodegenLocal, capture: Capture) ->
-  type := capture.type
-  if local.weak
-    box := held_value(g, local)
-    emit_retain g.ir, box
-    return box
-  value := read_local(g, local, type)
-  return value unless capture.is_weak
-  box := weak_box_of(g, value, type)
-  emit_release g.ir, value
-  box
 
 # The object of the weak box that the local holds, held in a slot, or a return of nothing if it is
 # gone.
@@ -246,9 +180,47 @@ export generate_function := (
     signature := "#{result_type} #{symbol}(#{params.join(', ')})#{attributes}"
     finish g, "#{linkage}#{signature}"
   fewest := with_defaults then required_params(literal) else literal.params.length
-  for given in fewest..literal.params.length
+  program := g.code.program
+
+  # The default of the parameter at each place that an entry leaves out first, and the entry.
+  for i in fewest..literal.params.length
+    default := literal.params[i].default!
+    lowered := lower_computed_value
+      program
+      g.facts
+      default
+      type.params[i]
+      this_type
+      literal.params[..i]
+      type.params[..i]
+    generate_computed_value g, default_symbol(symbol, i), lowered
     entry_generator := function_generator(g.code, g.extensions, g.facts, g.function_name)
-    generate_default_entry entry_generator, linkage, symbol, literal, this_type, given
+    generate_default_entry entry_generator, linkage, symbol, literal, this_type, i
+
+# The function that computes the default of the function's parameter at the index.
+default_symbol := (symbol: String, index: Int) -> suffixed_symbol(symbol, "default#{index}")
+
+# The private function `symbol` that computes a default or a field's initial value (see
+# lower_computed_value), which takes `@` first, if any, and what the value sees, borrowed, and
+# returns the value owned. It is a function of its own, rather than emitted in place, so that each
+# entry of the defaults, and the constructor, which codegen generates around Core, call one body.
+export generate_computed_value := (g: Generator, symbol: String, function: core.Function) ->
+  inner := function_generator(g.code, g.extensions, g.facts, g.function_name)
+  program := g.code.program
+  { result } := function.type
+  inner.result_type = result
+  emit_function_body inner, function
+  params: String[]
+  params.push "#{ir_type(program, this.type)} %this" if this := function.this
+  params.append typed_params(program, function.type.params)
+  finish inner, "private #{ir_return_type(program, result)} #{symbol}(#{params.join(', ')})"
+
+# The value that the function `symbol` computes (see generate_computed_value), owned, from the
+# arguments.
+export emit_computed_value := (g: Generator, symbol: String, type: FunctionType, args: String[]) ->
+  value := call_user_function(g.ir, symbol, type, args.join(', '))
+  emit_exception_check g
+  value
 
 # Whether the function returns a Promise that its body settles (see settles_promise).
 export is_awaiting := (g: Generator, literal: FunctionLiteral) -> settles_promise(g.facts, literal)
@@ -261,51 +233,28 @@ generate_default_entry := (
   given: Int
 ) ->
   type := function_type_of(type_of(g, literal))
+  program := g.code.program
   g.result_type = type.result
   scope := g.locals.push()
-  if this_type
-    scope['@'] = ValueLocal(operand: '%this', type: this_type)
-  operands := [
-    for param at i in literal.params
-      param_type := type.params[i]
-      if i < given
-        scope[param.name.name] = ValueLocal(operand: "%p#{i}", type: param_type)
-        "%p#{i}"
-      else
-        value := generate(g, param.default!)
-        scope[param.name.name] = store_in_slot(g, value, param_type)
-        value
-  ]
   args: String[]
-  args.push "#{ir_type(g.code.program, this_type)} %this" if this_type
-  for (param, operand) in type.params.zip(operands)
-    args.push "#{ir_type(g.code.program, param)} #{operand}"
+  args.push "#{ir_type(program, this_type)} %this" if this_type
+  for param_type at i in type.params
+    if i < given
+      args.push "#{ir_type(program, param_type)} %p#{i}"
+      continue
+    default_type := FunctionType(params: type.params[..i], result: param_type)
+    value := emit_computed_value(g, default_symbol(symbol, i), default_type, args)
+    scope["(default#{i})"] = store_in_slot(g, value, param_type)
+    args.push "#{ir_type(program, param_type)} #{value}"
   result := call_user_function(g.ir, symbol, type, args.join(', '))
   emit_exception_check g
   emit_return g, result, type.result
   g.locals.pop()
   params: String[]
-  params.push "#{ir_type(g.code.program, this_type)} %this" if this_type
-  params.append typed_params(g.code.program, type.params[..given])
+  params.push "#{ir_type(program, this_type)} %this" if this_type
+  params.append typed_params(program, type.params[..given])
   entry := default_entry_symbol(symbol, given)
-  finish
-    g
-    "#{linkage}#{ir_return_type(g.code.program, type.result)} #{entry}(#{params.join(', ')})"
-
-# The statements of a function's body, the last returning its value, if it is an expression and the
-# function has a result.
-export generate_body_returning_last := (g: Generator, body: Statement[], result: Type) ->
-  generate_statements g, body.all_but_last()
-  has_result := not is_kind(result, 'void')
-  last := body.last()
-  value := last as Expression?
-  if value and has_result
-    return emit_return(g, generate(g, value), type_at_use(g, value))
-  generate_statement g, last if last
-  if has_result
-    g.ir.emit 'unreachable'
-  else
-    emit_return g, '', void_type
+  finish g, "#{linkage}#{ir_return_type(program, type.result)} #{entry}(#{params.join(', ')})"
 
 # A weak local or field holds the box of its object, which stays borrowed.
 export weak_box_of := (g: Generator, object: String, type: Type) ->
@@ -320,9 +269,6 @@ export finish := (g: Generator, signature: String) -> g.ir.finish signature
 export emit_return := (g: Generator, value: String, type: Type) ->
   while_holding g, value, type, -> leave_scopes(g, 0)
   on_return value if on_return := g.on_return
-  if exit := g.fused_exit
-    g.ir.branch exit.label
-    return
   if coroutine := g.coroutine
     g.ir.branch coroutine.end_label
     return

@@ -1,13 +1,10 @@
 # Exceptions in the generated code (see docs/internals/execution.md#exceptions).
 import emit_unbox from './boxes'
 import is_value_type from '../checker/value_layout'
-import Catch, Position, Statement, Try from '../ast'
 import pointer_tag from './alias_tags'
 import merge from './case'
-import type_of from './expression'
-import generate_block, generate_block_value, release_scope, store_in_slot from './statement'
-import no_locals from './function'
-import CodegenLocal, Finally, Generator, Handler, located, SlotLocal from './generator'
+import release_scope from './statement'
+import Finally, Generator, Handler from './generator'
 import emit_assume, emit_seldom_branch, IrBuilder, phi_incoming from './ir_builder'
 import emit_type_test from './heap_object'
 import
@@ -106,7 +103,7 @@ export emit_traced_unwind := (g: Generator, add: String) ->
 # statement. The site is a constant, so that the code of each is one argument.
 emit_trace_entry := (g: Generator, add: String) ->
   code := g.code
-  return if not code.traces or g.traceless
+  return unless code.traces
   position := g.position else return
   file := module_location(code.program.entry_path, code.module.display_path)
   fields :=
@@ -118,10 +115,6 @@ emit_trace_entry := (g: Generator, add: String) ->
   site := g.ir.module.global('lerta.site', definition)
   call_void_runtime g.ir, add, "ptr #{site}"
 
-# Goes on with the exception from the position, as from the call of a closure there.
-export unwind_from := (g: Generator, position: Position?) ->
-  -> located(g, position, -> emit_traced_unwind(g, TRACE_PUSH))
-
 # Releases what the code holds up to the innermost `try`, and goes to its catches; outside every
 # `try`, releases what the function holds and returns a value that the caller never reads.
 emit_unwind := (g: Generator) ->
@@ -132,9 +125,6 @@ emit_unwind := (g: Generator) ->
     ir.branch handler.label
     return
   cleanup() if cleanup := g.unwind_cleanup
-  if exit := g.fused_exit
-    exit.unwind()
-    return
   if coroutine := g.coroutine
     ir.branch coroutine.end_label
     return
@@ -207,33 +197,6 @@ export emit_try := (
   # The value is held while the finally block runs, which may throw.
   while_holding g, result, type, -> run() if run := run_finally
   result
-
-# The try expression of the syntax tree (see emit_try): a block that gives no value runs as
-# statements, which release the values they discard.
-export generate_try := (g: Generator, try_expression: Try) ->
-  type := type_of(g, try_expression)
-  gives_value := not is_kind(type, 'void')
-  generate_value := (body: Statement[], define: (Map<String, CodegenLocal>) -> void) ->
-    if gives_value
-      return generate_block_value(g, body, define)
-    generate_block g, body, define
-    ''
-  catch_clause := (clause: Catch) ->
-    caught_type := type_of(g, clause.name)
-    generate := (caught: String) ->
-      define := (scope: Map<String, CodegenLocal>) ->
-        slot := store_in_slot(g, caught, caught_type)
-        scope[clause.name.name] = SlotLocal(pointer: slot.pointer, type: slot.type, caught: true)
-      generate_value(clause.body, define)
-    CatchClause(generate, type: caught_type)
-  catches := [catch_clause(clause) for clause in try_expression.catches]
-  run_finally := finally_runner(g, try_expression.finally_body)
-  emit_try(g, type, -> generate_value(try_expression.body, no_locals), catches, run_finally)
-
-# What generates the finally block, if any.
-finally_runner := (g: Generator, body: Statement[]?): (() -> void)? ->
-  statements := body else return nil
-  -> generate_block(g, statements)
 
 # The exception's data, owned, as the caught type: the object, or the value in its box, retained, as
 # the box is released.

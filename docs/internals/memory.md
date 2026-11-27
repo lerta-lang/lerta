@@ -35,40 +35,7 @@
   - Arguments are borrowed, and released by the caller after the call, except a constructor's, which it takes over (see [objects](representation.md#objects)).
   - A discarded statement value is released at once.
   - An immortal literal is owned for free.
-- The exceptions below are borrowed rather than owned (`generate_borrowed` and `borrowing_all` in `compiler/codegen/borrowing.lerta`), so that a loop over an array, or a walk down a tree that passes its nodes on, retains and releases nothing.
-
-### Where a value is borrowed
-
-A value is borrowed only by these consumers (`generate_borrowed`):
-
-- the array or map of an index, or of an assignment to one;
-- the object of an assignment to a field;
-- an argument of a call, and the function value that a call calls;
-- the object of a method call, or of a field or property read;
-- the value of a test against nil;
-- the subject of a `case`, but not a `var`'s, which an arm may assign (`is_borrowable_in_scope`).
-
-### What is borrowed
-
-- **A local that is not a `var` (a `const`, a parameter or a loop variable), `@` or a top-level `const`** (`is_borrowable` in `compiler/codegen/borrowing.lerta`). The local keeps the value for the whole use, as a top-level `const` does until the end of the program, where each value is unset before it is released (see [top-level values](compiler.md#top-level-values)).
-- **A `var`**, where nothing can reassign it meanwhile and drop what it held: one that no closure captures and that is not top-level, which only its function's own statements assign, unless what its consumer evaluates while it uses it, such as later arguments, holds an assignment to its name, as the block of a `case` may (`names_assigned`).
-- **A field read**, from an object that is borrowed:
-  - where the field holds the same value as long as its object lives: a field of a struct, or one of a class that is not `var` or that no assignment in the program changes, of any instance of a generic class or through a union (`is_assigned_field`, which the checker records as it checks the assignments, all before codegen);
-  - or where its consumer runs no code of the program before it is done with it, so that nothing can replace the field meanwhile (`is_borrowable`): as the object of a field or property read (`a.b` of `a.b.c`), the value of a test against nil, or the array or map of an index whose position is a name or a literal, that puts no default, and of a map whose keys are found without functions (which a key's own `hash` and `==` would be);
-  - not a `weak` field, nor one narrowed to a member of a union in a box.
-- **An array's item**, from an array that is borrowed, not in place (as its position may run code), where no code of the program takes out an item of an array of its type, by `xs[i] = x` or `pop`, which `truncate` calls, called directly or through an interface value that the array converts to (`are_items_taken`, which the checker records as it checks each instance of a generic function, before codegen). The item then stays in its array as long as the array lives: `b := bodies[j]` in a loop retains and releases nothing.
-  - So does the variable of a `for` over such an array, which the loop holds, unless the body suspends (`borrows_items` in `compiler/codegen/control_flow.lerta`). This took 7.7% of `bench/nbody`'s instructions off.
-- **A `const` initialized by a borrowed value** holds it borrowed for its whole scope (`holds_borrowed` in `compiler/codegen/statement.lerta`, through `is_borrowable_in_scope`), where:
-  - the value is borrowed from no `var`, which any statement of the scope may assign;
-  - and the body does not suspend, as the source may change meanwhile.
-  - Reading it, as returning or capturing it, retains it as reading any local does.
-
-Not borrowed:
-
-- a captured or top-level `var`, which a function called meanwhile may assign;
-- a weak local's object, which may go meanwhile;
-- a value converted to another type, which the conversion makes anew;
-- the object of an Iter's methods `has_next` and `next`, which they take over.
+- Core's emit holds even what it only reads owned (see [Core](architecture.md#core)). The codegen before Core borrowed a value where nothing could drop it meanwhile, as a `const`, a parameter, a field that no assignment changes or an item of an array that nothing takes out, so that a loop over an array, or a walk down a tree that passes its nodes on, retained and released nothing; the ownership pass of Core is to do so again.
 
 ## Leak checking
 

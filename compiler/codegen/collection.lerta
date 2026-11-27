@@ -1,68 +1,15 @@
 # Arrays and maps in the generated code: their literals, and indexing (of a Binary too).
-import
-  ArrayLiteral, BinaryOperation, Comprehension, Expression, Identifier, Index, IntegerLiteral,
-  is_spread, MapLiteral, operands_of, Range, StringLiteral
-from '../ast'
-import
-  emit_array_new, emit_array_slice, emit_checked_items, emit_get_from, emit_is_out_of_range,
-  emit_length, emit_push
-from './array'
-import push_comprehension from './control_flow'
-import emit_exception_check, emit_exception_check_if, holding, while_holding from './exceptions'
-import borrowing_all, generate_borrowed from './borrowing'
-import apply_integer_operator from './checked_int'
-import generate, release_if_reference, type_at_use, type_of from './expression'
 import Generator from './generator'
 import INDEX_OUT_OF_RANGE, throw_if from './runtime_errors'
 import emit_branch, IrBuilder from './ir_builder'
-import emit_release, ir_type from './lerta_ir'
-import
-  are_keys_plain, emit_find, emit_held_at, emit_map_get, emit_map_new, emit_map_set, emit_place,
-  emit_set_at
-from './map'
-import
-  emit_binary_get_unless, emit_binary_length, emit_binary_out_of_range, emit_binary_slice,
-  emit_binary_uint32
-from './string'
-import ArrayType, int_type, is_kind, MapType, Type from '../types'
+import ir_type from './lerta_ir'
+import emit_find, emit_held_at, emit_place, emit_set_at from './map'
+import emit_binary_length, emit_binary_uint32 from './string'
+import MapType from '../types'
 
-# Each item is pushed, so the array retains it; the item's own reference is then released.
-export generate_array := (g: Generator, array: ArrayLiteral) ->
-  array_type := type_of(g, array) as ArrayType!
-  result := emit_array_new(g.ir, array_type.element)
-  push_all := ->
-    for element in array.elements
-      if is_spread(element)
-        push_comprehension g, element as Comprehension!, result
-        continue
-      value := generate(g, element)
-      emit_push g.ir, result, value, array_type.element
-      release_if_reference g, element, value
-  while_holding g, result, array_type, push_all
-  result
-
-# Each entry is set, so the map retains its key and value, whose own references are then
-# released.
-export generate_map := (g: Generator, map: MapLiteral) ->
-  map_type := type_of(g, map) as MapType!
-  result := emit_map_new(g.ir, g.code.program, map_type)
-  set_all := ->
-    for entry in map.entries
-      key := generate(g, entry.key)
-      value := holding(g, key, type_at_use(g, entry.key), -> generate(g, entry.value))
-      emit_map_set g.ir, result, key, value, map_type
-      release_if_reference g, entry.key, key
-      release_if_reference g, entry.value, value
-  while_holding g, result, map_type, set_all
-  result
-
-# `m[k, default: d]`, of a borrowed map and key: the key's value, owned, or else `d`, evaluated
-# only then, which the map then holds.
-generate_put_default := (
-  g: Generator, map: String, key: String, type: MapType, default_value: Expression
-) -> emit_put_default(g.ir, map, key, type, -> generate(g, default_value))
-
-# As generate_put_default, of the default that `default_value` gives, owned.
+# The value of the key, which the map puts, if it is not there, as the default that `default_value`
+# gives, owned: it finds the key once where it is there, and otherwise evaluates the default and
+# places the key, looking again, as the default may have changed the map.
 export emit_put_default := (
   ir: IrBuilder, map: String, key: String, type: MapType, default_value: () -> String
 ) ->
@@ -75,34 +22,6 @@ export emit_put_default := (
     value
   emit_branch(ir, ir_type(ir.program, type.value), ir.negate(found), put, held)
 
-# `xs[start..end]` and `b[start..end]`: the runtime copies the items or the bytes, and throws
-# where the range is not the array's or the Binary's. A range without a start starts at 0, and one
-# without an end ends at the length.
-generate_slice := (g: Generator, object: Expression, range: Range) ->
-  is_array := type_of(g, object) is ArrayType
-  slice := (operands: String[]) ->
-    ir := g.ir
-    sequence := operands[0]
-    start := range.start then operands[1] else '0'
-    end :=
-      if range.end
-        written := operands.last()!
-        if range.inclusive
-          past_end ir, written
-        else
-          written
-      else if is_array
-        emit_length ir, sequence
-      else
-        emit_binary_length ir, sequence
-    if is_array
-      emit_array_slice(ir, sequence, start, end)
-    else
-      emit_binary_slice(ir, sequence, start, end)
-  result := borrowing_all(g, [object, operands_of(range)...], slice)
-  emit_exception_check g
-  result
-
 # The end that `a..=end` stops before, `end + 1`, or for the largest Int that Int itself, which no
 # array or Binary reaches, so that the slice throws as one out of range does.
 export past_end := (ir: IrBuilder, end: String) ->
@@ -112,92 +31,8 @@ export past_end := (ir: IrBuilder, end: String) ->
 
 MAX_INT := 9223372036854775807
 
-# Whether the index runs no code of the program between its object and the item, so that it may
-# borrow a field as its object: its position is a name or a literal, it puts no default, and a
-# map's keys are found without their own `hash` and `==`.
-can_borrow_in_place := (g: Generator, index: Index, object_type: Type) ->
-  position := index.index
-  is_simple := position is Identifier | IntegerLiteral | StringLiteral
-  are_keys_found := object_type is not MapType or are_keys_plain(g.code.program, object_type.key)
-  is_simple and index.default_value == nil and are_keys_found
-
-# The item at the index, owned, or `borrowed` from an array where it can be (see is_borrowable).
-export generate_index := (g: Generator, index: Index, borrowed = false) ->
-  range := index.index as Range?
-  if range
-    return generate_slice(g, index.object, range)
-  object_type := type_of(g, index.object)
-  later := [index.index]
-  later.push default_value if default_value := index.default_value
-  (object, is_owned) :=
-    generate_borrowed(g, index.object, later, can_borrow_in_place(g, index, object_type))
-  is_binary := is_kind(object_type, 'Binary')
-  stepped := is_binary then stepped_position(index.index)
-
-  while_object := (generate_part: () -> String) ->
-    if is_owned
-      holding(g, object, object_type, generate_part)
-    else
-      generate_part()
-
-  # A stepped position is generated as its operator would, its base kept for the byte's address;
-  # another is its own base.
-  base := while_object(-> generate(g, stepped then stepped.left else index.index))
-  position :=
-    if stepped
-      step_from := -> generate(g, stepped.right)
-      while_object -> apply_integer_operator(g, stepped.operator, base, step_from(), int_type)
-    else
-      base
-  (item, check) :=
-    case
-      when object_type is MapType then map_item(g, index, object, object_type, is_owned, position)
-      when is_binary
-        binary_item g, object, position, base, stepped then step_of(stepped) else 0
-      else array_item(g, index, object, position, borrowed)
-  release_if_reference g, index.index, position
-  emit_release g.ir, object if is_owned
-  check()
-  item
-
 # Each of these gives the item at the position and what checks, once the operands are released,
 # for an exception it raised.
-
-map_item := (
-  g: Generator, index: Index, map: String, type: MapType, is_owned: Bool, key: String
-): (String, () -> void) ->
-  check := -> emit_exception_check g
-  default_value := index.default_value else return (emit_map_get(g.ir, map, key, type), check)
-  put := -> generate_put_default(g, map, key, type, default_value)
-  held_key := -> holding(g, key, type_at_use(g, index.index), put)
-  item :=
-    if is_owned
-      holding g, map, type, held_key
-    else
-      held_key()
-  (item, check)
-
-# A Binary's position `x + c` or `x - c` of a literal `c` not below 0, as `b[at + 3]` reads; the
-# literal on the right alone, as code that reads a word writes it.
-stepped_position := (position: Expression) ->
-  operation := position as BinaryOperation else return nil
-  return nil unless operation.operator in ['+', '-']
-  step := (operation.right as IntegerLiteral?)?.value else return nil
-  step >= 0 then operation
-
-# The bytes that a stepped position moves from its base, `c` or `-c`.
-step_of := (operation: BinaryOperation) ->
-  step := (operation.right as IntegerLiteral!).value!
-  operation.operator == '+' then step else -step
-
-# A Binary's index out of range is raised here. The byte is read `step` bytes on from `base`, the
-# position less its step (see emit_binary_get).
-binary_item := (
-  g: Generator, binary: String, position: String, base: String, step: Int
-): (String, () -> void) ->
-  outside := emit_binary_out_of_range(g.ir, binary, position)
-  item := emit_binary_get_unless(g.ir, binary, base, step, outside)
-  (item, -> throw_if(g, outside, INDEX_OUT_OF_RANGE))
 
 # `binary.uint32_at(index)`, whose index is compared once, unsigned, with the number of whole
 # UInt32s, which covers a negative one too. Written in Lerta, inlined, the path that reads would
@@ -208,11 +43,3 @@ export emit_uint32_at := (g: Generator, binary: String, index: String) ->
   count := ir.assign("lshr i64 #{emit_binary_length(ir, binary)}, 2")
   throw_if g, ir.assign("icmp uge i64 #{index}, #{count}"), INDEX_OUT_OF_RANGE
   emit_binary_uint32(ir, binary, index)
-
-# The runtime has raised an index out of range where the array's items tell.
-array_item := (
-  g: Generator, index: Index, array: String, position: String, borrowed: Bool
-): (String, () -> void) ->
-  items := emit_checked_items(g.ir, array, position)
-  item := emit_get_from(g.ir, items, position, type_of(g, index), not borrowed)
-  (item, -> emit_exception_check_if(g, emit_is_out_of_range(g.ir, items)))

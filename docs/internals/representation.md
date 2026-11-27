@@ -114,7 +114,7 @@ What `std:builtins`, in the files of `std/builtins/`, cannot write in Lerta (see
   - The checker makes a plan of the type: the method of each part, as a call there would find it, which depends on the extends in effect. Codegen defines a function of each plan: one joins the parts' literals with the text around them (`compiler/codegen/literal.lerta`), and the other gives the Ordering of the first items that differ (`compiler/codegen/tuple_compare.lerta`).
   - `<` and the like of tuples are calls of their `compare`, as those of `String`s are (`order_calls`).
   - The plans are kept in `ProgramWide`, and the method and the extends refer to them by their ids: a plan of a type that holds itself reaches the method again through a part, which would hold it in a cycle.
-- **Tests of literal lists.** `x in [A, B]`, whose items are literals, members of enums or constants, which run no code, of an integer, a `Char`, a `Bool`, an enum or a `String`, as `x` is, is `x == A or x == B`, which makes no array: `x` once, retained for each comparison, which releases its operands as that of `==` does, and each item only until one is equal (`compared_items` in `compiler/checker/shared.lerta`, `generate_in_items` in `compiler/codegen/operator.lerta`). The others call the array's `contains`.
+- **Tests of literal lists.** `x in [A, B]`, whose items are literals, members of enums or constants, which run no code, of an integer, a `Char`, a `Bool`, an enum or a `String`, as `x` is, is `x == A or x == B`, which makes no array: `x` once, retained for each comparison, which releases its operands as that of `==` does, and each item only until one is equal (`compared_items` in `compiler/checker/shared.lerta`, `lower_in_items` in `compiler/lower/in_test.lerta`). The others call the array's `contains`.
 - **Operators.** An operator on a value of a type that it does not apply to otherwise is a call of the type's method, `a + b` of `a.add(b)`.
   - The checker makes the call, types it as any other, and records it by the operation, or by the assignment for `+=` and the like (`operator_calls` in `compiler/checker/shared.lerta`); codegen generates the call instead.
   - The numbers' own `add` and the like are the builtin member `OPERATOR`, which codegen applies by the operator of the method's name.
@@ -164,31 +164,7 @@ What `std:builtins`, in the files of `std/builtins/`, cannot write in Lerta (see
 
 ### NaN checks
 
-No `Float` or `Float32` is NaN (see [the reference](../reference/types.md)), so arithmetic checks its result for NaN (`fcmp uno`), which needs no magnitude, as a check for an infinity would. Several strategies check fewer results; `--eager-nan-checks` (`ModuleCode.eager_nan_checks`) turns off all of them, so that each operation checks its result where it is. They apply to the top-level code and the defaults of parameters, which codegen generates without Core (see [the architecture](architecture.md)): a function in Core checks each operation where it is, as no pass of Core defers the checks yet, though an uncaught `not a number` still ends with the hint at `--eager-nan-checks`.
-
-- **Trees.** A tree of `+ - * /` and negations, of locals, the fields of classes and structs read through them or `@`, literals, and calls that give a float, checks only its root (`float_tree` in `compiler/codegen/operator.lerta`).
-  - A NaN in it, which each operation gives for a NaN operand, is a NaN at the root. The error is the same, reported where the tree is rather than where its operation is, after the calls in it, which check their arguments as they are called (`generate_call_in_tree`).
-- **Deferred `const`s.** A `const` local whose value is such a tree, unless its ranges (below) show that it gives no NaN, holds it unchecked (`defers_declaration` in `compiler/codegen/statement.lerta`), so that a tree that it goes on into checks it once, at its root. This does not apply to a `const` that a function literal captures as a var, nor to one in a body that suspends (`Generator.suspends`), whose code after a `yield` runs in a later call of `next`, which other `try`s may be around: a coroutine's, or a function's that a loop in one runs in place. Nor does it to one that a loop, a comprehension or the body of a `try` reads, or a function literal in it captures, or a local function read there before its declaration, declared outside of it (`read_in_regions` in `compiler/codegen/nan_regions.lerta`): it is checked where it is declared, as a loop would check it at each turn, and a `try`'s catch would take a NaN made outside of it (see [where NaN is checked](../reference/types.md#where-nan-is-checked)). For loops, this took a quarter of `bench/mandelbrot`'s instructions off, as its inner loop read the two Floats of a point.
-  - It is checked where it is read (`check_where_read`), but as a leaf of a tree whose root checks it; so where its value leaves the arithmetic. A NaN that is never read throws nowhere.
-  - A tree whose root its ranges show to give no NaN, which checks nothing, still checks its result where it reads such a local, as the ranges take no local for NaN: once, after the calls in it, as a NaN of any of the locals reaches the root (`reads_unchecked_floats`).
-- **Compound assignments.** `x += e`, `-=`, `*=` and `/=` of a `Float` or `Float32` local or field, where `e` is such a tree or a leaf, are a tree too. Its root is the combining operation, whose other operand, the old value read after `e`, is a leaf too. The target keeps its value when it throws.
-- **Batches of field writes** (`batched_field_writes`). Such assignments of `Float` or `Float32` fields of a local or `@` that follow one another, with no call in their trees, are a batch, up to one that reads a field of a name that one before it writes (its target's old value too), but not including the last statement of a body.
-  - Their values are all computed first, one branch checks them all for NaN, and the stores follow, so that LLVM keeps the writes together, as no check stands between them.
-  - Where one is NaN, the branch takes them one by one, each checked and then stored, so that the first that is NaN throws where it is, after the writes before it.
-
-### Ranges
-
-An operation that would check its result, a tree's root or one of no tree, checks none where the ranges of the body's Floats show that it gives no NaN (`compiler/codegen/float_ranges.lerta`). A root needs this shown with its operands, which check none; an operation of no tree needs it alone, as its operands check theirs. The ranges are found before the body is generated.
-
-- What is known of each Float local: whether it is at least 0 or at most 0, and a bound of its magnitude, computed with the operations' own rounding, which is monotonic, so that the bound holds.
-- `x * x` is at least 0.
-- A sum gives no NaN where either term is finite or both are of one sign; a product where both are finite; a division where it divides by a constant other than 0.
-- A condition that holds narrows by its comparisons with constants, which `and` joins: that of an `if` or a `while`, and the left of `and`, for its right.
-  - `e <= c` bounds an `e` of at least 0 by `c`: through a sum of such terms, each of which is at most the sum, and a square, whose root is at most `c + 1`.
-- To stay sound simply:
-  - only the locals that no function literal captures as vars are followed, so that no call changes them, and not top-level code's own values, which its functions may assign;
-  - a loop forgets what it assigns, from its start, and so do an `if`, a `case` and a `try` after them, and a `catch` what its `try` assigned;
-  - a `Float32` is not followed, as its operations round in 32 bits, which a bound computed as a double may fall short of.
+No `Float` or `Float32` is NaN (see [the reference](../reference/types.md)), so arithmetic checks its result for NaN (`fcmp uno`), which needs no magnitude, as a check for an infinity would. Core checks each operation's result where it is, so that `--eager-nan-checks` (`ModuleCode.eager_nan_checks`) changes nothing yet, though an uncaught `not a number` still ends with the hint at it. The codegen before Core checked only the root of a tree of float arithmetic, deferred the check of a `const` to where it was read, batched the checks of float field writes, and left out those that the ranges of a body's Floats showed to give no NaN; a pass of Core is to check fewer again, within what [the reference](../reference/types.md#where-nan-is-checked) allows.
 
 ## Maps
 
@@ -208,8 +184,9 @@ An operation that would check its result, a tree's root or one of no tree, check
 - **Comparing.** While the program's own `hash` or `equals` of a key, or the `equals` of a value that `==` of two maps calls, runs, the map counts it (`comparing`), and a change of the map then is a panic, as the search or the comparison would go on with entries freed or moved.
 - **Removal** marks the entry not live, in place. When the entries are full, they are compacted, unless a cursor of the map is alive (see [Iter](iteration.md#iter)), and the index is rebuilt with room for twice the entries kept.
 - **Defaults.**
-  - `m[k, default: d]` finds the key once where it is there (`generate_put_default` in `compiler/codegen/collection.lerta`). Where it is not, it evaluates `d` and places the key, which looks again, as `d` may have changed the map.
-  - `+=` and the like on it (`update_with_default` in `compiler/codegen/assignment.lerta`) read the value, or the default, and write the result at the place found, where the key was there, as nothing but the operator runs between the find and the write.
+  - `m[k, default: d]` finds the key once where it is there (`emit_put_default` in `compiler/codegen/collection.lerta`). Where it is not, it evaluates `d` and places the key, which looks again, as `d` may have changed the map.
+  - `+=` and the like on it (`assign_value` in `compiler/codegen/emit_assign.lerta`) read the value, or else evaluate the default, and write the result at the place found, where the key was there; the map holds the key only once the result is written, so that one that throws, as an overflow, leaves the map as it was.
+  - Through an operator's method (`updated_by_method` in `compiler/lower/statement.lerta`), they evaluate the map, the key and the value once, read the value, or else the default, without putting the key, and set the method's result, so that the map holds the key only once the method has given it.
   - A missing key, for which the default ran, is placed anew, and so is any key where `+=` goes through a method of the value's type, which may change the map.
 
 ## Unicode

@@ -1,46 +1,23 @@
 # Generates operators: arithmetic, comparisons, `and`/`or`, nil tests, `!` and `?`.
-import
-  BinaryOperation, Call, Coalesce, Expression, FloatLiteral, Identifier, IntegerLiteral,
-  is_nil_test, is_order_operator, Member, NilLiteral, Range, This, UnaryOperation, Unwrap
-from '../ast'
-import ScopedLocal from '../checker/references'
-import compared_items from '../checker/shared'
+import is_order_operator from '../ast'
 import compares_by_contents, own_equality from '../checker/equality'
 import is_numeric_operator, operator_of_method from '../checker/operator'
 import apply_integer_operator from './checked_int'
-import generate_borrowed, plain_field_of from './borrowing'
-import generate_in_test from './call'
-import holding from './exceptions'
 import apply_float_arithmetic, emit_float_comparison, emit_float_negation from './float'
-import generate, generate_condition, release_if_reference, type_at_use, type_of from './expression'
 import ORDERING, scalar_of from './scalar'
 import emit_own_compare, GREATER, LESS from './comparison_methods'
 import emit_equals_by_contents, emit_value_equals from './equality'
-import Generator, with_deferred_checks from './generator'
+import Generator from './generator'
 import emit_branch, IrBuilder from './ir_builder'
-import
-  emit_release, emit_release_value, emit_retain, emit_retain_value, ir_type, is_reference
-from './lerta_ir'
-import emit_is_nil, emit_is_present, emit_unwrap from './optional'
-import emit_concat, emit_equals, emit_extend, emit_string_equals from './string'
-import throw_if, UNWRAPPED_NIL from './runtime_errors'
+import emit_release, emit_release_value, emit_retain, ir_type, is_reference from './lerta_ir'
+import emit_is_present, emit_unwrap from './optional'
+import emit_concat, emit_equals, emit_string_equals from './string'
 import inner_of, is_float, is_identity_type, is_one_of_kinds, OptionalType, Type from '../types'
 
 # The predicates of `icmp` for the comparisons of signed integers; unsigned ones, as Byte, are
 # ordered as unsigned.
 SIGNED_PREDICATES := { '==': 'eq', '!=': 'ne', '<': 'slt', '<=': 'sle', '>': 'sgt', '>=': 'sge' }
 UNSIGNED_PREDICATES := { '==': 'eq', '!=': 'ne', '<': 'ult', '<=': 'ule', '>': 'ugt', '>=': 'uge' }
-
-export generate_unary := (g: Generator, unary: UnaryOperation) ->
-  return generate(g, call) if call := g.facts.operator_calls[unary]
-  if unary.operator == 'not'
-    return g.ir.negate(generate_condition(g, unary.operand))
-  operand := generate(g, unary.operand)
-  type := type_of(g, unary)
-  if unary.operator == '~'
-    invert(g, operand, type)
-  else
-    negate(g, operand, type)
 
 export negate := (g: Generator, operand: String, type: Type) ->
   if is_float(type)
@@ -65,114 +42,7 @@ export apply_operator_method := (
     return emit_concat(g.ir, [object, args[0]])
   apply_numeric(g, operator_of_method(name)!, object, args[0], type)
 
-# An operator that applies through a method is the call of it that the checker made (see
-# type_of_operator_call).
-export generate_binary := (g: Generator, binary: BinaryOperation) ->
-  return generate(g, call) if call := g.facts.operator_calls[binary]
-  if items := compared_items(g.facts, binary)
-    return generate_in_items(g, binary, items)
-  return generate_in_test(g, call) if call := g.facts.in_tests[binary]
-  range := binary.right
-  if range is Range
-    return generate_range_test(g, binary, range)
-  if call := g.facts.order_calls[binary]
-    return emit_order_test(g.ir, binary.operator, generate(g, call))
-  operator := binary.operator
-  return generate_logical(g, binary) if operator in ['and', 'or']
-  return generate_nil_test(g, binary) if is_nil_test(binary)
-
-  # The root of a tree of float arithmetic alone checks its result, which its operands leave
-  # unchecked.
-  is_root := not g.defers_float_checks and float_tree(g, binary)
-  g.defers_float_checks = true if is_root
-  reads_before := g.reads_unchecked_floats
-  g.reads_unchecked_floats = false if is_root
-
-  left := generate(g, binary.left)
-  operand_type := type_at_use(g, binary.left)
-  right := holding(g, left, operand_type, -> generate(g, binary.right))
-  g.defers_float_checks = false if is_root
-
-  # A NaN that a local not checked yet holds reaches the root, which checks it there once, rather
-  # than each such local where it is read, even where the root gives no NaN of its own.
-  reads_unchecked := is_root and g.reads_unchecked_floats
-  g.reads_unchecked_floats = reads_before if is_root
-
-  if is_bytes(operand_type) and operator == '+'
-    return emit_extend(g.ir, left, right, type_at_use(g, binary.right))
-
-  # An operation that would check its result, a tree's root or one of no tree, checks none where it
-  # gives no NaN, as its ranges tell (see float_ranges): a root with its operands, which check none,
-  # and one of no tree alone, as its operands check theirs.
-  safe := is_root then g.nan_free.whole else g.nan_free.alone
-  unchecked := not g.defers_float_checks and binary in safe and not reads_unchecked
-  apply := -> apply_binary(g, operator, left, right, operand_type)
-  with_deferred_checks(g, g.defers_float_checks or unchecked, apply)
-
-# `x in [A, B]` of items that run no code (see compared_items) as `x == A or x == B`, which makes no
-# array: `x` once, and each item only where none before it is equal, which no item could tell.
-generate_in_items := (g: Generator, binary: BinaryOperation, items: Expression[]) ->
-  type := type_at_use(g, binary.left)
-  value := generate(g, binary.left)
-  equal := equal_to_any(g, value, items, type)
-  emit_release_value g.ir, value, type
-  equal
-
-# Each comparison releases its operands, as that of `==` does, so `x`, of a String, is retained for
-# each.
-equal_to_any := (g: Generator, value: String, items: Expression[], type: Type): String ->
-  emit_retain_value g.ir, value, type
-  equal := apply_binary(g, '==', value, generate(g, items[0]), type)
-  return equal if items.length == 1
-  rest := -> equal_to_any(g, value, items[1..], type)
-  emit_branch(g.ir, 'i1', g.ir.negate(equal), rest, 'true')
-
-# `x in a..=b`, of a type that compares by itself (see type_of_range_test), as `a <= x and x <= b`
-# with `x` evaluated once, and the ends after it, as written.
-generate_range_test := (g: Generator, binary: BinaryOperation, range: Range) ->
-  type := type_at_use(g, binary.left)
-  item := generate(g, binary.left)
-  start := generate(g, range.start!)
-  end := generate(g, range.end!)
-  from_start := apply_binary(g, '<=', start, item, type)
-  to_end := apply_binary(g, range.inclusive then '<=' else '<', item, end, type)
-  g.ir.assign("and i1 #{from_start}, #{to_end}")
-
 is_bytes := (type: Type) -> is_one_of_kinds(type, ['String', 'Binary'])
-
-# Whether the operation is a tree of float `+ - * /` whose leaves are locals, fields read through
-# them or `@` (see is_field_path), literals, maybe negated, and calls that give a float: a NaN in
-# it, which each operation gives for a NaN operand, is a NaN at its root, so that its root alone
-# need check that its result is no NaN, and the error is reported at the root's position rather
-# than at that operation's. A call in it runs before the root, even after the operation that makes
-# a NaN, as code runs after a local whose value is not checked yet (see defers_declaration); its
-# arguments are checked as it is called. With `--eager-nan-checks`, there are no trees, so that each
-# operation checks its result where it is.
-export float_tree := (g: Generator, binary: BinaryOperation) ->
-  return false if g.code.eager_nan_checks or binary.operator not in ['+', '-', '*', '/']
-  return false if binary in g.facts.operator_calls or not is_float(type_of(g, binary))
-  is_float_leaf(g, binary.left) and is_float_leaf(g, binary.right)
-
-export is_float_leaf := (g: Generator, expression: Expression): Bool ->
-  case expression
-    when FloatLiteral, IntegerLiteral then true
-    # A call checks its arguments, and its result is checked where it returns.
-    when Call then is_float(type_of(g, expression))
-    when Identifier, Member then is_field_path(g, expression)
-    when UnaryOperation
-      is_negation := expression.operator == '-' and expression not in g.facts.operator_calls
-      is_negation and is_float_leaf(g, expression.operand)
-    when BinaryOperation then float_tree(g, expression)
-    else false
-
-# Whether the expression reads, as a leaf does, a local, `@` or a field of one, through fields of
-# classes and structs that it reads as they are held (see plain_field_of).
-is_field_path := (g: Generator, expression: Expression): Bool ->
-  case expression
-    when This then true
-    when Identifier then g.facts.references[expression] is ScopedLocal
-    when Member then plain_field_of(g, expression) != nil and is_field_path(g, expression.object)
-    else false
 
 # The operator applied to the values of the operands, of the type, which it takes over.
 export apply_binary := (
@@ -260,38 +130,3 @@ generate_same_object := (g: Generator, left: String, right: String) ->
   emit_release g.ir, left
   emit_release g.ir, right
   same
-
-# `x == nil` or `x != nil`.
-generate_nil_test := (g: Generator, binary: BinaryOperation) ->
-  value := binary.left is NilLiteral then binary.right else binary.left
-  (operand, is_owned) := generate_borrowed(g, value, [], true)
-  present := emit_is_present(g.ir, operand, type_of(g, value))
-  if is_owned
-    release_if_reference g, value, operand
-  binary.operator == '!=' then present else g.ir.negate(present)
-
-# Short-circuit: the right operand is evaluated only when the left one does not decide.
-generate_logical := (g: Generator, binary: BinaryOperation) ->
-  ir := g.ir
-  left := generate_condition(g, binary.left)
-  is_and := binary.operator == 'and'
-  undecided := is_and then left else ir.negate(left)
-  right := -> generate_condition(g, binary.right)
-  emit_branch(ir, 'i1', undecided, right, is_and then 'false' else 'true')
-
-# `x!` throws if x is nil.
-export generate_unwrap := (g: Generator, unwrap: Unwrap) ->
-  operand := generate(g, unwrap.operand)
-  type := type_of(g, unwrap.operand)
-  throw_if g, emit_is_nil(g.ir, operand, type), UNWRAPPED_NIL
-  emit_unwrap(g.ir, operand, type)
-
-# The fallback is only evaluated when the value is nil.
-export generate_coalesce := (g: Generator, coalesce: Coalesce) ->
-  ir := g.ir
-  operand := generate(g, coalesce.value)
-  type := type_of(g, coalesce.value)
-  is_nil := emit_is_nil(ir, operand, type)
-  unwrapped := emit_unwrap(ir, operand, type)
-  fallback := -> generate(g, coalesce.fallback)
-  emit_branch(ir, ir_type(ir.program, type_of(g, coalesce)), is_nil, fallback, unwrapped)

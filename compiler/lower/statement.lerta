@@ -9,6 +9,8 @@ import '../core/core' as core
 import boolean, bound, empty_block, ending, held, negation, read, value_block from './nodes'
 import conversion_of, converting, global_of, lower_expression from './expression'
 import TopLevelValue from '../checker/references'
+import NodeFacts, ProgramWide from '../checker/shared'
+import top_level_value from '../checker/top_level_values'
 import method_callee from './call'
 import Method from '../checker/member_targets'
 import arguments_of from '../checker/shared'
@@ -43,6 +45,24 @@ export lower_statements := (l: Lowering, statements: Statement[]) ->
   for statement in statements
     lowered.push node if node := lower_statement(l, statement)
   lowered
+
+# The module's top-level code, which sets each top-level value as it declares it, and reads it, as
+# the checker does, as a local from then on.
+export lower_top_level := (
+  program: ProgramWide, facts: NodeFacts, statements: Statement[], module_index: Int
+) ->
+  l := Lowering(program, facts, this: nil)
+  lowered: core.Statement[]
+  for statement in statements
+    if declaration := top_level_value(statement)
+      { name } := declaration
+      global := global_of(l, { module_index, name: name.name }, name.name)
+      value := lower_expression(l, declaration.value)
+      l.variables[name] = global
+      lowered.push core.Let(value, variable: global, position: declaration.position)
+    else if node := lower_statement(l, statement)
+      lowered.push node
+  core.Block(statements: lowered, value: nil)
 
 # The statement, or nil for one that generates nothing.
 lower_statement := (l: Lowering, statement: Statement): core.Statement? ->

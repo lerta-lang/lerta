@@ -33,11 +33,17 @@ import
 from './exceptions'
 import emit_intrinsic_value, wrapped_type from './expression'
 import emit_return, emit_settling_closure, emit_weak_this, weak_box_of from './function'
-import CellSlot, CodegenLocal, Generator, located_value, SlotLocal, ValueLocal from './generator'
+import
+  CellSlot, CodegenLocal, Generator, located_value, SlotLocal, TopLevelGlobal, ValueLocal
+from './generator'
 import emit_interface_read, emit_interface_value from './interface'
 import emit_if_else, IrBuilder from './ir_builder'
 import emit_adapter_iter from './iter'
-import binary_constant, emit_release, emit_release_value, emit_retain_value from './lerta_ir'
+import
+  binary_constant, emit_release, emit_release_value, emit_retain_value, ir_type
+from './lerta_ir'
+import top_level_tag from './alias_tags'
+import emit_mark_initialized from './top_level'
 import emit_box_value, emit_narrowed_owned, read_local from './local'
 import emit_map_length from './map'
 import apply_binary, invert, negate from './operator'
@@ -94,6 +100,9 @@ export emit_function_body := (g: Generator, function: Function) ->
     g.ir.emit 'unreachable'
   g.locals.pop()
 
+# The module's top-level code (see lower_top_level).
+export emit_top_level := (g: Generator, block: Block) -> emit_block(Emitter(g), block)
+
 # The block's value, or '', computed before its variables are released, as it may be one of them.
 export emit_block := (e: Emitter, block: Block) ->
   g := e.g
@@ -134,6 +143,9 @@ emit_let := (e: Emitter, statement: Let) ->
   g := e.g
   { variable } := statement
   { type, mutable, weak } := variable
+  if reference := variable.global
+    emit_global_let e, statement, g.code.globals[reference.module_index][reference.name]!
+    return
   value :=
     if weak
       weakened g, emit(e, statement.value), type
@@ -147,6 +159,18 @@ emit_let := (e: Emitter, statement: Let) ->
     else
       { type, weak, is_var: mutable, pointer: store_in_slot(g, value, type).pointer }
   define e, variable, local
+
+# A top-level value is set and marked initialized; a constant one is set to its constant, which its
+# module shares, rather than to a value of its own (see constant_of).
+emit_global_let := (e: Emitter, statement: Let, global: TopLevelGlobal) ->
+  ir := e.g.ir
+  value :=
+    if constant := global.constant
+      constant ir
+    else
+      emit e, statement.value
+  ir.store ir_type(ir.program, global.type), value, global.pointer, top_level_tag(ir)
+  emit_mark_initialized ir, global
 
 # The weak box of the object, owned, which is released.
 export weakened := (g: Generator, object: String, type: Type) ->
@@ -171,9 +195,7 @@ emit_while := (e: Emitter, statement: While) ->
   ir.branch_if emit(e, statement.condition), body_label, exit_label
   ir.start_block body_label
   scope_depth := g.locals.depth()
-  g.loops.push {
-    scope_depth, break_label: exit_label, continue_label: header_label, break_depth: scope_depth
-  }
+  g.loops.push { scope_depth, break_label: exit_label, continue_label: header_label }
   emit_block e, statement.body
   g.loops.pop()
   ir.branch header_label
@@ -267,7 +289,7 @@ emit_node := (e: Emitter, expression: Expr): String ->
     when Jump
       loop := g.loops.last()!
       is_break := expression.kind == BREAK
-      leave_scopes g, is_break then loop.break_depth else loop.scope_depth
+      leave_scopes g, loop.scope_depth
       ir.branch is_break then loop.break_label else loop.continue_label
       ir.start_unreachable()
       'poison'

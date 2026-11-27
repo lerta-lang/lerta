@@ -1,71 +1,11 @@
 # Generates assignments to names, fields, array items and map values.
-import Assignment, Call, combining_operator, Expression, Identifier, Index, Member from '../ast'
-import Method from '../checker/member_targets'
+import combining_operator from '../ast'
 import info_of from '../checker/object_types'
-import field_tag from './alias_tags'
-import emit_checked_items, emit_get, emit_is_out_of_range, emit_set_in from './array'
-import
-  emit_exception_check, emit_exception_check_if, holding, pop_temporaries, push_temporary,
-  while_holding
-from './exceptions'
-import generate, release_if_reference, type_at_use, type_of from './expression'
-import slot_pointer, slot_tag from './local'
-import generate_borrowed from './borrowing'
-import emit_method_call, method_call_of from './call'
-import weak_box_of from './function'
-import local_of from './references'
-import Generator, SlotLocal, with_deferred_checks from './generator'
-import emit_branch from './ir_builder'
+import Generator from './generator'
 import emit_field_pointer, emit_member_dispatch, field_named from './heap_object'
-import emit_release, emit_release_value, ir_type, ownership from './lerta_ir'
-import emit_find, emit_held_at, emit_map_set, emit_place, emit_set_at from './map'
-import apply_numeric, is_float_leaf from './operator'
+import apply_numeric from './operator'
 import emit_extend from './string'
-import is_float, is_one_of_kinds, MapType, ObjectType, Type, UnionType from '../types'
-
-# The new value is stored before the old one is released, which is safe even if they are the
-# same object.
-export generate_assignment := (g: Generator, written: Assignment) ->
-  assignment := through_method(g, written)
-  target := assignment.target
-  case target
-    when Index then generate_index_assignment(g, assignment, target)
-    when Member then generate_field_assignment(g, assignment, target)
-    when Identifier
-      slot := local_of(g, target)
-      assert slot is SlotLocal
-      pointer := slot_pointer(g, slot)
-      if slot.weak
-        assign_weak g, assignment, pointer, slot.type
-      else
-        assign_through g, assignment, pointer, slot.type, slot_tag(g.ir, slot)
-
-# `a += b` through a method assigns the call of it that the checker made, `a.add(b)` (see
-# check_operator_assignment), but for a target with a default, which update_with_default reads
-# once, without putting the default first.
-through_method := (g: Generator, assignment: Assignment) ->
-  call := g.facts.operator_calls[assignment] else return assignment
-  return assignment if (assignment.target as Index?)?.default_value
-  Assignment(assignment..., operator: '=', value: call)
-
-# The field takes the new value's reference and releases the old one. Through a union, the field
-# is that of the member the object is. The object is borrowed where it can be while the value is
-# evaluated (see generate_borrowed), so that assigning a field of a local retains nothing.
-generate_field_assignment := (g: Generator, assignment: Assignment, target: Member) ->
-  object_type := type_of(g, target.object)
-  (object, owned) := generate_borrowed(g, target.object, [assignment.value])
-  name := target.name.name
-  pointer := field_place(g, object, object_type, name)
-  field_type := type_of(g, target)
-  weak := is_weak_field(g, object_type, name)
-  assign := ->
-    if weak
-      assign_weak g, assignment, pointer, field_type
-    else
-      assign_through g, assignment, pointer, field_type, field_tag(g.ir, field_type)
-  return assign() unless owned
-  while_holding g, object, object_type, assign
-  emit_release g.ir, object
+import is_one_of_kinds, ObjectType, Type, UnionType from '../types'
 
 # The checker allows no weak field to be assigned through a union.
 export is_weak_field := (g: Generator, type: Type, name: String): Bool ->
@@ -74,18 +14,6 @@ export is_weak_field := (g: Generator, type: Type, name: String): Bool ->
     return false
   info := info_of(g.code.program, type as ObjectType!)
   field_named(info, name).weak
-
-# A weak local or field takes the box of the new value's object, and releases its old box; only
-# `=` applies, to an optional class's object.
-assign_weak := (g: Generator, assignment: Assignment, pointer: String, type: Type) ->
-  assert assignment.operator == '='
-  ir := g.ir
-  value := generate(g, assignment.value)
-  box := weak_box_of(g, value, type)
-  emit_release ir, value
-  replaced := ir.load('ptr', pointer)
-  ir.store 'ptr', box, pointer
-  emit_release ir, replaced
 
 # The pointer to the field of the object, of a class or of a union of classes.
 export field_place := (g: Generator, object: String, object_type: Type, name: String) ->
@@ -96,155 +24,6 @@ export field_place := (g: Generator, object: String, object_type: Type, name: St
 export field_pointer := (g: Generator, object: String, type: Type, name: String) ->
   assert type is ObjectType
   emit_field_pointer(g.ir, object, info_of(g.code.program, type), name)
-
-# The array or map retains the new item and releases the old one. For `+=` and so on, the old item
-# is read after the value is evaluated, as a name's is (see assign_through).
-generate_index_assignment := (g: Generator, assignment: Assignment, target: Index) ->
-  object_type := type_of(g, target.object)
-  if object_type is MapType
-    return generate_map_assignment(g, assignment, target, object_type)
-  ir := g.ir
-  element := type_of(g, target)
-  (array, is_owned) := generate_borrowed(g, target.object, [target.index, assignment.value])
-  depth := g.temporaries.length
-  if is_owned
-    push_temporary g, array, object_type
-  index := generate(g, target.index)
-  operand := assignment.value
-  value := generate(g, operand)
-  array_depth := g.temporaries.length
-  push_temporary g, value, type_at_use(g, operand)
-  old :=
-    if assignment.operator == '='
-      ''
-    else
-      emit_get ir, array, index, element
-
-  # An index out of range throws.
-  emit_exception_check g unless old.is_empty()
-
-  # `combine` consumes the value, but may throw, on an overflow, while the array is still held.
-  pop_temporaries g, array_depth
-  result := combine(g, assignment.operator, old, value, element, type_at_use(g, operand))
-  pop_temporaries g, depth
-
-  items := emit_checked_items(ir, array, index)
-  emit_set_in ir, items, index, result, element
-  emit_release_value ir, result, element
-  emit_release ir, array if is_owned
-
-  # An index out of range throws, which the items tell; an operator such as `+=` may have thrown
-  # before, on an overflow, with the index in range, so that only the pending exception tells it.
-  if assignment.operator == '='
-    emit_exception_check_if g, emit_is_out_of_range(ir, items)
-  else
-    emit_exception_check g
-
-# `=` sets a map value, and `+=` and so on update that of `m[k, default: d]`. The key, like an
-# index, is evaluated before the value.
-generate_map_assignment := (g: Generator, assignment: Assignment, target: Index, type: MapType) ->
-  later := [target.index, assignment.value]
-  later.push default_value if default_value := target.default_value
-  (map, is_owned) := generate_borrowed(g, target.object, later)
-  depth := g.temporaries.length
-  if is_owned
-    push_temporary g, map, type
-  key := generate(g, target.index)
-  push_temporary g, key, type_at_use(g, target.index)
-  if assignment.operator == '='
-    value := generate(g, assignment.value)
-    pop_temporaries g, depth
-    emit_map_set g.ir, map, key, value, type
-    release_if_reference g, assignment.value, value
-  else
-    update_with_default g, assignment, target.default_value!, map, key, type
-    pop_temporaries g, depth
-  release_if_reference g, target.index, key
-  emit_release g.ir, map if is_owned
-
-# `m[k, default: d] += x` and so on, of a borrowed map and key: the value is evaluated first, then
-# the key's value is read, or else `d` is evaluated, and the two combined, by the operator or by
-# the method that it calls. The map holds the key only once the result is written, so that one
-# that throws, as an overflow, leaves the map as it was.
-update_with_default := (
-  g: Generator, assignment: Assignment, default_value: Expression, map: String, key: String,
-  type: MapType
-) ->
-  ir := g.ir
-  by_method := g.facts.operator_calls[assignment]
-  value := generate(g, assignment.value)
-  value_type := type_at_use(g, assignment.value)
-  place := emit_find(ir, map, key, type)
-  found := ir.is_not_null(place)
-  missing := ir.negate(found)
-  held := emit_held_at(ir, place, found, type)
-  old := holding(g, value, value_type, ->
-    emit_branch(ir, ir_type(ir.program, type.value), missing, -> generate(g, default_value), held)
-  )
-  result :=
-    if by_method
-      combine_by_method g, by_method, old, value, type.value, value_type
-    else
-      combine g, assignment.operator, old, value, type.value, value_type
-
-  # A method, unlike an operator, may change the map, as the default may.
-  place_anew := -> emit_place(ir, map, key, type)
-  written :=
-    if by_method
-      place_anew()
-    else
-      emit_branch ir, 'ptr', missing, place_anew, place
-
-  emit_set_at ir, written, result, type
-  emit_release_value ir, result, type.value
-
-# `old.add(value)` and so on, of both owned, by the method of the call that the checker made for
-# `+=` (see through_method), which borrows them; they are released after it.
-combine_by_method := (
-  g: Generator, call: Call, old: String, value: String, type: Type, value_type: Type
-) ->
-  member := call.callee as Member!
-  method := g.facts.members[member] as Method!
-  method_call :=
-    method_call_of(g, call, member, [value], ["#{ir_type(g.code.program, value_type)} #{value}"])
-  call_method := -> emit_method_call(g, method.source, old, type, method_call)
-  result := holding(g, old, type, -> holding(g, value, value_type, call_method))
-  emit_release_value g.ir, old, type
-  emit_release_value g.ir, value, value_type
-  emit_exception_check g
-  result
-
-# The value is evaluated first, and then, for `+=` and so on, the old value is loaded, which sees
-# what the value did to the target, as a method that assigns the same field does. The target's
-# reference to the old value passes to `combine`, which consumes it, so that a String or a Binary
-# that nothing else holds grows in place; `=` releases the old value once the new one is stored.
-assign_through := (
-  g: Generator, assignment: Assignment, pointer: String, type: Type, tag: String
-) ->
-  ir := g.ir
-  load := -> ir.load(ir_type(ir.program, type), pointer, tag)
-  operand := assignment.value
-  is_plain := assignment.operator == '='
-
-  # `x += e` of a Float or a Float32, where e is a tree (see float_tree) or a leaf, is a tree whose
-  # root is the combining operation, as the old value, loaded after e, is a leaf too.
-  is_root := not is_plain and
-    is_float(type) and
-    not g.defers_float_checks and
-    not g.code.eager_nan_checks and
-    is_float_leaf(g, operand)
-  value := with_deferred_checks(g, g.defers_float_checks or is_root, -> generate(g, operand))
-
-  old := is_plain then '' else load()
-  result := combine(g, assignment.operator, old, value, type, type_at_use(g, operand))
-  replaced :=
-    if is_plain and ownership(ir.program, type) != NONE
-      load()
-    else
-      ''
-  ir.store ir_type(ir.program, type), result, pointer, tag
-  unless replaced.is_empty()
-    emit_release_value ir, replaced, type
 
 # The value to store: the new one for `=`, or the old one combined with it for `+=` and so on.
 # Both are owned.

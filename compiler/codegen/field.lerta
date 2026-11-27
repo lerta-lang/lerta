@@ -1,28 +1,21 @@
 # Reads fields and properties.
-import Member from '../ast'
 import field_tag from './alias_tags'
 import emit_length from './array'
-import generate_borrowed from './borrowing'
 import Generator from './generator'
 import
   emit_borrowed_field, emit_field_pointer, emit_member_dispatch, emit_value_at, emit_weak_object,
   field_named, record_field_index
 from './heap_object'
-import EnumValue, InterfaceProperty, Method, Property, PropertyKind from '../checker/member_targets'
+import PropertyKind from '../checker/member_targets'
 import info_of from '../checker/object_types'
 import is_value_type from '../checker/value_layout'
 import holding from './exceptions'
-import emit_interface_read from './interface'
 import emit_unbox from './boxes'
 import emit_release, emit_release_value, emit_retain, emit_retain_value, ir_type from './lerta_ir'
 import emit_map_length from './map'
 import emit_binary_length from './string'
 import DEAD_OBJECT, throw_if from './runtime_errors'
-import
-  InterfaceType, ObjectType, OptionalType, RecordType, TupleType, Type, UnionType
-from '../types'
-import emit_narrowed_owned from './local'
-import generate, type_of from './expression'
+import ObjectType, OptionalType, RecordType, TupleType, Type, UnionType from '../types'
 
 # A field's value, of a class, a struct or an anonymous struct, or a tuple's item, named by its
 # place; the object is released if it is owned, and the value retained.
@@ -95,35 +88,6 @@ weak_object := (g: Generator, box: String) ->
   object := emit_weak_object(g.ir, box)
   throw_if g, g.ir.is_null(object), DEAD_OBJECT
   object
-
-# `E.MEMBER` is a member of an enum.
-export generate_property := (g: Generator, member: Member) ->
-  target := g.facts.members[member]!
-  return "#{target.index}" if target is EnumValue
-  object_type := type_of(g, member.object)
-  type := type_of(g, member)
-  if target is InterfaceProperty
-    # An interface's getter takes its object owned.
-    object := generate(g, member.object)
-    return emit_interface_read(g, object, object_type as InterfaceType!, target.index, type)
-  (object, is_owned) := generate_borrowed(g, member.object, [], true)
-  name := member.name.name
-  value :=
-    case target
-      when Property then read_property(g, object, object_type, target.kind, name, type, is_owned)
-      # An interface property is read above, a method is called, and an enum value is read
-      # before its object.
-      when InterfaceProperty, Method, EnumValue then unreachable()
-
-  # A field narrowed where it is read (see checker narrowable FieldPath).
-  field_type := declared_field_type(g, object_type, name) else return value
-  emit_narrowed_owned(g.ir, value, field_type, type)
-
-export declared_field_type := (g: Generator, object_type: Type, name: String) ->
-  case object_type
-    when RecordType then object_type.fields[record_field_index(object_type, name)].type
-    when ObjectType then field_named(info_of(g.code.program, object_type), name).type
-    else nil
 
 # The property of the object, which is released if it is owned: a field, or a property of a
 # builtin type. `s.binary` is the string itself, passing on its ownership, or retained if it is
