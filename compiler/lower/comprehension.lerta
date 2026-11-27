@@ -1,20 +1,44 @@
 # Lowers the comprehensions that make arrays, and the array literals that spread items, to a new
 # array, which a loop pushes each element to (see core-design.md, 3.3).
-import ArrayLiteral, Comprehension, Expression, is_nested, is_spread from '../ast'
+import
+  ArrayLiteral, Comprehension, Expression, is_nested, is_spread, LazyFunctions, Range
+from '../ast'
 import '../core/core' as core
 import lower_expression from './expression'
-import Lowering, unsupported from './lower'
-import lower_loop from './loop'
+import lower_closure from './closure'
+import Lowering, type_of from './lower'
+import iterated, lower_loop from './loop'
 import added, empty_block, filled from './nodes'
 import lower_condition, lower_statements from './statement'
-import Type, void_type from '../types'
+import IterType, Type, void_type from '../types'
 
 # The array that a loop over the comprehension's source pushes each element to, for each item for
 # which the guard, if any, holds.
 export lower_comprehension := (l: Lowering, comprehension: Comprehension, type: Type): core.Expr ->
-  unsupported 'lazy comprehension' if comprehension.lazy != nil
+  if lazy := comprehension.lazy
+    return lower_lazy(l, comprehension, lazy, type)
   empty := core.MakeArray(type, position: comprehension.position, items: [])
   filled(empty, (result) -> [lower_pushes(l, comprehension, result)])
+
+# The source is a range, or what the checker made it, the call of its `iter()` (see
+# type_of_iterated), where it is no sequence.
+lower_lazy := (
+  l: Lowering, comprehension: Comprehension, lazy: LazyFunctions, type: Type
+): core.Expr ->
+  iterable := iterated(l, comprehension.iterable)
+  source: core.RangeSource | core.SequenceSource | core.IterSource =
+    if iterable is Range
+      start := lower_expression(l, iterable.start!)
+      end := lower_expression(l, iterable.end!)
+      core.RangeSource start, end, step: nil, inclusive: iterable.inclusive, reversed: false
+    else if type_of(l, iterable) is IterType
+      core.IterSource lower_expression(l, iterable)
+    else
+      core.SequenceSource lower_expression(l, iterable)
+  guard := lazy.guard then lower_closure(l, lazy.guard, false) as core.Closure!
+  element := lower_closure(l, lazy.element, false) as core.Closure!
+  { indexed } := lazy
+  core.Lazy(source, guard, element, indexed, type, position: comprehension.position)
 
 # An array literal that spreads items: a new array, which takes each item, and each of the items
 # that a spread gives, in order.

@@ -1,5 +1,6 @@
-# The Core of the comprehensions that make arrays, and of the array literals that spread items, that
-# dump-core prints (see tests/cli/dump_core_comprehensions.args), which the tests below run.
+# The Core of the comprehensions that make arrays or Iters, and of the array literals that spread
+# items, that dump-core prints (see tests/cli/dump_core_comprehensions.args), which the tests below
+# run.
 import assert_throws, describe, run_tests, test from '../lib/test'
 
 boom := (n: Int) -> n + 9223372036854775807
@@ -146,8 +147,35 @@ readers := (items: Int[]) ->
   made := [(-> item * 10) for item in items]
   [reader() for reader in made]
 
-# What is not lowered yet: a lazy comprehension.
+# Iter comprehensions over a range, an array, an Iter and a String, with a guard, an index and a
+# capture; elements computed only as they are consumed; items taken apart, a String's places, a
+# nested one and keys; a guard of the place; a Binary; and a source Iter whose start throws.
 lazily := (items: Int[]) -> (item * 2 for item in items)
+
+lazy_range := (n: Int) -> (i * i for i in 0..=n when is_even(i))
+
+lazy_placed := (words: Iter<String>, mark: String) -> ("#{i}#{word}#{mark}" for word at i in words)
+
+lazy_letters := (text: String) -> ("#{char}" for char in text when char != ' ')
+
+lazy_noted := (words: String[]) -> (noted(word) for word in words)
+
+lazy_pairs := (pairs: (Int, String)[]) -> (s for (n, s) in pairs when n > 0)
+
+lazy_placed_letters := (text: String) -> ("#{i}#{char}" for char at i in text)
+
+lazy_nested := (n: Int) -> (x + 1 for x in (i * 10 for i in 0..n))
+
+lazy_keys := (counts: Map<String, Int>) -> (key + '!' for key in counts.keys())
+
+lazy_kept_places := (words: String[], first: Int) ->
+  ("#{i}#{word}" for word at i in words.iter() when i >= first)
+
+lazy_bytes := (data: Binary) -> ("#{byte}" for byte in data)
+
+lazy_offset := (n: Int, offset: Int) -> (i + offset for i in 0..n when i != offset)
+
+lazy_traversed := (items: Iter<Int>, skipped: Int) -> (item for item in items when item != skipped)
 
 describe 'comprehensions', ->
   test 'over ranges, arrays and Strings, with a guard and an index', ->
@@ -226,7 +254,35 @@ describe 'spreads', ->
   test 'release the array made so far when a later item throws', ->
     assert_throws ArithmeticError('integer overflow'), -> throwing_spread(['w'])
 
-describe 'what is not lowered yet', ->
-  test 'runs as before', -> assert [x for x in lazily([1, 2])] == [2, 4]
+describe 'Iter comprehensions', ->
+  test 'over a range, an array, an Iter and a String', ->
+    assert [x for x in lazily([1, 2])] == [2, 4]
+    assert [x for x in lazy_range(4)] == [0, 4, 16]
+    assert [x for x in lazy_placed(['a', 'b'].iter(), '!')] == ['0a!', '1b!']
+    assert [x for x in lazy_letters('a b')] == ['a', 'b']
+
+  test 'that compute elements only as they are consumed', ->
+    notes.clear()
+    iter := lazy_noted(['x', 'y'])
+    assert taken_notes() == []
+    assert iter.next() == 'x'
+    assert taken_notes() == ['x']
+
+  test 'that take items apart, name the places of Chars, nest, or go through keys', ->
+    assert [x for x in lazy_pairs([(1, 'a'), (0, 'b')])] == ['a']
+    assert [x for x in lazy_placed_letters('hé')] == ['0h', '1é']
+    assert [x for x in lazy_nested(2)] == [1, 11]
+    assert [x for x in lazy_keys({ 'k': 1 })] == ['k!']
+
+  test 'with a guard of the place, over a Binary, or over a range with a capture', ->
+    assert [x for x in lazy_kept_places(['a', 'b', 'c'], 1)] == ['1b', '2c']
+    assert [x for x in lazy_bytes(b'ab')] == ['97', '98']
+    assert [x for x in lazy_offset(3, 1)] == [1, 3]
+
+  test 'of an Iter whose start throws', ->
+    iter := [1].iter()
+    assert iter.next() == 1
+    error := IterError('an Iter can be traversed only once')
+    assert_throws error, -> [item for item in lazy_traversed(iter, 0)]
 
 await run_tests()
