@@ -283,6 +283,73 @@ overflow := ArithmeticError('integer overflow')
 
 halted := Halt('halt')
 
+# Operators that apply through methods: `+`, `-` and unary `-`, a `+=` of a local, of a field and
+# of an item, and a method that throws.
+struct Vec
+  x: Int
+  y: Int
+
+extend Vec
+  add := (other: Vec) -> Vec(x: @x + other.x, y: @y + other.y)
+  sub := (other: Vec) -> Vec(x: @x - other.x, y: @y - other.y)
+  mul := (k: Int) -> Vec(x: @x * k, y: @y * k)
+  neg := -> Vec(x: -@x, y: -@y)
+
+class Mover
+  var at = Vec(x: 0, y: 0)
+
+summed := (a: Vec, b: Vec) -> a + b * 2 - -a
+
+moved := (steps: Vec[]) ->
+  var total = Vec(x: 0, y: 0)
+  mover := Mover()
+  places: Vec[] = [{ x: 0, y: 0 }]
+  for step in steps
+    total += step
+    mover.at += step
+    places[0] += step
+  (total, mover.at, places[0])
+
+scaled := (v: Vec, k: Int) -> v * k
+
+# Results converted where they are used, `-=` and `*=`, and an item placed by arithmetic.
+interface Growing
+  add: (Int) -> Grown
+
+struct Grown: Growing
+  size: Int
+  add := (n: Int) -> Grown(@size + n)
+
+grown := (n: Int) ->
+  var held: Growing = Grown(0)
+  held += n
+  (held as Grown!).size
+
+maybe_sum := (a: Vec, b: Vec): Vec? -> a + b
+
+maybe_negated := (v: Vec): Vec? -> -v
+
+class Walker
+  mover := Mover()
+
+walked := (walker: Walker, step: Vec) ->
+  walker.mover.at += step
+  walker.mover.at
+
+overflowing_item := (places: Vec[]) ->
+  try
+    places[0] *= 2
+  catch _: ArithmeticError
+    places.push { x: 0, y: 0 }
+  places[0].x
+
+shrunk := (v: Vec, places: Vec[], i: Int) ->
+  var at = v
+  at -= { x: 1, y: 1 }
+  at *= 2
+  places[i + 0] += at
+  places[i]
+
 describe 'calls', ->
   test 'of methods, of their own, of interfaces and of builtin types', ->
     assert methods(Square(3), Square(2), Circle(1), Counter(inc), [1, 2]) == 28
@@ -348,6 +415,32 @@ describe 'constructions', ->
     assert made('w', inc) == 2
     assert ordered() == 'a'
     assert taken_notes() == ['c', 'a', 'b']
+
+describe 'operators through methods', ->
+  test 'of operations', -> assert summed({ x: 1, y: 2 }, { x: 10, y: 20 }) == { x: 22, y: 44 }
+
+  test 'of assignments to a local, a field and an item', ->
+    (total, at, place) := moved([{ x: 1, y: 2 }, { x: 3, y: 4 }])
+    sum := Vec(x: 4, y: 6)
+    assert total == sum
+    assert at == sum
+    assert place == sum
+
+  test 'whose results are converted', ->
+    assert grown(3) == 3
+    assert maybe_sum({ x: 1, y: 1 }, { x: 2, y: 2 }) == { x: 3, y: 3 }
+    assert maybe_negated({ x: 1, y: 2 }) == { x: -1, y: -2 }
+
+  test 'of other assignments, and of an item placed by arithmetic', ->
+    assert shrunk({ x: 2, y: 3 }, [{ x: 1, y: 1 }], 0) == { x: 3, y: 5 }
+    assert walked(Walker(), { x: 1, y: 2 }) == { x: 1, y: 2 }
+
+  test 'of an assignment whose method throws, which leaves the target as it was', ->
+    assert overflowing_item([{ x: 9223372036854775807, y: 0 }]) == 9223372036854775807
+
+  test 'that throw', ->
+    assert_throws ArithmeticError('integer overflow'), ->
+      scaled({ x: 9223372036854775807, y: 0 }, 2)
 
 describe 'what throws', ->
   test 'in a method, in a function value and in an Iter', ->

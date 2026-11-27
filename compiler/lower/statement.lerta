@@ -77,11 +77,17 @@ lower_declared_value := (l: Lowering, declaration: Declaration) ->
   return lower_expression(l, value) unless is_held_as_is
   lower_local_function(l, literal)
 
+# `a += b` through a method assigns the call of it that the checker made, `a.add(b)` (see
+# check_operator_assignment).
 lower_assignment := (l: Lowering, assignment: Assignment) ->
-  unsupported 'assignment by method' if assignment in l.facts.operator_calls
   target := lower_target(l, assignment.target)
+  position := assignment.position
+  if call := l.facts.operator_calls[assignment]
+    if (assignment.target as Index?)?.default_value
+      unsupported 'assignment by method with a default'
+    return core.Assign(target, position, operator: '=', value: lower_expression(l, call))
   value := lower_expression(l, assignment.value)
-  core.Assign(value, target, operator: assignment.operator, position: assignment.position)
+  core.Assign(value, target, position, operator: assignment.operator)
 
 # A variable of the function, a field of an object of a class or of a union of classes, of the type
 # that the checker gives the field (see field_target), or an item of an array or a value of a map,
