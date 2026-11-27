@@ -1,0 +1,33 @@
+# The Unix time in seconds, with a fraction, and the monotonic clock, which never goes back; a sleep
+# moves both on by at least its time, and holds a time longer than an Int of milliseconds as long
+# as one can; the UTC offset without a time is that of now.
+import INFINITY from 'std:math'
+import monotonic, sleep, time, utc_offset from 'std:time'
+import assert_rejects, describe, run_tests, test from '../lib/test'
+
+describe 'a sleep', ->
+  test 'moves the time and the monotonic clock on by at least its time', ->
+    start := time()
+    start_monotonic := monotonic()
+    assert start > 1.7e9
+    await sleep(0.05)
+    assert time() - start >= 0.05
+    assert monotonic() - start_monotonic >= 0.05
+
+  # Passes once both have ended.
+  test 'takes a fraction of a second, and none', ->
+    await sleep(0.0001)
+    await sleep(0)
+
+  # It has not ended after a while, and is cancelled then.
+  test 'longer than an Int of milliseconds waits until cancelled', ->
+    for seconds in [INFINITY, 1e300]
+      sleeping := sleep(seconds)
+      await sleep(0.05)
+      sleeping.cancel()
+      await assert_rejects(CancelledError('cancelled'), sleeping)
+
+describe 'utc_offset', ->
+  test 'is that of now without a time', -> assert utc_offset() == utc_offset(time())
+
+await run_tests()

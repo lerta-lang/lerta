@@ -1,0 +1,131 @@
+# `then` and `else` as a value: the value of the condition that holds, nil without an else where it
+# does not, and the type they make of their branches; and where such a value stands.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+struct P
+  n: Int
+
+struct Q
+  n: Int
+
+# Never called: both branches throw, which makes a value of any type.
+_fail := (flag: Bool): Int -> flag then throw ValueError(message: 'a') else throw ValueError(message: 'b')  # fmt: skip
+
+# At the top level, where its type is that of a global.
+top: Int | String = true then 1 else 'a'
+
+# A global var, narrowed in a test.
+var global_text: String? = 'a'
+
+describe 'a then value', ->
+  test 'gives the value of the first condition that holds, else goes with the nearest then', ->
+    sign := (n: Int) -> n < 0 then 'negative' else n == 0 then 'zero' else 'positive'  # fmt: skip
+    assert sign(-5) == 'negative'
+    assert sign(0) == 'zero'
+    assert sign(7) == 'positive'
+    assert (true then false then 1 else 2) else 3 == 2  # fmt: skip
+
+  test 'narrows an optional, a union and a var in its branches', ->
+    greet := (name: String?) -> name then "hello #{name}" else 'nobody'
+    assert greet('ann') == 'hello ann'
+    assert greet(nil) == 'nobody'
+    length_or_zero := (s: String?) -> not s then 0 else s.binary.length
+    assert length_or_zero('abc') == 3
+    assert length_or_zero(nil) == 0
+    size := (s: String?) -> s == nil then 0 else s.binary.length
+    assert size('four') == 4
+    show := (v: P | Q) -> v is P then "P #{v.n}" else 'Q'
+    assert show(P(4)) == 'P 4'
+    assert show(Q(4)) == 'Q'
+    assert (global_text then global_text.binary.length else 0) == 1
+
+  # Where the condition does not hold.
+  test 'gives nil without an else', ->
+    pick := (flag: Bool) -> flag then 'yes'
+    assert pick(true) else '-' == 'yes'
+    assert pick(false) else '-' == '-'
+    name: String? = 'ann'
+    none: String? = nil
+    greeting := name then "hi #{name}"
+    assert greeting else 'nobody' == 'hi ann'
+    assert (none then "hi #{none}") else 'nobody' == 'nobody'
+    assert (false then 1) else 0 == 0
+    already: Int? = 5
+    assert (true then already) else 0 == 5
+    checked: Int? = none then throw ValueError('never')
+    assert checked else -1 == -1
+    p := true then P(9)
+    assert p!.n == 9
+
+  test 'takes a throw as a branch', ->
+    checked := (n: Int) -> n >= 0 then n else throw ValueError('negative')
+    assert checked(3) == 3
+    assert_throws ValueError('negative'), -> checked(-1)
+
+  test 'is of the type its branches make', ->
+    c: Byte = true then b'a' else b'b'
+    assert c == 97
+    xs: (Int | String)[]
+    for flag in [true, false]
+      x := flag then 1 else 'a'
+      xs.push x
+    assert "#{xs}" == "[1, 'a']"
+    assert "#{top}" == '1'
+
+  test 'binds looser than the operators', ->
+    assert (1 + 2 > 2 and true then 'and binds tighter' else 'no') == 'and binds tighter'  # fmt: skip
+    maybe_flag: Bool? = nil
+    assert (maybe_flag else true then 'a' else 'b') == 'a'
+    assert ((true then false else true) then 'nested' else 'flat') == 'flat'  # fmt: skip
+
+  test 'stands in a postfix loop, a list, a case and a case condition', ->
+    var total = 0
+    total += i % 2 == 0 then i else 0 for i in 0..10  # fmt: skip
+    assert total == 20
+    values := [true then 1 else 2, false then 1 else 2]
+    assert values == [1, 2]
+    in_case :=
+      case 3
+        when 3
+          false then 'x' else 'y'
+        else 'z'
+    assert in_case == 'y'
+    maybe: Int? = nil
+    # fmt: off
+    from_case :=
+      case
+        when maybe then maybe + 1
+        else 0
+
+    # fmt: on
+    assert from_case == 0
+
+  # As a condition like any other where a block follows.
+  test 'is the condition of an if and of a loop', ->
+    c := true
+    var taken = ''
+    if c then false else true
+      taken = 'then'
+    else
+      taken = 'else'
+    assert taken == 'else'
+    steps: Int[]
+    var n = 0
+    while n < 3 then true else false
+      n += 1
+      steps.push n
+    until n > 5 then true else false
+      n += 1
+      steps.push n
+    assert steps == [1, 2, 3, 4, 5, 6]
+
+  # fmt: off
+  # A line that ends with `then` continues on the lines indented deeper.
+  test 'continues a line that ends with then', ->
+    x := true then
+      1 else 2
+    assert x == 1
+
+  # fmt: on
+
+await run_tests()

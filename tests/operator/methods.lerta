@@ -1,5 +1,9 @@
 # An arithmetic or bitwise operator on a value of a type that it does not apply to otherwise calls
-# the type's method of its name, `a + b` as `a.add(b)`, and `-a` as `a.neg()`.
+# the type's method of its name, `a + b` as `a.add(b)`, and `-a` as `a.neg()`; Add and the like name
+# those methods, which a generic function asks of its type parameters, and which the numbers and
+# String have.
+import describe, run_tests, test from '../lib/test'
+
 struct Vec
   x: Int
   y: Int
@@ -13,21 +17,6 @@ extend Vec
   neg := -> Vec(x: -@x, y: -@y)
   to_string := -> "(#{@x}, #{@y})"
 
-a := Vec(x: 1, y: 2)
-b := Vec(x: 10, y: 20)
-print a + b
-print b - a
-
-# The right operand takes its type from the method's parameter, as an argument does.
-print a * 3
-print b / 3
-print b % 3
-print -a
-
-# Precedence is that of the operators.
-print a + b * 2 - -a
-
-# The bitwise operators and the shifts call bit_and and the like.
 class Flags
   args
     bits: Int
@@ -39,85 +28,38 @@ extend Flags
   shl := (n: Int) -> Flags(@bits << n)
   shr := (n: Int) -> Flags(@bits >> n)
 
-f := Flags(6)
-g := Flags(3)
-print [(f & g).bits, (f | g).bits, (f ^ g).bits, (f << 2).bits, (f >> 1).bits]
-
-# The result may be of another type than the operands.
 class Meters
   args
     value: Float
 
 extend Meters
   div := (other: Meters) -> @value / other.value
-print Meters(3.0) / Meters(2.0)
 
-# A compound assignment assigns the method's result: to a variable, a field and an item.
-var c = a
-c += b
-c *= 2
-c -= a
-print c
 class Holder
   args
     var vec: Vec
-holder := Holder(a)
-holder.vec += b
-print holder.vec
-vecs := [a, b]
-vecs[1] += a
-print vecs[1]
 
-# The target's index may be arithmetic, which calls nothing.
-var i = 0
-vecs[i + 1] += a
-vecs[-i] -= a
-print "#{vecs[0]} #{vecs[1]}"
-
-# A method may have parameters with defaults beyond the operand.
 class Scaled
   args
     value: Int
 
 extend Scaled
   mul := (k: Int, offset = 0) -> Scaled(@value * k + offset)
-print (Scaled(4) * 3).value
 
-# Compound shifts and bitwise assignments call their methods too.
-var flags = f
-flags <<= 1
-flags &= Flags(12)
-flags |= g
-print flags.bits
-
-# Inside a method, a field reached through @ is a target too.
 class Account
   args
     var balance: Vec
 
+# Inside a method, a field reached through @ is a target too.
 extend Account
   settle := ->
     @balance -= { x: 1, y: 1 }
     @balance /= 2
-account := Account({ x: 9, y: 5 })
-account.settle()
-print account.balance
 
-# The left operand is evaluated once, though it is a call.
-var made = 0
-make := ->
-  made += 1
-  a
-print make() + b
-print [made]
-
-# A field that holds a function is read as the method, as an interface member is.
 class Doubler
   args
     add: (Int) -> Int
-print Doubler((k) -> k * 2) + 5
 
-# A literal operand takes the type of the method's parameter; results chain.
 class Gauge
   args
     value: Float32
@@ -125,6 +67,164 @@ class Gauge
 extend Gauge
   mul := (factor: Float32) -> Gauge(@value * factor)
   add := (amount: Int) -> Gauge(@value + amount.to_float().to_float32())
-print (Gauge(1.5) * 2).value
-print (Gauge(1.0) + 3 + 4).value
-print (Gauge(1.0) + -3).value
+
+struct Money
+  cents: Int
+
+extend Money
+  add := (other: Money) -> Money(@cents + other.cents)
+  neg := -> Money(-@cents)
+  to_string := -> "#{@cents} cents"
+
+struct Coins
+  count: Int
+
+extend Coins
+  add := (more: Int) -> Money((@count + more) * 25)
+
+struct Word
+  text: String
+
+extend Word
+  pow := (n: Int) -> Word(@text.repeat(n))
+  bit_not := -> Word(@text.reversed())
+
+# Generic functions are top-level, as only those can be generic so far.
+total := <T: Add<T, T>>(items: T[], zero: T) ->
+  var sum = zero
+  sum += item for item in items
+  sum
+opposite := <T: Neg<T>>(x: T) -> -x
+difference := <T: Sub<T, T>>(a: T, b: T) -> a - b
+squared := <T: Pow<Int, T>>(x: T) -> x ** 2
+inverted := <T: BitNot<T>>(x: T) -> ~x
+
+a := Vec(x: 1, y: 2)
+b := Vec(x: 10, y: 20)
+
+# A global var that a compound assignment through a method assigns.
+var global_flags = Flags(6)
+global_flags <<= 1
+
+describe 'an operator on a type that has its method', ->
+  test 'calls add, sub and neg', ->
+    assert "#{a + b}" == '(11, 22)'
+    assert "#{b - a}" == '(9, 18)'
+    assert "#{-a}" == '(-1, -2)'
+
+  # As an argument does.
+  test 'gives the right operand the type of the method parameter', ->
+    assert "#{a * 3}" == '(3, 6)'
+    assert "#{b / 3}" == '(3, 6)'
+    assert "#{b % 3}" == '(1, 2)'
+
+  test 'keeps the precedence of the operators', -> assert "#{a + b * 2 - -a}" == '(22, 44)'
+
+  test 'calls bit_and and the like for the bitwise operators and the shifts', ->
+    f := Flags(6)
+    g := Flags(3)
+    assert
+      [(f & g).bits, (f | g).bits, (f ^ g).bits, (f << 2).bits, (f >> 1).bits] == [2, 7, 5, 24, 3]
+
+  test 'gives a result of another type than the operands', ->
+    assert Meters(3.0) / Meters(2.0) == 1.5
+
+  test 'assigns the result of a compound assignment to a variable, a field and an item', ->
+    var c = a
+    c += b
+    c *= 2
+    c -= a
+    assert "#{c}" == '(21, 42)'
+    holder := Holder(a)
+    holder.vec += b
+    assert "#{holder.vec}" == '(11, 22)'
+    vecs := [a, b]
+    vecs[1] += a
+    assert "#{vecs[1]}" == '(11, 22)'
+
+    # The target's index may be arithmetic, which calls nothing.
+    var i = 0
+    vecs[i + 1] += a
+    vecs[-i] -= a
+    assert "#{vecs[0]} #{vecs[1]}" == '(0, 0) (12, 24)'
+
+  test 'calls a method with parameters with defaults beyond the operand', ->
+    assert (Scaled(4) * 3).value == 12
+
+  test 'calls the methods of compound shifts and bitwise assignments', ->
+    var flags = Flags(6)
+    flags <<= 1
+    flags &= Flags(12)
+    flags |= Flags(3)
+    assert flags.bits == 15
+    assert global_flags.bits == 12
+
+  test 'assigns a field through @ inside a method', ->
+    account := Account({ x: 9, y: 5 })
+    account.settle()
+    assert "#{account.balance}" == '(4, 2)'
+
+  # Though it is a call.
+  test 'evaluates the left operand once', ->
+    var made = 0
+    make := ->
+      made += 1
+      a
+    assert "#{make() + b}" == '(11, 22)'
+    assert made == 1
+
+  # As an interface member is.
+  test 'reads a field that holds a function as the method', ->
+    assert Doubler((k) -> k * 2) + 5 == 10
+
+  test 'gives a literal operand the type of the method parameter, and chains results', ->
+    assert (Gauge(1.5) * 2).value == 3.0
+    assert (Gauge(1.0) + 3 + 4).value == 8.0
+    assert (Gauge(1.0) + -3).value == -2.0
+
+describe 'Add and the like', ->
+  test 'are asked of a type parameter, which the numbers, String and a struct satisfy', ->
+    assert total([1, 2, 3], 0) == 6
+    assert total([1.5, 2.25], 0.0) == 3.75
+    assert total(['a', 'b', 'c'], '') == 'abc'
+    assert "#{total([Money(150), Money(275)], Money(0))}" == '425 cents'
+    assert [opposite(5), opposite(-2)] == [-5, 2]
+    assert "#{opposite(Money(99))}" == '-99 cents'
+    halves: Float32[] = [0.5, 0.25]
+    assert total(halves, 0) == 0.75
+
+  test 'are methods of the numbers and String that apply the operators', ->
+    small: Int8 = 100
+    assert [3.add(4), 10.sub(3), 6.mul(7), 7.div(2), 7.rem(2), 5.neg()] == [7, 7, 42, 3, 1, -5]
+    assert [6.bit_and(3), 6.bit_or(3), 6.bit_xor(3), 1.shl(4), 16.shr(2)] == [2, 7, 5, 16, 4]
+    assert 1.5.mul(2.0) == 3.0
+    assert 'ab'.add('cd') == 'abcd'
+    assert difference(small, small) == 0
+
+  # Which stay usable.
+  test 'keep the operands of String add through a bound', ->
+    word := 'ab'
+    var joined = word
+    joined = total([joined, word, joined], '')
+    assert [word, joined] == ['ab', 'ababab']
+
+  test 'call the member of an operand of an interface type through the interface', ->
+    plus_five := (u: Add<Int, Money>) -> u + 5
+    opposite_money := (u: Neg<Money>) -> -u
+    assert "#{plus_five(Coins(3))}" == '200 cents'
+    assert "#{opposite_money(Money(40))}" == '-40 cents'
+
+  # `~` calls bit_not on the types that it does not invert otherwise.
+  test 'include pow, which ** calls on every type, and bit_not', ->
+    assert (Word('ab') ** 3).text == 'ababab'
+    assert [squared(7), squared(-3)] == [49, 9]
+    assert squared(Word('xy')).text == 'xyxy'
+    assert [3.pow(4), 5.bit_not()] == [81, -6]
+    assert "#{2.0.pow(0.5)}" == '1.4142135623730951'
+    assert [(~Word('abc')).text, inverted(Word('xyz')).text] == ['cba', 'zyx']
+    assert inverted(0) == -1
+    var word_power = Word('o')
+    word_power **= 4
+    assert word_power.text == 'oooo'
+
+await run_tests()

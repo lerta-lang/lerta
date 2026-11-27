@@ -1,0 +1,158 @@
+# The to_literal of a value, and the to_string that gives the same, as a program writes the value:
+# of a struct whose fields are all Literal, of tuples, anonymous structs, maps and sets of Literal
+# parts; and a struct's own, or an extend's, which goes before the one by its fields.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+struct Point
+  x: Int
+  y: Int
+  sum := @x + @y
+
+struct Box<T>
+  item: T
+
+struct Node
+  name: String
+  children: Node[]
+
+struct Link
+  value: Int
+  next: Link?
+
+struct Either
+  value: Int | String
+
+struct Unit
+  count := 0
+
+struct Single
+  x: Int
+
+struct Failed: Error
+
+struct Named
+  name: String
+  to_string := -> "named #{@name}"
+
+struct Quoted
+  text: String
+  to_literal := -> "<#{@text}>"
+
+struct Spot
+  x: Int
+
+extend Spot
+  to_string := -> "point #{@x}"
+
+struct Broken
+  to_literal := (): String -> throw Failed('broken')
+
+# A field that holds a function is called as the struct's own method.
+struct Shown
+  value: Int
+  to_string: () -> String
+
+# A part whose to_literal is a field that holds a function.
+struct Raw
+  to_literal: () -> String
+
+struct Wrapped
+  raw: Raw
+  count: Int
+
+struct Holder
+  label: String
+  broken: Broken
+
+# Through a bound or an interface value, in generic functions of different bounds, top-level as only
+# those can be generic so far.
+literal := <T: Literal>(x: T) -> x.to_literal()
+text := <T: Stringable>(x: T) -> "#{x}"
+boxed := <T: Literal>(x: T) -> text(Box(item: x))
+
+# Its name and every field, computed ones too, in order.
+describe 'the literal of a struct', ->
+  test 'writes its name and its fields', ->
+    point := Point(x: 1, y: 2)
+    assert "#{point}" == 'Point(x: 1, y: 2, sum: 3)'
+    assert
+      "#{[point, Point(x: 3, y: 4)]}" == '[Point(x: 1, y: 2, sum: 3), Point(x: 3, y: 4, sum: 7)]'
+    assert point.to_literal() == 'Point(x: 1, y: 2, sum: 3)'
+    assert "#{Unit()}" == 'Unit(count: 0)'
+    assert "#{[Either(1), Either('one')]}" == "[Either(value: 1), Either(value: 'one')]"
+
+  test 'of a generic struct does not write its type arguments', ->
+    assert "#{Box('a')}" == "Box(item: 'a')"
+    assert "#{Box(Box([1.5]))}" == 'Box(item: Box(item: [1.5]))'
+
+  # Through an array or an optional.
+  test 'of a struct that holds itself writes it within', ->
+    tree := Node(name: 'root', children: [{ name: 'leaf', children: [] }])
+    assert "#{tree}" == "Node(name: 'root', children: [Node(name: 'leaf', children: [])])"
+    assert
+      "#{Link(value: 1, next: { value: 2, next: nil })}" ==
+        'Link(value: 1, next: Link(value: 2, next: nil))'
+
+  test 'is reached through a bound or an interface value', ->
+    assert literal(Box(2)) == 'Box(item: 2)'
+    assert text(Box(3)) == 'Box(item: 3)'
+    assert boxed(4) == 'Box(item: 4)'
+    texts: Stringable[] = [Point(x: 1, y: 2), Box('b')]
+    assert ["#{each}" for each in texts] == ['Point(x: 1, y: 2, sum: 3)', "Box(item: 'b')"]
+    literals: Literal[] = [Unit()]
+    assert [each.to_literal() for each in literals] == ['Unit(count: 0)']
+
+# An empty map is `{}`, as a map literal cannot write one. An optional is Literal, as `nil` or
+# what it holds, but not Stringable.
+describe 'the literal of a collection', ->
+  test 'writes a tuple, a map and a set', ->
+    assert "#{(1, 'a')}" == "(1, 'a')"
+    assert "#{{ 'a': 1, 'b': 2 }}" == "{ 'a': 1, 'b': 2 }"
+    empty: Map<String, Int>
+    assert "#{empty}" == '{}'
+    assert "#{Set([1, 2])}" == 'Set([1, 2])'
+    none: Set<Int>
+    assert "#{none}" == 'Set()'
+    assert "#{{ 'points': [Single(1)] }}" == "{ 'points': [Single(x: 1)] }"
+
+  # In the order of their names, which its type has.
+  test 'writes the fields of an anonymous struct', ->
+    named := { x: 1, name: 'b' }
+    assert "#{named}" == "{ name: 'b', x: 1 }"
+    assert "#{{}}" == '{}'
+    assert "#{{ pair: (Single(2), 'c') }}" == "{ pair: (Single(x: 2), 'c') }"
+
+  test 'writes an optional as nil or what it holds', ->
+    optionals: Int?[] = [1, nil]
+    assert "#{optionals}" == '[1, nil]'
+    maybe: Int? = nil
+    assert [(1, maybe)].to_literal() == '[(1, nil)]'
+
+# A part's to_literal is its own, and what it throws passes on.
+describe "a struct's own to_literal or to_string, or one of an extend,", ->
+  test 'goes before the one by its fields', ->
+    assert "#{Named('a')}" == 'named a'
+    names := [Named('b')]
+    assert "#{names}" == "[Named(name: 'b')]"
+    assert "#{[Quoted('c')]}" == '[<c>]'
+    assert "#{Spot(1)}" == 'point 1'
+    assert "#{[Spot(2)]}" == '[Spot(x: 2)]'
+
+  test 'is a field that holds a function', ->
+    shown := Shown(value: 1, to_string: -> 'shown')
+    assert "#{shown}" == 'shown'
+    wrapped := Wrapped(raw: { to_literal: -> 'raw' }, count: 1)
+    assert "#{wrapped}" == 'Wrapped(raw: raw, count: 1)'
+    items := [(Raw(-> 'item'), 2)]
+    assert "#{items}" == '[(item, 2)]'
+
+  # Through an interface value too.
+  test 'throws through the literal of what holds it', ->
+    held := Holder(label: 'd', broken: Broken())
+    assert_throws Failed('broken'), -> "#{held}"
+    holders: Stringable[] = [Holder(label: 'e', broken: Broken())]
+    assert_throws Failed('broken'), -> "#{holders[0]}"
+    failing := Wrapped(raw: { to_literal: -> throw Failed('raw failed') }, count: 3)
+    assert_throws Failed('raw failed'), -> "#{failing}"
+
+await run_tests()

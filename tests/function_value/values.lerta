@@ -1,0 +1,206 @@
+# A function as a value: held by a const, a var, a field, a list, a map and an optional, passed and
+# returned, imported under another name; and a local function that sees itself, and the others of
+# its block, from the start of the block.
+import triple, triple as times_three from './lib/triple'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+double := (x: Int) -> x * 2
+square := (x: Int) -> x * x
+shout := (s: String) -> s + '!'
+is_even := (x: Int) -> x % 2 == 0
+low_byte := (x: Int): Byte -> 7
+fail := (s: String): Int -> throw ValueError(s)
+
+apply := (f: (Int) -> Int, x: Int) -> f(x)
+pick := (big: Bool): ((Int) -> Int) -> big then square else double  # fmt: skip
+adder := (): ((Int) -> Int) -> double  # fmt: skip
+
+# A parameter of the name of a function hides it.
+use := (double: (Int) -> Int) -> double(10)
+
+struct Button
+  label: String
+  on_press: (String) -> void
+
+class Holder
+  args
+    var f: (Int) -> Int
+
+# The functions that local ones pass on: global, as a local that held them would make a cycle with
+# them.
+kept: ((Int) -> Int)[]
+announced: String[]
+announce := (s: String) -> announced.push s
+escaped: (() -> Int)[]
+
+# Held by globals, as top-level code holds them.
+f := double
+g := times_three
+
+describe 'a function value', ->
+  test 'is held by a const and called', ->
+    assert f(3) == 6
+    assert g(2) == 6
+
+  test 'is passed, and returned', ->
+    assert apply(square, 4) == 16
+    assert pick(true)(5) == 25
+    assert pick(false)(5) == 10
+    assert adder()(8) == 16
+    assert use(triple) == 30
+
+  test 'is held by a list, a map, a field and an optional', ->
+    steps: ((Int) -> Int)[] = [double, square, double]  # fmt: skip
+    var n = 1
+    n = step(n) for step in steps
+    assert n == 8
+    by_name := { 'shout': shout }
+    assert by_name['shout']!('hey') == 'hey!'
+    button := Button(label: 'ok', on_press: announce)
+    button.on_press button.label
+    assert announced == ['ok']
+    maybe: ((Int) -> Int)? = nil
+    assert (maybe then maybe(1) else 0) == 0
+
+  test 'is assigned to a var and a field', ->
+    var h = double
+    h = triple
+    assert h(1) == 3
+    holder := Holder(double)
+    holder.f = times_three
+    assert holder.f(5) == 15
+
+  test 'takes a declared type of its own', ->
+    even: (Int) -> Bool = is_even  # fmt: skip
+    assert even(4)
+    byte: (Int) -> Byte = low_byte  # fmt: skip
+    assert byte(1).to_int() == 7
+
+  test 'throws as the function does', ->
+    failing := fail
+    assert_throws ValueError('stopped'), -> failing('stopped')
+
+# Whose type is written, on it or on its declaration: it sees itself in its body, and in the
+# function literals in it, as its own closure, and passes itself on, out of the call that makes
+# it. A parameter or a local of its name hides it.
+describe 'a local function', ->
+  run := (f: (Int) -> Int, n: Int) -> f(n)
+
+  test 'calls itself, yields from itself, and passes itself on', ->
+    base := 10
+    fact := (n: Int): Int ->
+      if n <= 1
+        base
+      else
+        n * fact(n - 1)
+    assert fact(5) == 1200
+    count := (n: Int): Iter<Int> ->
+      return if n == 0
+      yield n
+      yield x for x in count(n - 1)
+    assert count(3).to_array() == [3, 2, 1]
+    passed := (n: Int): Int ->
+      kept.push passed
+      later := -> passed(n - 1)
+      if n == 0
+        base
+      else
+        run((m) -> m + later(), 0)
+    assert passed(2) == 10
+    assert kept.length == 3
+    assert kept[0](0) == 10
+    fib: (Int) -> Int = (n) ->
+      if n < 2
+        n
+      else
+        fib(n - 1) + fib(n - 2)
+    assert fib(10) == 55
+
+  test 'is hidden by a parameter or a local of its name', ->
+    hidden := (hidden: Int): Int -> hidden + 1
+    assert hidden(1) == 2
+    shadowed := (n: Int): Int ->
+      shadowed := n * 2
+      shadowed
+    assert shadowed(4) == 8
+
+  # A closure returned, and the Iter of one that yields.
+  test 'sees itself out of the call that makes it', ->
+    make_down := (from: Int) ->
+      down := (n: Int): Iter<Int> ->
+        return if n < from
+        yield n
+        yield x for x in down(n - 1)
+      down(from + 2)
+    assert make_down(1).to_array() == [3, 2, 1]
+    make_count := (unit: String) ->
+      times := (n: Int): String ->
+        if n == 0
+          ''
+        else
+          unit + times(n - 1)
+      times
+    assert make_count('ab')(3) == 'ababab'
+
+  # In whichever order, called or read as values before their declarations, with a closure made
+  # there of what they capture; so from a function literal in one of them, and out of the call that
+  # makes them.
+  test 'is seen with the others of its block from the start of the block', ->
+    make := ->
+      limit := 0
+      is_even_n := (n: Int): Bool -> n == limit or is_odd(n - 1)
+      assert is_even_n(4)
+      is_odd: (Int) -> Bool = (n) -> n != limit and is_even_n(n - 1)
+      assert is_odd(7)
+      assert twice(5) == 10
+      as_value := [twice]
+      assert as_value[0](1) == 2
+      twice := (n: Int): Int -> n * 2 + limit
+      outer := (n: Int): Int ->
+        steps := [inner(m) for m in 0..n]
+        steps.length
+      inner := (n: Int): Int -> n + limit
+      assert outer(3) == 3
+      [is_even_n, is_odd]
+    assert make()[1](9)
+
+  # Directly or through another; an inner block's local of its name hides it.
+  test 'that lets itself out before its declaration is made on the heap', ->
+    var hidden = 0
+    escaping := ->
+      base := 10
+      lets_out()
+      through()
+      through := (): Int -> lets_out()
+      lets_out := (): Int ->
+        escaped.push lets_out
+        base
+      if base > 0
+        lets_out := 2
+        hidden = lets_out
+    escaping()
+    assert hidden == 2
+    assert escaped[0]() + escaped[1]() == 20
+
+  # Each instance of a generic function has its own.
+  test 'of a generic function is seen before its declaration', ->
+    assert first_of(1) == '1'
+    assert first_of('one') == 'one'
+
+  # As it is then.
+  test 'read before its declaration reads a captured var', ->
+    seen: Int[]
+    var count = 1
+    seen.push current()
+    count = 5
+    seen.push current()
+    current := (): Int -> count
+    assert seen == [1, 5]
+
+# At the top level, as only a top-level function can be generic so far.
+first_of := <T: Stringable>(x: T) ->
+  shown := "#{first()}"
+  first := (): T -> x
+  shown
+
+await run_tests()
