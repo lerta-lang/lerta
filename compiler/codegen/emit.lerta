@@ -5,13 +5,16 @@ import
   Assign, Await, Block, body_result, BuiltinProperty, Call, Cast, Closure, Concat, Constant,
   Construct, Convert, Discard, Do, Expr, Field, For, Function, FunctionValue, Holds, If,
   InterfaceRead, Intrinsic, Item, Lazy, Jump, Let, FilledArray, MakeArray, MakeMap, MakeValues, Nil,
-  Operate, Present, Property, Read, Return, Slice, Statement, Text, Throw, Try, Unary, Unwrap, Var,
-  While
+  Operate, Present, Property, Read, Regex, Return, Slice, Statement, Text, Throw, Try, Unary,
+  Unwrap, Var, While, Yield
 from '../core/core'
 import Position from '../ast'
 import emit_length from './array'
 import emit_await_owned from './awaiting'
 import emit_cast, emit_member_test from './cast'
+import emit_suspend from './coroutine'
+import emit_regex from './regex'
+import emit_yield from './yielding'
 import emit_call, emit_construct from './emit_call'
 import emit_captures, emit_closure_node from './emit_closure'
 import emit_assign from './emit_assign'
@@ -78,11 +81,12 @@ export emit_function_body := (g: Generator, function: Function) ->
     emit_retain_value g.ir, '%closure', function.type
     g.locals.define '(closure)', store_in_slot(g, '%closure', function.type)
   emit_captures e, function
+  emit_suspend g if function.yields
   body := function.body
   emit_statements e, body.statements
   if value := body.value
     emit_return g, emit(e, value), value.type
-  else if is_kind(body_result(function.type, function.settles), 'void')
+  else if is_kind(body_result(function.type, function.settles, function.yields), 'void')
     emit_return g, '', void_type
   else
     g.ir.emit 'unreachable'
@@ -240,6 +244,10 @@ emit_node := (e: Emitter, expression: Expr): String ->
     when Throw then emit_throw_node(e, expression)
     when Try then emit_try_node(e, expression)
     when Intrinsic then emit_intrinsic_value(g, expression.name, expression.type)
+    when Yield
+      emit_yield g, emit(e, expression.value)
+      ''
+    when Regex then emit_regex(ir, expression.pattern, expression.flags, expression.program)
     when Await
       { promise } := expression
       emit_await_owned(g, emit(e, promise), (promise.type as PromiseType!).value)

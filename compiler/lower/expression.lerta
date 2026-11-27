@@ -27,8 +27,8 @@ from './values'
 import boolean, bound, negation, value_block from './nodes'
 import lower_condition, lower_if from './statement'
 import
-  bool_type, inner_of, IterType, is_kind, never_type, OptionalType, PromiseType, settles_into, Type,
-  UnionType
+  bool_type, EnumType, inner_of, IterType, is_kind, never_type, OptionalType, PromiseType,
+  settles_into, Type, UnionType
 from '../types'
 
 # The expression's value, converted where it is used.
@@ -130,14 +130,11 @@ lower_value := (l: Lowering, written: Expression): core.Expr ->
         core.Await(type, position, promise)
       else
         promise
-    else unsupported(kind_name(expression))
-
-# What lowering does not lower yet, by its kind.
-kind_name := (expression: Expression) ->
-  case expression
-    when RegexLiteral then 'regex'
-    when Yield then 'yield'
-    else 'expression'
+    when Yield then core.Yield(type, position, value: lower_expression(l, expression.value))
+    when RegexLiteral
+      { pattern, flags } := expression
+      core.Regex(type, position, pattern, flags, program: l.facts.regex_programs[expression]!)
+    else unsupported('expression')
 
 # `x else y`: the value, held by a variable, where it is not nil, read narrowed, and otherwise the
 # fallback, evaluated only then.
@@ -210,7 +207,8 @@ lower_binary := (l: Lowering, binary: BinaryOperation, type: Type): core.Expr ->
   if call := l.facts.operator_calls[binary]
     return lower_call(l, call, type)
   return lower_in(l, binary) if operator == 'in'
-  unsupported 'order by compare' if binary in l.facts.order_calls
+  if call := l.facts.order_calls[binary]
+    return lower_order(l, binary, call)
   if operator in ['and', 'or']
     left := lower_condition(l, binary.left)
     right := value_block(lower_condition(l, binary.right))
@@ -239,3 +237,18 @@ export conversion_of := (l: Lowering, expression: Expression): Type? ->
     boxed
   else
     nil
+
+# `<` and the like of two Strings test the Ordering that the call of `compare` gives.
+lower_order := (l: Lowering, binary: BinaryOperation, call: Call): core.Expr ->
+  ordering := lower_expression(l, call)
+  { operator, position } := binary
+  (equality, member) :=
+    case operator
+      when '<' then ('==', 'LESS')
+      when '<=' then ('!=', 'GREATER')
+      when '>' then ('==', 'GREATER')
+      else ('!=', 'LESS')
+  ordering_type := ordering.type as EnumType!
+  place := ordering_type.members.index_of({ text: member, is_name: true })!
+  compared := core.Constant(position, type: ordering_type, text: "#{place}")
+  core.Operate(position, operator: equality, left: ordering, right: compared, type: bool_type)

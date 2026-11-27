@@ -5,7 +5,8 @@
 # (lerta_keep_until_exit).
 import RegexLiteral from '../ast'
 import Generator from './generator'
-import emit_branch from './ir_builder'
+import Program from '../../std/internal/regex_compile'
+import emit_branch, IrBuilder from './ir_builder'
 import binary_constant, emit_retain, function_symbol, string_constant from './lerta_ir'
 import call_void_runtime from './runtime_calls'
 
@@ -13,12 +14,15 @@ REGEX_MODULE := 'std:builtins/regex'
 
 # The literal's Regex, owned.
 export generate_regex := (g: Generator, literal: RegexLiteral) ->
-  ir := g.ir
+  emit_regex(g.ir, literal.pattern, literal.flags, g.facts.regex_programs[literal]!)
+
+# The Regex of the pattern and the flags, which the program is compiled from, owned.
+export emit_regex := (ir: IrBuilder, pattern: String, flags: String, program: Program) ->
   kept := ir.module.global('lerta.regex', 'internal global ptr null')
   held := ir.load('ptr', kept)
   is_new := ir.assign("icmp eq ptr #{held}, null")
   make := ->
-    made := make_regex(g, literal)
+    made := make_regex(ir, pattern, flags, program)
     ir.store 'ptr', made, kept
     call_void_runtime ir, 'void @lerta_keep_until_exit(ptr)', "ptr #{kept}"
     made
@@ -26,13 +30,11 @@ export generate_regex := (g: Generator, literal: RegexLiteral) ->
   emit_retain ir, regex
   regex
 
-make_regex := (g: Generator, literal: RegexLiteral) ->
-  program := g.facts.regex_programs[literal]!
-  ir := g.ir
+make_regex := (ir: IrBuilder, pattern: String, flags: String, program: Program) ->
   names := [name else '' for name in program.names].join(',')
   operands :=
-    string_constant(ir, literal.pattern)
-    string_constant(ir, literal.flags)
+    string_constant(ir, pattern)
+    string_constant(ir, flags)
     binary_constant(ir, program.code)
     string_constant(ir, names)
   args := ["ptr #{operand}" for operand in operands].join(', ')

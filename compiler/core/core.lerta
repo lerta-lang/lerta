@@ -4,12 +4,13 @@
 # the order in which a construct evaluates its parts, are decided where it is lowered.
 # Nodes are classes, so that passes can key maps by them.
 import FunctionLiteral, Position from '../ast'
+import Program from '../../std/internal/regex_compile'
 import BuiltinMethod from '../checker/builtins'
 import Instance from '../checker/generics'
 import Itab from '../checker/interface_values'
 import ExtensionSource, InterfaceMethod, OwnMethod, UnionMethod from '../checker/methods'
 import CodableDirection, FunctionReference, TopLevelValue from '../checker/references'
-import EnumType, FunctionType, PromiseType, Type from '../types'
+import EnumType, FunctionType, PromiseType, Type, void_type from '../types'
 
 # A variable, which nodes refer to as an object rather than by its name: a parameter, `@` among
 # them, a local, or a top-level value of a module.
@@ -43,9 +44,14 @@ export class Function
     # Whether the function returns a Promise that its body settles with what it returns.
     settles: Bool
 
-# What the body of a function of the type returns: its result, or the value of the Promise that it
-# settles.
-export body_result := (type: FunctionType, settles: Bool) ->
+    # Whether the function returns an Iter of what its body yields, which runs the body as its items
+    # are asked for.
+    yields: Bool
+
+# What the body of a function of the type returns: its result, the value of the Promise that it
+# settles, or nothing, where it yields.
+export body_result := (type: FunctionType, settles: Bool, yields: Bool) ->
+  return void_type if yields
   settles then (type.result as PromiseType!).value else type.result
 
 # Statements in order and the value that they end with, if any, in a scope of their own: the
@@ -436,6 +442,24 @@ export class Await
     type: Type
     position: Position?
 
+# The value becomes the next item of the Iter that the function returns, which then waits until the
+# item after it is asked for.
+export class Yield
+  args
+    value: Expr
+    type: Type
+    position: Position?
+
+# A regex literal, of its pattern and its flags, which the checker compiled to the program: made
+# once and kept until the program exits.
+export class Regex
+  args
+    pattern: String
+    flags: String
+    program: Program
+    type: Type
+    position: Position?
+
 # `break` or `continue` of the innermost loop.
 export class Jump
   args
@@ -445,7 +469,8 @@ export class Jump
 
 export type Expr =
   Constant | Text | Nil | Read | Call | Convert | Present | Holds | Cast | Unwrap | Operate
-  Unary | Do | If | Return | Jump | Throw | Try | Await | Intrinsic | Field | Property
+  Unary | Do | If | Return | Jump | Throw | Try | Await | Yield | Regex | Intrinsic | Field
+  Property
   InterfaceRead
   Construct
   Concat

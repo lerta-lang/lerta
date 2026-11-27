@@ -11,8 +11,8 @@ import
   Concat, Constant, Construct, Convert, ConvertKind, Discard, Do, Expr, ExternCallee, Field, For,
   ForSource, FunctionCallee, FunctionValue, Holds, If, InstanceCallee, InterfaceRead, Intrinsic,
   Item, IterSource, Jump, FilledArray, Lazy, Let, MakeArray, MakeMap, MakeValues, MethodCallee, Nil,
-  ParseCallee, Operate, Present, Property, RangeSource, Read, Return, SequenceSource, Slice,
-  Statement, Text, Unary, Unwrap, ValueCallee, rethrows, Throw, Try, Var, While
+  ParseCallee, Operate, Present, Property, RangeSource, Read, Regex, Return, SequenceSource, Slice,
+  Statement, Text, Unary, Unwrap, ValueCallee, rethrows, Throw, Try, Var, While, Yield
 from './core'
 import quote_bytes from '../dumps'
 import format_type, Type from '../types'
@@ -41,7 +41,11 @@ write_function := (
   inner := indent + INDENT
   try
     function := lower_function_or_throw(d.program, d.facts, literal, this_type)
-    settles := function.settles then ' settles' else ''
+    settles :=
+      case
+        when function.settles then ' settles'
+        when function.yields then ' yields'
+        else ''
     d.lines.push "#{indent}function #{name}: #{format_type(function.type)}#{settles}"
     params := [function.this, function.params...]
     write_variables d, 'params', [param for param in params when param], inner
@@ -198,6 +202,10 @@ write_expression := (d: Dump, expression: Expr, indent: String): void ->
       line kind
       write_expression d, expression.value, inner
     when Intrinsic then line("intrinsic #{expression.name}")
+    when Yield
+      line 'yield'
+      write_expression d, expression.value, inner
+    when Regex then line("regex /#{expression.pattern}/#{expression.flags}")
     when Try
       line 'try'
       write_branch d, 'body', expression.body, inner

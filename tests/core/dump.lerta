@@ -297,11 +297,83 @@ literals := ->
 
 is_negative_zero := (x: Float) -> x == 0.0 and 1.0 / x < 0.0
 
-# What lowering does not lower yet: a lazy comprehension, a function that settles a Promise, one
-# that yields, and one that takes its argument apart.
+# A lazy comprehension, a function that settles a Promise, functions that yield, one that takes its
+# argument apart, a regex literal, and Strings ordered by compare.
 summed := (items: Int[]) -> (item for item in items)
 
 yielding := -> yield 1
+
+yielding_held := (word: String, n: Int) -> yield word + "#{i}" for i in 0..n
+
+matches := (text: String) -> /a+b/.test(text)
+
+slashed := (text: String) -> /a\/b/.test(text)
+
+# A yield in a try, whose local is held across it; a return out of a loop; a method; and Strings
+# ordered by compare in a function that yields.
+class Words
+  args
+    words: String[]
+
+  words_while_sorted := ->
+    for word at i in @words
+      held := word + '!'
+      try
+        yield held
+      catch _: ValueError
+        return
+      return if i > 0 and @words[i - 1] > word
+
+# A yield in a catch, yields converted into optional items, a regex with flags evaluated in a loop,
+# and a function that yields a var that it shares with the function around it.
+caught_words := (words: String[]) ->
+  for word in words
+    try
+      throw ValueError(word) if word.is_empty()
+    catch _: ValueError
+      held := '?'
+      yield held
+      continue
+    yield word
+
+maybe_items := (n: Int): Iter<Int?> ->
+  yield i for i in 0..n
+  yield nil
+
+shouted := (words: String[]) -> [/A/i.test(word) for word in words]
+
+shared_yields := ->
+  var count = 0
+  counting := ->
+    count += 1
+    yield count
+    count += 1
+    yield count
+  items := counting()
+  count = 10
+  [item for item in items]
+
+# A regex evaluated across yields, a function that yields with a default argument left out, and a
+# local one that sees itself.
+matched_lines := (lines: String[]) ->
+  for line in lines
+    yield line if /^#/.test(line)
+
+counted_up := (n: Int, step = 1) -> yield i * step for i in 0..n
+
+countdown := (n: Int) ->
+  down := (k: Int): Iter<Int> ->
+    return if k == 0
+    yield k
+    yield item for item in down(k - 1)
+  [item for item in down(n)]
+
+yielded_until := (words: String[], last: String) ->
+  for word in words
+    return if word > last
+    yield word
+
+ordered_words := (a: String, b: String) -> [a < b, a <= b, a > b, a >= b]
 
 parted := ((a, b): (Int, Int)) -> a + b
 
@@ -429,12 +501,39 @@ describe 'what throws', ->
     assert_throws overflow, -> overflowing('word', 1)
     assert_throws overflow, -> failing('word', 2)
 
-describe 'what is not lowered yet', ->
-  test 'a lazy comprehension, a yield and a Promise settled', ->
+describe 'yields, parameter parts, regex literals and ordering by compare', ->
+  test 'a lazy comprehension, yields and a Promise settled', ->
     assert [n for n in summed([1, 2])] == [1, 2]
     assert [n for n in yielding()] == [1]
+    assert [w for w in yielding_held('w', 2)] == ['w0', 'w1']
     assert await settled() == 5
 
   test 'parameter parts', -> assert parted((1, 2)) == 3
+
+  test 'a regex literal', ->
+    assert matches('xaab')
+    assert not matches('b')
+    assert slashed('a/b')
+
+  test 'a yield in a try, a return out of a loop, a method and an order', ->
+    assert [w for w in Words(['a', 'c', 'b']).words_while_sorted()] == ['a!', 'c!', 'b!']
+    assert [w for w in yielded_until(['a', 'b', 'c'], 'b')] == ['a', 'b']
+    iter := Words(['x', 'y']).words_while_sorted()
+    assert iter.next() == 'x!'
+
+  test 'a yield in a catch, conversions, a regex with flags and a shared var', ->
+    assert [w for w in caught_words(['a', '', 'b'])] == ['a', '?', 'b']
+    assert [i for i in maybe_items(2)] == [0, 1, nil]
+    assert shouted(['a', 'b', 'xa']) == [true, false, true]
+    assert shared_yields() == [11, 12]
+
+  test 'a regex across yields, a default left out and a local that sees itself', ->
+    assert [l for l in matched_lines(['#a', 'b', '#c'])] == ['#a', '#c']
+    assert [i for i in counted_up(3)] == [0, 1, 2]
+    assert countdown(3) == [3, 2, 1]
+
+  test 'Strings ordered by compare', ->
+    assert ordered_words('a', 'b') == [true, true, false, false]
+    assert ordered_words('b', 'b') == [false, true, false, true]
 
 await run_tests()
