@@ -1,0 +1,93 @@
+# The Core of intrinsic calls and values that dump-core prints (see
+# tests/cli/dump_core_intrinsics.args), which the tests below run but for dbg and print_trace,
+# whose writes to stderr tests/dbg and tests/trace check.
+import describe, run_tests, test from '../lib/test'
+import optimized, platform, Platform from 'std:process'
+
+struct Failure: Error
+
+# An assert that holds, and narrows what follows, and one that fails, whose message gives the values
+# compared; unreachable; dbg, which gives its value; and print_trace.
+narrowed := (word: String?) ->
+  assert word != nil
+  word.count()
+
+failed := (n: Int) ->
+  try
+    assert n + 1 == 3
+    ''
+  catch error: AssertionError
+    error.message
+
+# Asserts that fail: by `is`, by `in` a range, by `not in`, and of a comparison with a value that
+# is no literal.
+message_of := (check: () -> void) ->
+  try
+    check()
+    ''
+  catch error: AssertionError
+    error.message
+
+tested := (value: Int | String) -> message_of(-> assert(value is String))
+ranged := (n: Int) -> message_of(-> assert(n in 0..3))
+excluded := (n: Int, ns: Int[]) -> message_of(-> assert(n not in ns))
+compared := (n: Int, m: Int) -> message_of(-> assert(n == m + 1))
+
+never_reached := (n: Int) ->
+  try
+    unreachable() if n > 0
+    ''
+  catch error: AssertionError
+    error.message
+
+# An assert that fails in a try with a catch and a finally.
+held_failure := (log: String[], word: String) ->
+  try
+    log.push word + '!'
+    assert word.is_empty()
+  catch _: AssertionError
+    log.push 'caught'
+  finally
+    log.push 'finally'
+
+# The intrinsic values, read in functions.
+built_optimized := -> optimized
+built_platform := -> platform
+
+debugged := (n: Int) -> dbg(n * 2) + 1
+debugged_text := (word: String) -> dbg(word + '!').count()
+
+traced := (message: String) ->
+  try
+    throw Failure(message)
+  catch error
+    print_trace error
+
+describe 'intrinsic calls', ->
+  test 'an assert that holds or fails', ->
+    assert narrowed('word') == 4
+    message := failed(1)
+    assert 'assert n + 1 == 3' in message
+    assert 'left: 2' in message
+
+  test 'that show the values they test', ->
+    assert tested(1).ends_with("assert(value is String)\n  value: 1")
+    assert ranged(5).ends_with("assert(n in 0..3)\n  left: 5")
+    assert excluded(1, [1]).ends_with("assert(n not in ns)\n  left: 1\n  right: [1]")
+    assert compared(2, 2).ends_with("assert(n == m + 1)\n  left: 2\n  right: 3")
+
+  test 'unreachable', -> assert 'unreachable()' in never_reached(1)
+
+  test 'an assert that fails in a try with a finally', ->
+    log: String[]
+    held_failure log, 'w'
+    assert log == ['w!', 'caught', 'finally']
+
+describe 'intrinsic values', ->
+  test 'optimized and platform', ->
+    assert built_optimized() == optimized
+    assert built_platform() == platform
+    known: Platform[] = ['macos', 'linux', 'windows']
+    assert built_platform() in known
+
+await run_tests()

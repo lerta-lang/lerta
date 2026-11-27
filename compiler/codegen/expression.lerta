@@ -235,7 +235,7 @@ export release_if_reference := (g: Generator, expression: Expression, operand: S
 # emit_function_closure).
 generate_identifier := (g: Generator, identifier: Identifier) ->
   if name := g.facts.intrinsic_values[identifier]
-    return intrinsic_value(g, identifier, name)
+    return emit_intrinsic_value(g, name, type_of(g, identifier))
   reference := g.facts.references[identifier]!
   type := type_of(g, identifier)
   case reference
@@ -248,31 +248,31 @@ generate_identifier := (g: Generator, identifier: Identifier) ->
     # construction or of Map or Set.
     else unreachable()
 
-# The value of the build that the intrinsic value gives (see VALUE_INTRINSICS).
-intrinsic_value := (g: Generator, identifier: Identifier, name: String) ->
+# The value of the build that the intrinsic value of the name gives, of the type (see
+# VALUE_INTRINSICS).
+export emit_intrinsic_value := (g: Generator, name: String, type: Type) ->
   case name
     when 'optimized'
       g.code.optimized then 'true' else 'false'
     # The member of Platform that the target's system names, by its place; read where the code
     # runs, in a build for no target, as the seed's code is, which builds on every system.
     when 'platform'
-      type := type_of(g, identifier) as EnumType!
-      system := g.code.system else return emit_platform_member(g.ir, type)
-      "#{type.members.index_of({ text: system, is_name: false })!}"
+      enum_type := type as EnumType!
+      system := g.code.system else return emit_platform_member(g.ir, enum_type)
+      "#{enum_type.members.index_of({ text: system, is_name: false })!}"
     else unreachable()
 
-# The Error becomes the exception (see exceptions).
 # An AssertionError of the message, a String, which its constructor takes owned; or, with
 # `--panic-on-assert`, a panic with the message where it is, so that a debugger sees its frames.
-generate_assertion_throw := (g: Generator, message: Expression) ->
+# The Error becomes the exception (see exceptions).
+export emit_assertion_throw := (g: Generator, text: String) ->
   if g.code.panic_on_assert
-    call_void_runtime g.ir, 'void @lerta_panic_string(ptr)', "ptr #{generate(g, message)}"
+    call_void_runtime g.ir, 'void @lerta_panic_string(ptr)', "ptr #{text}"
     g.ir.emit 'unreachable'
     g.ir.start_unreachable()
     return 'poison'
   is_assertion_error := (itab: Itab) -> (itab.type as ObjectType!).name == 'AssertionError'
   itab := g.code.program.runtime_errors.find(is_assertion_error)!
-  text := generate(g, message)
   type := itab.type as ObjectType!
   error :=
     g.ir.assign("call #{ir_type(g.code.program, type)} #{constructor_symbol(type)}(ptr #{text})")
@@ -280,7 +280,8 @@ generate_assertion_throw := (g: Generator, message: Expression) ->
 
 generate_throw := (g: Generator, throw_expression: Throw) ->
   message := throw_expression.message
-  return generate_assertion_throw(g, message) if throw_expression.assertion
+  if throw_expression.assertion
+    return emit_assertion_throw(g, generate(g, message))
   local := message is Identifier then local_of(g, message)
   rethrows := local is SlotLocal and local.caught
   emit_throw_error(g, generate(g, message), rethrows)
