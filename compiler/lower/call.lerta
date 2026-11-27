@@ -12,8 +12,8 @@ import lower_expression from './expression'
 import lower_local_function from './closure'
 import lower_collection from './collection'
 import lower_statements from './statement'
-import field_of, Lowering, type_of, unsupported from './lower'
-import ObjectType, RecordType, Type from '../types'
+import field_of, Lowering, type_of from './lower'
+import EnumType, ObjectType, RecordType, Type from '../types'
 
 # A call: of a method, of the instance of a generic function, of a function written in Lerta or in
 # C by its name, a construction, or a call of a function value, which is evaluated before the
@@ -30,6 +30,8 @@ export lower_call := (l: Lowering, call: Call, type: Type): core.Expr ->
       return lower_construction(l, call, reference.type)
     if reference is CollectionMaker
       return lower_collection(l, call, reference.type)
+    if reference is EnumQuery
+      return lower_enum_query(l, call, reference, type)
   (values, target) := callee_of(l, call)
   lowered := [
     for argument in arguments_of(l.facts, call)
@@ -54,8 +56,8 @@ callee_of := (l: Lowering, call: Call): (core.Expr[], core.Callee) ->
       when LocalFunction
         closure := lower_local_function(l, reference.literal)
         return ([closure], core.ValueCallee(closure.type))
-      when CodableConversion, EnumQuery
-        unsupported called_name(reference)
+      when CodableConversion
+        return ([], core.CodableCallee(direction: reference.direction, type: reference.type))
       else pass
   closure := lower_expression(l, callee)
   ([closure], core.ValueCallee(closure.type))
@@ -75,12 +77,6 @@ export member_callee := (l: Lowering, call: Call, member: Member): (core.Expr[],
     return ([object], core.BuiltinCallee(source, name, type))
   instance := l.facts.instances[call]?.instance
   ([object], core.MethodCallee(source, type, name, instance))
-
-# What a call that lowering does not lower yet calls, by its kind.
-called_name := (reference: CodableConversion | EnumQuery) ->
-  case reference
-    when CodableConversion then 'codable conversion'
-    when EnumQuery then 'enum query'
 
 lower_construction := (l: Lowering, call: Call, type: ObjectType) ->
   arguments := [
@@ -126,3 +122,19 @@ declared_field_type := (l: Lowering, object_type: Type, name: String): Type? ->
     when RecordType then object_type.fields.find((field) -> field.name == name)!.type
     when ObjectType then field_of(l, object_type, name).type
     else nil
+
+# `parse<E>(text)`, a call of the code that codegen makes for E, or `members<E>()`, E's members by
+# their places, in order.
+lower_enum_query := (l: Lowering, call: Call, query: EnumQuery, type: Type): core.Expr ->
+  enum_type := query.type as EnumType!
+  { position } := call
+  case query.kind
+    when PARSE
+      text := lower_expression(l, arguments_of(l.facts, call)[0])
+      core.Call(type, position, callee: core.ParseCallee(enum_type), arguments: [text])
+    when MEMBERS
+      members: core.Expr[] = [
+        for index in 0..enum_type.members.length
+          core.Constant(position, type: enum_type, text: "#{index}")
+      ]
+      core.MakeArray(type, position, items: members)

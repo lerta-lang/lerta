@@ -2,6 +2,8 @@
 # tests/cli/dump_core_calls.args), which the tests below run.
 import './lib/values' as lib
 import assert_throws, describe, run_tests, test from '../lib/test'
+import 'std:enums' as enums
+import decode_json, encode_json, JsonError from 'std:json'
 
 extern lerta_string_equals: (String, String) -> Bool
 
@@ -350,6 +352,24 @@ shrunk := (v: Vec, places: Vec[], i: Int) ->
   places[i + 0] += at
   places[i]
 
+# The code that codegen makes for each type: encode_value and decode_value, which std:json's
+# instances call, and parse and members of std:enums.
+enum Shade
+  LIGHT
+  DARK
+
+struct Swatch
+  name: String
+  shade: Shade
+
+round_trip := (swatch: Swatch) -> decode_json<Swatch>(encode_json(swatch))
+
+parsed := (text: String) -> enums.parse<Shade>(text)
+
+shades := -> enums.members<Shade>()
+
+parsed_word := (word: String) -> enums.parse<Shade>(word.to_upper())
+
 describe 'calls', ->
   test 'of methods, of their own, of interfaces and of builtin types', ->
     assert methods(Square(3), Square(2), Circle(1), Counter(inc), [1, 2]) == 28
@@ -441,6 +461,17 @@ describe 'operators through methods', ->
   test 'that throw', ->
     assert_throws ArithmeticError('integer overflow'), ->
       scaled({ x: 9223372036854775807, y: 0 }, 2)
+
+describe 'the code made for each type', ->
+  test 'that encodes and decodes', ->
+    assert round_trip({ name: 'sky', shade: DARK }) == { name: 'sky', shade: DARK }
+    assert_throws JsonError('$: expected an object, found 1'), -> decode_json<Swatch>('1')
+
+  test 'that parses an enum or gives its members', ->
+    assert parsed('DARK') == DARK
+    assert parsed('dim') == nil
+    assert shades() == [LIGHT, DARK]
+    assert parsed_word('light') == LIGHT
 
 describe 'what throws', ->
   test 'in a method, in a function value and in an Iter', ->
