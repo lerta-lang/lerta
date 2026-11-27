@@ -1,45 +1,74 @@
+# A Scanner of a text, which passes over it by code points: what it peeks, takes and skips, and the
+# text that a mark gives of what it has passed over since.
 import scan from 'std:scanner'
+import describe, run_tests, test from '../lib/test'
 
-s := scan('aé😀 b-cd')
-print [s.done(), s.peek() == 'a', s.next() == 'a', s.next() == 'é', s.next() == '😀']
-print s.take_while((c) -> c == ' ') == ' '
-print [s.take('b-'), s.take('x'), s.peek() == 'c']
-taken := s.mark()
-s.skip_while (c) -> c != 'd'
-print taken()
-print s.rest()
-print [s.done(), s.next() == nil, s.peek() == nil, s.rest().is_empty()]
+describe 'a Scanner', ->
+  test 'peeks and takes code points, and takes by a test and a prefix', ->
+    s := scan('aé😀 b-cd')
+    assert not s.done()
+    assert s.peek() == 'a'
+    assert s.next() == 'a'
+    assert s.next() == 'é'
+    assert s.next() == '😀'
+    assert s.take_while((c) -> c == ' ') == ' '
+    assert s.take('b-')
+    assert not s.take('x')
+    assert s.peek() == 'c'
 
-# A mark taken earlier still gives all that was passed over since.
-print taken()
+    taken := s.mark()
+    s.skip_while (c) -> c != 'd'
+    assert taken() == 'c'
+    assert s.rest() == 'd'
+    assert s.done()
+    assert s.next() == nil
+    assert s.peek() == nil
+    assert s.rest().is_empty()
 
-empty := scan('')
-print [empty.done(), empty.peek() == nil, empty.take(''), empty.take_while((c) -> true).is_empty()]
-print empty.mark()().is_empty()
+    # A mark taken earlier still gives all that was passed over since.
+    assert taken() == 'cd'
 
-# A prefix of several bytes, and one longer than what is left, which leaves the position.
-accent := scan('éa')
-print [accent.take('éx'), accent.take('é')]
-print accent.rest()
+  test 'of an empty text is done at once', ->
+    empty := scan('')
+    assert empty.done()
+    assert empty.peek() == nil
+    assert empty.take('')
+    assert empty.take_while((c) -> true).is_empty()
+    assert empty.mark()().is_empty()
 
-# An empty prefix, which every text starts with, leaves the position; a test stops at a code point
-# of several bytes, or runs to the end; marks live at once, and one at the end gives ''.
-several := scan('ab日本')
-whole := several.mark()
-print [several.take(''), several.peek() == 'a']
-print several.take_while((c) -> c != '日')
-after := several.mark()
-print several.take_while((c) -> true)
-at_end := several.mark()
-print [whole(), after(), at_end()]
+  # One longer than what is left does not match, and leaves the position.
+  test 'takes a prefix of several bytes', ->
+    accent := scan('éa')
+    assert not accent.take('éx')
+    assert accent.take('é')
+    assert accent.rest() == 'a'
 
-# A test that fails at once and a prefix that does not match pass over nothing; rest takes all.
-fresh := scan('xy')
-before := fresh.mark()
-print [fresh.take_while((c) -> c == 'y').is_empty(), fresh.take('y'), before().is_empty()]
-print fresh.rest()
-print fresh.next() == nil
+  # An empty prefix, which every text starts with, leaves the position; take_while stops at a code
+  # point of several bytes, or runs to the end; several marks live at once, and one at the end
+  # gives ''.
+  test 'takes an empty prefix and by a test, and gives the parts of several marks', ->
+    several := scan('ab日本')
+    whole := several.mark()
+    assert several.take('')
+    assert several.peek() == 'a'
+    assert several.take_while((c) -> c != '日') == 'ab'
+    after := several.mark()
+    assert several.take_while((c) -> true) == '日本'
+    at_end := several.mark()
+    assert [whole(), after(), at_end()] == ['ab日本', '日本', '']
 
-# Parts that start and end at multi-byte characters.
-wide := scan('éx😀')
-print [wide.take_while((c) -> c != 'x'), wide.rest()]
+  # rest then gives all of the text.
+  test 'passes over nothing for a test that fails at once and a prefix that does not match', ->
+    fresh := scan('xy')
+    before := fresh.mark()
+    assert fresh.take_while((c) -> c == 'y').is_empty()
+    assert not fresh.take('y')
+    assert before().is_empty()
+    assert fresh.rest() == 'xy'
+    assert fresh.next() == nil
+
+  test 'gives parts that start and end at multi-byte characters', ->
+    wide := scan('éx😀')
+    assert [wide.take_while((c) -> c != 'x'), wide.rest()] == ['é', 'x😀']
+
+await run_tests()

@@ -1,8 +1,9 @@
+# A text of llit read as values of each type, shown as JSON.
 import decode_llit from '../../compiler/llit'
 import Codable from 'std:codable'
 import encode_json from 'std:json'
+import describe, run_tests, test from '../lib/test'
 
-# A text of llit read as values of each type, shown as JSON.
 enum Color
   RED
   GREEN
@@ -27,44 +28,60 @@ struct Settings
   targets: Map<String, Target>
   nothing: Int?
 
-show := <T: Codable>(text: String) -> print(encode_json(decode_llit<T>(text, 'settings.llit')))
+# Top-level, as only those can be generic so far.
+shown := <T: Codable>(text: String) -> encode_json(decode_llit<T>(text, 'settings.llit'))
 
-show<Settings> """
-  # A comment.
-  name: 'all'
-  ratio: -1.5
-  offset: -8
-  big: 0xFFFFFFFFFFFFFFFF
-  enabled: true
-  color: GREEN
-  letter: 'é'
-  data: b'ab'
-  pair: (1, 'one')
-  tags: ['a', 'b']
-  ids: [3, 1]
-  by_id: { 1: 'one' }
-  targets:
-    'windows-amd64': { ssh: 'ts1@windows' }
-    'linux-386':
-      jobs: 2
-  nothing: nil
-  """
-show<Target> ''
-show<Int[]> """
-  1
-  2
-  """
-show<(Int, Float, Int, Float)> '(0x10, 0x10, -9223372036854775808, -0)'
-show<Map<String, Int>> 'Map()'
-show<(Int | String | Target)[]> """
-  1
-  'one'
-  { ssh: 'host' }
-  """
-show<Target> """
-  # Only a comment.
+describe 'decode_llit', ->
+  test 'reads a text as values of each type', ->
+    settings := """
+      # A comment.
+      name: 'all'
+      ratio: -1.5
+      offset: -8
+      big: 0xFFFFFFFFFFFFFFFF
+      enabled: true
+      color: GREEN
+      letter: 'é'
+      data: b'ab'
+      pair: (1, 'one')
+      tags: ['a', 'b']
+      ids: [3, 1]
+      by_id: { 1: 'one' }
+      targets:
+        'windows-amd64': { ssh: 'ts1@windows' }
+        'linux-386':
+          jobs: 2
+      nothing: nil
+      """
+    expected :=
+      '{"name":"all","ratio":-1.5,"offset":-8,"big":18446744073709551615,"enabled":true,' +
+        '"color":"GREEN","letter":"é","data":"YWI=","pair":[1,"one"],"tags":["a","b"],' +
+        '"ids":[3,1],"by_id":[[1,"one"]],"targets":{"windows-amd64":{"ssh":"ts1@windows",' +
+        '"jobs":1},"linux-386":{"ssh":null,"jobs":2}},"nothing":null}'
+    assert shown<Settings>(settings) == expected
+    assert shown<Target>('') == '{"ssh":null,"jobs":1}'
+    lines := """
+      1
+      2
+      """
+    assert shown<Int[]>(lines) == '[1,2]'
+    assert
+      shown<(Int, Float, Int, Float)>('(0x10, 0x10, -9223372036854775808, -0)') ==
+        '[16,16.0,-9223372036854775808,-0.0]'
+    assert shown<Map<String, Int>>('Map()') == '{}'
+    mixed := """
+      1
+      'one'
+      { ssh: 'host' }
+      """
+    assert shown<(Int | String | Target)[]>(mixed) == '[1,"one",{"ssh":"host","jobs":1}]'
+    comment_only := """
+      # Only a comment.
 
-  """
-show<Target> 'ssh: "a", jobs: 3'
-show<(Float, Float32)> '(9223372036854775808, 1.5)'
-show<UInt64> '18446744073709551615'
+      """
+    assert shown<Target>(comment_only) == '{"ssh":null,"jobs":1}'
+    assert shown<Target>('ssh: "a", jobs: 3') == '{"ssh":"a","jobs":3}'
+    assert shown<(Float, Float32)>('(9223372036854775808, 1.5)') == '[9.223372036854776e+18,1.5]'
+    assert shown<UInt64>('18446744073709551615') == '18446744073709551615'
+
+await run_tests()

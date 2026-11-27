@@ -1,7 +1,8 @@
+# Each error of decode_llit names where it is in the text.
 import decode_llit, LlitError from '../../compiler/llit'
 import Codable from 'std:codable'
+import describe, run_tests, test from '../lib/test'
 
-# Each error names where it is in the text.
 enum Color
   RED
   GREEN
@@ -10,75 +11,109 @@ struct Point
   x: Int8
   y: Int8 = 0
 
+# The message of the error, or `no error`. Top-level, as only those can be generic so far.
 failing := <T: Codable>(text: String) ->
   try
     _value := decode_llit<T>(text, 'bad.llit')
-    print 'no error'
+    'no error'
   catch error: LlitError
-    print error.message
+    error.message
 
-failing<Point> 'x: '
-failing<Point> 'x: 1 + 2'
-failing<Point> 'x: f()'
-failing<Point> 'x: 300'
-failing<Point> "x: 'one'"
-failing<Point> 'y: 1'
-failing<Point> """
-  x: 1
-  x: 2
-  """
-failing<Point> """
-  x: 1
-  z: 2
-  """
-failing<String> '"a#{1}"'
-failing<Char> "'ab'"
-failing<Color> 'BLUE'
-failing<(Int, Int)> '(1, 2, 3)'
-failing<Map<String, Int>> '{ 1: 2 }'
-failing<Map<String, Int>> """
-  'a': 1
-  'a': 2
-  """
-failing<Set<Int>> '[1, 1]'
-failing<Int[]> """
-  1
-  2
-  )
-  """
-failing<Int> '9223372036854775808'
-failing<Float32> '1e39'
-failing<UInt64> '-1'
-failing<UInt64> '18446744073709551616'
-failing<UInt64> '0x10000000000000000'
-failing<UInt64> '1.5'
-failing<Binary> 'b"a#{1}"'
-failing<Binary> "'a'"
-failing<Int> 'nil'
-failing<Color> "'RED'"
-failing<Map<String, Point>> """
-  'a':
-    x: 1
-    w: 2
-  """
-failing<Map<Int, Int>> '{ 1: 2, 1: 3 }'
-failing<Int?> ''
-failing<Int[]> '(1, 2)'
-failing<(Int | String)[]> '[true]'
-failing<Map<String, Int>> 'Map<String, Int>()'
-failing<Float> '0x10000000000000000'
-failing<Point> 'x: 1.5'
-failing<Map<String, Int>> "Map({ 'a': 1 })"
-failing<Map<String, (Int, Int)[]>> """
-  'a': [(1, 2), (3, 4, 5)]
-  """
-failing<(Int, Int)> "'x'"
-failing<Point> """
-  x: 1
-    y: 2
-  """
-failing<Point> "x: 'a"
-failing<Bool> '1'
-failing<Set<Int>> '(1, 2)'
-failing<Map<String, Int>> '{ "a#{1}": 1 }'
-failing<Point> '  x: 1'
+describe 'decode_llit', ->
+  test 'rejects a text that is no value of the type, naming where', ->
+    assert failing<Point>('x: ') == 'bad.llit:1:4: expected expression, found end of line'
+    assert
+      failing<Point>('x: 1 + 2') ==
+        'bad.llit:1:4: expected an Int8, found an expression, which llit does not take'
+    assert
+      failing<Point>('x: f()') ==
+        'bad.llit:1:4: expected an Int8, found an expression, which llit does not take'
+    assert failing<Point>('x: 300') == 'bad.llit:1:4: expected an Int8, found 300'
+    assert failing<Point>("x: 'one'") == 'bad.llit:1:4: expected an Int8, found a string'
+    assert failing<Point>('y: 1') == 'bad.llit:1:1: missing the field x'
+    x_twice := """
+      x: 1
+      x: 2
+      """
+    assert failing<Point>(x_twice) == 'bad.llit:2:1: the field x twice'
+    unknown_field := """
+      x: 1
+      z: 2
+      """
+    assert failing<Point>(unknown_field) == 'bad.llit:2:1: no field z'
+    assert
+      failing<String>('"a#{1}"') ==
+        'bad.llit:1:1: expected a String, found a string with interpolation'
+    assert failing<Char>("'ab'") == "bad.llit:1:1: expected a Char, found 'ab'"
+    assert failing<Color>('BLUE') == 'bad.llit:1:1: expected a member of Color, found BLUE'
+    assert failing<(Int, Int)>('(1, 2, 3)') == 'bad.llit:1:1: expected a tuple of 2 items, found 3'
+    assert failing<Map<String, Int>>('{ 1: 2 }') == 'bad.llit:1:3: expected a String key, found 1'
+    key_twice := """
+      'a': 1
+      'a': 2
+      """
+    assert failing<Map<String, Int>>(key_twice) == 'bad.llit:2:1: the key a twice'
+    assert failing<Set<Int>>('[1, 1]') == 'bad.llit:1:5: the same as one before'
+    stray_bracket := """
+      1
+      2
+      )
+      """
+    assert failing<Int[]>(stray_bracket) == "bad.llit:3:1: expected expression, found ')'"
+    assert
+      failing<Int>('9223372036854775808') ==
+        'bad.llit:1:1: expected an Int, found 9223372036854775808'
+    assert failing<Float32>('1e39') == 'bad.llit:1:1: expected a Float32, found 1e39'
+    assert failing<UInt64>('-1') == 'bad.llit:1:1: expected a UInt64, found -1'
+    assert
+      failing<UInt64>('18446744073709551616') ==
+        'bad.llit:1:1: expected a UInt64, found 18446744073709551616'
+    assert
+      failing<UInt64>('0x10000000000000000') ==
+        'bad.llit:1:1: expected a UInt64, found 0x10000000000000000'
+    assert failing<UInt64>('1.5') == 'bad.llit:1:1: expected a UInt64, found 1.5'
+    assert failing<Binary>('b"a#{1}"') == 'bad.llit:1:1: expected a Binary without interpolation'
+    assert failing<Binary>("'a'") == 'bad.llit:1:1: expected a Binary, found a string'
+    assert failing<Int>('nil') == 'bad.llit:1:1: expected an Int, found nil'
+    assert failing<Color>("'RED'") == 'bad.llit:1:1: expected a member of Color, found a string'
+    nested_unknown := """
+      'a':
+        x: 1
+        w: 2
+      """
+    assert failing<Map<String, Point>>(nested_unknown) == 'bad.llit:3:3: no field w'
+    assert failing<Map<Int, Int>>('{ 1: 2, 1: 3 }') == 'bad.llit:1:9: the same as one before'
+    assert failing<Int?>('') == 'bad.llit:1:1: expected an Int, found a struct'
+    assert failing<Int[]>('(1, 2)') == 'bad.llit:1:1: expected an array, found a tuple'
+    assert failing<(Int | String)[]>('[true]') == 'bad.llit:1:2: expected Int | String, found true'
+    assert
+      failing<Map<String, Int>>('Map<String, Int>()') ==
+        'bad.llit:1:1: expected a map, found an expression, which llit does not take'
+    assert
+      failing<Float>('0x10000000000000000') ==
+        'bad.llit:1:1: expected a Float, found 0x10000000000000000'
+    assert failing<Point>('x: 1.5') == 'bad.llit:1:4: expected an Int8, found 1.5'
+    assert
+      failing<Map<String, Int>>("Map({ 'a': 1 })") ==
+        'bad.llit:1:1: expected a map, found an expression, which llit does not take'
+    long_tuple := """
+      'a': [(1, 2), (3, 4, 5)]
+      """
+    assert
+      failing<Map<String, (Int, Int)[]>>(long_tuple) ==
+        'bad.llit:1:15: expected a tuple of 2 items, found 3'
+    assert failing<(Int, Int)>("'x'") == 'bad.llit:1:1: expected a tuple of 2 items, found a string'
+    deeper_line := """
+      x: 1
+        y: 2
+      """
+    assert failing<Point>(deeper_line) == 'bad.llit:2:3: expected expression, found indentation'
+    assert failing<Point>("x: 'a") == 'bad.llit:1:4: unterminated string literal'
+    assert failing<Bool>('1') == 'bad.llit:1:1: expected a Bool, found 1'
+    assert failing<Set<Int>>('(1, 2)') == 'bad.llit:1:1: expected a set, as an array, found a tuple'
+    assert
+      failing<Map<String, Int>>('{ "a#{1}": 1 }') ==
+        'bad.llit:1:3: expected a String key, found a string with interpolation'
+    assert failing<Point>('  x: 1') == 'bad.llit:1:3: expected expression, found indentation'
+
+await run_tests()
