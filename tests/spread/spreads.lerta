@@ -1,0 +1,128 @@
+# A spread of a class or struct into a construction of its type, or into a record where it is
+# expected, gives the arguments not written, read from it, and a class's fields that are no
+# arguments are computed again; a class gives a new object. A spread of an anonymous struct into
+# one gives a new anonymous struct of its fields and those written, which may take other types.
+import describe, run_tests, test from '../lib/test'
+
+struct Point
+  x: Int
+  y: Int
+  label := 'p'
+  sum := -> @x + @y
+  moved := (by: Int) -> Point(@..., x: @x + by)
+
+class Box
+  args
+    size: Int
+    name: String
+  var opened = false
+
+struct Pair<T>
+  first: T
+  second: T
+
+class Line
+  args
+    start: Point
+    end: Point
+  shifted := -> Point(@start..., y: @end.y)
+  reversed := -> Line(@..., start: @end, end: @start)
+
+# Generic functions are top-level, as only those can be generic so far.
+swap := <T>(pair: Pair<T>) -> Pair(pair..., first: pair.second, second: pair.first)
+
+p := Point(x: 1, y: 2)
+
+# At the top level, into a construction and a record.
+top_spread := Point(p..., x: 10)
+top_record: Point = { p..., y: 20 }
+
+# At the top level too: of a class, of an anonymous struct, and of a narrowed optional.
+top_original := Box(size: 1, name: 'a')
+top_box := Box(top_original..., name: 'c')
+top_fields := { a: 1 }
+top_anonymous := { top_fields..., b: 2 }
+top_maybe: Point? = p
+top_narrowed := top_maybe then Point(top_maybe..., y: 7) else p
+
+describe 'a spread of a struct', ->
+  test 'gives the arguments not written, read from it', ->
+    q := Point(p..., x: 10)
+    assert [q.x, q.y, q.sum()] == [10, 2, 12]
+    assert q.label == 'p'
+    assert [top_spread.x, top_spread.y] == [10, 2]
+    assert top_narrowed.y == 7
+    assert Point(p...).y == 2
+    pair := Pair(first: 1, second: 2)
+    assert Pair(pair..., second: 5).second == 5
+
+  test 'goes into a record where its type is expected, also an optional one', ->
+    moved: Point = { p..., y: 20 }
+    assert moved.y == 20
+    assert top_record.y == 20
+    copied: Point = { p... }
+    assert copied.x == 1
+    shift := (point: Point): Point -> { point..., x: point.x + 1 }
+    assert shift(p).x == 2
+    optional: Point? = { p..., x: 8 }
+    assert optional!.x == 8
+
+  test 'is of a field, of @, of a field of @, and of a narrowed local', ->
+    holder := { point: p }
+    assert Point(holder.point..., y: 0).x == 1
+    assert p.moved(4).x == 5
+    assert Line(start: p, end: { x: 0, y: 9 }).shifted().y == 9
+    maybe: Point? = p
+    if maybe
+      assert Point(maybe..., y: 7).y == 7
+
+  test 'is in a generic function, and with type arguments written', ->
+    assert swap(Pair(first: 1, second: 2)).first == 2
+    assert swap(Pair(first: 'a', second: 'b')).first == 'b'
+    pair := Pair(first: 3, second: 4)
+    assert Pair<Int>(pair..., first: 0).second == 4
+
+  test 'is the first line of a block of arguments', ->
+    # fmt: off
+    long := Point
+      p...
+      y: 7
+    block: Point =
+      p...
+      x: 3
+
+    # fmt: on
+    assert long.y == 7
+    assert block.x == 3
+
+describe 'a spread of a class', ->
+  # Computing again its fields that are no arguments.
+  test 'gives a new object', ->
+    b := Box(size: 1, name: 'a')
+    b.opened = true
+    c := Box(b..., name: 'c')
+    assert [c.size, b.size] == [1, 1]
+    assert c.name == 'c'
+    assert not c.opened
+    assert top_box.size == 1
+    assert top_box.name == 'c'
+
+  test 'is of @', ->
+    line := Line(start: p, end: { x: 5, y: 6 })
+    assert [line.reversed().start.x, line.start.x] == [5, 1]
+
+describe 'a spread of an anonymous struct', ->
+  test 'gives a new one of its fields and those written, which may take other types', ->
+    r := { a: 1, b: 'x' }
+    s := { r..., b: 2.5, c: true }
+    assert s.a == 1
+    assert s.b == 2.5
+    assert s.c
+    assert [top_anonymous.a, top_anonymous.b] == [1, 2]
+    again := { r... }
+    assert again.a == 1
+    r2 := { a: 1, b: 2 }
+    typed: { a: Int, b: String } = { r2..., b: 's' }
+    assert typed.b == 's'
+
+await run_tests()

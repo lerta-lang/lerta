@@ -1,0 +1,148 @@
+# The generated code reads and writes each type through the methods of the decoder or encoder that
+# it is given, and each format through its own, though another format reads and writes the same
+# type in the program.
+import Codable, decode, encode from 'std:codable'
+import decode_json, encode_json from 'std:json'
+import Script from './lib/script'
+import Trace from './lib/trace'
+import describe, run_tests, test from '../lib/test'
+
+enum Color
+  RED
+  GREEN
+
+struct Point
+  x: Int8
+  label: String?
+  color: Color = RED
+
+class Node
+  args
+    name: String
+    children: Node[]
+
+struct Spot
+  x: Int
+  y: Int
+
+struct Line
+  from: Spot
+  to: Spot
+
+# What the encoder is given, as Trace writes it. Top-level, as only those can be generic so far.
+encoded := <T: Codable>(value: T) ->
+  trace := Trace()
+  encode trace, value
+  trace.text()
+
+# What is read, as Trace writes it, but for the `,` before each item; or the message of the error.
+decoded := <T: Codable>(words: String) ->
+  try
+    value := decode<T>(Script(words: words.split(' ')))
+    trace := Trace()
+    encode trace, value
+    [call for call in trace.calls when call != ','].join(' ')
+  catch error: ValueError
+    "error: #{error.message}"
+
+describe 'encode', ->
+  test 'writes collections, tuples, maps and anonymous structs', ->
+    assert encoded([1, 2]) == '[ , int:1 , int:2 ]'
+    assert encoded((2.5, true, b'ab')) == '(3 , float:2.5 , bool:true , binary:2 )'
+    assert encoded({ 'a': 1 }) == 'map{ key:a int:1 }'
+    assert encoded({ id: 7 }) == '{ field:id int:7 }'
+    assert encoded(Set([3, 1])) == 'set[ , int:3 , int:1 ]'
+    by_id := { 1: 'one', 2: 'two' }
+    assert encoded(by_id) == 'entries[ entry( int:1 : string:one ) entry( int:2 : string:two ) ]'
+
+  test 'writes a struct, its enum, and a class that holds itself', ->
+    assert
+      encoded(Point(x: 1, label: nil, color: GREEN)) ==
+        '{ field:x int:1 field:label nil field:color member:Color.GREEN }'
+    tree := Node(name: 'root', children: [Node(name: 'leaf', children: [])])
+    leaf := 'enter { field:name string:leaf field:children [ ] } leave'
+    assert encoded(tree) == "enter { field:name string:root field:children [ , #{leaf} ] } leave"
+
+  test 'writes unions, optionals, Chars and other numbers', ->
+    values: (Int | String)[] = [1, 'one']
+    assert encoded(values) == '[ , int:1 , string:one ]'
+    big: UInt64 = 4000000000
+    assert encoded((big, 1.5.to_float32())) == '(2 , uint64:4000000000 , float32:1.5 )'
+    none: Int? = nil
+    assert encoded(none) == 'nil'
+    letter: Char = 'x'
+    assert encoded(letter) == 'char:x'
+    other_letter: Char = 'y'
+    mixed: (Char | Int)[] = [other_letter, 4]
+    assert encoded(mixed) == '[ , char:y , int:4 ]'
+
+  # Which only std:json's camel case refuses.
+  test 'writes fields that camel case writes as one key as data', ->
+    assert encoded({ a_b: 1, aB: 2 }) == '{ field:aB int:2 field:a_b int:1 }'
+
+describe 'decode', ->
+  test 'reads collections, tuples and maps', ->
+    assert decoded<Int[]>('[ int:1 int:2 ]') == '[ int:1 int:2 ]'
+    assert
+      decoded<(Float, Bool, String)>('(3 float:2.5 bool:true string:a )') ==
+        '(3 float:2.5 bool:true string:a )'
+    assert
+      decoded<Map<String, Int>>('map{ key:a int:1 key:b int:2 }') ==
+        'map{ key:a int:1 key:b int:2 }'
+    assert decoded<Set<Int>>('set[ int:3 int:1 ]') == 'set[ int:3 int:1 ]'
+    entries := 'entries[ entry( int:1 : string:one ) entry( int:2 : string:two ) ]'
+    assert decoded<Map<Int, String>>(entries) == entries
+
+  # Skipping a field it does not know, and giving the default of one left out.
+  test 'reads a struct', ->
+    full := '{ field:x int:1 field:label nil field:color member:Color.GREEN }'
+    assert decoded<Point>(full) == full
+    assert
+      decoded<Point>('{ field:unknown int:5 field:x int:2 }') ==
+        '{ field:x int:2 field:label nil field:color member:Color.RED }'
+    assert
+      decoded<(Int | Point)[]>('[ int:1 { field:x int:3 } ]') ==
+        '[ int:1 { field:x int:3 field:label nil field:color member:Color.RED } ]'
+
+  test 'reads unions, optionals, Chars and other numbers', ->
+    assert decoded<(Int | String)[]>('[ int:1 string:one ]') == '[ int:1 string:one ]'
+    assert
+      decoded<(UInt64, Float32)>('(2 uint64:4000000000 float32:1.5 )') ==
+        '(2 uint64:4000000000 float32:1.5 )'
+    assert decoded<Int?>('nil') == 'nil'
+    assert decoded<Char>('char:z') == 'char:z'
+    assert decoded<(Char | Int)[]>('[ char:y int:4 ]') == '[ char:y int:4 ]'
+
+  test 'rejects what does not fit the type', ->
+    assert decoded<Point>('{ field:label string:a }') == 'error: missing the field x'
+    assert decoded<Point>('{ field:x int:300 }') == 'error: expected an Int8, found 300'
+    assert
+      decoded<Point>('{ field:x int:1 field:color member:Color.BLUE }') ==
+        'error: no member BLUE of Color'
+    assert
+      decoded<(Int | String)[]>('[ bool:true ]') == 'error: expected Int | String, found bool:true'
+    assert decoded<(Int, Int)>('(2 int:1 )') == 'error: fewer items than the tuple has'
+    assert decoded<(Int, Int)>('(2 int:1 int:2 int:3 )') == 'error: expected ), found int:3'
+    assert
+      decoded<Map<String, Int>>('map{ key:a string:x }') == 'error: expected int:, found string:x'
+    assert decoded<Set<Int>>('set[ int:1 int:1 ]') == 'error: the same as one before'
+    assert
+      decoded<Map<Int, String>>('entries[ entry( int:1 : string:a ) entry( int:1 : string:b ) ]') ==
+        'error: the same as one before'
+
+# The type's function, and those of the types it holds.
+describe 'two formats of one type', ->
+  test 'each read and write it through their own methods', ->
+    line := decode_json<Line>('{"from":{"x":1,"y":2},"to":{"x":3,"y":4}}')
+    assert [line.from.x, line.from.y, line.to.x, line.to.y] == [1, 2, 3, 4]
+    words :=
+      '{ field:from { field:x int:5 field:y int:6 } field:to { field:x int:7 field:y int:8 } }'
+    read := decode<Line>(Script(words.split(' ')))
+    assert [read.from.x, read.from.y, read.to.x, read.to.y] == [5, 6, 7, 8]
+    written := Line(from: { x: 1, y: 2 }, to: { x: 3, y: 4 })
+    assert encode_json(written) == '{"from":{"x":1,"y":2},"to":{"x":3,"y":4}}'
+    assert
+      encoded(written) ==
+        '{ field:from { field:x int:1 field:y int:2 } field:to { field:x int:3 field:y int:4 } }'
+
+await run_tests()
