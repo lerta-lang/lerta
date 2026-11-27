@@ -1,0 +1,113 @@
+# What a module's exports give the module that imports them: values, which it reads and changes,
+# functions with defaults and generic ones, the instances of generics that both use, and types of
+# the same name from two modules.
+import doubled from './lib/chain'
+import shout from './lib/defaults'
+import Token, lex, hidden from './lib/lex_token'
+import Token as ParseToken, hidden as other_hidden from './lib/parse_token'
+import A, B, shared from './lib/boxes'
+import origin, maybe_point from './lib/points'
+import boxed, repeat from './lib/shared_generic'
+import user_box, user_repeat from './lib/shared_user'
+import total from './lib/sums'
+import keywords, limit, names as table, greeting, add_name from './lib/tables'
+import stdout as out from 'std:io'
+import describe, run_tests, test from '../lib/test'
+
+class Scaler
+  args
+    factor: Int
+  scaled := -> doubled * @factor
+
+# A value of another module narrowed at the top level, as an expression, and in a function, by a
+# statement.
+narrowed_here := shared.item is A then shared.item.x else 0
+narrowed_in_function := ->
+  return shared.item.y if shared.item is B
+  shared.item.x
+
+# Imported values read and changed at the top level.
+is_keyword := (word: String): Bool -> keywords.any((keyword) -> keyword == word)
+add_name 'b'
+keywords.push 'while'
+limit_doubled := limit * 2
+doubled_here := doubled
+x_of_maybe := maybe_point then maybe_point.x else -1
+greeting_length := greeting then greeting.binary.length else 0
+x_by_statement := ->
+  return maybe_point.x if maybe_point
+  -1
+
+struct Hidden
+  n: Int
+
+type Any = Token | ParseToken
+
+describe 'an exported value', ->
+  test
+    'is read, and changed by its methods and a function of its module, from the importing module'
+    ->
+      assert limit_doubled == 6
+      assert doubled_here == 6
+      assert x_of_maybe == 5
+      assert greeting_length == 2
+      assert is_keyword('else')
+      assert limit * 2 == 6
+      assert x_by_statement() == 5
+      assert table['b'] else 0 == 2
+      assert table.length == 2
+      assert greeting else '-' == 'hi'
+      assert keywords.join(',') == 'if,else,while'
+
+  test 'is read directly, in a method, and narrowed when optional', ->
+    assert doubled == 6
+    assert Scaler(2).scaled() == 12
+    assert origin.x == 0
+    assert maybe_point != nil
+    assert maybe_point.x == 5
+    assert greeting != nil
+    assert greeting.binary.length == 2
+
+  test 'is narrowed by its type, at the top level and in a function', ->
+    assert narrowed_here == 9
+    assert narrowed_in_function() == 9
+
+describe 'an exported function', ->
+  test 'takes its default, left out or given', ->
+    assert shout('hi') == 'hi!'
+    assert shout('hi', '?') == 'hi?'
+
+  test 'of a generic, takes its default, left out or given', ->
+    assert total([1, 2]) == 3
+    assert total([1, 2], 10) == 13
+    assert total(['a', 'b'], '') == 'ab'
+
+  # Each module emits the instances that it uses, which the linker keeps one of: those that two
+  # modules use, those that another instance uses, those reached by an entry for defaults, and
+  # those that hold lambdas.
+  test 'of a generic, has the instances that two modules use', ->
+    assert boxed('from the entry').value == 'from the entry'
+    assert user_box() == 'from the user'
+    assert repeat(1).length == 2
+    assert user_repeat().length == 2
+    assert repeat('a', 3).length == 3
+
+describe 'types of the same name from two modules', ->
+  shown := (t: Any) ->
+    case t
+      when Token then t.show()
+      when ParseToken then t.show()
+
+  test 'are told apart', ->
+    assert shown(lex('a')) == 'lex a'
+    assert shown(ParseToken(3)) == 'parse 3'
+    items: Any[] = [ParseToken(1), lex('b')]
+    assert items[0] is ParseToken
+    assert items[1] is not ParseToken
+    assert hidden() + other_hidden() + Hidden(4).n == 7
+
+describe 'an export of std imported under another name', ->
+  # With nothing to write, as the output of a test is not compared.
+  test 'is called by that name', -> await out.write('')
+
+await run_tests()

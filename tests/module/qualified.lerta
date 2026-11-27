@@ -1,58 +1,114 @@
 # `import 'module' as name` gives the exports of the module as `name.export`: values, functions,
-# types, enums and interfaces, alongside names imported from the same module.
+# types, enums and interfaces, alongside names imported from the same module; and a module that
+# exports again what it imports.
 import './lib/shapes' as geo
+import './lib/wrapped' as w
+import Point, start, norm, Corner, Coord, loud from './lib/reexport_facade'
+import begin from './lib/reexport_chain'
+import Point as Original from './lib/reexport_shapes'
+import './lib/reexport_facade' as facade
 import sqrt from 'std:math'
 import 'std:math' as math
+import describe, run_tests, test from '../lib/test'
 
-p: geo.Point = geo.Point(x: 3, y: -4)
-print geo.distance(p, geo.ORIGIN)
-print geo.largest(2, 5)
-print geo.largest<String>('a', 'b')
-c := geo.Color.GREEN
-print c
-colors: geo.Color[] = [geo.Color.RED]  # fmt: skip
-print colors
-print [math.sqrt(16.0), sqrt(9.0)]
-print math.floor(2.5)
 struct Square
   side: Int
+
 extend Square
   area := -> @side * @side
-s: geo.Shaped = Square(3)
-print s.area()
-show := <T: geo.Shaped>(x: T) -> x.area()
-print show(Square(2))
 
-# A local of the name hides the module, as it hides any other name.
-shadowed := (geo: Int) -> geo + 1
-print shadowed(1)
-
-# An extend of a type, a case pattern, a function as a value.
+# An extend of a qualified type.
 extend geo.Point
   sum := -> @x + @y
-print p.sum()
+
+type Spot = geo.Point
+
+# At the top level, as only a top-level function can be generic so far.
+area_of := <T: geo.Shaped>(x: T) -> x.area()
+
+# Globals and top-level functions of qualified types.
+p: geo.Point = geo.Point(x: 3, y: -4)
+measure := geo.distance
 label := (color: geo.Color) ->
   case color
     when geo.Color.RED then 'red'  # fmt: skip
     else 'other'
-print label(geo.Color.RED)  # fmt: skip
-measure := geo.distance
-print measure(p, geo.ORIGIN)
-
-# Members of a qualified value, and qualified types in other places.
-print [geo.ORIGIN.x, geo.ORIGIN.sum()]
-type Spot = geo.Point
-maybe: geo.Point? = nil
 pick := (q: geo.Point): Int -> q.y  # fmt: skip
-spot: Spot = p  # fmt: skip
-print geo.largest<String>('x', 'y')
-print maybe == nil
-print pick(spot)
-points: geo.Point[] = [p]
-print points.length
+corner: facade.Corner = Corner.RIGHT  # fmt: skip
+colors: geo.Color[] = [geo.Color.RED]  # fmt: skip
+s: geo.Shaped = Square(3)
+var wrapped_text = 'y'
+wrapped_text += w.initial()
+bagged: Int[]
+bagged.push x for x in w.bag()
 
-# A qualified construction from a spread, and a record from a spread where a qualified struct is
-# expected, each generated through one replacement after another.
-print geo.Point(p..., y: 0).x
-moved: geo.Point = { p..., x: 1 }
-print moved.sum()
+describe 'a qualified name', ->
+  test 'gives a value, a function and a generic one', ->
+    assert geo.distance(p, geo.ORIGIN) == 7
+    assert geo.largest(2, 5) == 5
+    assert geo.largest<String>('a', 'b') == 'b'
+    assert [math.sqrt(16.0), sqrt(9.0)] == [4.0, 3.0]
+    assert math.floor(2.5) == 2.0
+    assert measure(p, geo.ORIGIN) == 7
+
+  test 'gives an enum, in a case pattern too', ->
+    c := geo.Color.GREEN
+    assert "#{c}" == 'GREEN'
+    assert "#{colors}" == '[RED]'
+    assert label(geo.Color.RED) == 'red'  # fmt: skip
+
+  test 'gives an interface, as a type and a bound', ->
+    assert s.area() == 9
+    assert area_of(Square(2)) == 4
+
+  # As a local hides any other name.
+  test 'is hidden by a local of the name of the module', ->
+    shadowed := (geo: Int) -> geo + 1
+    assert shadowed(1) == 2
+
+  test 'gives a type that is extended, and used in other places', ->
+    assert p.sum() == -1
+    assert [geo.ORIGIN.x, geo.ORIGIN.sum()] == [0, 0]
+    maybe: geo.Point? = nil
+    spot: Spot = p  # fmt: skip
+    assert maybe == nil
+    assert pick(spot) == -4
+    points: geo.Point[] = [p]
+    assert points.length == 1
+
+  # The construction and the record are each generated through one replacement after another.
+  test 'gives a construction, and a record where its struct is expected, from a spread', ->
+    assert geo.Point(p..., y: 0).x == 3
+    moved: geo.Point = { p..., x: 1 }
+    assert moved.sum() == -3
+
+  # As the `to_string()` of a Char that `+` appends, and the `iter()` of an Iterable that `for`
+  # goes through.
+  test 'is the same export where the checker inserts a call of it', ->
+    # At the top level.
+    assert wrapped_text == 'ya'
+    assert bagged == [10, 20]
+    assert 'x' + w.initial() == 'xa'
+    var text = 'y'
+    text += w.initial()
+    assert text == 'ya'
+    items: Int[]
+    items.push x for x in w.bag()
+    assert items == [10, 20]
+    assert [x + 1 for x in w.BAG] == [31]
+
+  test 'packs and gathers the arguments of a call as the name does', ->
+    assert [w.total(1), w.total(1, 2, 3, by: 10)] == [1, 60]
+
+describe 'a module that exports again what it imports', ->
+  test 'gives the same, by name and qualified', ->
+    original: Original = Point(x: 1, y: 2)  # fmt: skip
+    assert norm(original) == 3
+    assert begin == start
+    c: Coord = 3
+    assert c.tripled() == 9
+    assert loud.shouted() == 'hi!'
+    assert facade.norm(facade.Point(x: 4, y: 5)) == 9
+    assert "#{corner}" == 'RIGHT'
+
+await run_tests()
