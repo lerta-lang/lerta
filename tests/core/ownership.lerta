@@ -1,6 +1,7 @@
 # The reads that the ownership pass marks borrowed, which dump-core prints (see
 # tests/cli/dump_core_ownership.args), and the tests below run.
 import describe, run_tests, test from '../lib/test'
+import sleep from 'std:time'
 
 class Box
   args
@@ -194,6 +195,59 @@ noted_first := (boxes: Box[]) -> boxes[0].note != nil
 made := -> Box('made')
 made_length := -> length_of(made().name)
 
+# A const holds a borrowed value for its scope, which it may return or a closure capture; not that
+# of a var, which any statement may assign, nor of a field that the program assigns.
+held := (box: Box) ->
+  name := box.name
+  var text = 'v'
+  copied := text
+  text = 'w'
+  label := box.label
+  shout := -> name + '!'
+  [name, copied, label, shout()]
+
+# A loop over an array borrows its items, unless the program takes items out of arrays of its type.
+looped := (boxes: Box[], taken: Taken[]) ->
+  var names = ''
+  names += box.name for box in boxes
+  names += item.name for item in taken
+  names
+
+# A function that yields borrows no const and no loop item, as what it borrows from may change
+# while it waits.
+yielded := (boxes: Box[]) ->
+  first := boxes[0].name
+  yield box.name for box in boxes
+  yield first
+
+# A const holds an item's field and a loop's borrowed item; not a value that a conversion makes.
+held_items := (boxes: Box[]) ->
+  first := boxes[0].name
+  maybe: String? = boxes[0].name
+  var names = ''
+  for box in boxes
+    kept := box
+    names += kept.name
+  [first, maybe else '', names]
+
+# A loop whose body empties its own array borrows no item, as the program takes items out of arrays
+# of its type.
+emptied := (taken: Taken[]) ->
+  var names = ''
+  for item in taken
+    taken.clear()
+    names += item.name
+  names
+
+# A function that awaits borrows no const and no loop item either.
+awaited := (boxes: Box[]) ->
+  first := boxes[0].name
+  var names = ''
+  for box in boxes
+    await sleep(0)
+    names += box.name
+  first + names
+
 describe 'reads that their consumers borrow', ->
   test 'of variables give their values', ->
     assert reads(Box('box')) == 3 + 3 + 5 + 3
@@ -223,6 +277,14 @@ describe 'reads that their consumers borrow', ->
     assert sliced_after() == 'ac'
     assert not noted_first([Box('n')])
     assert made_length() == 4
+
+  test 'held by consts and loops give their values', ->
+    assert held(Box('h')) == ['h', 'v', '', 'h!']
+    assert looped([Box('a'), Box('b')], [Taken('c')]) == 'abc'
+    assert yielded([Box('y')]).to_array() == ['y', 'y']
+    assert held_items([Box('a'), Box('b')]) == ['a', 'a', 'ab']
+    assert emptied([Taken('e'), Taken('f')]) == 'e'
+    assert await awaited([Box('w')]) == 'ww'
 
   test 'leave their consumers with the values held', -> assert thrown(Box('t')) == 'no t'
 

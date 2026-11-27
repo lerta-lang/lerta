@@ -12,7 +12,7 @@ import BuiltinMember from '../checker/builtins'
 import is_boxed_narrowing from '../checker/value_layout'
 import
   Assign, Block, BuiltinCallee, Call, Discard, Expr, Field, FilledArray, For, Holds, Item, Let,
-  Present, Property, Read, Slice, Statement, Var, While
+  Present, Property, Read, SequenceSource, ForSource, Slice, Statement, Var, While
 from './core'
 import
   blocks_of, children_of, present, source_parts, statement_blocks, statement_children
@@ -23,66 +23,94 @@ import ArrayType, ObjectType from '../types'
 export takes_object := (member: BuiltinMember) -> member in [ITER_HAS_NEXT, ITER_NEXT]
 
 # Marks the reads of the block, a function's body or the top-level code, that their consumers
-# borrow.
-export mark_ownership := (program: ProgramWide, block: Block) -> visit_block(program, block)
+# borrow; one whose code `suspends`, as it yields or awaits, borrows nothing for longer than an
+# expression, as what it borrows from may change while it waits.
+export mark_ownership := (program: ProgramWide, block: Block, suspends: Bool) ->
+  visit_block { program, suspends }, block
 
-visit_block := (program: ProgramWide, block: Block): void ->
-  visit_statement program, statement for statement in block.statements
-  visit program, value if value := block.value
+# What the pass goes through code with.
+struct Pass
+  program: ProgramWide
+  suspends: Bool
 
-visit_statement := (program: ProgramWide, statement: Statement) ->
+visit_block := (o: Pass, block: Block): void ->
+  visit_statement o, statement for statement in block.statements
+  visit o, value if value := block.value
+
+visit_statement := (o: Pass, statement: Statement) ->
   case statement
-    when Let then visit(program, statement.value)
-    when Discard then visit(program, statement.value)
+    when Let then hold(o, statement.variable, statement.value)
+    when Discard then visit(o, statement.value)
     when Assign
       { target, value } := statement
       case target
         when Item
           # The object and the index are read while the value, and the default, are evaluated.
           later := [value, present(target.default)...]
-          borrow_all program, [target.object, target.index], later
-          visit program, default if default := target.default
-        when Field then visit(program, target.object)
+          borrow_all o, [target.object, target.index], later
+          visit o, default if default := target.default
+        when Field then visit(o, target.object)
         when Read then pass
-      visit program, value
+      visit o, value
     when While
-      visit program, statement.condition
-      visit_block program, statement.body
+      visit o, statement.condition
+      visit_block o, statement.body
     when For
-      visit program, part for part in source_parts(statement.source)
-      visit_block program, statement.body
+      { source, variable } := statement
+      visit o, part for part in source_parts(source)
+      variable.borrowed = borrows_items(o, source)
+      visit_block o, statement.body
 
 # Marks what the expression's consumers borrow in it, and in what it is made of.
-visit := (program: ProgramWide, expression: Expr): void ->
+visit := (o: Pass, expression: Expr): void ->
   case expression
     when Call
       { arguments } := expression
       if reads_arguments(expression)
-        borrow_all program, arguments, []
+        borrow_all o, arguments, []
       else
-        visit program, argument for argument in arguments
+        visit o, argument for argument in arguments
     when Item
       { object, index, default } := expression
       later := present(default)
-      borrow_all program, [object, index], later
-      visit program, default if default
+      borrow_all o, [object, index], later
+      visit o, default if default
     when Slice
       { object, start, end } := expression
       parts := [object, present(start)..., present(end)...]
-      borrow_all program, parts, []
-    when FilledArray then borrow_all(program, [expression.length, expression.value], [])
-    when Present then borrow(program, expression.value, [], true)
-    when Holds then borrow(program, expression.value, [], true)
-    when Field then borrow(program, expression.object, [], true)
+      borrow_all o, parts, []
+    when FilledArray then borrow_all(o, [expression.length, expression.value], [])
+    when Present then borrow(o, expression.value, [], true)
+    when Holds then borrow(o, expression.value, [], true)
+    when Field then borrow(o, expression.object, [], true)
     when Property
       # A String's bytes are the String itself, which passes on owned.
       if expression.property == STRING_BINARY
-        visit program, expression.object
+        visit o, expression.object
       else
-        borrow program, expression.object, [], true
+        borrow o, expression.object, [], true
     else
-      visit program, child for child in children_of(expression)
-      visit_block program, block for block in blocks_of(expression)
+      visit o, child for child in children_of(expression)
+      visit_block o, block for block in blocks_of(expression)
+
+# Marks the variable borrowed, with its value, where the variable can hold the value as it is for
+# its whole scope: a const, of a value that is borrowable from no var, which any statement of the
+# scope may assign, in code that does not suspend.
+hold := (o: Pass, variable: Var, value: Expr) ->
+  holds := not o.suspends and not variable.mutable and not variable.weak and variable.global == nil
+  if holds and is_borrowable(o.program, value, nil, false)
+    mark_borrowed value
+    variable.borrowed = true
+  else
+    visit o, value
+
+# Whether a loop over the source borrows its items, which stay in the array for the whole loop, as
+# the loop holds the array: an array of a type whose items no code of the program takes out, in code
+# that does not suspend.
+borrows_items := (o: Pass, source: ForSource) ->
+  sequence := source as SequenceSource else return false
+  array := sequence.sequence.type as ArrayType else return false
+  not o.suspends and not are_items_taken(o.program, array)
 
 # Whether the call only reads its arguments: every callee but a builtin method that takes its
 # object over (see takes_object).
@@ -92,23 +120,23 @@ reads_arguments := (call: Call) ->
 
 # Borrows each operand that it can, which the consumer reads while the operands after it, and
 # `later`, are evaluated. What each of them assigns is found once, from the last.
-borrow_all := (program: ProgramWide, operands: Expr[], later: Expr[]) ->
+borrow_all := (o: Pass, operands: Expr[], later: Expr[]) ->
   var assigned = assigned_in(later)
   assigned_after: Var[][] = [[] for _ in operands]
   for i in 0..operands.length reversed
     assigned_after[i] = assigned
     assigned = [assigned..., assigned_in([operands[i]])...]
   for operand at i in operands
-    borrow program, operand, assigned_after[i], false
+    borrow o, operand, assigned_after[i], false
 
 # Marks the operand borrowed if it can be, with what it reads of; and what it is made of otherwise.
 # `assigned` are the variables that the code evaluated while the operand is used assigns. One
 # `in_place` is used before any code of the program runs.
-borrow := (program: ProgramWide, operand: Expr, assigned: Var[], in_place: Bool) ->
-  if is_borrowable(program, operand, assigned, in_place)
+borrow := (o: Pass, operand: Expr, assigned: Var[], in_place: Bool) ->
+  if is_borrowable(o.program, operand, assigned, in_place)
     mark_borrowed operand
   else
-    visit program, operand
+    visit o, operand
 
 # Marks the read borrowed, with the object that it reads a field or an item of.
 mark_borrowed := (operand: Expr): void ->
@@ -127,7 +155,7 @@ mark_borrowed := (operand: Expr): void ->
 # borrowable in turn, that keeps its value as long as its object lives, or any field `in_place`; or
 # an array's item, of an array that is borrowable, that no code of the program takes out of an array
 # of its type, not in place, as the index may run code.
-is_borrowable := (program: ProgramWide, operand: Expr, assigned: Var[], in_place: Bool): Bool ->
+is_borrowable := (program: ProgramWide, operand: Expr, assigned: Var[]?, in_place: Bool): Bool ->
   case operand
     when Read then keeps_variable(operand.variable, assigned)
     when Field
@@ -140,19 +168,20 @@ is_borrowable := (program: ProgramWide, operand: Expr, assigned: Var[], in_place
       return false if operand.default != nil
       array := operand.object.type as ArrayType else return false
       return false if are_items_taken(program, array)
-      while_index := [assigned..., assigned_in([operand.index])...]
+      while_index := assigned then [assigned..., assigned_in([operand.index])...]
       is_borrowable(program, operand.object, while_index, false)
     else false
 
-# Whether the variable keeps its value while `assigned` are assigned: one that is not weak, whose
-# object may go, and not a var, but a var that no closure captures and that is not top-level, which
-# only its own function assigns, that is not among them. A top-level const keeps its value until the
-# program ends, when each value is unset before it is released.
-keeps_variable := (variable: Var, assigned: Var[]) ->
+# Whether the variable keeps its value while `assigned` are assigned, or for a whole scope where
+# they are nil: one that is not weak, whose object may go, and not a var, but a var that no closure
+# captures and that is not top-level, which only its own function assigns, that is not among them.
+# A top-level const keeps its value until the program ends, when each value is unset before it is
+# released.
+keeps_variable := (variable: Var, assigned: Var[]?) ->
   return false if variable.weak
   return true unless variable.mutable
   return false if variable.shared or variable.global != nil
-  variable not in assigned
+  assigned != nil and variable not in assigned
 
 # The field of a class or a struct that the read reads as it is held: not weak, nor narrowed to a
 # member of a union in a box, which the read takes out. The codegen before Core borrowed no such

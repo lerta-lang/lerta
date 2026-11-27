@@ -38,11 +38,14 @@ export emit_for := (e: Emitter, statement: For) ->
       { iter } := source
       item := iterable_item(iter.type)!
       generate_iter_loop g, emit(e, iter), iter.type, definer(item, true), body
+    # A loop that borrows its items (see the ownership pass) neither retains nor releases them.
     when SequenceSource
       { type } := source.sequence
       sequence := emit(e, source.sequence)
-      item_at := (place: String) -> emit_sequence_get(g.ir, sequence, place, type)
-      generate_sequence_loop g, sequence, type, definer(iterable_item(type)!, true), body, item_at
+      owned := not statement.variable.borrowed
+      item_at := (place: String) -> emit_sequence_get(g.ir, sequence, place, type, owned)
+      define_item := definer(iterable_item(type)!, owned)
+      generate_sequence_loop g, sequence, type, define_item, body, item_at
 
 # The source is evaluated first, then the closures, which capture the values they see then, while
 # the source is held. The Iter is made before the traversal of a source Iter starts, which may

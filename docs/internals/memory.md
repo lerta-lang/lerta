@@ -55,7 +55,10 @@ A value is borrowed only by these consumers, which read it:
   - not a `weak` field, nor one narrowed to a member of a union in a box, nor a field of a union or an anonymous struct.
 - **An array's item**, from an array that is borrowed, where no code of the program takes out an item of an array of its type, by `xs[i] = x` or `pop`, which `truncate` calls, called directly or through an interface value that the array converts to (`are_items_taken`, which the checker records as it checks each instance of a generic function). The item then stays in its array as long as the array lives.
 
-Not borrowed: a value converted to another type, which the conversion makes anew, and any operand of a consumer that takes it over, as a constructor, an array literal, a `let` or a `return` do. The codegen before Core also held a `const` initialized by a borrowed value borrowed for its scope, and the variable of a `for` over an array; the ownership pass is to do so too.
+- **A `const` initialized by a borrowed value** holds it borrowed for its whole scope (`hold`), which does not release it, where the value is borrowed from no `var`, which any statement of the scope may assign, and the code does not suspend, as what it is borrowed from may change while the code waits. Reading the `const`, as returning or capturing it, retains it as reading any local does.
+- **The variable of a `for` over an array** borrows each item, which the loop neither retains nor releases (`borrows_items`), where no code of the program takes out an item of an array of its type and the code does not suspend; the loop holds the array.
+
+Not borrowed: a value converted to another type, which the conversion makes anew, and any operand of a consumer that takes it over, as a constructor, an array literal, a `let` or a `return` do.
 
 ## Leak checking
 
