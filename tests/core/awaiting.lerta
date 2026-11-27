@@ -1,0 +1,121 @@
+# The Core of functions that settle Promises and of `await` that dump-core prints (see
+# tests/cli/dump_core_awaiting.args), which the tests below run.
+import assert_rejects, describe, run_tests, test from '../lib/test'
+import sleep from 'std:time'
+
+# A function that awaits, one that settles its Promise without awaiting, and one of no value.
+doubled := (n: Int) ->
+  await sleep(0)
+  n * 2
+
+settled := (n: Int): Promise<String> -> "settled #{n}"
+
+converted := (n: Int): Promise<Int?> ->
+  return nil if n < 0
+  n
+
+counted := (log: Int[]): Promise ->
+  return if log.length > 1
+  log.push 1
+
+# Parameters, `@` and captures read after the body waits, which holds them.
+class Box
+  args
+    text: String
+
+  later := (suffix = '?') ->
+    await sleep(0)
+    @text + suffix
+
+captured_later := (word: String) ->
+  read := ->
+    await sleep(0)
+    word + '!'
+  read
+
+# A local function that sees itself and awaits, a var that a literal changes across a wait, and an
+# await in a branch that may not run.
+# The closure of the local function, returned, is held by its calls alone.
+counting_down := (step: Int) ->
+  down := (k: Int): Promise<Int> ->
+    return 0 if k == 0
+    await sleep(0)
+    step + await down(k - 1)
+  down
+
+shared_var := ->
+  var total = 1
+  add := (n: Int) ->
+    await sleep(0)
+    total += n
+  await add(2)
+  await add(3)
+  total
+
+maybe := (word: String?) -> word else await settled(0)
+
+# An await whose rejection a try catches, and a finally after a wait.
+rejecting := (n: Int): Promise<Int> -> throw ValueError("rejected #{n}")
+
+caught := (n: Int) ->
+  try
+    await rejecting(n)
+  catch error: ValueError
+    error.message.count()
+
+returned := (log: String[]) ->
+  try
+    await sleep(0)
+    return 1 if log.is_empty()
+  finally
+    log.push 'finally'
+  2
+
+finished := (log: String[]) ->
+  try
+    await sleep(0)
+    log.push 'body'
+  finally
+    log.push 'finally'
+
+describe 'functions that settle Promises', ->
+  test 'by awaiting or not', ->
+    assert await doubled(2) == 4
+    assert await settled(3) == 'settled 3'
+    assert await converted(4) == 4
+    assert await converted(-1) == nil
+
+  test 'of no value', ->
+    log: Int[]
+    await counted(log) for _ in 0..3
+    assert log.length == 2
+
+  test 'that throw', -> await assert_rejects(ValueError('rejected 1'), rejecting(1))
+
+describe 'what the body holds across a wait', ->
+  test 'its object and parameters', ->
+    assert await Box('a').later('b') == 'ab'
+    assert await Box('a').later() == 'a?'
+
+  test 'its captures', -> assert await captured_later('w')() == 'w!'
+
+  test 'its closure, which it calls', -> assert await counting_down(2)(3) == 6
+
+  test 'a var that a literal changes', -> assert await shared_var() == 6
+
+  test 'an await in a branch', ->
+    assert await maybe('w') == 'w'
+    assert await maybe(nil) == 'settled 0'
+
+describe 'awaits in trys', ->
+  test 'whose rejection is caught', -> assert await caught(1) == 10
+
+  test 'with a finally after a wait', ->
+    log: String[]
+    await finished(log)
+    assert log == ['body', 'finally']
+    returned_log: String[]
+    assert await returned(returned_log) == 1
+    assert returned_log == ['finally']
+
+await run_tests()

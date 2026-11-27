@@ -27,7 +27,8 @@ from './values'
 import boolean, bound, negation, value_block from './nodes'
 import lower_condition, lower_if from './statement'
 import
-  bool_type, inner_of, IterType, is_kind, never_type, OptionalType, settles_into, Type, UnionType
+  bool_type, inner_of, IterType, is_kind, never_type, OptionalType, PromiseType, settles_into, Type,
+  UnionType
 from '../types'
 
 # The expression's value, converted where it is used.
@@ -122,6 +123,13 @@ lower_value := (l: Lowering, written: Expression): core.Expr ->
     when Case then lower_case(l, expression, type)
     when Throw then lower_throw(l, expression, type)
     when Try then lower_try(l, expression, type)
+    when Await
+      # An operand that never gives a value is not a Promise.
+      promise := lower_expression(l, expression.operand)
+      if promise.type is PromiseType
+        core.Await(type, position, promise)
+      else
+        promise
     else unsupported(kind_name(expression))
 
 # What lowering does not lower yet, by its kind.
@@ -129,7 +137,6 @@ kind_name := (expression: Expression) ->
   case expression
     when RegexLiteral then 'regex'
     when Yield then 'yield'
-    when Await then 'await'
     else 'expression'
 
 # `x else y`: the value, held by a variable, where it is not nil, read narrowed, and otherwise the

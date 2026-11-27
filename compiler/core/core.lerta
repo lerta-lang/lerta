@@ -9,7 +9,7 @@ import Instance from '../checker/generics'
 import Itab from '../checker/interface_values'
 import ExtensionSource, InterfaceMethod, OwnMethod, UnionMethod from '../checker/methods'
 import FunctionReference, TopLevelValue from '../checker/references'
-import FunctionType, Type from '../types'
+import FunctionType, PromiseType, Type from '../types'
 
 # A variable, which nodes refer to as an object rather than by its name: a parameter, `@` among
 # them, a local, or a top-level value of a module.
@@ -39,6 +39,14 @@ export class Function
     captures: Var[]
     itself: Var?
     body: Block
+
+    # Whether the function returns a Promise that its body settles with what it returns.
+    settles: Bool
+
+# What the body of a function of the type returns: its result, or the value of the Promise that it
+# settles.
+export body_result := (type: FunctionType, settles: Bool) ->
+  settles then (type.result as PromiseType!).value else type.result
 
 # Statements in order and the value that they end with, if any, in a scope of their own: the
 # variables that they declare are released at its end.
@@ -388,6 +396,13 @@ export class Try
     type: Type
     position: Position?
 
+# The value of the Promise, which the body waits for if it is pending; its exception is thrown.
+export class Await
+  args
+    promise: Expr
+    type: Type
+    position: Position?
+
 # `break` or `continue` of the innermost loop.
 export class Jump
   args
@@ -397,7 +412,8 @@ export class Jump
 
 export type Expr =
   Constant | Text | Nil | Read | Call | Convert | Present | Holds | Cast | Unwrap | Operate
-  Unary | Do | If | Return | Jump | Throw | Try | Field | Property | InterfaceRead | Construct
+  Unary | Do | If | Return | Jump | Throw | Try | Await | Field | Property | InterfaceRead
+  Construct
   Concat
   MakeArray | FilledArray | MakeMap | MakeValues | Item | Slice | Closure | FunctionValue
 

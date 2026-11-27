@@ -2,13 +2,14 @@
 # written: every node gives its value owned, and every operand that a node only reads is held while
 # the later ones are evaluated and released after the node.
 import
-  Assign, Block, BuiltinProperty, Call, Cast, Closure, Concat, Constant, Construct, Convert,
-  Discard, Do, Expr, Field, For, Function, FunctionValue, Holds, If, InterfaceRead, Item, Jump, Let,
-  FilledArray, MakeArray, MakeMap, MakeValues, Nil, Operate, Present, Property, Read, Return, Slice,
-  Statement, Text, Throw, Try, Unary, Unwrap, Var, While
+  Assign, Await, Block, body_result, BuiltinProperty, Call, Cast, Closure, Concat, Constant,
+  Construct, Convert, Discard, Do, Expr, Field, For, Function, FunctionValue, Holds, If,
+  InterfaceRead, Item, Jump, Let, FilledArray, MakeArray, MakeMap, MakeValues, Nil, Operate,
+  Present, Property, Read, Return, Slice, Statement, Text, Throw, Try, Unary, Unwrap, Var, While
 from '../core/core'
 import Position from '../ast'
 import emit_length from './array'
+import emit_await_owned from './awaiting'
 import emit_cast, emit_member_test from './cast'
 import emit_call, emit_construct from './emit_call'
 import emit_captures, emit_closure_node from './emit_closure'
@@ -32,7 +33,7 @@ import CellSlot, CodegenLocal, Generator, located_value, SlotLocal, ValueLocal f
 import emit_interface_read, emit_interface_value from './interface'
 import emit_if_else, IrBuilder from './ir_builder'
 import emit_adapter_iter from './iter'
-import binary_constant, emit_release_value from './lerta_ir'
+import binary_constant, emit_release_value, emit_retain_value from './lerta_ir'
 import emit_box_value, emit_narrowed_owned, read_local from './local'
 import emit_map_length from './map'
 import apply_binary, invert, negate from './operator'
@@ -42,7 +43,9 @@ import throw_if, UNWRAPPED_NIL from './runtime_errors'
 import release_scope, store_in_slot from './statement'
 import emit_binary_length, emit_extend from './string'
 import scalar_operand from './scalar'
-import inner_of, InterfaceType, is_kind, is_one_of_kinds, IterType, Type, void_type from '../types'
+import
+  inner_of, InterfaceType, is_kind, is_one_of_kinds, IterType, PromiseType, Type, void_type
+from '../types'
 
 # The emission of one function: where its variables are, which the generator's scopes hold too, so
 # that a jump or an exception out of a scope releases them.
@@ -52,21 +55,33 @@ export class Emitter
   locals: Map<Var, CodegenLocal> = Map()
   var count = 0
 
-# The body of the function, whose parameters, borrowed, are SSA values; `@` is `%this`.
+# The body of the function, whose parameters, borrowed, are SSA values, held in slots by a
+# coroutine; `@` is `%this`.
 export emit_function_body := (g: Generator, function: Function) ->
   e := Emitter(g)
   emit_assume_no_exception g.ir
   g.locals.push()
-  if this := function.this
-    e.locals[this] = ValueLocal(operand: '%this', type: this.type)
-  for param at i in function.params
-    e.locals[param] = ValueLocal(operand: "%p#{i}", type: param.type)
+
+  # A coroutine's body may run after its call returns, so it holds its parameters, its object and
+  # its closure, if it has captures or sees itself; a closure of neither is static.
+  holds := g.coroutine != nil
+  bind := (variable: Var, operand: String) ->
+    unless holds
+      e.locals[variable] = ValueLocal(operand, type: variable.type)
+      return
+    emit_retain_value g.ir, operand, variable.type
+    define e, variable, store_in_slot(g, operand, variable.type)
+  bind this, '%this' if this := function.this
+  bind param, "%p#{i}" for param at i in function.params
+  if holds and (function.itself != nil or not function.captures.is_empty())
+    emit_retain_value g.ir, '%closure', function.type
+    g.locals.define '(closure)', store_in_slot(g, '%closure', function.type)
   emit_captures e, function
   body := function.body
   emit_statements e, body.statements
   if value := body.value
     emit_return g, emit(e, value), value.type
-  else if is_kind(function.type.result, 'void')
+  else if is_kind(body_result(function.type, function.settles), 'void')
     emit_return g, '', void_type
   else
     g.ir.emit 'unreachable'
@@ -222,6 +237,9 @@ emit_node := (e: Emitter, expression: Expr): String ->
       'poison'
     when Throw then emit_throw_node(e, expression)
     when Try then emit_try_node(e, expression)
+    when Await
+      { promise } := expression
+      emit_await_owned(g, emit(e, promise), (promise.type as PromiseType!).value)
     when Jump
       loop := g.loops.last()!
       is_break := expression.kind == BREAK
