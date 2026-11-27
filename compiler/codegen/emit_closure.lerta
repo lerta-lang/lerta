@@ -3,12 +3,12 @@ import Captured, Closure, Function from '../core/core'
 import
   emit_capture_pointer, emit_closure, emit_local_closure, emit_static_closure, slot_of_capture
 from './closure'
-import Emitter, local_of from './emit'
+import Emitter, local_of, weakened from './emit'
 import closure_name, closure_symbol from './function'
 import CellSlot, SlotLocal, ValueLocal from './generator'
 import access_tag, emit_cell_pointer from './heap_object'
 import emit_retain from './lerta_ir'
-import read_borrowed, read_local from './local'
+import held_value, read_borrowed, read_local from './local'
 
 # The closure of the literal's code. It takes over the values it captures, owned, and a reference
 # to each cell; one on the stack borrows them all, as they outlive it.
@@ -30,18 +30,25 @@ export emit_closure_node := (e: Emitter, closure: Closure) ->
     return emit_local_closure(ir, symbol, slots, operands)
   emit_closure(ir, symbol, closure_name(g), slots, operands)
 
+# A shared var is captured as its cell, a weak local as its box, and the object of a weak capture as
+# a box of it.
 captured := (e: Emitter, capture: Captured, on_stack: Bool) ->
   { variable, type } := capture
   local := local_of(e, variable)
-  unless variable.shared
-    return
-      if on_stack
-        read_borrowed(e.g, local, type)
-      else
-        read_local(e.g, local, type)
-  { cell } := (local as SlotLocal!).cell!
-  emit_retain e.g.ir, cell unless on_stack
-  cell
+  if variable.shared
+    { cell } := (local as SlotLocal!).cell!
+    emit_retain e.g.ir, cell unless on_stack
+    return cell
+  if local.weak
+    box := held_value(e.g, local)
+    emit_retain e.g.ir, box
+    return box
+  if capture.weak
+    return weakened(e.g, read_local(e.g, local, type), type)
+  if on_stack
+    read_borrowed(e.g, local, type)
+  else
+    read_local(e.g, local, type)
 
 # The function's captures, which it reads from its closure, `%closure`, which holds them: a value,
 # or the cell that a shared var lives in. Its `itself` is the closure.
@@ -58,8 +65,13 @@ export emit_captures := (e: Emitter, function: Function) ->
     e.locals[variable] =
       if variable.shared
         cell := CellSlot(cell: value, is_owned: false)
-        SlotLocal type, cell, is_var: true, pointer: emit_cell_pointer(ir, type, value)
+        SlotLocal
+          type
+          cell
+          is_var: true
+          weak: variable.weak
+          pointer: emit_cell_pointer(ir, type, value)
       else
-        ValueLocal type, operand: value
+        ValueLocal type, weak: variable.weak, operand: value
   if itself := function.itself
     e.locals[itself] = ValueLocal(operand: '%closure', type: itself.type)

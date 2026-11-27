@@ -8,16 +8,17 @@ import Lowering, type_of, unsupported from './lower'
 
 # The closure of the literal, which reads the values that it captures, here, and holds the cells of
 # the vars. One that is `local` never outlives the call that makes it, and is on the stack, unless
-# it yields or settles a Promise, whose Iter or Promise holds it.
+# it yields or settles a Promise, whose Iter or Promise holds it, or it holds a weak box.
 export lower_closure := (l: Lowering, literal: FunctionLiteral, local: Bool): core.Expr ->
-  unsupported 'weak function literal' if literal.weak
   captures := [
     for capture in l.facts.captures[literal]!
-      unsupported 'weak capture' if capture.is_weak
-      core.Captured(type: capture.type, variable: captured(l, capture))
+      core.Captured(type: capture.type, variable: captured(l, capture), weak: capture.is_weak)
   ]
   is_coroutine := literal.yields or settles_promise(l.facts, literal)
-  on_stack := local and not is_coroutine
+
+  # A weak capture holds a box, which the closure owns.
+  is_weak := captures.any((capture) -> capture.weak)
+  on_stack := local and not is_coroutine and not is_weak
   core.Closure(literal, captures, on_stack, type: type_of(l, literal), position: literal.position)
 
 # A literal that captures two locals of one name keeps one of them alone (see docs/issues.md).

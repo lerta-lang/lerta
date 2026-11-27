@@ -338,8 +338,8 @@ default_changing := (map: Map<String, Int>) ->
   map['a', default: added(map)] += 1
   map
 
-# What is not lowered yet: an assignment to a weak field, and an update through the method that
-# an operator calls.
+# Assignments to weak fields, and what is not lowered yet: an update of a map's value with a
+# default through the method that an operator calls.
 struct Money
   cents: Int
 
@@ -360,6 +360,20 @@ orphaned := ->
   child := Node()
   child.parent = Node()
   child.parent == nil
+
+class Tree
+  root := Node()
+
+parented_later := (child: Node, parent: Node) ->
+  attach := -> child.parent = parent
+  attach()
+  child.parent == parent
+
+unparented := (tree: Tree, parent: Node) ->
+  tree.root.parent = parent
+  attached := tree.root.parent == parent
+  tree.root.parent = nil
+  (attached, tree.root.parent == nil)
 
 overflow := ArithmeticError('integer overflow')
 
@@ -504,10 +518,14 @@ describe 'assignments to values of maps', ->
     assert changed_map({ 'a': 7, 'c': 1 }) == { 'b': 1 }
     assert default_changing(Map()) == { 'other': 5, 'a': 1 }
 
-describe 'what is not lowered yet', ->
-  test 'runs as before', ->
+describe 'assignments to weak fields', ->
+  test 'of an object, of one that goes, and of nil', ->
     assert attached(Node(), Node())
     assert orphaned()
-    assert paid(Map()) == 5
+    assert unparented(Tree(), Node()) == (true, true)
+
+  test 'through a closure', -> assert parented_later(Node(), Node())
+
+describe 'what is not lowered yet', -> test('runs as before', -> assert(paid(Map()) == 5))
 
 await run_tests()

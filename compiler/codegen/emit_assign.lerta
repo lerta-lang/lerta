@@ -3,8 +3,8 @@
 import Assign, Field, Item, Read from '../core/core'
 import field_tag from './alias_tags'
 import emit_checked_items, emit_get_from, emit_is_out_of_range, emit_set_in from './array'
-import combine, field_place from './assignment'
-import Emitter, emit, local_of, reading_all from './emit'
+import combine, field_place, is_weak_field from './assignment'
+import Emitter, emit, local_of, reading_all, weakened from './emit'
 import emit_exception_check_if, holding, while_holding from './exceptions'
 import SlotLocal from './generator'
 import emit_branch from './ir_builder'
@@ -22,14 +22,21 @@ export emit_assign := (e: Emitter, statement: Assign): void ->
   case target
     when Read
       slot := local_of(e, target.variable) as SlotLocal!
-      assign_at e, statement, slot_pointer(g, slot), slot.type, slot_tag(ir, slot)
+      pointer := slot_pointer(g, slot)
+      if slot.weak
+        assign_weak e, statement, pointer, slot.type
+      else
+        assign_at e, statement, pointer, slot.type, slot_tag(ir, slot)
     when Field
       { object, name, type } := target
       operand := emit(e, object)
       object_type := object.type
       pointer := field_place(g, operand, object_type, name)
       while_holding g, operand, object_type, ->
-        assign_at e, statement, pointer, type, field_tag(ir, type)
+        if is_weak_field(g, object_type, name)
+          assign_weak e, statement, pointer, type
+        else
+          assign_at e, statement, pointer, type, field_tag(ir, type)
       emit_release ir, operand
     when Item
       reading_all e, [target.object, target.index], (operands) ->
@@ -39,6 +46,16 @@ export emit_assign := (e: Emitter, statement: Assign): void ->
         else
           assign_item e, statement, object, index, target.type
         ''
+
+# A weak variable or field takes the box of the new value's object, and releases its old box; only
+# `=` applies, to an optional class's object.
+assign_weak := (e: Emitter, statement: Assign, pointer: String, type: Type) ->
+  assert statement.operator == '='
+  ir := e.g.ir
+  box := weakened(e.g, emit(e, statement.value), type)
+  replaced := ir.load('ptr', pointer)
+  ir.store 'ptr', box, pointer
+  emit_release ir, replaced
 
 # The value is evaluated first, and then, for `+=` and so on, the old value is loaded, which sees
 # what the value did to the target. The target's reference to the old value passes to `combine`,

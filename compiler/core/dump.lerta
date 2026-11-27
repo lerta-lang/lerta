@@ -52,6 +52,8 @@ write_function := (
     write_variables d, 'captures', function.captures, inner
     if itself := function.itself
       write_variables d, 'itself', [itself], inner
+    if held := function.held_this
+      write_variables d, 'holds', [held], inner
     write_block d, function.body, inner
   catch error: Unsupported
     d.lines.push "#{indent}function #{name}: not lowered: #{error.message}"
@@ -62,7 +64,8 @@ write_variables := (d: Dump, name: String, variables: Var[], indent: String) ->
 
 variable_text := (variable: Var) ->
   shared := variable.shared then 'shared ' else ''
-  "#{shared}#{variable.name}: #{format_type(variable.type)}"
+  weak := variable.weak then 'weak ' else ''
+  "#{shared}#{weak}#{variable.name}: #{format_type(variable.type)}"
 
 write_block := (d: Dump, block: Block, indent: String): void ->
   for statement in block.statements
@@ -254,7 +257,11 @@ write_expression := (d: Dump, expression: Expr, indent: String): void ->
     when Closure
       line expression.on_stack then 'closure on stack' else 'closure'
       for capture in expression.captures
-        cell := capture.variable.shared then 'cell ' else ''
+        cell :=
+          case
+            when capture.variable.shared then 'cell '
+            when capture.weak then 'weak '
+            else ''
         d.lines.push "#{inner}capture #{cell}#{capture.variable.name}: #{format_type(capture.type)}"
       write_function d, expression.literal, nil, '<anonymous>', inner
     when FunctionValue then line("function value #{expression.reference.name}")

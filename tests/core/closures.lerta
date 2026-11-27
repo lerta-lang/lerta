@@ -326,17 +326,107 @@ apply_float := (f: (Float) -> Float, x: Float) -> f(x)
 
 rooted := -> apply_float(sqrt, 16.0)
 
-# Functions generated without Core: a weak literal's and a function that yields, whose closure Core
-# makes.
+# A weak literal, called while its object lives and once it is gone, and one nested in it, which
+# captures its `@` held, on the stack; weak locals, one captured two literals deep, and a weak var
+# that a literal assigns.
 class Clock
   var ticks = 0
+  var on_tick: (() -> void)?
+
+  raise := -> run_twice weak -> @ticks += 1
+
+  init := -> @on_tick = weak -> @ticks += 1
 
   tick_twice := ->
-    tick := weak -> @ticks += 1
+    tick := weak ->
+      add := -> @ticks += 1
+      add()
     tick()
     tick()
     @ticks
 
+late_tick := ->
+  clock := Clock()
+  tick := clock.on_tick!
+  tick()
+  ticked := clock.ticks
+  clock.on_tick = nil
+  (tick, ticked)
+
+# A weak literal passed as an argument, run while its object lives.
+run_twice := (f: () -> void) ->
+  f()
+  f()
+
+argued := ->
+  clock := Clock()
+  clock.raise()
+  clock.ticks
+
+weakly_held := ->
+  clock := Clock()
+  weak held := clock
+  weak var current: Clock? = clock
+  read := -> current?.ticks else -1
+  before := (held?.ticks else -1, read())
+  current = nil
+  (before, read())
+
+gone_weakly := ->
+  weak held := Clock()
+  held == nil
+
+deeply_held := ->
+  clock := Clock()
+  weak held := clock
+  outer := ->
+    inner := -> held?.ticks else -1
+    inner()
+  outer()
+
+reassigned_weakly := ->
+  weak var current: Clock?
+  kept := Clock()
+  point := -> current = kept
+  point()
+  pointed := current != nil
+  drop := -> current = Clock()
+  drop()
+  (pointed, current == nil)
+
+# A closure of a weak local called once the object is gone, a weak local in a function that
+# yields, a weak var assigned itself and narrowed, a weak literal nested in a weak one, and one that
+# captures a local and a shared var besides `@`.
+outliving := ->
+  weak held := Clock()
+  -> held?.ticks else -1
+
+yielded_weakly := (clock: Clock) ->
+  weak held := clock
+  yield held?.ticks else -1
+  yield held?.ticks else -1
+
+narrowed_weakly := ->
+  clock := Clock()
+  weak var held: Clock? = clock
+  held = held
+  alive.ticks += 5 if alive := held
+  held?.ticks else -1
+
+class Gauge
+  var level = 0
+
+  raise_twice := (step: Int) ->
+    var raised = 0
+    outer := weak ->
+      inner := weak -> @level += step
+      inner()
+      raised += 1
+    outer()
+    outer()
+    (@level, raised)
+
+# Functions that yield or settle a Promise, whose closures Core makes.
 yielding := (n: Int) ->
   var seen = 0
   ->
@@ -472,8 +562,24 @@ describe 'functions as values', ->
     assert converted_value(2) == -2
     assert generic_value(9) == 9
 
-describe 'literals generated without Core', ->
-  test 'that are weak', -> assert Clock().tick_twice() == 2
+describe 'weak literals and locals, and literals that yield or settle a Promise', ->
+  test 'that are weak', ->
+    assert Clock().tick_twice() == 2
+    (tick, ticked) := late_tick()
+    assert ticked == 1
+    tick()
+    assert argued() == 2
+
+  test 'of weak locals and of a weak var captured', ->
+    assert weakly_held() == ((0, 0), -1)
+    assert gone_weakly()
+    assert deeply_held() == 0
+    assert reassigned_weakly() == (true, true)
+    assert outliving()() == -1
+    clock := Clock()
+    assert [n for n in yielded_weakly(clock)] == [0, 0]
+    assert narrowed_weakly() == 5
+    assert Gauge().raise_twice(2) == (4, 2)
 
   test 'that yield or settle a Promise, whose closures Core makes', ->
     assert [x for x in yielding(5)()] == [5, 6]

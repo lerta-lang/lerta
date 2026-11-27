@@ -32,12 +32,12 @@ import
   emit_assume_no_exception, holding, leave_scopes, pop_temporaries, push_temporary
 from './exceptions'
 import emit_intrinsic_value, wrapped_type from './expression'
-import emit_return, emit_settling_closure from './function'
+import emit_return, emit_settling_closure, emit_weak_this, weak_box_of from './function'
 import CellSlot, CodegenLocal, Generator, located_value, SlotLocal, ValueLocal from './generator'
 import emit_interface_read, emit_interface_value from './interface'
 import emit_if_else, IrBuilder from './ir_builder'
 import emit_adapter_iter from './iter'
-import binary_constant, emit_release_value, emit_retain_value from './lerta_ir'
+import binary_constant, emit_release, emit_release_value, emit_retain_value from './lerta_ir'
 import emit_box_value, emit_narrowed_owned, read_local from './local'
 import emit_map_length from './map'
 import apply_binary, invert, negate from './operator'
@@ -81,6 +81,8 @@ export emit_function_body := (g: Generator, function: Function) ->
     emit_retain_value g.ir, '%closure', function.type
     g.locals.define '(closure)', store_in_slot(g, '%closure', function.type)
   emit_captures e, function
+  if held := function.held_this
+    hold_weak_this e, function, held
   emit_suspend g if function.yields
   body := function.body
   emit_statements e, body.statements
@@ -127,19 +129,30 @@ emit_statement_node := (e: Emitter, statement: Statement): void ->
 at := (e: Emitter, position: Position?, body: () -> String) ->
   position then located_value(e.g, position, body) else body()
 
+# A weak variable holds the weak box of the value's object, not the object.
 emit_let := (e: Emitter, statement: Let) ->
   g := e.g
   { variable } := statement
-  value := emit(e, statement.value)
-  { type, mutable } := variable
+  { type, mutable, weak } := variable
+  value :=
+    if weak
+      weakened g, emit(e, statement.value), type
+    else
+      emit e, statement.value
   local: SlotLocal =
     if variable.shared
       cell := emit_cell(g.ir, type, value)
       owned := CellSlot(cell, is_owned: true)
-      { type, is_var: mutable, cell: owned, pointer: emit_cell_pointer(g.ir, type, cell) }
+      { type, weak, is_var: mutable, cell: owned, pointer: emit_cell_pointer(g.ir, type, cell) }
     else
-      { type, is_var: mutable, pointer: store_in_slot(g, value, type).pointer }
+      { type, weak, is_var: mutable, pointer: store_in_slot(g, value, type).pointer }
   define e, variable, local
+
+# The weak box of the object, owned, which is released.
+export weakened := (g: Generator, object: String, type: Type) ->
+  box := weak_box_of(g, object, type)
+  emit_release g.ir, object
+  box
 
 # Holds the variable in the innermost scope, under a name that the source cannot write.
 export define := (e: Emitter, variable: Var, local: CodegenLocal) ->
@@ -336,3 +349,8 @@ emit_property := (ir: IrBuilder, object: String, object_type: Type, property: Bu
     when ARRAY_LENGTH then released(emit_length(ir, object))
     when MAP_LENGTH then released(emit_map_length(ir, object))
     when BINARY_LENGTH then released(emit_binary_length(ir, object))
+
+# The object of a weak literal's `@`, captured as its box, held for the call (see emit_weak_this).
+hold_weak_this := (e: Emitter, function: Function, held: Var) ->
+  captured := function.captures.find((variable) -> variable.name == '@')!
+  define e, held, emit_weak_this(e.g, e.locals[captured]!)
