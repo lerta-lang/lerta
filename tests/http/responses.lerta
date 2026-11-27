@@ -1,0 +1,162 @@
+# How fetch reads a response byte by byte: where its body ends, by its content-length, by its last
+# chunk, or with the connection; the responses that go before it; its folded fields; and what it
+# rejects as malformed.
+import Client, fetch from 'std:http'
+import RawRequest, raw_server, Reply from './lib/raw_server'
+import assert_rejects, describe, run_tests, test from '../lib/test'
+
+# A server that answers each path with the text it maps it to, and closes the connection after it,
+# so that a body that ends early or with it ends there.
+raw_texts := (texts: Map<String, String | Binary>) ->
+  reply := (request: RawRequest) -> Reply(text: texts[request.line.split(' ')[1]]!, close: true)
+  raw_server(reply)
+
+describe 'fetch, of the body of a response,', ->
+  MANY_CHUNKS := "1;#{'e'.repeat(1000)}\r\nx\r\n".repeat(70)
+  NOT_UTF8: Byte[] = [0xFF]
+  OK_CHUNKED := "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n"
+
+  CHUNKED := "HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n5;x=y\r\nhello\r\nA\r\n" +
+    ", chunked!\r\n0\r\nx-trailer: t\r\n\r\n"
+  CONTINUED := "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nlink: </a>\r\n\r\n" +
+    "HTTP/1.1 201 Created\r\ncontent-length: 4\r\n\r\ndone"
+  CHUNKED_OVER_LENGTH := "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ncontent-length: 1\r\n" +
+    "\r\n3\r\nabc\r\n0\r\n\r\n"
+  NOT_UTF8_BODY := b"HTTP/1.1 200 OK\r\ncontent-length: 1\r\n\r\n" + NOT_UTF8.to_binary()
+
+  # Of a GET, the path, what the server answers and the status and the text that fetch gives.
+  read: (String, String | Binary, String)[] =
+    ('/length', "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", "200 'hello'")
+    ('/chunked', CHUNKED, "200 'hello, chunked!'")
+    ('/until-close', "HTTP/1.1 200 OK\r\n\r\nuntil the end", "200 'until the end'")
+    ('/no-content', "HTTP/1.1 204 No Content\r\ncontent-length: 5\r\n\r\n", "204 ''")
+    ('/not-modified', "HTTP/1.1 304 Not Modified\r\ncontent-length: 5\r\n\r\n", "304 ''")
+    ('/continue', CONTINUED, "201 'done'")
+    ('/space-before-extension', "#{OK_CHUNKED}3 \t;x\r\nabc\r\n0\r\n\r\n", "200 'abc'")
+    ('/chunked-over-length', CHUNKED_OVER_LENGTH, "200 'abc'")
+    ('/not-utf8', NOT_UTF8_BODY, "200 '(not UTF-8)'")
+    ('/empty-body', "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n", "200 ''")
+    ('/zeros-before-size', "#{OK_CHUNKED}00000000000000003\r\nabc\r\n0\r\n\r\n", "200 'abc'")
+    ('/many-chunks', "#{OK_CHUNKED}#{MANY_CHUNKS}0\r\n\r\n", "200 '#{'x'.repeat(70)}'")
+  TWO_LENGTHS := "HTTP/1.1 200 OK\r\ncontent-length: 5\r\ncontent-length: 5\r\n\r\nhello"
+  SWITCH := "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n\r\nframes"
+  SWITCH_AFTER_CONTINUE := "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 101 Switching Protocols\r\n\r\n"
+  LONG_TRAILER := "#{OK_CHUNKED}0\r\nx: #{'t'.repeat(65536)}\r\n\r\n"
+  GZIP := "HTTP/1.1 200 OK\r\ntransfer-encoding: gzip, chunked\r\n\r\n"
+
+  # The path, what the server answers and the message that fetch rejects it with.
+  rejected :=
+    ('/short', "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nshort", 'a response ended early')
+    ('/short-chunk', "#{OK_CHUNKED}9\r\nshort", 'a response ended early')
+    ('/bad-chunk', "#{OK_CHUNKED}zz\r\n", 'a malformed response')
+    ('/space-before-size', "#{OK_CHUNKED} 3\r\nabc\r\n0\r\n\r\n", 'a malformed response')
+    ('/space-after-size', "#{OK_CHUNKED}3 \r\nabc\r\n0\r\n\r\n", 'a malformed response')
+    ('/cr-after-size', "#{OK_CHUNKED}3\r\r\nabc\r\n0\r\n\r\n", 'a malformed response')
+    ('/chunk-without-end', "#{OK_CHUNKED}2\r\nabc\r\n", 'a malformed response')
+    # Lines of chunks that end with a lone LF, or hold a lone CR, as the server takes them.
+    ('/lf-after-size', "#{OK_CHUNKED}3\nabc\r\n0\r\n\r\n", 'a malformed response')
+    ('/lf-after-chunk', "#{OK_CHUNKED}3\r\nabc\n0\r\n\r\n", 'a malformed response')
+    ('/lf-in-trailer', "#{OK_CHUNKED}0\r\nx: t\n\r\n", 'a malformed response')
+    ('/cr-in-extension', "#{OK_CHUNKED}3;a\rb\r\nabc\r\n0\r\n\r\n", 'a malformed response')
+    ('/long-chunk-size', "#{OK_CHUNKED}1000000000000000\r\n", 'a malformed response')
+    ('/two-lengths', TWO_LENGTHS, 'a malformed response')
+    ('/short-trailer', "#{OK_CHUNKED}0\r\nx-trailer: t\r\n", 'a response ended early')
+    ('/switch', SWITCH, 'switching protocols not supported')
+    # The most digits that a size may have past its zeros.
+    ('/largest-size', "#{OK_CHUNKED}000fffffffffffffff\r\nabc", 'a response ended early')
+    ('/switch-after-continue', SWITCH_AFTER_CONTINUE, 'switching protocols not supported')
+    ('/gzip', GZIP, 'a transfer coding not supported: gzip, chunked')
+    # A line that comes to more than 64 KiB, between pieces of data.
+    ('/long-trailer-line', LONG_TRAILER, 'a malformed response')
+    ('/bad-length', "HTTP/1.1 200 OK\r\ncontent-length: +5\r\n\r\nhello", 'a malformed response')
+    ('/bad-status', "HTTP/1.1 2000 OK\r\n\r\n", 'a malformed response')
+    ('/low-status', "HTTP/1.1 099 Early\r\n\r\nHTTP/1.1 200 OK\r\n\r\n", 'a malformed response')
+    ('/bad-version', "HTTP/2 200 OK\r\n\r\n", 'a malformed response')
+    ('/bad-field', "HTTP/1.1 200 OK\r\nno colon\r\n\r\n", 'a malformed response')
+    ('/no-head', '', 'the connection closed before a response')
+
+  # A response of 1xx goes before the one that fetch gives.
+  test 'ends as its framing says, and has none for 204 and 304', ->
+    texts: Map<String, String | Binary>
+    texts[path] = text for (path, text, _) in read
+    server := raw_texts(texts)
+    client := Client()
+    for (path, _, expected) in read
+      response := await client.fetch(server.url(path))
+      assert
+        "#{path}: #{response.status} '#{(await response.text()) else '(not UTF-8)'}'" ==
+          "#{path}: #{expected}"
+    client.close()
+    server.close()
+
+  test 'has none for HEAD', ->
+    texts: Map<String, String | Binary> =
+      '/head': "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n"
+    server := raw_texts(texts)
+    response := await fetch(server.url('/head'), method: 'HEAD')
+    assert response.status == 200
+    assert (await response.text())! == ''
+    server.close()
+
+  test 'that ends early, or is malformed, is rejected', ->
+    texts: Map<String, String | Binary>
+    texts[path] = text for (path, text, _) in rejected
+    server := raw_texts(texts)
+    client := Client()
+    for (path, _, message) in rejected
+      reading := ->
+        response := await client.fetch(server.url(path))
+        await response.text()
+      await assert_rejects(IOError(message), reading())
+    client.close()
+    server.close()
+
+# A form feed or a vertical tab around a value or a line is no space of HTTP, but a control
+# character, which is malformed.
+describe 'fetch, of a field folded onto lines that start with a space or a tab,', ->
+  head := (fields: String) -> "HTTP/1.1 200 OK\r\n#{fields}content-length: 0\r\n\r\n"
+
+  # Lines that come to 64 KiB once joined.
+  A := 'a'.repeat(40000)
+  B := 'b'.repeat(25535)
+
+  # The fields, and the value of x-folded and of x-next that fetch reads.
+  read :=
+    ("x-folded: a\r\n b\r\n", 'a b', 'none')
+    ("x-folded: a\r\n\t  b \r\n \tc\r\nx-next: d\r\n", 'a b c', 'd')
+    ("x-folded:\r\n b\r\n", 'b', 'none')
+    ("x-folded: a\r\n \r\n", 'a', 'none')
+    ("x-folded: a\r\n#{" b\r\n".repeat(254)}", 'a' + ' b'.repeat(254), 'none')
+    ("x-folded: #{A}\r\n #{B}\r\n", "#{A} #{B}", 'none')
+
+  # A fold before any field; more than 256 lines of fields, folded or not; a value joined longer
+  # than 64 KiB; a control character; and a folded Content-Length, read as it is joined.
+  malformed :=
+    head(" x-folded: a\r\n")
+    head("x-folded: a\r\n#{" b\r\n".repeat(255)}")
+    head("x-folded: #{A}\r\n #{B}b\r\n")
+    head("x-folded: \x0Ca\r\n")
+    head("x-folded: a\r\n \x0Bb\r\n")
+    "HTTP/1.1 200 OK\r\ncontent-length: 1\r\n 0\r\n\r\n#{'x'.repeat(10)}"
+
+  test 'is read as one value, the lines joined by a space', ->
+    texts: Map<String, String | Binary>
+    for (fields, _, _) at i in read
+      texts["/#{i}"] = head(fields)
+    server := raw_texts(texts)
+    for (_, folded, next) at i in read
+      response := await fetch(server.url("/#{i}"))
+      assert response.headers.get('x-folded') else 'none' == folded
+      assert response.headers.get('x-next') else 'none' == next
+      assert (await response.text())! == ''
+    server.close()
+
+  test 'is malformed past the limits, or before any field', ->
+    texts: Map<String, String | Binary>
+    texts["/#{i}"] = text for text at i in malformed
+    server := raw_texts(texts)
+    for i in 0..malformed.length
+      await assert_rejects(IOError('a malformed response'), fetch(server.url("/#{i}")))
+    server.close()
+
+await run_tests()

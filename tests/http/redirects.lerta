@@ -1,0 +1,165 @@
+# How fetch follows a redirect: to the URL of its Location, relative to that of the request, with
+# the method, the body and the credentials that the status and the host allow; and past a body that
+# is long or not read to its end.
+import timeout from 'std:async'
+import Client, FetchOptions, Headers from 'std:http'
+import RawRequest, raw_server, RawServer, Reply from './lib/raw_server'
+import assert_rejects, describe, run_tests, test from '../lib/test'
+
+describe 'fetch, of a redirect,', ->
+  redirect := (status: Int, location: String) ->
+    "HTTP/1.1 #{status} Moved\r\nlocation: #{location}\r\ncontent-length: 5\r\n\r\nmoved"
+
+  ok := (body: String) -> "HTTP/1.1 200 OK\r\ncontent-length: #{body.binary.length}\r\n\r\n#{body}"
+
+  # Each field but host and content-length, which tell nothing here.
+  echo := (request: RawRequest) ->
+    fields := [
+      field
+      for field in request.fields
+      when not field.starts_with('host:') and not field.starts_with('content-length:')
+    ]
+    ok("#{request.line} #{fields} '#{request.body}'")
+
+  # Answers each path with the redirect it names, and echoes the request elsewhere.
+  redirecting := ->
+    var port = 0
+    reply := (request: RawRequest) ->
+      path := request.line.split(' ')[1]
+      text :=
+        case path
+          when '/301' then redirect(301, '/target')
+          when '/302' then redirect(302, '/target')
+          when '/303' then redirect(303, '/target')
+          when '/307' then redirect(307, '/target')
+          when '/308' then redirect(308, '/target')
+          when '/dir/relative' then redirect(302, 'sibling?x=1')
+          when '/login-next' then redirect(302, 'login?next=http://x/')
+          when '/dir/fragment' then redirect(302, '#top')
+          when '/dir/empty' then redirect(302, '')
+          when '/ftp' then redirect(302, 'ftp://example.com/')
+          when '/space' then redirect(302, '//exa mple.com/')
+          when '/dir/up' then redirect(302, '../target')
+          when '/query?a=1' then redirect(302, '?b=2')
+          when '/scheme-relative' then redirect(302, "//127.0.0.1:#{port}/target")
+          when '/other-host' then redirect(307, "http://localhost:#{port}/target")
+          when '/https' then redirect(302, 'https://example.com/')
+          when '/no-location' then "HTTP/1.1 302 Found\r\ncontent-length: 0\r\n\r\n"
+          when '/loop' then redirect(302, '/loop')
+          else echo(request)
+
+      # A response to HEAD has no body.
+      (head, _body) := text.split_once("\r\n\r\n")!
+      Reply(request.line.starts_with('HEAD ') then "#{head}\r\n\r\n" else text)
+    server := raw_server(reply)
+    port = server.port
+    server
+
+  # The status and the body of the response that it ends with.
+  fetched := (client: Client, server: RawServer, path: String, options: FetchOptions) ->
+    response := await client.fetch(server.url(path), options)
+    "#{response.status} #{(await response.text())!}"
+
+  credentials := ->
+    headers := Headers()
+    headers.set 'authorization', 'secret'
+    headers.set 'content-type', 'text/plain'
+    headers
+
+  # After a 303, or a 301 or a 302 to POST.
+  test 'goes as a GET without the body, but with the credentials', ->
+    server := redirecting()
+    client := Client()
+    for path in ['/301', '/302', '/303']
+      response :=
+        await fetched(client, server, path, headers: credentials(), method: 'POST', body: 'data')
+      assert response == "200 GET /target HTTP/1.1 ['authorization: secret'] ''"
+    assert await fetched(client, server, '/303', method: 'HEAD') == '200 '
+    client.close()
+    server.close()
+
+  test 'goes with the method and the body otherwise', ->
+    server := redirecting()
+    client := Client()
+    expected := "['authorization: secret', 'content-type: text/plain'] 'data'"
+    for (path, method) in [('/307', 'POST'), ('/308', 'POST'), ('/301', 'PUT')]
+      response :=
+        await fetched(client, server, path, headers: credentials(), method: method, body: 'data')
+      assert response == "200 #{method} /target HTTP/1.1 #{expected}"
+    client.close()
+    server.close()
+
+  # Dot segments go as they are, for the server to resolve.
+  test 'goes to its Location, relative to the URL of the request', ->
+    server := redirecting()
+    client := Client()
+    cases :=
+      ('/dir/relative', '/dir/sibling?x=1')
+      ('/login-next', '/login?next=http://x/')
+      ('/dir/up', '/dir/../target')
+      ('/query?a=1', '/query?b=2')
+      ('/scheme-relative', '/target')
+    for (path, target) in cases
+      assert await fetched(client, server, path) == "200 GET #{target} HTTP/1.1 [] ''"
+    client.close()
+    server.close()
+
+  test 'sends the credentials only to the host and port they were sent to first', ->
+    server := redirecting()
+    client := Client()
+    response := await fetched(
+      client
+      server
+      '/other-host'
+      headers: credentials()
+      method: 'POST'
+      body: 'data'
+    )
+    assert response == "200 POST /target HTTP/1.1 ['content-type: text/plain'] 'data'"
+    client.close()
+    server.close()
+
+  # As one to the same document redirects again.
+  test 'rejects one that it cannot follow', ->
+    server := redirecting()
+    client := Client()
+    for path in ['/dir/fragment', '/dir/empty', '/loop']
+      expected := IOError("too many redirects: #{server.url(path)}")
+      await assert_rejects(expected, client.fetch(server.url(path)))
+    for (path, location) in [('/ftp', 'ftp://example.com/'), ('/space', '//exa mple.com/')]
+      expected := IOError("a malformed redirect: #{location}")
+      await assert_rejects(expected, client.fetch(server.url(path)))
+    expected := IOError('https is not supported so far: https://example.com/')
+    await assert_rejects(expected, client.fetch(server.url('/https')))
+    client.close()
+    server.close()
+
+  test 'gives one without a Location, or when told not to follow', ->
+    server := redirecting()
+    client := Client()
+    assert await fetched(client, server, '/no-location') == '302 '
+    assert await fetched(client, server, '/302', follow_redirects: false) == '302 moved'
+    client.close()
+    server.close()
+
+  # As one that says 100 MB and sends 2 MiB, after which the server waits, on a new connection;
+  # and one of 512 KiB, more than one chunk, on the connection it kept, so the count stays 2.
+  test 'goes past a body too long to read past without reading it all', ->
+    large_redirect := (length: Int, sent: Int) ->
+      head := "HTTP/1.1 302 Found\r\nlocation: /target\r\ncontent-length: #{length}\r\n\r\n"
+      Reply(head + 'x'.repeat(sent))
+    reply := (request: RawRequest) ->
+      case request.line.split(' ')[1]
+        when '/large' then large_redirect(100000000, 2 * 1024 * 1024)
+        when '/medium' then large_redirect(512 * 1024, 512 * 1024)
+        else Reply(ok('ok'))
+    server := raw_server(reply)
+    client := Client()
+    for path in ['/large', '/medium']
+      response := await timeout(client.fetch(server.url(path)), 10.0)
+      assert "#{response.status} #{(await response.text())!}" == '200 ok'
+      assert server.connections == 2
+    client.close()
+    server.close()
+
+await run_tests()

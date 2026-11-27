@@ -5,182 +5,211 @@ import connect_tcp from 'std:net'
 import fetch, Headers, serve, serve_files from 'std:http'
 import absolute from 'std:path'
 import platform from 'std:process'
+import assert_throws, describe, new_dir, run_tests, test from '../lib/test'
 
-# Under the current directory, by its long name: on Windows, the checks of the roots `/` and `//`
-# below serve the current directory's drive, and serve_files hides a path with a short name in it,
-# such as `RUNNER~1`.
-root := "#{real_path('.')}/served"
-make_dir root
-await write_file("#{root}/a.txt", 'hello')
-await write_file("#{root}/with space.html", '<p>spaced</p>')
-make_dir "#{root}/dir"
-await write_file("#{root}/dir/index.html", '<p>index</p>')
-make_dir "#{root}/empty"
-make_dir "#{root}/odd/index.html"
-await write_file("#{root}/README", 'no extension')
-await write_file("#{root}/b.TXT", 'upper')
-await write_file("#{root}/x.min.js", 'js')
-await write_file("#{root}/.htaccess", 'dotfile')
-await write_file("#{root}/a~b.txt", 'tilde')
-await write_file("#{root}/a~1.txt", 'short')
-await write_file("#{root}/dir/.hidden", 'dotfile')
-make_dir "#{root}/.git"
-await write_file("#{root}/.git/config", 'secret')
-make_dir "#{root}/.well-known"
-await write_file("#{root}/.well-known/a.txt", 'known')
-await write_file("#{root}/.well-known/.hidden", 'dotfile')
+# A new directory under the current one, by its long name, which real_path gives: on Windows,
+# the checks of the roots `/` and `//` below serve the current directory's drive, and
+# serve_files hides a path with a short name in it, such as `RUNNER~1`.
+root := real_path(new_dir())
+for dir in ['dir', 'empty', 'odd', 'odd/index.html', '.git', '.well-known']
+  make_dir "#{root}/#{dir}"
+files :=
+  ('a.txt', 'hello')
+  ('with space.html', '<p>spaced</p>')
+  ('dir/index.html', '<p>index</p>')
+  ('README', 'no extension')
+  ('b.TXT', 'upper')
+  ('x.min.js', 'js')
+  ('.htaccess', 'dotfile')
+  ('a~b.txt', 'tilde')
+  ('a~1.txt', 'short')
+  ('dir/.hidden', 'dotfile')
+  ('.git/config', 'secret')
+  ('.well-known/a.txt', 'known')
+  ('.well-known/.hidden', 'dotfile')
+await write_file("#{root}/#{name}", text) for (name, text) in files
+BIG := [n.to_string() for n in 0..30000].join("\n")
+await write_file("#{root}/big.txt", BIG)
 
 server := serve(serve_files(root), port: 0)
 base := "http://127.0.0.1:#{server.port}"
 
-show := (path: String, method = 'GET', fields: (String, String)[] = []) ->
+# The status, the content-type, the location and the body of the response, `-` for a field that
+# it has not.
+shown := (path: String, method = 'GET', fields: (String, String)[] = []) ->
   headers := Headers()
   headers.set name, value for (name, value) in fields
   response :=
     await fetch("#{base}#{path}", method: method, headers: headers, follow_redirects: false)
   type := response.headers.get('content-type') else '-'
   location := response.headers.get('location') else '-'
-  body := (await response.text())!
-  print "#{method} #{path}: #{response.status} #{type} #{location} #{body}"
+  "#{response.status} #{type} #{location} #{(await response.text())!}"
 
-print 'files'
-await show('/a.txt')
+TEXT := 'text/plain; charset=utf-8'
+HELLO := "200 #{TEXT} - hello"
+NOT_FOUND := "404 #{TEXT} - not found"
+BAD_REQUEST := "400 #{TEXT} - bad request"
+NOT_MODIFIED := '304 - - '
+
+# The validators of a.txt.
 first := await fetch("#{base}/a.txt")
 etag := first.headers.get('etag')!
 last_modified := first.headers.get('last-modified')!
-await show('/a.txt', 'HEAD')
-await show('/with%20space.html')
-await show('/a.txt?v=1')
-await show('/missing')
-await show('/%61.txt')
-await show('//a.txt')
-await show('/./a.txt')
-await show('/README')
-await show('/b.TXT')
-await show('/x.min.js')
-await show('/a.txt', 'POST')
-print (await fetch("#{base}/a.txt", method: 'DELETE')).headers.get('allow')!
 
-# Those whose names start with `.`, also escaped, at any depth, but under `/.well-known/`; and
-# those whose names hold a `~` and a digit, as a short name does, which Windows gives `.git` as
-# `GIT~1`. `/.well-known` itself is not hidden.
-print 'hidden files'
-await show('/.htaccess')
-await show('/.git/config')
-await show('/%2Egit/config')
-await show('/dir/.hidden')
-await show('/.well-known/a.txt')
-await show('/.well-known/.hidden')
-await show('/a~b.txt')
-await show('/a~1.txt')
-await show('/GIT~1/config')
-await show('/GIT%7E1/config')
-await show('/.well-known')
+describe 'serve_files, of a file,', ->
+  test 'gives it with the type of its extension', ->
+    cases :=
+      ('/a.txt', HELLO)
+      ('/with%20space.html', '200 text/html; charset=utf-8 - <p>spaced</p>')
+      ('/a.txt?v=1', HELLO)
+      ('/missing', NOT_FOUND)
+      ('/%61.txt', HELLO)
+      ('//a.txt', HELLO)
+      ('/./a.txt', HELLO)
+      ('/README', '200 application/octet-stream - no extension')
+      ('/b.TXT', "200 #{TEXT} - upper")
+      ('/x.min.js', '200 text/javascript; charset=utf-8 - js')
+    assert "#{path}: #{await shown(path)}" == "#{path}: #{expected}" for (path, expected) in cases
 
-print 'directories'
-await show('/dir')
-await show('/dir?x=1')
+  test 'gives its head alone to HEAD', -> assert await shown('/a.txt', 'HEAD') == "200 #{TEXT} - "
 
-# Not to `//dir/`, which a browser would take for the host `dir`.
-await show('//dir')
-await show('/dir', 'HEAD')
-await show('/dir/')
-await show('/empty/')
-await show('/odd/')
+  test 'answers another method 405, with the methods allowed', ->
+    assert await shown('/a.txt', 'POST') == "405 #{TEXT} - method not allowed"
+    assert (await fetch("#{base}/a.txt", method: 'DELETE')).headers.get('allow')! == 'GET, HEAD'
 
-print 'paths that leave the directory or do not decode'
-await show('/%2E%2E/a.txt')
-await show('/dir%2Findex.html')
-await show('/a%5Cb')
-await show('/%zz')
-await show('/%ff')
-await show('/a.txt%')
-await show('/a.txt%4')
+  # Those whose names start with `.`, also escaped, at any depth, but under `/.well-known/`; and
+  # those whose names hold a `~` and a digit, as a short name does, which Windows gives `.git` as
+  # `GIT~1`. `/.well-known` itself is not hidden.
+  test 'that is hidden is not found', ->
+    cases :=
+      ('/.htaccess', NOT_FOUND)
+      ('/.git/config', NOT_FOUND)
+      ('/%2Egit/config', NOT_FOUND)
+      ('/dir/.hidden', NOT_FOUND)
+      ('/.well-known/a.txt', "200 #{TEXT} - known")
+      ('/.well-known/.hidden', NOT_FOUND)
+      ('/a~b.txt', "200 #{TEXT} - tilde")
+      ('/a~1.txt', NOT_FOUND)
+      ('/GIT~1/config', NOT_FOUND)
+      ('/GIT%7E1/config', NOT_FOUND)
+      ('/.well-known', '301 - /.well-known/ ')
+    assert "#{path}: #{await shown(path)}" == "#{path}: #{expected}" for (path, expected) in cases
 
-print 'paths past the host of a URL, without its fragment'
+  test 'of several chunks is sent as it is read', ->
+    for method in ['GET', 'HEAD', 'GET']
+      response := await fetch("#{base}/big.txt", method: method)
+      body := await response.binary()
+      assert response.headers.get('content-length')! == '168889'
+      assert body == (method == 'GET' then BIG.binary else b'')
 
-# The status and body of a request of `target`, as fetch sends no absolute form nor fragment.
-raw := (target: String) ->
-  socket := await connect_tcp('127.0.0.1', server.port)
-  await socket.write("GET #{target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-  response := (await socket.reader.read_all()).text()!
-  (status, _) := response.split_once("\r\n")!
-  (_, body) := response.split_once("\r\n\r\n")!
-  print "#{target}: #{status.split(' ')[1]} #{body}"
-for target in [
-  'http://x/a.txt'
-  'http://x?/a.txt'
-  'http://x#/a.txt'
-  'http://x/a.txt#/dir/'
-  'http://x/a.txt?v=1#f'
-  'http://x'
-  '/a.txt#f'
-]
-  await raw(target)
+describe 'serve_files, of a directory,', ->
+  # Not to `//dir/`, which a browser would take for the host `dir`.
+  test 'redirects a path without a `/` at its end to one with', ->
+    assert await shown('/dir') == '301 - /dir/ '
+    assert await shown('/dir?x=1') == '301 - /dir/?x=1 '
+    assert await shown('//dir') == '301 - /dir/ '
+    assert await shown('/dir', 'HEAD') == '301 - /dir/ '
 
-print 'validators'
-await show('/a.txt', 'GET', [('if-none-match', etag)])
-await show('/a.txt', 'HEAD', [('if-none-match', etag)])
-await show('/a.txt', 'GET', [('if-none-match', "\"other\", W/#{etag}")])
-await show('/a.txt', 'GET', [('if-none-match', '*')])
-await show('/a.txt', 'GET', [('if-none-match', '"other"')])
-await show('/a.txt', 'GET', [('if-none-match', 'W/"other"')])
-await show('/a.txt', 'GET', [('if-none-match', "W/#{etag}")])
-await show('/a.txt', 'GET', [('if-modified-since', last_modified)])
-await show('/a.txt', 'GET', [('if-modified-since', 'Tue, 29 Feb 2000 00:00:00 GMT')])
-await show('/a.txt', 'GET', [('if-modified-since', 'Fri, 01 Jan 2100 00:00:00 GMT')])
+  test 'gives its index.html, if it is a file', ->
+    assert await shown('/dir/') == '200 text/html; charset=utf-8 - <p>index</p>'
+    assert await shown('/empty/') == NOT_FOUND
+    assert await shown('/odd/') == NOT_FOUND
 
-# Taken as 3 Mar, as the day is not checked against the month's length.
-await show('/a.txt', 'GET', [('if-modified-since', 'Wed, 31 Feb 2100 00:00:00 GMT')])
-for date in [
-  'Friday, 01-Jan-2100 00:00:00 GMT'
-  'Fri, 32 Jan 2100 00:00:00 GMT'
-  'Fri, 01 Jan 2100 24:00:00 GMT'
-  'Fri, 1 Jan 2100 00:00:00 GMT'
-  'Fry, 01 Jan 2100 00:00:00 GMT'
-  'Fri, 01 Jan 2100 00:00:00 UTC'
-]
-  await show('/a.txt', 'GET', [('if-modified-since', date)])
-await show('/a.txt', 'GET', [('if-none-match', '"other"'), ('if-modified-since', last_modified)])
-print etag.starts_with('"') and etag.ends_with('"')
-print last_modified.ends_with(' GMT')
+describe 'serve_files, of a path', ->
+  test 'that leaves the directory, or does not decode, answers 400', ->
+    paths := ['/%2E%2E/a.txt', '/dir%2Findex.html', '/a%5Cb', '/%zz', '/%ff', '/a.txt%', '/a.txt%4']
+    assert "#{path}: #{await shown(path)}" == "#{path}: #{BAD_REQUEST}" for path in paths
 
-print 'a file of several chunks, sent as it is read'
-big := [n.to_string() for n in 0..30000].join("\n")
-await write_file("#{root}/big.txt", big)
-for method in ['GET', 'HEAD', 'GET']
-  response := await fetch("#{base}/big.txt", method: method)
-  body := await response.binary()
-  same := body == big.binary
-  print "#{method}: #{response.headers.get('content-length')!} #{body.length} #{same}"
+  # As fetch sends no absolute form nor fragment.
+  test 'takes the one past the host of a URL, without its fragment', ->
+    # The status and body of a request of `target`.
+    raw := (target: String) ->
+      socket := await connect_tcp('127.0.0.1', server.port)
+      await socket.write("GET #{target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+      response := (await socket.reader.read_all()).text()!
+      (status, _) := response.split_once("\r\n")!
+      (_, body) := response.split_once("\r\n\r\n")!
+      "#{status.split(' ')[1]} #{body}"
+    cases :=
+      ('http://x/a.txt', '200 hello')
+      ('http://x?/a.txt', '404 not found')
+      ('http://x#/a.txt', '404 not found')
+      ('http://x/a.txt#/dir/', '200 hello')
+      ('http://x/a.txt?v=1#f', '200 hello')
+      ('http://x', '404 not found')
+      ('/a.txt#f', '200 hello')
+    for (target, expected) in cases
+      assert "#{target}: #{await raw(target)}" == "#{target}: #{expected}"
 
-print 'an empty root'
-try
-  serve_files ''
-catch error: ValueError
-  print error.message
+describe 'serve_files, of the validators of a request,', ->
+  test 'gives a strong tag and the time of the file', ->
+    assert etag.starts_with('"') and etag.ends_with('"')
+    assert last_modified.ends_with(' GMT')
 
-# A root that ends with separators, `\` too on Windows, is followed by one alone: on Windows, two
-# that start a path, as after the root of the file system, make a network share, the name of a
-# server and a share after them. Only the roots of the file system test that, on Windows: the
-# first, whose separators end a directory, tells only that they are left out without harm.
-print 'a root that ends with separators'
-separator := platform == 'windows' then '\' else '/'
-(_drive, below_root) := absolute(root).split_once('/')!
-roots := [("#{root}#{separator}/", ''), ('/', "/#{below_root}"), ('//', "/#{below_root}")]
-for (ending, prefix) in roots
-  ended := serve(serve_files(ending), port: 0)
-  for path in ["#{prefix}/a.txt", "#{prefix}/dir/"]
-    response := await fetch("http://127.0.0.1:#{ended.port}#{path}")
-    print "#{response.status} #{(await response.text())!}"
-  await ended.close()
+  test 'answers 304 to a tag that matches weakly', ->
+    cases :=
+      (etag, NOT_MODIFIED)
+      ("\"other\", W/#{etag}", NOT_MODIFIED)
+      ('*', NOT_MODIFIED)
+      ('"other"', HELLO)
+      ('W/"other"', HELLO)
+      ("W/#{etag}", NOT_MODIFIED)
+    for (tag, expected) in cases
+      assert
+        "#{tag}: #{await shown('/a.txt', 'GET', [('if-none-match', tag)])}" == "#{tag}: #{expected}"
+    assert await shown('/a.txt', 'HEAD', [('if-none-match', etag)]) == NOT_MODIFIED
 
-# A root that is a file is served at `/`.
-print 'a file as the root'
-single := serve(serve_files("#{root}/a.txt"), port: 0)
-response := await fetch("http://127.0.0.1:#{single.port}/")
-print "#{response.status} #{(await response.text())!}"
-await single.close()
+  # Wed, 31 Feb is taken as 3 Mar, as the day is not checked against the month's length. A date in
+  # another form, or out of range, is not taken.
+  test 'answers 304 to a date of the time of the file or after', ->
+    cases :=
+      (last_modified, NOT_MODIFIED)
+      ('Tue, 29 Feb 2000 00:00:00 GMT', HELLO)
+      ('Fri, 01 Jan 2100 00:00:00 GMT', NOT_MODIFIED)
+      ('Wed, 31 Feb 2100 00:00:00 GMT', NOT_MODIFIED)
+      ('Friday, 01-Jan-2100 00:00:00 GMT', HELLO)
+      ('Fri, 32 Jan 2100 00:00:00 GMT', HELLO)
+      ('Fri, 01 Jan 2100 24:00:00 GMT', HELLO)
+      ('Fri, 1 Jan 2100 00:00:00 GMT', HELLO)
+      ('Fry, 01 Jan 2100 00:00:00 GMT', HELLO)
+      ('Fri, 01 Jan 2100 00:00:00 UTC', HELLO)
+    for (date, expected) in cases
+      assert
+        "#{date}: #{await shown('/a.txt', 'GET', [('if-modified-since', date)])}" ==
+          "#{date}: #{expected}"
 
+  test 'takes a tag that does not match over a date', ->
+    fields := [('if-none-match', '"other"'), ('if-modified-since', last_modified)]
+    assert await shown('/a.txt', 'GET', fields) == HELLO
+
+describe 'serve_files, of its root,', ->
+  test 'refuses an empty one', ->
+    assert_throws ValueError('serve the files under an empty root'), -> serve_files('')
+
+  # Followed by one alone: on Windows, two that start a path, as after the root of the file system,
+  # make a network share, the name of a server and a share after them. Only the roots of the file
+  # system test that, on Windows: the first, whose separators end a directory, tells only that they
+  # are left out without harm.
+  test 'takes one that ends with separators, `\` too on Windows', ->
+    separator := platform == 'windows' then '\' else '/'
+    (_drive, below_root) := absolute(root).split_once('/')!
+    roots := [("#{root}#{separator}/", ''), ('/', "/#{below_root}"), ('//', "/#{below_root}")]
+    for (ending, prefix) in roots
+      ended := serve(serve_files(ending), port: 0)
+      for (path, expected) in [("#{prefix}/a.txt", 'hello'), ("#{prefix}/dir/", '<p>index</p>')]
+        response := await fetch("http://127.0.0.1:#{ended.port}#{path}")
+        assert
+          "#{ending}: #{response.status} #{(await response.text())!}" ==
+            "#{ending}: 200 #{expected}"
+      await ended.close()
+
+  test 'serves one that is a file at `/`', ->
+    single := serve(serve_files("#{root}/a.txt"), port: 0)
+    response := await fetch("http://127.0.0.1:#{single.port}/")
+    assert response.status == 200
+    assert (await response.text())! == 'hello'
+    await single.close()
+
+await run_tests()
 await server.close()
 await remove_tree(root)

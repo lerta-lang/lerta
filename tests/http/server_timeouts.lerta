@@ -1,0 +1,174 @@
+# How long a server waits for a client, and how closing it ends the connections it has: those that
+# wait for a request, those being served, and those that read and drop what their client still
+# sends after the last response.
+import Signal from 'std:async'
+import connect_tcp, Socket from 'std:net'
+import Request, Response, serve, Server from 'std:http'
+import monotonic, sleep from 'std:time'
+import describe, run_tests, test from '../lib/test'
+
+# Each server has one short timeout, so that a case passes only through it.
+describe 'a server, of a client that is slow to send,', ->
+  # The handler, which records the error that a read of the body fails with in `errors`.
+  handler := (errors: String[]) ->
+    (request: Request) ->
+      # Longer than the idle timeout, which then bounds the wait for the next request all the same.
+      await sleep(1.0) if request.url.ends_with('/slow')
+      try
+        Response(body: "#{(await request.binary()).length} bytes")
+      catch error: IOError
+        errors.push error.message
+        throw error
+
+  # The status lines that come until the server closes the connection, after the request, sent as
+  # its parts, with a pause before each but the first.
+  statuses_of := (server: Server, parts: String[]) ->
+    client := await connect_tcp('127.0.0.1', server.port)
+    for part at i in parts
+      await sleep(1.0) if i > 0
+      await client.write(part)
+    lines: String[]
+    while line := await client.reader.read_line()
+      lines.push line if line.starts_with('HTTP/')
+    lines
+
+  # A connection that sends nothing, or nothing more after a response, or not the whole request
+  # line.
+  test 'closes a connection idle past idle_timeout, before or after a response', ->
+    server := serve(handler([]), idle_timeout: 0.3)
+    assert (await statuses_of(server, [])).is_empty()
+    assert await statuses_of(server, ["GET / HTTP/1.1\r\nHost: a\r\n\r\n"]) == ['HTTP/1.1 200 OK']
+    assert (await statuses_of(server, ['GET / ', "HTTP/1.1\r\nHost: a\r\n\r\n"])).is_empty()
+    assert
+      await statuses_of(server, ["GET /slow HTTP/1.1\r\nHost: a\r\n\r\n"]) == ['HTTP/1.1 200 OK']
+    await server.close()
+
+  test 'answers a head that does not come within head_timeout 408', ->
+    server := serve(handler([]), head_timeout: 0.3)
+    statuses := await statuses_of(server, ["GET / HTTP/1.1\r\n", "Host: a\r\n\r\n"])
+    assert statuses == ['HTTP/1.1 408 Request Timeout']
+    await server.close()
+
+  # Which the pause before the rest of the head stays within.
+  test 'waits for the rest of a head within a head_timeout past the idle one', ->
+    server := serve(handler([]), idle_timeout: 0.3, head_timeout: 3.0)
+    statuses := await statuses_of(server, ["GET / HTTP/1.1\r\n", "Host: a\r\n\r\n"])
+    assert statuses == ['HTTP/1.1 200 OK']
+    await server.close()
+
+  test 'fails the read of a body that stops coming in the handler, and closes the connection', ->
+    errors: String[]
+    server := serve(handler(errors), body_timeout: 0.3)
+    parts := ["POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\nab", 'cd']
+    assert await statuses_of(server, parts) == ['HTTP/1.1 500 Internal Server Error']
+    assert errors == ['a body timed out']
+    await server.close()
+
+describe 'closing a server', ->
+  # Once or twice, however long its idle timeout; a request that is being served gets its response
+  # first, and its connection ends then, after which both closes resolve.
+  test 'closes at once the connections that wait for a request, after the one being served', ->
+    started := Signal()
+    answered := Signal()
+    handle := (request: Request) ->
+      if request.url.ends_with('/slow')
+        started.resolve()
+        await answered.promise()
+      Response(body: "ok\n")
+    server := serve(handle, idle_timeout: 3600.0)
+
+    # The response's lines, up to its end or the connection's.
+    read_response := (socket: Socket) ->
+      lines: String[]
+      while line := await socket.reader.read_line()
+        lines.push line
+        break if line == 'ok'
+      lines
+
+    idle := await connect_tcp('127.0.0.1', server.port)
+    await idle.write("GET / HTTP/1.1\r\nHost: a\r\n\r\n")
+    assert (await read_response(idle)).last()! == 'ok'
+    busy := await connect_tcp('127.0.0.1', server.port)
+    await busy.write("GET /slow HTTP/1.1\r\nHost: a\r\n\r\n")
+    await started.promise()
+
+    # Accepted, but sending nothing yet.
+    silent := await connect_tcp('127.0.0.1', server.port)
+
+    start := monotonic()
+    var closed = 0
+
+    # Counts the close once it resolves.
+    counted := (closing: Promise) ->
+      await closing
+      closed += 1
+    closing := counted(server.close())
+    closing_again := counted(server.close())
+    assert await idle.reader.read_line() == nil
+
+    # Reset instead if the listener was closed before the server took it.
+    silent_ends := ->
+      try
+        await silent.reader.read_line() == nil
+      catch _: IOError
+        true
+    assert await silent_ends()
+    await sleep(0.1)
+    assert closed == 0
+    answered.resolve()
+    lines := await read_response(busy)
+    assert 'connection: close' in lines
+    assert lines.last()! == 'ok'
+    assert await busy.reader.read_line() == nil
+    assert monotonic() - start < 1.0
+
+    # The served connection lingers, as ever, until its client ends it.
+    busy.close()
+    await closing
+    await closing_again
+    assert closed == 2
+    assert monotonic() - start < 1.0
+    idle.close()
+    silent.close()
+
+# The client's writes then fail.
+describe 'a connection that reads and drops what its client still sends after the last response', ->
+  # Whether the client's writes, which it goes on with for `seconds` at most, fail.
+  writes_fail := (client: Socket, seconds: Float) ->
+    start := monotonic()
+    while monotonic() - start < seconds
+      try
+        await client.write('more')
+        await sleep(0.05)
+      catch _: IOError
+        return true
+    false
+
+  # The client, once it has read the response to a request that closes the connection.
+  served := (server: Server) ->
+    client := await connect_tcp('127.0.0.1', server.port)
+    await client.write("GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    while line := await client.reader.read_line()
+      break if line == 'ok'
+    client
+
+  # Well within the 2 seconds it would otherwise take.
+  test 'is closed at once with the server', ->
+    server := serve((_: Request) -> { body: "ok\n" })
+    client := await served(server)
+
+    # The server lingers once its write has ended, which may be after the client has read it.
+    await sleep(0.1)
+
+    await server.close()
+    assert await writes_fail(client, 1.5)
+    client.close()
+
+  test 'closes once its 2 seconds have passed, even while the client goes on sending', ->
+    server := serve((_: Request) -> { body: "ok\n" })
+    client := await served(server)
+    assert await writes_fail(client, 10.0)
+    client.close()
+    await server.close()
+
+await run_tests()

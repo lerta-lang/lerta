@@ -1,0 +1,182 @@
+# The connections that a client keeps: which request goes on which, when one is opened, sent again
+# or left, and how a read of a body that is cancelled leaves one.
+import all, timeout, TimeoutError from 'std:async'
+import Client, fetch, FetchOptions from 'std:http'
+import listen_tcp, Socket from 'std:net'
+import sleep from 'std:time'
+import RawRequest, raw_server, RawServer, Reply from './lib/raw_server'
+import assert_rejects, describe, run_tests, test from '../lib/test'
+
+describe 'a client', ->
+  ok := (body: String) -> "HTTP/1.1 200 OK\r\ncontent-length: #{body.binary.length}\r\n\r\n#{body}"
+
+  # Answers each path with the path and the number of the connection it came on.
+  numbering := ->
+    reply := (request: RawRequest): Reply ->
+      path := request.line.split(' ')[1]
+      answer := "#{path} on #{request.connection}"
+      case path
+        when '/close'
+          {
+            text: "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: " +
+              "#{answer.binary.length}\r\n\r\n#{answer}"
+            close: true
+          }
+        when '/old'
+          {
+            text: "HTTP/1.0 200 OK\r\ncontent-length: #{answer.binary.length}\r\n\r\n#{answer}"
+            close: true
+          }
+        # Closed although the response keeps it alive, as by a server whose idle timeout has
+        # passed.
+        when '/drop' then { text: ok(answer), close: true }
+        when '/head' then Reply("HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n")
+        when '/no-content' then Reply("HTTP/1.1 204 No Content\r\n\r\n")
+        when '/not-modified' then Reply("HTTP/1.1 304 Not Modified\r\n\r\n")
+        when '/empty' then Reply(ok(''))
+        when '/continue' then Reply("HTTP/1.1 100 Continue\r\n\r\n#{ok(answer)}")
+        else Reply(ok(answer))
+    raw_server(reply)
+
+  ask := (client: Client, server: RawServer, path: String, options: FetchOptions) ->
+    (await (await client.fetch(server.url(path), options)).text())!
+
+  # A response left unread holds its connection.
+  test 'sends the next request on a connection once it has read a response to its end', ->
+    server := numbering()
+    client := Client()
+    assert await ask(client, server, '/a') == '/a on 1'
+    assert await ask(client, server, '/b') == '/b on 1'
+    unread := await client.fetch(server.url('/unread'))
+    assert await ask(client, server, '/c') == '/c on 2'
+    assert (await unread.text())! == '/unread on 1'
+    client.close()
+    server.close()
+
+  test 'opens a new connection after a response that closes its own', ->
+    server := numbering()
+    client := Client()
+    assert await ask(client, server, '/close') == '/close on 1'
+    assert await ask(client, server, '/d') == '/d on 2'
+    assert await ask(client, server, '/old') == '/old on 2'
+    assert await ask(client, server, '/e') == '/e on 3'
+    client.close()
+    server.close()
+
+  # As the server has closed the connection kept meanwhile.
+  test
+    'sends again on a new connection a request that fails on a kept one, if its method allows'
+    ->
+      server := numbering()
+      client := Client()
+      assert await ask(client, server, '/drop') == '/drop on 1'
+      assert await ask(client, server, '/resent') == '/resent on 2'
+      assert await ask(client, server, '/drop') == '/drop on 2'
+
+      # The server may have closed the connection or reset it, so the message differs.
+      var failed = false
+      try
+        await client.fetch(server.url('/post'), method: 'POST')
+      catch _: IOError
+        failed = true
+      assert failed
+      assert await ask(client, server, '/f') == '/f on 3'
+      client.close()
+      server.close()
+
+  test 'opens new connections once closed', ->
+    server := numbering()
+    client := Client()
+    assert await ask(client, server, '/a') == '/a on 1'
+    client.close()
+    assert await ask(client, server, '/after-close') == '/after-close on 2'
+    assert await ask(client, server, '/g') == '/g on 2'
+    client.close()
+    server.close()
+
+  # Each left unread.
+  test 'leaves a connection at once, unread, after a response without a body by its framing', ->
+    server := numbering()
+    client := Client()
+    for path in ['/head', '/no-content', '/not-modified', '/empty']
+      _response :=
+        await client.fetch(server.url(path), method: path == '/head' then 'HEAD' else 'GET')
+    assert await ask(client, server, '/after-empty') == '/after-empty on 1'
+    assert await ask(client, server, '/continue') == '/continue on 1'
+    assert await ask(client, server, '/after-continue') == '/after-continue on 1'
+    client.close()
+    server.close()
+
+  test 'takes two connections for two requests at once, and keeps both', ->
+    server := numbering()
+    client := Client()
+    pair := await all([client.fetch(server.url('/one')), client.fetch(server.url('/two'))])
+    texts := [text! for text in await all([response.text() for response in pair])]
+
+    # Which takes which is up to the order they connect in.
+    assert texts in [['/one on 1', '/two on 2'], ['/one on 2', '/two on 1']]
+    for path in ['/three', '/four']
+      assert await ask(client, server, path) in ["#{path} on 1", "#{path} on 2"]
+    client.close()
+    server.close()
+
+  test 'keeps none with an idle timeout of 0, or at most 0 idle', ->
+    for kept in [Client(idle_timeout: 0.0), Client(max_idle: 0)]
+      server := numbering()
+      assert await ask(kept, server, '/h') == '/h on 1'
+      assert await ask(kept, server, '/i') == '/i on 2'
+      kept.close()
+      server.close()
+
+# The next read takes the body from where it stopped, and a connection kept alive then takes the
+# next request.
+describe 'a read of a body that is cancelled, as by a timeout,', ->
+  read_head := (socket: Socket) ->
+    while line := await socket.reader.read_line()
+      break if line.is_empty()
+
+  # Writes the head and the start of the body at once, and the rest only after the client's first
+  # read has timed out; then answers the next request on the connection, unless it ends the body.
+  serve := (socket: Socket, head: String, start: String, rest: String) ->
+    await read_head(socket)
+    await socket.write("HTTP/1.1 200 OK\r\n#{head}\r\n#{start}")
+    await sleep(0.2)
+    await socket.write(rest)
+    unless head.is_empty()
+      await read_head(socket)
+      await socket.write("HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nagain")
+    socket.close()
+
+  SIZED := "content-length: 9\r\n"
+  CHUNKED := "transfer-encoding: chunked\r\n"
+  TO_THE_END := ''
+
+  # By its Content-Length, in chunks, cut before the body, in its data, in the CR LF after a chunk,
+  # in the line of a size and in the trailer, and to the end of the connection.
+  test 'leaves its connection open, to read the rest', ->
+    listener := listen_tcp('127.0.0.1')
+    url := "http://127.0.0.1:#{listener.port}/"
+    for (head, start, rest) in [
+      (SIZED, '', 'earlylate')
+      (SIZED, 'ear', 'lylate')
+      (CHUNKED, '', "9\r\nearlylate\r\n0\r\n\r\n")
+      (CHUNKED, "9\r\near", "lylate\r\n0\r\n\r\n")
+      (CHUNKED, "9\r\nearlylate\r", "\n0\r\n\r\n")
+      (CHUNKED, '9', "\r\nearlylate\r\n0\r\n\r\n")
+      (CHUNKED, "9\r\nearlylate\r\n0\r\nx: 1\r\n", "y: 2\r\n\r\n")
+      (TO_THE_END, 'ear', 'lylate')
+    ]
+      fetching := fetch(url)
+      serving := serve(await listener.accept(), head, start, rest)
+      response := await fetching
+      await assert_rejects(
+        TimeoutError('timed out after 0.05 seconds')
+        timeout(response.text(), 0.05)
+      )
+      assert (await response.text())! == 'earlylate'
+      if head != TO_THE_END
+        assert (await (await fetch(url)).text())! == 'again'
+      await serving
+    listener.close()
+
+await run_tests()

@@ -1,0 +1,161 @@
+# What fetch sends and gives: the request it writes, with the host and content-length that the
+# client writes itself, the response it reads, the URL it writes with its characters escaped, and
+# what it refuses.
+import fetch, Headers, Request, Response, serve from 'std:http'
+import Reader from 'std:io'
+import assert_rejects, describe, run_tests, test from '../lib/test'
+
+# The status and the text of the body.
+shown := (response: Response) -> "#{response.status} #{(await response.text())!}"
+
+describe 'fetch', ->
+  # The request as the server reads it, the host left out, and the URL with the port as PORT.
+  echo := (request: Request) ->
+    if request.url.ends_with('/reader')
+      return Response(body: Reader(-> nil))
+    host := request.headers.get('host')!
+    return await fetch("http://#{host}/a") if request.url.ends_with('/fetched')
+    headers := Headers()
+    headers.append 'set-cookie', 'a=1; Path=/'
+    headers.append 'set-cookie', 'b=2, c'
+
+    # The server's own, which it writes in place of this, in any case.
+    headers.fields.push ('Content-Length', '99')
+
+    fields := ["#{name}: #{value}" for (name, value) in request.headers.fields when name != 'host']
+
+    # The URL holds the host that the client wrote.
+    (_, port) := host.split_once(':')!
+    url := request.url.replace(port, 'PORT')
+    Response(headers, body: "#{request.method} #{url} #{fields} '#{(await request.text())!}'")
+
+  # The response is read as its body comes.
+  test 'sends a GET without its fragment, and gives the response with its headers', ->
+    server := serve(echo)
+    response := await fetch("http://127.0.0.1:#{server.port}/a?b=1#fragment")
+    assert await shown(response) == "200 GET http://127.0.0.1:PORT/a?b=1 [] ''"
+    assert response.headers.get_all('Set-Cookie') == ['a=1; Path=/', 'b=2, c']
+    assert response.headers.get('set-cookie')! == 'a=1; Path=/, b=2, c'
+    await server.close()
+
+  test 'writes its own host and content-length, and leaves out connection and transfer-encoding', ->
+    server := serve(echo)
+    headers := Headers()
+    headers.set 'X-Name', 'lerta'
+
+    # Its own, which the client writes in place of these.
+    headers.set 'Host', 'example.com'
+    headers.set 'Content-Length', '99'
+
+    # Left out, as HTTP/1.1 keeps the connection alive anyway.
+    headers.set 'Connection', 'close'
+
+    # Put in directly, in another case, which the client tells as its own too.
+    headers.fields.push ('Content-Length', '0')
+    headers.fields.push ('Transfer-Encoding', 'chunked')
+
+    response := await fetch(
+      "http://127.0.0.1:#{server.port}/post"
+      headers: headers
+      method: 'POST'
+      body: 'hello'
+    )
+    expected := "200 POST http://127.0.0.1:PORT/post ['x-name: lerta', 'content-length: 5'] 'hello'"
+    assert await shown(response) == expected
+    await server.close()
+
+  test 'writes the length of an empty body only for the methods that send one', ->
+    server := serve(echo)
+    base := "http://127.0.0.1:#{server.port}"
+    put := await fetch("#{base}/empty", method: 'PUT')
+    assert await shown(put) == "200 PUT http://127.0.0.1:PORT/empty ['content-length: 0'] ''"
+    patch := await fetch("#{base}/binary", method: 'PATCH', body: b'ab')
+    assert await shown(patch) == "200 PATCH http://127.0.0.1:PORT/binary ['content-length: 2'] 'ab'"
+    delete := await fetch("#{base}/delete", method: 'DELETE')
+    assert await shown(delete) == "200 DELETE http://127.0.0.1:PORT/delete [] ''"
+    await server.close()
+
+  # As a server sends a Response whose body is a Reader, as it comes.
+  test 'gives a response that a server can send on', ->
+    server := serve(echo)
+    base := "http://127.0.0.1:#{server.port}"
+    assert await shown(await fetch("#{base}/reader")) == '200 '
+    assert await shown(await fetch("#{base}/fetched")) == "200 GET http://127.0.0.1:PORT/a [] ''"
+    await server.close()
+
+# As the WHATWG URL Standard does: a space, a control character, one that is not ASCII and some
+# others, in the path and the query apart.
+describe 'fetch, of the characters that a request line cannot hold as they are,', ->
+  # The target of the request, or the redirect to `/to é`.
+  targets := (request: Request): Response ->
+    if request.url.ends_with('/redirect')
+      headers := Headers()
+      headers.set 'location', '/to é'
+      return { headers, status: 302 }
+    (_, after_scheme) := request.url.split_once('//')!
+    (_, target) := after_scheme.split_once('/')!
+    { body: target }
+
+  test 'writes each byte of their UTF-8 as %XX, and keeps a % as it is', ->
+    server := serve(targets)
+    base := "http://127.0.0.1:#{server.port}"
+    cases :=
+      ('/café', 'caf%C3%A9')
+      ("/a b\"<>`{}|^'", "a%20b%22%3C%3E%60%7B%7D|%5E'")
+      ("/tab\tdel\x7F", 'tab%09del%7F')
+      ("/q?é a\"<>`{}'", 'q?%C3%A9%20a%22%3C%3E`{}%27')
+      ('/%20?%41', '%20?%41')
+      ("/😀?\t\x7F😀", '%F0%9F%98%80?%09%7F%F0%9F%98%80')
+      ('/x#a b é', 'x')
+    for (path, expected) in cases
+      assert (await (await fetch(base + path)).text())! == expected
+    await server.close()
+
+  test 'writes so the Location of a redirect that it follows', ->
+    server := serve(targets)
+    response := await fetch("http://127.0.0.1:#{server.port}/redirect")
+    assert (await response.text())! == 'to%20%C3%A9'
+    await server.close()
+
+describe 'fetch, of what it refuses,', ->
+  # Of a URL that is not http, holds a user, has a host with a space, a control character or one
+  # that is not ASCII, or has no host or a port out of range.
+  test 'rejects a URL that is not one of http with a ValueError', ->
+    urls :=
+      'ftp://example.com/'
+      'example.com'
+      'http://user@example.com/'
+      'http:///path'
+      'http://:80/'
+      'http://example.com:x/'
+      'http://example.com:65536/'
+      'http://[::1/'
+      'http://[::1]x/'
+      'http://exa mple.com/'
+      "http://exa\tmple.com/"
+      "http://exa\x7Fmple.com/"
+      'http://café.example/'
+    for url in urls
+      await assert_rejects(ValueError("not an http URL: #{url}"), fetch(url))
+
+  # As one needs TLS.
+  test 'rejects an https URL with an IOError', ->
+    url := 'https://example.com/'
+    await assert_rejects(IOError("https is not supported so far: #{url}"), fetch(url))
+
+  # The brackets of an IPv6 address are left out of the host it connects to.
+  test 'rejects a host that does not connect with an IOError', ->
+    await assert_rejects(IOError('cannot connect to [::1]:1'), fetch('HTTP://[::1]:1'))
+
+  test 'rejects a method that is no token', ->
+    expected := ValueError('not a method: GE T')
+    await assert_rejects(expected, fetch('http://127.0.0.1:1/', method: 'GE T'))
+
+  # Put in its fields directly.
+  test 'rejects fields that Headers would not take', ->
+    headers := Headers()
+    headers.fields.push ('x', "a\r\nset-cookie: a")
+    expected := ValueError('a header value holds a control character: x')
+    await assert_rejects(expected, fetch('http://127.0.0.1:1/', headers: headers))
+
+await run_tests()
