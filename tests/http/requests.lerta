@@ -1,0 +1,273 @@
+# What a server hands to the handler and what it writes back: requests on one connection kept alive,
+# their method, URL, headers and body, read as text or a Binary or left unread; and what each
+# response holds, its head byte by byte, with its Date field written as `date: DATE`.
+import fetch, Headers, Request, Response, serve from 'std:http'
+import connect_tcp, Socket from 'std:net'
+import masked_date, masked_dates from './lib/date'
+import describe, run_tests, test from '../lib/test'
+
+NOT_UTF8: Byte[] = [0xFF]
+
+echo := (request: Request) ->
+  return Response(body: 'skipped') if request.url.ends_with('/skip')
+  headers := Headers()
+  headers.set 'X-Echo', request.headers.get('X-NAME') else 'none'
+  Response(
+    headers
+    body: "#{request.method} #{request.url} #{(await request.text())!}"
+    status: 201
+  )
+
+# The lines of a response, up to its end, which its content-length gives.
+read_response := (client: Socket) ->
+  lines := [await client.reader.read_line() else 'end']
+  var length = 0
+  while line := await client.reader.read_line()
+    break if line.is_empty()
+    lines.push masked_date(line)
+    (name, value) := line.split_once(': ')!
+    length = value.parse_int()! if name == 'content-length'
+  lines.push (await client.reader.read_exactly(length))!.text()! if length > 0
+  lines
+
+quoted_text := (request: Request) ->
+  Response(body: "'#{(await request.text()) else '(not UTF-8)'}'")
+
+described := (request: Request) ->
+  body := await request.binary()
+  path := request.url.split('/').last()!
+  return Response(status: 204) if path == 'empty'
+  if path == 'same'
+    return Response(body: 'old', status: 304)
+  return Response(status: 304) if path == 'unchanged'
+  if path == 'teapot'
+    return Response(body: 'tea', status: 418)
+  if path == 'own'
+    headers := Headers()
+    headers.set 'Content-Length', '99'
+    headers.set 'Connection', 'upgrade'
+    headers.set 'Transfer-Encoding', 'chunked'
+    return Response(headers, body: 'own')
+  if path == 'dated'
+    headers := Headers()
+    headers.set 'Date', 'yesterday'
+    return Response(headers, body: 'old')
+  if path == 'pushed'
+    headers := Headers()
+    headers.fields.push ('Date', 'yesterday')
+    return Response(headers, body: 'old')
+  Response(body: "#{request.url} #{body.length}")
+
+# Sends the request, and gives the lines of the head of its response, the empty one that ends it
+# too.
+head_of := (client: Socket, request: String) ->
+  await client.write(request)
+  lines: String[]
+  while line := await client.reader.read_line()
+    lines.push masked_date(line)
+    break if line.is_empty()
+  lines
+
+describe 'a server', ->
+  # The headers are told apart regardless of case.
+  test 'hands the method, the URL, the headers and the body to the handler', ->
+    server := serve(echo)
+    client := await connect_tcp('127.0.0.1', server.port)
+    await client.write(
+      "POST /a?b=1 HTTP/1.1\r\nHost: example.com\r\nx-name: lerta\r\nContent-Length: 5\r\n\r\nhello"
+    )
+    assert
+      await read_response(client) ==
+        [
+          'HTTP/1.1 201 Created'
+          'x-echo: lerta'
+          'date: DATE'
+          'content-length: 35'
+          'connection: keep-alive'
+          'POST http://example.com/a?b=1 hello'
+        ]
+
+    # Then goes on, on the connection, after a body that the handler read.
+    await client.write("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
+    assert
+      await read_response(client) ==
+        [
+          'HTTP/1.1 201 Created'
+          'x-echo: none'
+          'date: DATE'
+          'content-length: 24'
+          'connection: close'
+          'GET http://example.com/ '
+        ]
+    await server.close()
+
+  test 'answers two requests in one write, the first with a body that the handler leaves unread', ->
+    server := serve(echo)
+    client := await connect_tcp('127.0.0.1', server.port)
+    await client.write(
+      "POST /skip HTTP/1.1\r\nHost: example.com\r\nContent-Length: 3\r\n\r\nabc" +
+        "GET /skip HTTP/1.1\r\nHost: example.com\r\n\r\n"
+    )
+    assert
+      await read_response(client) ==
+        ['HTTP/1.1 200 OK', 'date: DATE', 'content-length: 7', 'connection: keep-alive', 'skipped']
+    assert
+      await read_response(client) ==
+        ['HTTP/1.1 200 OK', 'date: DATE', 'content-length: 7', 'connection: keep-alive', 'skipped']
+    await client.write("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
+    assert
+      await read_response(client) ==
+        [
+          'HTTP/1.1 201 Created'
+          'x-echo: none'
+          'date: DATE'
+          'content-length: 24'
+          'connection: close'
+          'GET http://example.com/ '
+        ]
+    assert await client.reader.read_line() else 'end' == 'end'
+    await server.close()
+
+  test "gives a request's body as text, nil if it is not valid UTF-8, '' if it is empty", ->
+    server := serve(quoted_text)
+    url := "http://127.0.0.1:#{server.port}/"
+    texts := [
+      for body in [NOT_UTF8.to_binary(), b'', b'hi']
+        (await (await fetch(url, method: 'POST', body: body)).text())!
+    ]
+    assert texts == ["'(not UTF-8)'", "''", "'hi'"]
+    await server.close()
+
+describe 'a response', ->
+  # Though its content-length is that of the body.
+  test 'to HEAD has no body', ->
+    server := serve(described)
+    client := await connect_tcp('127.0.0.1', server.port)
+    assert
+      await head_of(client, "HEAD /head HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 200 OK', 'date: DATE', 'content-length: 15', 'connection: keep-alive', '']
+
+    # The next request on the connection reads cleanly, so nothing more was written.
+    assert
+      await head_of(client, "GET /empty HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 204 No Content', 'date: DATE', 'connection: keep-alive', '']
+    await server.close()
+
+  test 'of 204 and 304 has no body', ->
+    server := serve(described)
+    client := await connect_tcp('127.0.0.1', server.port)
+    assert
+      await head_of(client, "GET /empty HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 204 No Content', 'date: DATE', 'connection: keep-alive', '']
+    assert
+      await head_of(client, "GET /same HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 304 Not Modified', 'date: DATE', 'connection: keep-alive', '']
+    assert
+      await head_of(client, "GET /unchanged HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 304 Not Modified', 'date: DATE', 'connection: keep-alive', '']
+    assert
+      await head_of(client, "HEAD /unchanged HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 304 Not Modified', 'date: DATE', 'connection: keep-alive', '']
+    await server.close()
+
+  test 'of a status that has no reason phrase has none', ->
+    server := serve(described)
+    client := await connect_tcp('127.0.0.1', server.port)
+    assert
+      await head_of(client, "GET /teapot HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 418 ', 'date: DATE', 'content-length: 3', 'connection: keep-alive', '']
+    assert (await client.reader.read_exactly(3))!.text()! == 'tea'
+
+    # The next request on the connection reads cleanly, so nothing more was written.
+    assert
+      await head_of(client, "GET /empty HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 204 No Content', 'date: DATE', 'connection: keep-alive', '']
+    await server.close()
+
+  # In place of the handler's.
+  test 'has the content-length, transfer-encoding and connection that the server writes', ->
+    server := serve(described)
+    client := await connect_tcp('127.0.0.1', server.port)
+    assert
+      await head_of(client, "GET /own HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 200 OK', 'date: DATE', 'content-length: 3', 'connection: keep-alive', '']
+    assert (await client.reader.read_exactly(3))!.text()! == 'own'
+
+    # The next request on the connection reads cleanly, so nothing more was written.
+    assert
+      await head_of(client, "GET /empty HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 204 No Content', 'date: DATE', 'connection: keep-alive', '']
+    await server.close()
+
+  # Set or pushed among the fields.
+  test 'has a Date field, but one that the handler gives its own', ->
+    server := serve(described)
+    client := await connect_tcp('127.0.0.1', server.port)
+    assert
+      await head_of(client, "GET /dated HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 200 OK', 'date: yesterday', 'content-length: 3', 'connection: keep-alive', '']
+    assert (await client.reader.read_exactly(3))!.text()! == 'old'
+    assert
+      await head_of(client, "GET /pushed HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 200 OK', 'Date: yesterday', 'content-length: 3', 'connection: keep-alive', '']
+    assert (await client.reader.read_exactly(3))!.text()! == 'old'
+
+    # The next request on the connection reads cleanly, so nothing more was written.
+    assert
+      await head_of(client, "GET /empty HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 204 No Content', 'date: DATE', 'connection: keep-alive', '']
+    await server.close()
+
+describe 'a server, of the URL it hands to the handler,', ->
+  # With the body, which the handler reads as a Binary.
+  test 'gives that of a target in absolute form', ->
+    server := serve(described)
+    client := await connect_tcp('127.0.0.1', server.port)
+    absolute :=
+      "POST HTTP://b/abs HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nConnection: close\r\n\r\nab"
+    assert
+      await head_of(client, absolute) ==
+        ['HTTP/1.1 200 OK', 'date: DATE', 'content-length: 14', 'connection: close', '']
+    assert masked_dates((await client.reader.read_all()).text()!) == 'HTTP://b/abs 2'
+    await server.close()
+
+  test 'gives that of an HTTP/1.0 request from its Host, or from the address it listens at', ->
+    seen: String[]
+    for host in ['127.0.0.1', '::1']
+      old_server := serve(described, host: host)
+      for request in ["GET /old HTTP/1.0\r\nHost: b\r\n\r\n", "GET /old HTTP/1.0\r\n\r\n"]
+        old_client := await connect_tcp(host, old_server.port)
+        seen.append await head_of(old_client, request)
+        body := masked_dates((await old_client.reader.read_all()).text()!)
+        seen.push body.replace(old_server.port.to_string(), 'PORT')
+      await old_server.close()
+    assert
+      seen ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 14'
+          'connection: close'
+          ''
+          'http://b/old 0'
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 28'
+          'connection: close'
+          ''
+          'http://127.0.0.1:PORT/old 0'
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 14'
+          'connection: close'
+          ''
+          'http://b/old 0'
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 24'
+          'connection: close'
+          ''
+          'http://[::1]:PORT/old 0'
+        ]
+
+await run_tests()

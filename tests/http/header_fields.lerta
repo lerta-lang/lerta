@@ -1,0 +1,46 @@
+# Headers tell names apart regardless of case, hold a name more than once, and throw for a name that
+# is no token or a value that holds a control character.
+import Headers from 'std:http'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+describe 'Headers', ->
+  test 'tell names apart regardless of case, and hold a name more than once', ->
+    headers := Headers()
+    headers.append 'Accept', 'text/plain'
+    headers.append 'accept', 'text/html'
+    assert headers.get('ACCEPT') == 'text/plain, text/html'
+    assert 'accept' in headers
+    headers.set 'Accept', 'image/png'
+    assert headers.get('accept') == 'image/png'
+    headers.append 'accept', 'text/html'
+    assert headers.remove('ACCEPT')
+    assert not headers.remove('accept')
+    assert 'accept' not in headers
+    assert headers.get('accept') == nil
+
+  # As the Kelvin sign, which lowered is `k`.
+  test 'tell a name beyond ASCII apart from the one that it lowered would be', ->
+    headers := Headers()
+    headers.append 'Keep-X', 'kept'
+    assert headers.get("\u{212A}eep-x") == nil
+    assert not headers.remove("\u{212A}EEP-X")
+
+  test 'throw for a value that holds a control character', ->
+    headers := Headers()
+    for value in ["a\r\nset-cookie: evil", "a\nb", "a\0", "v\x0Bx", "a\x7F", "a\x1F"]
+      assert_throws ValueError('a header value holds a control character: x'), ->
+        headers.set 'x', value
+    assert headers.fields.is_empty()
+
+  test 'throw for a name that is no token', ->
+    headers := Headers()
+    assert_throws ValueError('not a header name: a b'), -> headers.set('a b', 'c')
+    assert_throws ValueError('not a header name: '), -> headers.set('', 'c')
+    assert headers.fields.is_empty()
+
+  test 'take a value with a tab, spaces and code points beyond ASCII', ->
+    headers := Headers()
+    headers.set 'x', "a\tb c~\u{e9}"
+    assert headers.get('x') == "a\tb c~é"
+
+await run_tests()

@@ -1,0 +1,563 @@
+# How a body is sent: a Reader as it comes, by the server in chunks, or to HTTP/1.0 up to the end of
+# the connection, and by fetch in chunks, with what it gives at once joined; a Reader of a length
+# that the handler gives; a body read without awaiting; and the Date of each response. What the
+# server answers is given by the lines of its responses, with each Date field written as
+# `date: DATE`.
+import fetch, Client, Headers, Request, Response, serve, Server from 'std:http'
+import Pipe, Reader from 'std:io'
+import connect_tcp, listen_tcp from 'std:net'
+import sleep from 'std:time'
+import masked_date, masked_dates from './lib/date'
+import describe, run_tests, test from '../lib/test'
+
+# What the writer of each pipe has done, once it has done it; each test that feeds pipes starts it
+# anew.
+var log: String[]
+
+# Writes the parts to the pipe, and ends it, or fails it if `fails`.
+feed := (pipe: Pipe, parts: String[], fails: Bool) ->
+  try
+    await pipe.writer.write(part) for part in parts
+    if fails
+      pipe.writer.fail IOError('the source failed')
+    else
+      await pipe.writer.end()
+    log.push 'fed'
+  catch error: IOError
+    log.push "not fed: #{error.message}"
+
+# A pipe of the parts, fed as they are taken.
+fed := (parts: String[], fails = false) ->
+  pipe := Pipe()
+  _feeding := feed(pipe, parts, fails)
+  pipe
+
+# The number of MiB that the writer of /many has had taken, of 16.
+var taken = 0
+
+feed_many := (pipe: Pipe) ->
+  mib := 'm'.repeat(1048576)
+  for _ in 0..16
+    await pipe.writer.write(mib)
+    taken += 1
+  await pipe.writer.end()
+
+redirect := (status: Int) ->
+  headers := Headers()
+  headers.set 'location', '/echo'
+  Response(headers, status)
+
+streaming := (request: Request) ->
+  path := request.url.split('/').last()!
+  if path == 'echo'
+    coding := request.headers.get('transfer-encoding') else '-'
+    return Response(body: "#{request.method} #{coding}: #{(await request.text())!}")
+
+  # Sent back as it comes.
+  return Response(body: request.body) if path == 'mirror'
+
+  return redirect(307) if path == 'redirect'
+  return redirect(303) if path == 'see-other'
+
+  # Answered before the body that comes is read.
+  return Response(status: 413) if path == 'early'
+
+  if path == 'many'
+    pipe := Pipe()
+    _feeding := feed_many(pipe)
+    return Response(body: pipe.reader)
+  status := path == 'no-content' then 204 else path == 'bad-status' then 99 else 200  # fmt: skip
+  Response(status, body: fed(['hello', ', world'], path == 'fails').reader)
+
+# The lines of what the server answers to the requests, until it closes the connection after them,
+# and then what the writers have done.
+answer := (server: Server, requests: String) ->
+  client := await connect_tcp('127.0.0.1', server.port)
+  await client.write(requests)
+  await client.end()
+  lines := masked_dates((await client.reader.read_all()).text()!).split("\r\n")
+  client.close()
+  await sleep(0.05)
+  done := "  #{log.join(', ')}"
+  log = []
+  [lines..., done]
+
+# What fetch gives for a request of the path with the body, or the error it throws.
+post := (url: String, path: String, body: Pipe) ->
+  try
+    response := await fetch("#{url}/#{path}", method: 'POST', body: body.reader)
+    "#{response.status} #{(await response.text())!}"
+  catch error: IOError
+    "failed: #{error.message}"
+
+# A Reader of the pieces, each given at once, or after a sleep if `slow`, then of the error if one
+# is given, or of the end.
+pieces := (parts: String[], slow = false, error: Error? = nil) ->
+  var next = 0
+  Reader(->
+    await sleep(0.02) if slow
+    if next == parts.length
+      throw error if error
+      return nil
+    next += 1
+    parts[next - 1].binary
+  )
+
+joining := (request: Request): Response ->
+  path := request.url.split('/').last()!
+  case path
+    when 'slow' then { body: pieces(['hello', ', ', 'world'], true) }
+    when 'fails' then { body: pieces(['hel', 'lo'], false, IOError('the source failed')) }
+    when 'large' then { body: pieces(['a'.repeat(40000) for _ in 0..3]) }
+    else { body: pieces(['hello', ', ', 'world']) }
+
+# The lines of what the server answers to the request, until it closes the connection.
+lines_of := (server: Server, request: String) ->
+  client := await connect_tcp('127.0.0.1', server.port)
+  await client.write(request)
+  await client.end()
+  text := masked_dates((await client.reader.read_all()).text()!)
+  client.close()
+  text.split("\r\n")
+
+lengthed := (request: Request) ->
+  (length, parts) :=
+    case request.url.split('/').last()!
+      when 'exact' then ('6', ['abc', 'def'])
+      when 'short' then ('9', ['abc'])
+      when 'long' then ('2', ['abc'])
+      when 'twice' then ('3', ['abc'])
+      when 'empty' then ('', ['abc'])
+      when 'minus' then ('-1', ['abc'])
+      when 'plus' then ('+3', ['abc'])
+      when 'huge' then ('99999999999999999999', ['abc'])
+      else ('x', ['abc'])
+  headers := Headers()
+  headers.set 'content-length', length
+  headers.append 'content-length', length if request.url.ends_with('/twice')
+  Response(headers, body: pieces(parts))
+
+# Sends the requests, each a request line and the fields after it, on one connection, and gives the
+# lines of all that comes back until it ends, as the idle timeout ends one kept alive, without the
+# Date field.
+shown := (server: Server, heads: String[]) ->
+  client := await connect_tcp('127.0.0.1', server.port)
+  requests := ["#{head}\r\nHost: x\r\n\r\n" for head in heads]
+  await client.write(requests.join())
+  response := (await client.reader.read_all()).text()!
+  client.close()
+  [line for line in response.split("\r\n") when not line.starts_with('date: ')]
+
+# Reads the body without awaiting, and drops what the read throws, as the connection may end first.
+read_body := (request: Request) ->
+  try
+    (await request.text())!
+  catch _
+    nil
+
+unawaited := (request: Request) ->
+  _reading := read_body(request)
+  Response(status: 204)
+
+# Sends the request on a connection of its own, and gives the status line of the response.
+status_of := (server: Server, request: String) ->
+  client := await connect_tcp('127.0.0.1', server.port)
+  await client.write(request)
+  status := await client.reader.read_line() else 'end'
+  client.close()
+  status
+
+describe 'a body that is a Reader', ->
+  # The Reader is closed once sent, or once it is not to be.
+  test 'is sent by the server in chunks, or to HTTP/1.0 up to the end of the connection', ->
+    log = []
+    server := serve(streaming)
+    assert
+      await answer(
+        server
+        "GET /parts HTTP/1.1\r\nHost: a\r\n\r\nGET /parts HTTP/1.1\r\nHost: a\r\n\r\n"
+      ) == [
+        'HTTP/1.1 200 OK'
+        'date: DATE'
+        'transfer-encoding: chunked'
+        'connection: keep-alive'
+        ''
+        '5'
+        'hello'
+        '7'
+        ', world'
+        '0'
+        ''
+        'HTTP/1.1 200 OK'
+        'date: DATE'
+        'transfer-encoding: chunked'
+        'connection: keep-alive'
+        ''
+        '5'
+        'hello'
+        '7'
+        ', world'
+        '0'
+        ''
+        ''
+        '  fed, fed'
+      ]
+    assert
+      await answer(server, "GET /parts HTTP/1.0\r\n\r\n") ==
+        ['HTTP/1.1 200 OK', 'date: DATE', 'connection: close', '', 'hello, world', '  fed']
+    assert
+      await answer(server, "HEAD /parts HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'transfer-encoding: chunked'
+          'connection: keep-alive'
+          ''
+          ''
+          '  not fed: cannot write to a pipe whose reader has closed'
+        ]
+    assert
+      await answer(server, "HEAD /parts HTTP/1.0\r\nConnection: keep-alive\r\n\r\n") ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'connection: keep-alive'
+          ''
+          ''
+          '  not fed: cannot write to a pipe whose reader has closed'
+        ]
+    assert
+      await answer(
+        server
+        "GET /parts HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET /parts HTTP/1.0\r\n\r\n"
+      ) == ['HTTP/1.1 200 OK', 'date: DATE', 'connection: close', '', 'hello, world', '  fed']
+    mirrored := "POST /mirror HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+    assert
+      await answer(server, "#{mirrored}3\r\nabc\r\n0\r\n\r\n#{mirrored}2\r\nde\r\n0\r\n\r\n") ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'transfer-encoding: chunked'
+          'connection: keep-alive'
+          ''
+          '3'
+          'abc'
+          '0'
+          ''
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'transfer-encoding: chunked'
+          'connection: keep-alive'
+          ''
+          '2'
+          'de'
+          '0'
+          ''
+          ''
+          '  '
+        ]
+    await server.close()
+
+  test 'is not sent for 204 or a status that is no final one', ->
+    log = []
+    server := serve(streaming)
+    assert
+      await answer(server, "GET /no-content HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        [
+          'HTTP/1.1 204 No Content'
+          'date: DATE'
+          'connection: keep-alive'
+          ''
+          ''
+          '  not fed: cannot write to a pipe whose reader has closed'
+        ]
+    assert
+      await answer(server, "GET /bad-status HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        [
+          'HTTP/1.1 500 Internal Server Error'
+          'date: DATE'
+          'content-length: 0'
+          'connection: close'
+          ''
+          ''
+          '  not fed: cannot write to a pipe whose reader has closed'
+        ]
+    await server.close()
+
+  test 'that fails ends the connection', ->
+    log = []
+    server := serve(streaming)
+    assert
+      await answer(
+        server
+        "GET /fails HTTP/1.1\r\nHost: a\r\n\r\nGET /parts HTTP/1.1\r\nHost: a\r\n\r\n"
+      ) == [
+        'HTTP/1.1 200 OK'
+        'date: DATE'
+        'transfer-encoding: chunked'
+        'connection: keep-alive'
+        ''
+        '5'
+        'hello'
+        '7'
+        ', world'
+        ''
+        '  fed'
+      ]
+    await server.close()
+
+  test 'leaves the writer waiting for a peer that does not read', ->
+    server := serve(streaming)
+    client := await connect_tcp('127.0.0.1', server.port)
+    await client.write("GET /many HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    await sleep(0.3)
+    assert taken < 16
+    received := await client.reader.read_all()
+    assert taken == 16
+    assert received.length > 16 * 1048576
+    client.close()
+    await server.close()
+
+  # While it reads the response, which may come first.
+  test 'is sent by fetch in chunks, and fails the fetch if it fails', ->
+    server := serve(streaming)
+    url := "http://127.0.0.1:#{server.port}"
+    log = []
+    assert await post(url, 'echo', fed(['sent', ' in parts'])) == '200 POST chunked: sent in parts'
+    assert await post(url, 'echo', fed(['sent'], true)) == 'failed: the source failed'
+    await sleep(0.05)
+    assert log == ['fed', 'fed']
+    await server.close()
+
+  # A 307 would send again the body, which has been read; a 303 asks for a GET without it.
+  test 'follows no redirect that would send it again', ->
+    log = []
+    server := serve(streaming)
+    url := "http://127.0.0.1:#{server.port}"
+    assert await post(url, 'redirect', fed(['sent'])) == '307 '
+    assert await post(url, 'see-other', fed(['sent'])) == '200 GET -: '
+    await sleep(0.05)
+    assert log == ['fed', 'fed']
+    await server.close()
+
+  # The rest is not sent, and a fetch that throws first closes the Reader.
+  test 'gives a response that comes before the body has been sent', ->
+    log = []
+    server := serve(streaming)
+    url := "http://127.0.0.1:#{server.port}"
+    assert await post(url, 'early', fed(['x'.repeat(1048576) for _ in 0..8])) == '413 '
+    var message = ''
+    try
+      await fetch("#{url}/echo", method: 'NOT A METHOD', body: fed(['unsent']).reader)
+    catch error: ValueError
+      message = error.message
+    assert message == 'not a method: NOT A METHOD'
+    await sleep(0.05)
+    assert
+      log ==
+        [
+          'not fed: cannot write to a pipe whose reader has closed'
+          'not fed: cannot write to a pipe whose reader has closed'
+        ]
+    await server.close()
+
+  test 'goes on a new connection, which is kept once the response has been read', ->
+    log = []
+    server := serve(streaming)
+    url := "http://127.0.0.1:#{server.port}"
+    kept := Client()
+    await (await kept.fetch("#{url}/echo")).text()
+    await (await kept.fetch("#{url}/echo", method: 'POST', body: fed(['sent']).reader)).text()
+    assert kept.idle["127.0.0.1:#{server.port}"]!.length == 2
+    kept.close()
+    await server.close()
+
+  # Up to 65536 bytes, the last chunk with the last of it; what it gives later, or before a read
+  # that fails, goes on its own.
+  test 'is sent by the server with what it gives at once joined', ->
+    server := serve(joining)
+    assert
+      await lines_of(server, "GET /joined HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n") ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'transfer-encoding: chunked'
+          'connection: close'
+          ''
+          'c'
+          'hello, world'
+          '0'
+          ''
+          ''
+        ]
+    assert
+      await lines_of(server, "GET /joined HTTP/1.0\r\n\r\n") ==
+        ['HTTP/1.1 200 OK', 'date: DATE', 'connection: close', '', 'hello, world']
+    assert
+      await lines_of(server, "GET /slow HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n") ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'transfer-encoding: chunked'
+          'connection: close'
+          ''
+          '5'
+          'hello'
+          '2'
+          ', '
+          '5'
+          'world'
+          '0'
+          ''
+          ''
+        ]
+    assert
+      await lines_of(server, "GET /slow HTTP/1.0\r\n\r\n") ==
+        ['HTTP/1.1 200 OK', 'date: DATE', 'connection: close', '', 'hello, world']
+    assert
+      await lines_of(server, "GET /fails HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n") ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'transfer-encoding: chunked'
+          'connection: close'
+          ''
+          '5'
+          'hello'
+          ''
+        ]
+    large := await lines_of(server, "GET /large HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+    body := large[(large.index_of('')! + 1)..]
+    assert [line for line in body when not line.starts_with('a')] == ['10000', 'd4c0', '0', '', '']
+    await server.close()
+
+  # As a raw server reads the request from its body's start, to the last chunk, or to the end of
+  # the sending side, which a fetch whose body fails ends.
+  test 'is sent by fetch with what it gives at once joined', ->
+    listener := listen_tcp('127.0.0.1')
+    seen: String[]
+    received := ->
+      socket := await listener.accept()
+      var bytes = b''
+      bytes += await socket.reader.read(65536) else break until bytes.text()!.ends_with("0\r\n\r\n")
+      await socket.write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+      socket.close()
+      (_, body) := bytes.text()!.split_once("\r\n\r\n")!
+      seen.push body.replace("\r\n", ' | ')
+    url := "http://127.0.0.1:#{listener.port}"
+    failing := pieces(['un', 'sent'], false, IOError('the source failed'))
+    for body in [pieces(['sent', ' in ', 'parts']), pieces(['sent', ' later'], true), failing]
+      receiving := received()
+      try
+        await fetch(url, method: 'POST', body: body)
+      catch error: IOError
+        seen.push "failed: #{error.message}"
+      await receiving
+    listener.close()
+    assert
+      seen ==
+        [
+          'd | sent in parts | 0 |  | '
+          '4 | sent | 6 |  later | 0 |  | '
+          '6 | unsent | '
+          'failed: the source failed'
+        ]
+
+describe 'a body that is a Reader of the length that the handler gives', ->
+  # Rather than in chunks, and the connection goes on after it.
+  test 'is sent with its Content-Length', ->
+    server := serve(lengthed, port: 0, idle_timeout: 0.2)
+    assert
+      await shown(server, ['GET /exact HTTP/1.1', 'GET /exact HTTP/1.1']) ==
+        [
+          'HTTP/1.1 200 OK'
+          'content-length: 6'
+          'connection: keep-alive'
+          ''
+          'abcdefHTTP/1.1 200 OK'
+          'content-length: 6'
+          'connection: keep-alive'
+          ''
+          'abcdef'
+        ]
+    assert
+      await shown(server, ['HEAD /exact HTTP/1.1', 'GET /exact HTTP/1.1']) ==
+        [
+          'HTTP/1.1 200 OK'
+          'content-length: 6'
+          'connection: keep-alive'
+          ''
+          'HTTP/1.1 200 OK'
+          'content-length: 6'
+          'connection: keep-alive'
+          ''
+          'abcdef'
+        ]
+    await server.close()
+
+  test 'that ends before the length, or goes on after it, ends the connection', ->
+    server := serve(lengthed, port: 0, idle_timeout: 0.2)
+    assert
+      await shown(server, ['GET /short HTTP/1.1', 'GET /exact HTTP/1.1']) ==
+        ['HTTP/1.1 200 OK', 'content-length: 9', 'connection: keep-alive', '', 'abc']
+    assert
+      await shown(server, ['GET /long HTTP/1.1', 'GET /exact HTTP/1.1']) ==
+        ['HTTP/1.1 200 OK', 'content-length: 2', 'connection: keep-alive', '', 'ab']
+    await server.close()
+
+  test 'whose length is not a number, or is given twice, is answered 500', ->
+    server := serve(lengthed, port: 0, idle_timeout: 0.2)
+    for path in ['/bad', '/twice', '/empty', '/minus', '/plus', '/huge']
+      assert
+        await shown(server, ["GET #{path} HTTP/1.1", 'GET /exact HTTP/1.1']) ==
+          ['HTTP/1.1 500 Internal Server Error', 'content-length: 0', 'connection: close', '', '']
+    await server.close()
+
+  # Which HTTP/1.0 keeps only when asked.
+  test 'lets a connection of HTTP/1.0 go on', ->
+    server := serve(lengthed, port: 0, idle_timeout: 0.2)
+    alive := "GET /exact HTTP/1.0\r\nConnection: keep-alive"
+    assert
+      await shown(server, [alive, alive]) ==
+        [
+          'HTTP/1.1 200 OK'
+          'content-length: 6'
+          'connection: keep-alive'
+          ''
+          'abcdefHTTP/1.1 200 OK'
+          'content-length: 6'
+          'connection: keep-alive'
+          ''
+          'abcdef'
+        ]
+    assert
+      await shown(server, ['GET /exact HTTP/1.0', 'GET /exact HTTP/1.0']) ==
+        ['HTTP/1.1 200 OK', 'content-length: 6', 'connection: close', '', 'abcdef']
+    await server.close()
+
+describe 'a handler that starts reading the body without awaiting it, and responds', ->
+  test 'ends its connection, not the server, which goes on serving other connections', ->
+    server := serve(unawaited)
+    assert
+      await status_of(server, "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nab") ==
+        'HTTP/1.1 204 No Content'
+    assert
+      await status_of(server, "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n") ==
+        'HTTP/1.1 204 No Content'
+    await server.close()
+
+describe 'the Date of a response', ->
+  # Though the server makes it once a second.
+  test 'is that of its own second', ->
+    server := serve((_) -> { body: 'ok' })
+    url := "http://127.0.0.1:#{server.port}/"
+    date := -> (await fetch(url)).headers.get('date')!
+    first := await date()
+    await sleep(1.1)
+    second := await date()
+    assert masked_date("date: #{first}") == 'date: DATE'
+    assert masked_date("date: #{second}") == 'date: DATE'
+    assert first != second
+    await server.close()
+
+await run_tests()

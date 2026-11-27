@@ -1,0 +1,283 @@
+# What a server answers itself, closing the connection after it: what it cannot hand to the
+# handler, a handler that throws, and a request beyond its limits; and whether a connection goes on
+# after a response that the handler gives.
+import Reader from 'std:io'
+import connect_tcp from 'std:net'
+import Headers, Request, Response, serve, Server from 'std:http'
+import describe, run_tests, test from '../lib/test'
+
+INTERNAL := 'HTTP/1.1 500 Internal Server Error'
+
+BAD := 'HTTP/1.1 400 Bad Request'
+
+VERSION := 'HTTP/1.1 505 HTTP Version Not Supported'
+
+NOT_IMPLEMENTED := 'HTTP/1.1 501 Not Implemented'
+
+# A handler that throws, reads a body that ends early or is not UTF-8, or gives a header that would
+# break its line or a status that is no final one.
+failing := (request: Request) ->
+  throw ValueError('failed') if request.url.ends_with('/throw')
+  Headers().set('location', "/\nset-cookie: a") if request.url.ends_with('/inject')
+  return Response(status: 101) if request.url.ends_with('/switch')
+  if request.url.ends_with('/partial')
+    _start := await (request.body as Reader!).read(1)
+    throw ValueError('failed')
+  if request.url.ends_with('/fields')
+    headers := Headers()
+    headers.fields.push ('x', "a\r\nset-cookie: a")
+    return Response(headers)
+  if request.url.ends_with('/control')
+    headers := Headers()
+    headers.fields.push ('x', "a\x0B")
+    return Response(headers)
+  Response(body: "ok #{(await request.text())!}")
+
+# Each request and the status line of its response: among them a method that is no token, and a
+# target or a host that is not printable ASCII.
+failures :=
+  ("GET /throw HTTP/1.1\r\nHost: a\r\n\r\n", INTERNAL)
+  ("HEAD /throw HTTP/1.1\r\nHost: a\r\n\r\n", INTERNAL)
+  ("GET / HTTP/1.1\r\n\r\n", BAD)
+  ("\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n", BAD)
+  ("GET foo HTTP/1.1\r\nHost: a\r\n\r\n", BAD)
+  ("OPTIONS * HTTP/1.1\r\nHost: a\r\n\r\n", BAD)
+  ("HEAD / HTTP/1.1\r\nHost: a/b\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 99999999999999999999\r\n\r\n", BAD)
+  ("GET /\r\nHost: a\r\n\r\n", BAD)
+  ("GET / HTTP/2.0\r\nHost: a\r\n\r\n", VERSION)
+  ("GET / HTTP/1.1\r\nHost: a\r\nbad header\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: -1\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: x\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: +1\r\n\r\nb", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost:\r\n\r\n", BAD)
+  ("GET /x HTTP/1.1\r\nHost: a/b?\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: u@a\r\n\r\n", BAD)
+  ("GET /x HTTP/1.1\r\nHost: a\\b\r\n\r\n", BAD)
+  ("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nab", INTERNAL)
+  ("GET / HTTP/1.1\r\nHost: a\r\nx: a\rb\r\n\r\n", BAD)
+  ("GET /inject HTTP/1.1\r\nHost: a\r\n\r\n", INTERNAL)
+  ("GET /switch HTTP/1.1\r\nHost: a\r\n\r\n", INTERNAL)
+  ("POST /partial HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabc", INTERNAL)
+  ("GET / HTTP/1.1\r\nHost : a\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\r\nx: b\r\n c\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\nb", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 1, 1\r\n\r\nb", BAD)
+  ("GET /fields HTTP/1.1\r\nHost: a\r\n\r\n", INTERNAL)
+  ("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip, chunked\r\n\r\n", NOT_IMPLEMENTED)
+  (
+    "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chun\u{212A}ed\r\n\r\n0\r\n\r\n",
+    NOT_IMPLEMENTED
+  )
+  ("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\nContent-Length: 0\r\n\r\n", BAD)
+  ("POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\r\nx: v\x0Bx\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\r\nx: \x0Cv\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\r\nx: v\x0B\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\r\nx: v\x7F\r\n\r\n", BAD)
+  ("GET /control HTTP/1.1\r\nHost: a\r\n\r\n", INTERNAL)
+  ("G\x7FT / HTTP/1.1\r\nHost: a\r\n\r\n", BAD)
+  ("G(T / HTTP/1.1\r\nHost: a\r\n\r\n", BAD)
+  ("GET /a\x01b HTTP/1.1\r\nHost: a\r\n\r\n", BAD)
+  ("GET /a\x7F HTTP/1.1\r\nHost: a\r\n\r\n", BAD)
+  ("GET /é HTTP/1.1\r\nHost: a\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: hé\r\n\r\n", BAD)
+  (" / HTTP/1.1\r\nHost: a\r\n\r\n", BAD)
+  ("GÉT / HTTP/1.1\r\nHost: a\r\n\r\n", BAD)
+  ("GET /a\tb HTTP/1.1\r\nHost: a\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: a b\r\n\r\n", BAD)
+  ("GET / HTTP/1.1\r\nHost: a\tb\r\n\r\n", BAD)
+
+# Those whose request is a Binary, as it holds a byte that is not UTF-8.
+binary_failures :=
+  (b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\n" + 0xff.to_byte()!, INTERNAL)
+  (b"GET / HTTP/1.1\r\nHost: " + 0xff.to_byte()! + b"\r\n\r\n", BAD)
+
+# The status line of the response to `request`, once the server has closed the connection.
+status_of := (server: Server, request: String | Binary) ->
+  client := await connect_tcp('127.0.0.1', server.port)
+  await client.write(request)
+  await client.end()
+  status := await client.reader.read_line() else 'end'
+  _rest := await client.reader.read_all()
+  status
+
+counted := (request: Request) -> Response(body: "#{(await request.binary()).length} bytes")
+
+# The status lines of the responses to `request`, until the server closes the connection.
+statuses_of := (server: Server, request: String) ->
+  client := await connect_tcp('127.0.0.1', server.port)
+  await client.write(request)
+  await client.end()
+  statuses: String[]
+  while line := await client.reader.read_line()
+    statuses.push line if line.starts_with('HTTP/')
+  statuses
+
+# The message of the ValueError that the start throws, or nil.
+refusal := (start: () -> Server) ->
+  try
+    _server := start()
+    nil
+  catch error: ValueError
+    error.message
+
+no_content := (_request: Request) -> Response(status: 204)
+
+# The connection header of the response to each request, sent in turn on one connection, and then
+# whether the connection ended.
+connection_headers := (server: Server, requests: String[]) ->
+  client := await connect_tcp('127.0.0.1', server.port)
+  seen: String[]
+  for request in requests
+    await client.write(request)
+    while line := await client.reader.read_line()
+      break if line.is_empty()
+      seen.push line if line.starts_with('connection: ')
+  seen.push await client.reader.read_line() else 'end'
+  seen
+
+describe 'a server', ->
+  # And with 500 a handler that throws.
+  test 'answers what it cannot hand to the handler itself', ->
+    server := serve(failing)
+    for (request, expected) in failures
+      # With the request, so that a failure names it.
+      assert
+        "#{request.to_literal()}: #{await status_of(server, request)}" ==
+          "#{request.to_literal()}: #{expected}"
+    for (request, expected) at i in binary_failures
+      # With the index, so that a failure names it.
+      assert "#{i}: #{await status_of(server, request)}" == "#{i}: #{expected}"
+    await server.close()
+
+describe 'a server with limits', ->
+  # A request line or a field longer than it takes, too many fields, and a body longer than it
+  # takes, which it does not read, closing the connection though the request keeps it alive.
+  test 'answers a request beyond them itself', ->
+    server := serve(counted, max_line: 32, max_fields: 3, max_body: 4)
+    assert
+      await statuses_of(
+        server
+        "GET /#{'a'.repeat(18)} HTTP/1.1\r\nHost: a\r\nx: #{'b'.repeat(29)}\r\n\r\n"
+      ) == ['HTTP/1.1 200 OK']
+    assert
+      await statuses_of(server, "GET /#{'a'.repeat(19)} HTTP/1.1\r\nHost: a\r\n\r\n") ==
+        ['HTTP/1.1 414 URI Too Long']
+    assert
+      await statuses_of(server, "GET /#{'a'.repeat(19)} HTTP/1.1\nHost: a\n\n") ==
+        ['HTTP/1.1 414 URI Too Long']
+    assert
+      await statuses_of(server, "GET / HTTP/1.1\r\nHost: a\r\nx: #{'b'.repeat(40)}\r\n\r\n") ==
+        ['HTTP/1.1 431 Request Header Fields Too Large']
+    assert
+      await statuses_of(server, "GET / HTTP/1.1\r\nHost: a\r\nx: 1\r\ny: 2\r\nz: 3\r\n\r\n") ==
+        ['HTTP/1.1 431 Request Header Fields Too Large']
+    two := "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello" +
+      "GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+    assert await statuses_of(server, two) == ['HTTP/1.1 413 Content Too Large']
+    four := "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfour"
+    assert await statuses_of(server, four) == ['HTTP/1.1 200 OK']
+    await server.close()
+
+  # Though it is still sending.
+  test 'gives the client the response to a body far beyond them before the connection closes', ->
+    server := serve(counted, max_body: 4)
+    client := await connect_tcp('127.0.0.1', server.port)
+    body := 'x'.repeat(200000)
+    writing := client.write
+      "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: #{body.binary.length}\r\n\r\n#{body}"
+    assert await client.reader.read_line() else 'end' == 'HTTP/1.1 413 Content Too Large'
+
+    # The server may close before the rest has gone, which fails the write.
+    _written :=
+      try
+        await writing
+        true
+      catch _: IOError
+        false
+    await client.end()
+
+    # The server may close with what the client sent unread, which resets the connection.
+    _read :=
+      try
+        await client.reader.read_all()
+      catch _: IOError
+        b''
+    await server.close()
+
+  test 'of 0 takes an empty body alone', ->
+    empty_only := serve(counted, max_body: 0)
+    statuses: String[]
+    for length in [0, 1]
+      client := await connect_tcp('127.0.0.1', empty_only.port)
+      await client.write(
+        "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: #{length}\r\n\r\n#{'x'.repeat(length)}"
+      )
+      await client.end()
+      statuses.push await client.reader.read_line() else 'end'
+      _rest := await client.reader.read_all()
+    assert statuses == ['HTTP/1.1 200 OK', 'HTTP/1.1 413 Content Too Large']
+    await empty_only.close()
+
+  # And fewer connections than one.
+  test 'refuses a negative limit or timeout as it starts', ->
+    assert refusal(-> serve(counted, max_line: -1)) == 'a negative max_line: -1'
+    assert refusal(-> serve(counted, max_fields: -1)) == 'a negative max_fields: -1'
+    assert refusal(-> serve(counted, max_body: -1)) == 'a negative max_body: -1'
+    assert refusal(-> serve(counted, idle_timeout: -1.0)) == 'a negative idle_timeout: -1.0'
+    assert refusal(-> serve(counted, head_timeout: -1.0)) == 'a negative head_timeout: -1.0'
+    assert refusal(-> serve(counted, body_timeout: -1.0)) == 'a negative body_timeout: -1.0'
+    assert refusal(-> serve(counted, write_timeout: -1.0)) == 'a negative write_timeout: -1.0'
+    assert refusal(-> serve(counted, max_connections: 0)) == 'max_connections below 1: 0'
+
+  test 'of INT_MAX has none', ->
+    unlimited := serve(counted, max_line: INT_MAX)
+    assert await status_of(unlimited, "GET / HTTP/1.1\r\nHost: a\r\n\r\n") == 'HTTP/1.1 200 OK'
+    await unlimited.close()
+
+# The handler gives its Response without awaiting.
+describe 'a connection', ->
+  test 'of HTTP/1.0 closes after a response unless asked to keep it alive', ->
+    server := serve(no_content)
+    assert
+      await connection_headers(server, ["GET / HTTP/1.0\r\nHost: a\r\n\r\n"]) ==
+        ['connection: close', 'end']
+    keep_alive :=
+      "GET / HTTP/1.0\r\nHost: a\r\nConnection: Keep-Alive\r\n\r\n"
+      "GET / HTTP/1.0\r\nHost: a\r\n\r\n"
+    assert
+      await connection_headers(server, keep_alive) ==
+        ['connection: keep-alive', 'connection: close', 'end']
+
+    # An option beyond ASCII is none, though it lowered would be one, as the Kelvin sign is `k`.
+    kelvin := "GET / HTTP/1.0\r\nHost: a\r\nConnection: \u{212A}eep-alive\r\n\r\n"
+    assert await connection_headers(server, [kelvin]) == ['connection: close', 'end']
+    await server.close()
+
+  test 'of HTTP/1.1 goes on after a response unless asked to close', ->
+    server := serve(no_content)
+    close :=
+      "\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n"
+      "GET / HTTP/1.1\r\nHost: a\r\nConnection: x, Close\r\n\r\n"
+    assert
+      await connection_headers(server, close) ==
+        ['connection: keep-alive', 'connection: close', 'end']
+
+    # The tabs around an option are spaces of HTTP, as the spaces are.
+    tabs := "GET / HTTP/1.1\r\nHost: a\r\nConnection: x,\tclose\t\r\n\r\n"
+    assert await connection_headers(server, [tabs]) == ['connection: close', 'end']
+    await server.close()
+
+  test 'to a closed server is refused', ->
+    server := serve(no_content)
+    await server.close()
+    var refused = false
+    try
+      await connect_tcp('127.0.0.1', server.port)
+    catch error: IOError
+      refused = error.message.starts_with('cannot connect to')
+    assert refused
+
+await run_tests()

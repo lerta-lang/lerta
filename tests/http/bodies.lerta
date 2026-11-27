@@ -1,0 +1,670 @@
+# Request bodies: in chunks, whose extensions and trailer fields are dropped, and those that fail,
+# which the handler reads as an IOError at every read after, the response then closing the
+# connection; and a request that expects 100-continue. What the server answers is given by the
+# lines of its responses, with each Date field written as `date: DATE`.
+import timeout, TimeoutError from 'std:async'
+import Reader from 'std:io'
+import connect_tcp from 'std:net'
+import sleep from 'std:time'
+import Request, Response, serve, Server from 'std:http'
+import masked_dates from './lib/date'
+import describe, run_tests, test from '../lib/test'
+
+# Reads the body as text, and once more if the path ends in /again; ignores it for /ignore.
+reading := (request: Request) ->
+  return Response(body: 'ignored') if request.url.ends_with('/ignore')
+  read := ->
+    try
+      text := (await request.text())!
+      text.binary.length > 20 then "read #{text.binary.length} bytes" else "read #{text}"
+    catch error: IOError
+      "failed: #{error.message}"
+  first := await read()
+  Response(body: request.url.ends_with('/again') then "#{first}, then #{await read()}" else first)
+
+chunk_server := -> serve(reading, max_body: 70000, body_timeout: 0.2)
+
+# The lines of what the server answers to `requests`, sent on one connection, until it closes it;
+# the client ends its side unless it is `slow`.
+answer := (server: Server, requests: String | Binary, slow = false) ->
+  client := await connect_tcp('127.0.0.1', server.port)
+  await client.write(requests)
+  await client.end() unless slow
+  masked_dates((await client.reader.read_all()).text()!).split("\r\n")
+
+chunked := (path: String, body: String) ->
+  "POST #{path} HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: Chunked\r\n\r\n#{body}"
+
+LAST := "GET /last HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+
+# Trailer fields whose lines, with those around a chunk of one byte, come to 70000 + 65536 bytes
+# for 45161: 10 for those around the data, and three fields.
+fields := (last_length: Int) ->
+  long := "x: #{'t'.repeat(45175)}\r\n"
+  "1\r\na\r\n0\r\n#{long}#{long}x: #{'t'.repeat(last_length)}\r\n\r\n"
+
+POST := "POST / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n"
+
+expecting := (request: Request) ->
+  return Response(body: 'ignored') if request.url.ends_with('/ignore')
+  throw ValueError('thrown') if request.url.ends_with('/throw')
+  return Response(body: request.body) if request.url.ends_with('/echo')
+  return Response(body: streamed()) if request.url.ends_with('/stream')
+  Response(body: "read #{(await request.text())!}")
+
+# A body sent as it comes that does not read the request's.
+streamed := ->
+  var sent = false
+  Reader(->
+    return nil if sent
+    sent = true
+    b'streamed'
+  )
+
+# Sends the head, and gives what comes before the body is sent: `100 Continue` when it
+# `continues`, or else whatever comes within a while; then sends the body and gives the lines of
+# the rest, until the server closes the connection.
+continued := (server: Server, head: String, body: String, continues = false) ->
+  client := await connect_tcp('127.0.0.1', server.port)
+  await client.write(head)
+  before :=
+    if continues
+      await client.reader.read_line() else 'end'
+    else
+      try
+        await timeout(client.reader.read_line(), 0.3) else 'end'
+      catch _: TimeoutError
+        'nothing'
+  await client.write(body)
+  await client.end()
+  rest := masked_dates((await client.reader.read_all()).text()!).split("\r\n")
+  ["before the body: #{before}", rest...]
+
+expect_head := (path: String, version: String, fields: String, expect = '100-Continue') ->
+  "POST #{path} #{version}\r\nHost: a\r\nExpect: #{expect}\r\n#{fields}\r\n"
+
+LENGTH := "Content-Length: 3\r\n"
+
+NEXT := "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+
+CHUNKED := "Transfer-Encoding: chunked\r\n"
+
+CHUNKS := "3\r\nabc\r\n0\r\n\r\n"
+
+describe 'a chunked body', ->
+  test 'drops its extensions and trailer fields', ->
+    server := chunk_server()
+    assert
+      await answer(
+        server
+        chunked('/', "5;x=y\r\nhello\r\n007\r\n, there\r\n0\r\nx-trailer: t\r\n\r\n") + LAST
+      ) == [
+        'HTTP/1.1 200 OK'
+        'date: DATE'
+        'content-length: 17'
+        'connection: keep-alive'
+        ''
+        'read hello, thereHTTP/1.1 200 OK'
+        'date: DATE'
+        'content-length: 5'
+        'connection: close'
+        ''
+        'read '
+      ]
+    await server.close()
+
+  test 'left unread is read past, for the next request', ->
+    server := chunk_server()
+    assert
+      await answer(server, chunked('/ignore', "3\r\nabc\r\n0\r\n\r\n") + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 7'
+          'connection: keep-alive'
+          ''
+          'ignoredHTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 5'
+          'connection: close'
+          ''
+          'read '
+        ]
+    await server.close()
+
+  test 'malformed fails, which closes the connection after the response', ->
+    server := chunk_server()
+    assert
+      await answer(server, chunked('/', "zz\r\n") + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 24'
+          'connection: close'
+          ''
+          'failed: a malformed body'
+        ]
+    assert
+      await answer(server, chunked('/', "3\r\nabcX\r\n") + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 24'
+          'connection: close'
+          ''
+          'failed: a malformed body'
+        ]
+    await server.close()
+
+  # As RFC 9112 has it.
+  test 'takes only whitespace before an extension with a size', ->
+    server := chunk_server()
+    for size in [' 3', '3 ', "3\r", "3\r;x", ' ;x']
+      assert
+        await answer(server, chunked('/', size + "\r\nabc\r\n0\r\n\r\n") + LAST) ==
+          [
+            'HTTP/1.1 200 OK'
+            'date: DATE'
+            'content-length: 24'
+            'connection: close'
+            ''
+            'failed: a malformed body'
+          ]
+    assert
+      await answer(server, chunked('/', "3 \t;x\r\nabc\r\n0\r\n\r\n") + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 8'
+          'connection: keep-alive'
+          ''
+          'read abcHTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 5'
+          'connection: close'
+          ''
+          'read '
+        ]
+    await server.close()
+
+  # A lone LF, which a proxy before the server may not take as a line end, after a size, after
+  # data, after an extension, which would hide the request after it, and in the trailer; and a lone
+  # CR in an extension. Also when the body is not read.
+  test 'ends each line with CR LF alone', ->
+    server := chunk_server()
+    for body in [
+      "3\nabc\r\n0\r\n\r\n"
+      "3\r\nabc\n0\r\n\r\n"
+      "0;\n\r\n"
+      "0\r\nx-trailer: t\n\r\n"
+      "3;a\rb\r\nabc\r\n0\r\n\r\n"
+    ]
+      assert
+        await answer(server, chunked('/', body) + LAST) ==
+          [
+            'HTTP/1.1 200 OK'
+            'date: DATE'
+            'content-length: 24'
+            'connection: close'
+            ''
+            'failed: a malformed body'
+          ]
+    assert
+      await answer(server, chunked('/ignore', "0;\n\r\n") + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 7'
+          'connection: keep-alive'
+          ''
+          'ignored'
+        ]
+    await server.close()
+
+  # Also when it is not read; many small chunks, whose lines come to more than 64 KiB; and lines
+  # beyond max_body and 64 KiB together.
+  test 'takes bytes up to max_body, and fails one more', ->
+    server := chunk_server()
+    at_most := "11170\r\n#{'x'.repeat(70000)}\r\n0\r\n\r\n"
+    one_more := "11171\r\n#{'x'.repeat(70001)}\r\n0\r\n\r\n"
+    assert
+      await answer(server, chunked('/', at_most) + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 16'
+          'connection: keep-alive'
+          ''
+          'read 70000 bytesHTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 5'
+          'connection: close'
+          ''
+          'read '
+        ]
+    assert
+      await answer(server, chunked('/', one_more) + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 24'
+          'connection: close'
+          ''
+          'failed: a body too large'
+        ]
+    assert
+      await answer(server, chunked('/ignore', one_more) + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 7'
+          'connection: keep-alive'
+          ''
+          'ignored'
+        ]
+    small := "1;#{'e'.repeat(10)}\r\nx\r\n".repeat(7000)
+    assert
+      await answer(server, chunked('/', "#{small}0\r\n\r\n") + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 15'
+          'connection: keep-alive'
+          ''
+          'read 7000 bytesHTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 5'
+          'connection: close'
+          ''
+          'read '
+        ]
+    extended := "1;#{'x'.repeat(40000)}\r\na\r\n"
+    assert
+      await answer(server, chunked('/', "#{extended}#{extended}0\r\n\r\n") + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 7'
+          'connection: keep-alive'
+          ''
+          'read aaHTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 5'
+          'connection: close'
+          ''
+          'read '
+        ]
+    await server.close()
+
+  test 'takes lines of 70000 + 65536 bytes, and fails one more', ->
+    server := chunk_server()
+    assert
+      await answer(server, chunked('/', fields(45161)) + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 6'
+          'connection: keep-alive'
+          ''
+          'read aHTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 5'
+          'connection: close'
+          ''
+          'read '
+        ]
+    assert
+      await answer(server, chunked('/', fields(45162)) + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 24'
+          'connection: close'
+          ''
+          'failed: a body too large'
+        ]
+    await server.close()
+
+  test 'fails a read after one that failed so too', ->
+    server := chunk_server()
+    one_more := "11171\r\n#{'x'.repeat(70001)}\r\n0\r\n\r\n"
+    assert
+      await answer(server, chunked('/again', one_more) + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 55'
+          'connection: close'
+          ''
+          'failed: a body too large, then failed: a body too large'
+        ]
+    assert
+      await answer(server, chunked('/again', fields(45162)) + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 55'
+          'connection: close'
+          ''
+          'failed: a body too large, then failed: a body too large'
+        ]
+    assert
+      await answer(server, chunked('/again', "zz\r\n") + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 55'
+          'connection: close'
+          ''
+          'failed: a malformed body, then failed: a malformed body'
+        ]
+    await server.close()
+
+  test 'that ends early fails', ->
+    server := chunk_server()
+    assert
+      await answer(server, chunked('/', "5\r\nhel")) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 26'
+          'connection: close'
+          ''
+          'failed: a body ended early'
+        ]
+
+    # Within the line after a chunk, and within the trailer.
+    assert
+      await answer(server, chunked('/', "3\r\nabc")) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 26'
+          'connection: close'
+          ''
+          'failed: a body ended early'
+        ]
+    assert
+      await answer(server, chunked('/', "0\r\nx-trailer: t\r\n")) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 26'
+          'connection: close'
+          ''
+          'failed: a body ended early'
+        ]
+    await server.close()
+
+  test 'too slow fails, as does a trailer whose lines each come in time, but not all of them', ->
+    server := chunk_server()
+    assert
+      await answer(server, chunked('/', "3\r\nab"), true) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 24'
+          'connection: close'
+          ''
+          'failed: a body timed out'
+        ]
+    trickling := await connect_tcp('127.0.0.1', server.port)
+    await trickling.write(chunked('/', "0\r\n"))
+    trickle := ->
+      try
+        for _ in 0..4
+          await sleep(0.1)
+          await trickling.write("x-trailer: t\r\n")
+      catch _: IOError
+        # The server may have closed the connection already.
+        nil
+    await trickle()
+    assert
+      masked_dates((await trickling.reader.read_all()).text()!).split("\r\n") ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 24'
+          'connection: close'
+          ''
+          'failed: a body timed out'
+        ]
+    await server.close()
+
+  # Zeros before 15 digits, more than 15 digits, and lines too long or not UTF-8.
+  test 'takes a size of 15 digits at most', ->
+    server := chunk_server()
+    assert
+      await answer(server, chunked('/', "00000000000000003\r\nabc\r\n0\r\n\r\n") + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 8'
+          'connection: keep-alive'
+          ''
+          'read abcHTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 5'
+          'connection: close'
+          ''
+          'read '
+        ]
+    assert
+      await answer(server, chunked('/', "1000000000000000\r\n") + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 24'
+          'connection: close'
+          ''
+          'failed: a malformed body'
+        ]
+    assert
+      await answer(server, chunked('/', "3;#{'x'.repeat(65536)}\r\nabc\r\n0\r\n\r\n") + LAST) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 24'
+          'connection: close'
+          ''
+          'failed: a malformed body'
+        ]
+    not_utf8 := b'3;' + 0xff.to_byte()! + b"\r\nabc\r\n0\r\n\r\n"
+    assert
+      await answer(server, chunked('/', '').binary + not_utf8) ==
+        [
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 24'
+          'connection: close'
+          ''
+          'failed: a malformed body'
+        ]
+    await server.close()
+
+  # Chunks are not put in chunks again, the value is trimmed and its empty elements dropped as any
+  # other, and none is no coding; a request that another coding would not be implemented for is bad
+  # first for being of HTTP/1.0, or for a Content-Length.
+  test 'is told by a Transfer-Encoding field of chunked alone', ->
+    server := chunk_server()
+    assert
+      await answer(
+        server
+        "#{POST}Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+      ) == [
+        'HTTP/1.1 400 Bad Request'
+        'date: DATE'
+        'content-length: 0'
+        'connection: close'
+        ''
+        ''
+      ]
+    assert
+      await answer(server, "#{POST}Transfer-Encoding:  chunked \r\n\r\n0\r\n\r\n") ==
+        ['HTTP/1.1 200 OK', 'date: DATE', 'content-length: 5', 'connection: close', '', 'read ']
+    assert
+      await answer(server, "#{POST}Transfer-Encoding: , chunked,\r\n\r\n0\r\n\r\n") ==
+        ['HTTP/1.1 200 OK', 'date: DATE', 'content-length: 5', 'connection: close', '', 'read ']
+    assert
+      await answer(server, "#{POST}Transfer-Encoding: \r\n\r\n") ==
+        ['HTTP/1.1 400 Bad Request', 'date: DATE', 'content-length: 0', 'connection: close', '', '']
+    assert
+      await answer(server, "POST / HTTP/1.0\r\nTransfer-Encoding: gzip\r\n\r\n") ==
+        ['HTTP/1.1 400 Bad Request', 'date: DATE', 'content-length: 0', 'connection: close', '', '']
+    assert
+      await answer(server, "#{POST}Transfer-Encoding: gzip\r\nContent-Length: 1\r\n\r\na") ==
+        ['HTTP/1.1 400 Bad Request', 'date: DATE', 'content-length: 0', 'connection: close', '', '']
+    await server.close()
+
+describe 'a request that expects 100-continue', ->
+  # Or before the head of a response whose body, sent as it comes, may read it, whether it does or
+  # not; the connection then goes on.
+  test 'gets `100 Continue` once the handler starts to read its body', ->
+    server := serve(expecting)
+    assert
+      await continued(server, expect_head('/', 'HTTP/1.1', LENGTH), "abc#{NEXT}", true) ==
+        [
+          'before the body: HTTP/1.1 100 Continue'
+          ''
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 8'
+          'connection: keep-alive'
+          ''
+          'read abcHTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 5'
+          'connection: close'
+          ''
+          'read '
+        ]
+    assert
+      await continued(server, expect_head('/', 'HTTP/1.1', CHUNKED), CHUNKS, true) ==
+        [
+          'before the body: HTTP/1.1 100 Continue'
+          ''
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 8'
+          'connection: keep-alive'
+          ''
+          'read abc'
+        ]
+    assert
+      await continued(server, expect_head('/echo', 'HTTP/1.1', LENGTH), "abc#{NEXT}", true) ==
+        [
+          'before the body: HTTP/1.1 100 Continue'
+          ''
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'transfer-encoding: chunked'
+          'connection: keep-alive'
+          ''
+          '3'
+          'abc'
+          '0'
+          ''
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 5'
+          'connection: close'
+          ''
+          'read '
+        ]
+    assert
+      await continued(server, expect_head('/stream', 'HTTP/1.1', LENGTH), "abc#{NEXT}", true) ==
+        [
+          'before the body: HTTP/1.1 100 Continue'
+          ''
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'transfer-encoding: chunked'
+          'connection: keep-alive'
+          ''
+          '8'
+          'streamed'
+          '0'
+          ''
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 5'
+          'connection: close'
+          ''
+          'read '
+        ]
+    await server.close()
+
+  # Which then closes the connection, as the client may not send the body.
+  test 'gets none if the handler answers, or throws, without reading it', ->
+    server := serve(expecting)
+    assert
+      await continued(server, expect_head('/ignore', 'HTTP/1.1', LENGTH), 'abc') ==
+        [
+          'before the body: HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 7'
+          'connection: close'
+          ''
+          'ignored'
+        ]
+    assert
+      await continued(server, expect_head('/ignore', 'HTTP/1.1', CHUNKED), CHUNKS) ==
+        [
+          'before the body: HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 7'
+          'connection: close'
+          ''
+          'ignored'
+        ]
+    assert
+      await continued(server, expect_head('/throw', 'HTTP/1.1', LENGTH), 'abc') ==
+        [
+          'before the body: HTTP/1.1 500 Internal Server Error'
+          'date: DATE'
+          'content-length: 0'
+          'connection: close'
+          ''
+          ''
+        ]
+    await server.close()
+
+  test 'gets none for HTTP/1.0, without a body, or for another expectation', ->
+    server := serve(expecting)
+    assert
+      await continued(server, expect_head('/', 'HTTP/1.0', LENGTH), 'abc') ==
+        [
+          'before the body: nothing'
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 8'
+          'connection: close'
+          ''
+          'read abc'
+        ]
+    empty := expect_head('/', 'HTTP/1.1', "Content-Length: 0\r\nConnection: close\r\n")
+    assert
+      await continued(server, empty, '') ==
+        [
+          'before the body: HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 5'
+          'connection: close'
+          ''
+          'read '
+        ]
+    other := expect_head('/', 'HTTP/1.1', "#{LENGTH}Connection: close\r\n", 'x')
+    assert
+      await continued(server, other, 'abc') ==
+        [
+          'before the body: nothing'
+          'HTTP/1.1 200 OK'
+          'date: DATE'
+          'content-length: 8'
+          'connection: close'
+          ''
+          'read abc'
+        ]
+    await server.close()
+
+await run_tests()
