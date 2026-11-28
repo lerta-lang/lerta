@@ -1,0 +1,119 @@
+# Counts the reads of a variable in Core code, anywhere or where they run once each time their
+# statement does, and replaces such a read; and counts the yields that run a loop's body.
+import
+  Block, Closure, Discard, Do, Expr, For, If, Inlined, Read, Statement, Try, Var, While, Yield
+from './core'
+import
+  any_in, blocks_of, children_of, map_children, map_statement_children, statement_blocks,
+  statement_children
+from './walk'
+
+# Whether each yield of the block is a statement of its own, in blocks that are statements in turn,
+# so that the code holds no temporaries where a yield runs the loop's body.
+export yields_alone := (block: Block): Bool ->
+  alone := (statement: Statement): Bool ->
+    holds_no_yield := statement_children(statement).all((child) -> not any_in(child, is_yield))
+    case statement
+      when Discard
+        { value } := statement
+        case value
+          when Yield then not any_in(value.value, is_yield)
+          when If, Do, Try
+            no_yield := children_of(value).all((child) -> not any_in(child, is_yield))
+            no_yield and blocks_of(value).all(yields_alone)
+          else holds_no_yield
+      when While, For then holds_no_yield and statement_blocks(statement).all(yields_alone)
+      else holds_no_yield
+  in_value := (block.value then any_in(block.value!, is_yield)) else false
+  block.statements.all(alone) and not in_value
+
+is_yield := (expression: Expr) -> expression is Yield
+
+# How many times the block's yields run the loop's body that takes its function in place: a yield
+# once, and one in the loop's body of a function fused in the block as many times as that function
+# yields.
+export yields_in := (block: Block): Int ->
+  in_statement := (statement: Statement) ->
+    in_children := statement_children(statement).map(yields_in_expression).sum()
+    in_children + statement_blocks(statement).map(yields_in).sum()
+  in_value := (block.value then yields_in_expression(block.value!)) else 0
+  block.statements.map(in_statement).sum() + in_value
+
+# The yields of a function fused in the code are that function's, not the code's: only the loop's
+# body, which each of them runs, holds yields of the code.
+yields_in_expression := (expression: Expr): Int ->
+  return 1 if expression is Yield
+  own := children_of(expression).map(yields_in_expression).sum()
+  inlined := expression as Inlined?
+  if consumer := inlined?.consumer
+    return own + yields_in(inlined!.arguments) + yields_in(consumer.body) * inlined!.yields
+  own + blocks_of(expression).map(yields_in).sum()
+
+# How many times the statement reads the variable: anywhere, a closure's capture of it counting
+# too, or only where it runs once each time the statement does (see once_children).
+export reads_in_statement := (statement: Statement, variable: Var, anywhere: Bool): Int ->
+  children := anywhere then statement_children(statement) else once_children(statement)
+  in_children := children.map((child) -> reads_in(child, variable, anywhere)).sum()
+  bodies := statement_blocks(statement)
+  in_bodies :=
+    if anywhere
+      bodies.map((body) -> reads_in_block(body, variable, true)).sum()
+    else
+      0
+  in_children + in_bodies
+
+reads_in_block := (block: Block, variable: Var, anywhere: Bool): Int ->
+  in_statements := block
+    .statements
+    .map((statement) -> reads_in_statement(statement, variable, anywhere))
+    .sum()
+  in_value := (block.value then reads_in(block.value!, variable, anywhere)) else 0
+  in_statements + in_value
+
+reads_in := (expression: Expr, variable: Var, anywhere: Bool): Int ->
+  case expression
+    when Read
+      expression.variable == variable then 1 else 0
+    when Closure
+      return 0 unless anywhere
+      expression.captures.any((each) -> each.variable == variable) then 1 else 0
+    else
+      in_children := children_of(expression)
+        .map((child) -> reads_in(child, variable, anywhere))
+        .sum()
+      blocks := anywhere then blocks_of(expression) else once_blocks(expression)
+      in_blocks := blocks.map((block) -> reads_in_block(block, variable, anywhere)).sum()
+      in_children + in_blocks
+
+# Puts the value in place of the one read of the variable in the statement, where it runs once each
+# time the statement does, if it is there.
+export replace_read := (statement: Statement, variable: Var, value: Expr): Bool ->
+  var replaced = false
+  replace := (expression: Expr): Expr ->
+    return expression if replaced
+    read := expression as Read?
+    if read?.variable == variable
+      replaced = true
+      return value
+    map_children expression, replace
+    for block in once_blocks(expression)
+      for each in block.statements
+        replaced = replaced or replace_read(each, variable, value)
+      block.value = replace(found) if found := block.value
+    expression
+  map_statement_children statement, replace unless statement is While
+  replaced
+
+# The expressions of the statement that run once each time it does: all but a while's condition,
+# which runs at each turn.
+export once_children := (statement: Statement): Expr[] ->
+  return [] if statement is While
+  statement_children(statement)
+
+# The blocks of the expression that run once each time it does: all but the loop's body that a
+# function put in place runs at each yield.
+export once_blocks := (expression: Expr): Block[] ->
+  blocks := blocks_of(expression)
+  inlined := expression as Inlined else return blocks
+  consumer := inlined.consumer else return blocks
+  [block for block in blocks when block != consumer.body]
