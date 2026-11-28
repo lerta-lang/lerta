@@ -122,12 +122,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: with `extend<T: Add<T, T>> Iterable<T>` giving `added := (zero: T = 0): T`, and `small: Int8[] = [1, 2]`, `print small.added(10)` fails to compile: "Int8[] does not satisfy Iterable<Int>". It compiles where the call's expected type is Int8, as in `n: Int8 = small.added(10)`.
 - How to fix it: bind the extend's type parameters through the receiver's bound before the arguments are checked, as `receiver_type_arguments` does with `infer_through_members`.
 
-## Found tests rewrites a find of optional items, whose nil is no proof of none found
-
-- Where: `found_test` in `compiler/format/typed_tests.lerta` rewrites `xs.find(f) == nil` as `not xs.any(f)`, and `!= nil` as `xs.any(f)`, for any Iterable, whatever its item type.
-- How to see it: `names: String?[] = ['ann', nil]` then `names.find((name) -> name == nil) == nil` is true, as the item found is nil, but `lerta fmt --fix` makes it `not names.any((name) -> name == nil)`, which is false.
-- How to fix it: leave the rewrite out where the items' type is optional, and correct the comment of `found_test`, which says that the items cannot be optional for `find`.
-
 ## A type argument is not inferred from a function literal that never returns
 
 - Where: `bind_at` in `compiler/checker/type_argument_inference.lerta` binds nothing from `never`, as it tells nothing where other values give the type, but leaves the type argument unbound where `never` is all there is.

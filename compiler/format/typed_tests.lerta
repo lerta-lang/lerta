@@ -6,8 +6,8 @@ from '../ast'
 import is_fixed, is_plainly_compared, NodeFacts from '../checker/shared'
 import counted_end, range_test as comparisons_of_range, runs_no_code from './expressions'
 import
-  ArrayType, bool_type, byte_type, INTEGER_KINDS, is_iterable, is_one_of_kinds, MapType,
-  NUMBER_KINDS, SimpleType, Type
+  ArrayType, bool_type, byte_type, INTEGER_KINDS, is_iterable, is_one_of_kinds, iterable_item,
+  MapType, OptionalType, NUMBER_KINDS, SimpleType, Type
 from '../types'
 import
   BYTE_LITERALS, EMPTINESS_TESTS, FOUND_TESTS, MEMBERSHIP_LISTS, MEMBERSHIP_TESTS, RANGE_TESTS
@@ -151,15 +151,15 @@ export tested_range := (tokens: Tokens, test: BinaryOperation, facts: NodeFacts)
   is_one_of_kinds(type, INTEGER_KINDS) then counted_range(tokens, range)
 
 # `xs.any(f)` for `xs.find(f) != nil`, and `not xs.any(f)` for `xs.find(f) == nil` (see Found
-# tests), of an array, an Iter or a map, whose items cannot be optional for `find`, as nil would be
-# ambiguous then.
+# tests), of an array, an Iter or a map, but not of optional items, whose nil `find` may find.
 export found_test := (tokens: Tokens, test: BinaryOperation, facts: NodeFacts) ->
   return nil if test.operator not in ['==', '!='] or test.right is not NilLiteral
   call := test.left as Call else return nil
   member := call.callee as Member else return nil
   has_one := call.args.length == 1 and call.named_args.is_empty() and call.type_args.is_empty()
   return nil if member.name.name != 'find' or not has_one
-  return nil unless is_iterable(facts.types[member.object])
+  items := facts.types[member.object]
+  return nil if not is_iterable(items) or iterable_item(items!) is OptionalType
   first := tokens.at(member.object.position) else return nil
   name := tokens.at(member.name.position) else return nil
   nil_at := tokens.at(test.right.position) else return nil

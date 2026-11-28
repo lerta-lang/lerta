@@ -237,7 +237,7 @@ A list is parameters, arguments, an index, the items of an array or a map, the n
 
 ### Found tests
 
-- Write `xs.any(f)`, not `xs.find(f) != nil`, and `not xs.any(f)`, not `xs.find(f) == nil`.
+- Write `xs.any(f)`, not `xs.find(f) != nil`, and `not xs.any(f)`, not `xs.find(f) == nil`, unless the items are optional, as `find` may find a nil.
 
 ### Default comparisons
 
