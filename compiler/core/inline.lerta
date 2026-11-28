@@ -20,12 +20,12 @@ import Place from './passes'
 import trace_name from '../module_functions'
 import
   Alias, Block, Call, Closure, Constant, Discard, Expr, Field, For, ForSource, FunctionCallee, If,
-  Inlined, IterSource, Jump, Lazy, Let, MethodCallee, Property, RangeSource, Read, SequenceSource,
-  Statement, Text, Unary, Var, Yield, Do, Try, While
+  Inlined, IterSource, Jump, Lazy, Let, MethodCallee, ValueCallee, Property, RangeSource, Read,
+  SequenceSource, Statement, Text, Unary, Var, Yield, Do, Try, While
 from './core'
 import
-  any_in, any_in_block, blocks_of, children_of, map_children, map_statement_children, source_parts,
-  statement_blocks, statement_children
+  any_in, any_in_block, blocks_of, children_of, map_all_in_block, map_children,
+  map_statement_children, source_parts, statement_blocks, statement_children
 from './walk'
 import
   ArrayType, bool_type, format_type, int_type, is_float, is_kind, iterable_item, IterType,
@@ -53,9 +53,44 @@ class Inliner
 
   block := (block: Block): void ->
     statements := block.statements
+    @place_lazy_locals block
     for statement at i in statements
       statements[i] = @statement(statement)
     block.value = @expression(value) if value := block.value
+
+  # Puts the value of each local that is read once, where it is read, in place of its declaration
+  # (see is_lazy_local), so that the loop or the method there goes through it in place in turn.
+  # The block's value is gone through as a statement after the others, which may read a local too.
+  place_lazy_locals := (block: Block): void ->
+    { statements } := block
+    value_statement := block.value then Discard(block.value!)
+    tail: Statement[] = value_statement then [value_statement] else []
+    var i = 0
+    while i < statements.length
+      declaration := statements[i] as Let?
+      if declaration and @is_lazy_local(declaration, [statements[(i + 1)..]..., tail...])
+        statements.remove_at i
+        { variable, value } := declaration
+        [statements[i..]..., tail...].find((statement) -> replace_read(statement, variable, value))
+      else
+        i += 1
+    block.value = value_statement.value if value_statement
+
+  # Whether the declaration's value can wait for the one read of its variable in the statements
+  # after it, so that it is the same there and held no longer than it was:
+  # - the variable is a const, neither weak, captured, nor one that holds a borrowed value;
+  # - it is read once, where the code runs once each time its statement does (see once_children);
+  # - the read is what a loop or a comprehension goes through, or the receiver of a method put in
+  #   place (see goes_through);
+  # - the value is a source that a loop goes through in place whose parts can neither throw nor
+  #   change meanwhile (see is_source_in_place).
+  is_lazy_local := (declaration: Let, rest: Statement[]) ->
+    { variable, value } := declaration
+    return false if variable.mutable or variable.weak or variable.shared or variable.borrowed
+    return false unless is_source_in_place(@program, value, false)
+    reads := rest.map((statement) -> reads_in_statement(statement, variable, true)).sum()
+    once := rest.map((statement) -> reads_in_statement(statement, variable, false)).sum()
+    reads == 1 and once == 1 and rest.any((statement) -> goes_through(statement, variable))
 
   # The statement, or what is put in place of a loop that goes through its source in place.
   statement := (statement: Statement): Statement ->
@@ -135,9 +170,10 @@ class Inliner
     (source, guard, element) := comprehension_of(iterated.iter) else return nil
     { position } := loop
     item := Var(name: '(item)', type: item_of(source))
+    read_item := Read(variable: item, type: item.type)
     checks: Statement[]
     if guard
-      kept := @literal_in_place(guard, item, position) else return nil
+      kept := @literal_in_place(guard, [read_item], position) else return nil
       skip := core_block([Discard(Jump(kind: CONTINUE, type: never_type))])
       dropped := Unary(operator: 'not', operand: kept, type: bool_type)
       checks.push
@@ -146,38 +182,69 @@ class Inliner
         )
     var value: Expr = Read(variable: item, type: item.type)
     if element
-      value = @literal_in_place(element, item, position) else return nil
+      value = @literal_in_place(element, [read_item], position) else return nil
     declared := Let(value, position, variable: loop.variable)
     statements := [checks..., declared, loop.body.statements...]
     For(source, position, variable: item, index: nil, body: core_block(statements))
 
-  # The body of the function literal, in place, called with the item, if it can be: one that is not
-  # weak, captures nothing weakly, sees not itself and neither yields nor awaits, whose parameter
-  # is of the item's type. What it captures, it reads and assigns as the code around it does; a
-  # trace names it as its closure, at the call's place.
-  literal_in_place := (value: Expr, item: Var, position: Position?): Inlined? ->
+  # The body of the function literal, in place, called with the arguments, if it can be: one that is
+  # not weak, captures nothing weakly, sees not itself and neither yields nor awaits, whose
+  # parameters are of the arguments' types. What it captures, it reads and assigns as the code
+  # around it does; a trace names it as its closure, at the call's place.
+  literal_in_place := (value: Expr, arguments: Expr[], position: Position?): Inlined? ->
     closure := value as Closure else return nil
     { literal } := closure
     return nil if literal.weak or literal.yields or closure.captures.any((each) -> each.weak)
     function := lower_function(@program, @facts, literal, nil)
-    return nil if function.settles or function.itself != nil or function.params.length != 1
-    param := function.params[0]
-    return nil if format_type(param.type) != format_type(item.type)
+    { params } := function
+    return nil if function.settles or function.itself != nil or params.length != arguments.length
+    pairs := params.zip(arguments).to_array()
+    mismatched := [
+      for (param, argument) in pairs when format_type(param.type) != format_type(argument.type)
+        param
+    ]
+    return nil unless mismatched.is_empty()
     aliases: Alias[] = [
       for (captured, each) in function.captures.zip(closure.captures)
         { captured, variable: each.variable }
     ]
     { body } := function
-    argument := core_let(param, Read(variable: item, type: item.type))
     Inlined(
       body
       position
       aliases
       name: "#{@place.name}.<anonymous>"
       module_index: @place.module_index
-      arguments: core_block([argument])
+      arguments: core_block(
+        [
+          for (param, argument) in pairs
+            core_let(param, argument)
+        ]
+      )
       type: function.type.result
     )
+
+  # Puts the body of each function literal given to a parameter that the method only calls in place
+  # of each call of it, which gives the parameters whose literals are called in place, so that their
+  # closures are not made.
+  # A literal that is put in place at some calls and not at others stays declared for the others;
+  # every inlinable method of std:builtins calls its literal at one place.
+  call_literals_in_place := (block: Block, given: (Var, Expr)[]): Var[] ->
+    called: Var[]
+    for (param, value) in given
+      continue unless value is Closure
+      reads := count_in_block(block, (each) -> (each as Read?)?.variable == param)
+      only_called := reads == count_in_block(block, (each) -> is_call_of(each, param))
+      continue unless only_called
+      var failed = false
+      map_all_in_block block, (each) ->
+        return each unless is_call_of(each, param)
+        call := each as Call!
+        return found if found := @literal_in_place(value, call.arguments[1..], call.position)
+        failed = true
+        each
+      called.push param unless failed
+    called
 
   # The body of the method that the call calls, in place, if it can be: one that inlinable_instance
   # allows, whose frame's body makes no closure, as a closure's code is generated with the facts of
@@ -227,7 +294,12 @@ class Inliner
         statements[loops[0]] = @statement(loop)
       else
         loop.source = original
-    arguments := in_place then given_params else [core_let(this, receiver), given_params...]
+    called := @call_literals_in_place(in_frame, params[..given].zip(call.arguments[1..]).to_array())
+    kept_params := [
+      for each in given_params when (each as Let!).variable not in called
+        each
+    ]
+    arguments := in_place then kept_params else [core_let(this, receiver), kept_params...]
     Inlined(
       name: trace_name(instance.entry.name.name, this_type)
       module_index: instance.generic.module_index
@@ -406,3 +478,109 @@ yields_in_expression := (expression: Expr): Int ->
   if consumer := inlined?.consumer
     return own + yields_in(inlined!.arguments) + yields_in(consumer.body) * inlined!.yields
   own + blocks_of(expression).map(yields_in).sum()
+
+# How many times the statement reads the variable: anywhere, a closure's capture of it counting
+# too, or only where it runs once each time the statement does (see once_children).
+reads_in_statement := (statement: Statement, variable: Var, anywhere: Bool): Int ->
+  children := anywhere then statement_children(statement) else once_children(statement)
+  in_children := children.map((child) -> reads_in(child, variable, anywhere)).sum()
+  bodies := statement_blocks(statement)
+  in_bodies :=
+    if anywhere
+      bodies.map((body) -> reads_in_block(body, variable, true)).sum()
+    else
+      0
+  in_children + in_bodies
+
+reads_in_block := (block: Block, variable: Var, anywhere: Bool): Int ->
+  in_statements := block
+    .statements
+    .map((statement) -> reads_in_statement(statement, variable, anywhere))
+    .sum()
+  in_value := (block.value then reads_in(block.value!, variable, anywhere)) else 0
+  in_statements + in_value
+
+reads_in := (expression: Expr, variable: Var, anywhere: Bool): Int ->
+  case expression
+    when Read
+      expression.variable == variable then 1 else 0
+    when Closure
+      return 0 unless anywhere
+      expression.captures.any((each) -> each.variable == variable) then 1 else 0
+    else
+      in_children := children_of(expression)
+        .map((child) -> reads_in(child, variable, anywhere))
+        .sum()
+      blocks := anywhere then blocks_of(expression) else once_blocks(expression)
+      in_blocks := blocks.map((block) -> reads_in_block(block, variable, anywhere)).sum()
+      in_children + in_blocks
+
+# Puts the value in place of the one read of the variable in the statement, where it runs once each
+# time the statement does, if it is there.
+replace_read := (statement: Statement, variable: Var, value: Expr): Bool ->
+  var replaced = false
+  replace := (expression: Expr): Expr ->
+    return expression if replaced
+    read := expression as Read?
+    if read?.variable == variable
+      replaced = true
+      return value
+    map_children expression, replace
+    for block in once_blocks(expression)
+      for each in block.statements
+        replaced = replaced or replace_read(each, variable, value)
+      block.value = replace(found) if found := block.value
+    expression
+  map_statement_children statement, replace unless statement is While
+  replaced
+
+# Whether the statement goes through the variable, read as it is, where it runs once each time the
+# statement does: as what a loop or a comprehension goes through, or as the receiver of a method of
+# std:builtins put in place (see inlinable_instance).
+goes_through := (statement: Statement, variable: Var): Bool ->
+  if loop := statement as For?
+    return true if reads(loop.source, variable)
+  once_children(statement).any((child) -> goes_through_in(child, variable))
+
+goes_through_in := (expression: Expr, variable: Var): Bool ->
+  case expression
+    when Lazy
+      return true if reads(expression.source, variable)
+    when Call
+      receiver := (expression.arguments.first() as Read?)?.variable
+      if receiver == variable
+        callee := expression.callee as MethodCallee?
+        return true if callee and inlinable_instance(callee.source, callee.instance) != nil
+    else pass
+  in_block := (block: Block): Bool ->
+    in_value := (block.value then goes_through_in(block.value!, variable)) else false
+    block.statements.any((each) -> goes_through(each, variable)) or in_value
+  children_of(expression).any((child) -> goes_through_in(child, variable)) or
+    once_blocks(expression).any(in_block)
+
+# The expressions of the statement that run once each time it does: all but a while's condition,
+# which runs at each turn.
+once_children := (statement: Statement): Expr[] ->
+  return [] if statement is While
+  statement_children(statement)
+
+# The blocks of the expression that run once each time it does: all but the loop's body that a
+# function put in place runs at each yield.
+once_blocks := (expression: Expr): Block[] ->
+  blocks := blocks_of(expression)
+  inlined := expression as Inlined else return blocks
+  consumer := inlined.consumer else return blocks
+  [block for block in blocks when block != consumer.body]
+
+# How many expressions of the block, in it or in what it is made of, `f` tells.
+count_in_block := (block: Block, f: (Expr) -> Bool) ->
+  var count = 0
+  map_all_in_block block, (each) ->
+    count += 1 if f(each)
+    each
+  count
+
+# Whether the expression is a call of the function value that the variable holds.
+is_call_of := (expression: Expr, variable: Var) ->
+  call := expression as Call else return false
+  call.callee is ValueCallee and (call.arguments[0] as Read?)?.variable == variable

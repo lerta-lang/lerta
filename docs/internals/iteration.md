@@ -65,6 +65,13 @@ The inline pass of Core (`compiler/core/inline.lerta`) puts the body of a functi
 - **Function literals in place** (`literal_in_place`). A literal that is not weak, captures nothing weakly, sees not itself, and neither yields nor awaits, whose parameter is of the item's type, is an `Inlined` frame named as its closure: what it captures, its body reads and assigns as the code around it does (`aliases`), so that it reads a var as it changes, as the closure does through its cell. An exception out of it goes on from the loop, as from the closure's call there, so that the trace has no site of `map`'s or `filter`'s own closure.
 - Core goes through an indexed comprehension, and one whose literal cannot be put in place, as through its `Iter`.
 
+### Deferred locals
+
+- A local that is a const, neither weak nor captured, nor one that holds a borrowed value (see [borrowing](memory.md#ownership-and-borrowing)), is not declared, and its value is put where it is read instead, as if written there (`place_lazy_locals`), so that the loop or the method there goes through it in place in turn, where:
+  - it is read once, where the code runs once each time its statement does: not in a loop's body, a while's condition or a closure, where the value would be made each time;
+  - it is read as what a loop or a comprehension goes through, or as the receiver of a method put in place (`goes_through`), so that the value is held no longer than it was;
+  - its value is a source that a loop goes through in place, whose parts that are evaluated before its loop could not change in between (see [inlined methods](#inlined-methods)).
+
 ## Inlined methods
 
 The inline pass of Core (`compiler/core/inline.lerta`) puts the body of a method of std:builtins in place of a call of it, as an `Inlined` node, so that no call is made:
@@ -72,7 +79,8 @@ The inline pass of Core (`compiler/core/inline.lerta`) puts the body of a method
 - **When.** The method neither yields nor awaits, and its body goes through `@` in one `for` without an index and reads `@` nowhere else, such as `sum`, `fold`, `count`, `any`, `all` and `find` of an Iterable (`inlinable_instance` in `compiler/inlinable.lerta`); its instance's Core makes no closure, whose code would be generated with the facts of the function around it, and gives the call's type as it is.
 - **Arguments.** The receiver and the arguments, then the defaults of those left out, which the method's own lowering gives, are declared first, in order, and held until the body ends.
 - **Frame.** The body is a frame of its own (`emit_inlined` in `compiler/codegen/emit_inlined.lerta`): its sites are those of the method, named as its calls are, at its module's places; its `return` stores its value and goes to its end; and an exception that no `try` of it takes adds where the call is to the trace and goes on from there, as the call's check would. So a trace is the same as through the call.
-- The pass puts no body in place within a body that it put in place.
+- **Function literal arguments** (`call_literals_in_place`). A literal given to a parameter that the body only calls is put in place at each call, as a loop puts a comprehension's literals in place, so that its closure is not made.
+- The pass puts no other body in place within a body that it put in place.
 
 - **The receiver in place** (`receiver_in_place`). Where the receiver is a source that a loop goes through in place, a comprehension or a call of a function that yields, the method's loop goes through it rather than `@`, so that no `Iter` is made: it is evaluated where the loop starts, after the method's arguments, rather than before them. So the parts of it that are evaluated before its loop, the arguments of a function that yields, a range's bounds and a comprehension's source, must be values that can neither throw nor change (`is_stable`):
   - literals;
