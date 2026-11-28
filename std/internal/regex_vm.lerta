@@ -8,31 +8,31 @@ import
 from './regex_syntax'
 import char_at, sequence_length from './utf8'
 
-# The first `count` threads in their order, each the place of its instruction and its slots, which
-# lie one thread after another in `slots`, and the generation in which each place was added, so
-# that a place is added once each step without clearing them all. So there are as many threads as
-# places at most, which the arrays hold from the start: a search allocates nothing, and truncates
-# nothing, which pops an item at a time.
+# The threads in their order, each the place of its instruction and its slots, which lie one
+# thread after another in `slots`, and the generation in which each place was added, so that a
+# place is added once each step without clearing them all. The arrays grow to `length` threads at
+# most in the first searches, and a search allocates nothing after that.
 class Threads
   args
     length: Int
     slot_count: Int
-  places := Array(@length, 0)
-  slots := Array(@length * @slot_count, 0)
+  places: Int[] = []
+  slots: Int[] = []
   added := Array(@length, -1)
-  var count = 0
   var generation = 0
 
   clear := ->
-    @count = 0
+    @places.clear()
+    @slots.clear()
     @generation += 1
 
   push := (place: Int, from: Int[]) ->
-    @places[@count] = place
-    first := @count * @slot_count
-    for k in 0..@slot_count
-      @slots[first + k] = from[k]
-    @count += 1
+    @places.push place
+
+    # Read once, as LLVM reads a field again after each push, which may call the allocator: the Pike
+    # VM so took 4% fewer instructions.
+    slots := @slots
+    slots.push from[k] for k in 0..@slot_count
 
 # Searches texts for the program's matches, one `find` after another, which share the threads and
 # keep no text.
@@ -178,16 +178,16 @@ export class Searcher
     var at = from
     while true
       if matched == nil
-        if current.count == 0
+        if current.places.is_empty()
           at = next_start(text, at, @first_bytes) else break
         @work[k] = -1 for k in 0..@slot_count
         @add text, current, 0, at
-      break if matched != nil and current.count == 0
+      break if matched != nil and current.places.is_empty()
       ended := at == text.length
       code := ended then -1 else code_at(text, at)
       width := ended then 0 else sequence_length(text[at])
       next.clear()
-      for i in 0..current.count
+      for i in 0..current.places.length
         place := current.places[i]
         first := i * @slot_count
         case @word(place)

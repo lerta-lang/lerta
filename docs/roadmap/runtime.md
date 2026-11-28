@@ -103,10 +103,6 @@ The closure of a function literal declared as a local that only its own function
 
 The size classes of the allocator ([internals](../internals/memory.md#allocation)), the limits of 256 bytes and 16 KiB, and the number of empty slabs kept are settled by measuring the benchmarks in `bench/` and the compiler's own build.
 
-### Arrays as stacks
-
-`xs.truncate(n)` pops one item at a time, so std/internal/regex_vm.lerta counts its threads itself rather than truncating them. The plan is to drop the items above the length at once, releasing those that are references, as each `pop` does.
-
 ## Concurrency
 
 - **async/await and an event loop are core features** (Node-like); what is implemented is in [the reference](../reference/functions.md#functions-that-await).
