@@ -49,7 +49,16 @@ No intermediate data structures are made, but each item goes through calls of co
 
 ## Fused loops
 
-Core goes through a call of a function that yields, a lazy comprehension, and `map` and `filter` given a function literal as through any `Iter`, so that what a generator holds is released with its `Iter`, in an order that the reference leaves open (see [deinit](../reference/objects.md#deinit)). The codegen before Core generated such a source in place, so that no `Iter`, closure or coroutine was made and LLVM saw one loop; a pass of Core is to do so again.
+The inline pass of Core (`compiler/core/inline.lerta`) puts the body of a function that yields in place of a `for` over a call of it, so that no `Iter` or coroutine is made and LLVM sees one loop:
+
+- **When.** A `for` without an index over a call of a top-level function that yields, is not generic and is given every argument (`fusable`), each of whose yields is a statement of its own, in blocks that are statements in turn, so that the code holds no temporaries where it yields (`yields_alone`).
+- **Not fused** (gone through as an `Iter`): a function whose body is being put in place already, around the loop, so that a recursive one is put in place once; and one where the loop's body would be run in more than 8 places (`MOST_COPIES`). Each yield runs the body, so a loop with its body in a function put in place, or in the body of a loop that puts one in place, copies it as many times as the yields of both (`yields_in`).
+- **The node.** An `Inlined` whose `consumer` is the loop's variable and body: its arguments are evaluated first and held until it ends; its body is the function's, gone through by the pass in turn, which may fuse loops of its own.
+- **Yields** (`emit_consumed` in `compiler/codegen/emit_inlined.lerta`). Each binds the loop's variable to its item, owned, and runs the loop's body as the code of the frame around the function's: the function's `try`s are set aside meanwhile, so that its catch does not take an exception of the loop's body; a `break` leaves the function's scopes too and goes to the end of the node (`break_depth` of `Loop`); a `continue` goes on after the yield; and a `return` leaves the function's code as the loop's.
+- The function's end and its `return` go to the end of the node, and an exception that no `try` of it takes goes on from the loop, as from the `Iter`'s call there, so that its trace is the same as through the `Iter`.
+- **Release order** is innermost first where the loop ends or a jump leaves it: the loop's locals, then the function's, then the arguments. A generator that holds such a loop and is dropped while it waits releases them in an order that the reference leaves open (see [deinit](../reference/objects.md#deinit)).
+
+Core still goes through a lazy comprehension, and `map` and `filter` given a function literal, as through any `Iter`, so that what a generator holds is released with its `Iter`, in an order that the reference leaves open (see [deinit](../reference/objects.md#deinit)). The codegen before Core went through them in place too; the pass is to do so again.
 
 ## Inlined methods
 

@@ -1,37 +1,164 @@
-# The inline pass: puts the body of a method of std:builtins that goes through `@` in one loop (see
-# inlinable_instance) in place of each call of it that gives every argument, as an Inlined frame, so
-# that a trace shows the method as a call of it would, and no call is made (see
-# docs/internals/iteration.md#inlined-methods). It puts no body in place within a body that it put
-# in place.
+# The inline pass: puts bodies of other functions in place, as Inlined frames, so that no call is
+# made and a trace is the same as through the call (see docs/internals/iteration.md):
+# - the body of a method of std:builtins that goes through `@` in one loop (see inlinable_instance)
+#   in place of a call of it;
+# - the body of a function that yields in place of a `for` over a call of it, whose loop body each
+#   of the function's yields runs (see Inliner.fused).
+# A method's body is put in place as it is; a function's body is gone through in turn.
+import Declaration, FunctionLiteral from '../ast'
 import ProgramWide from '../checker/shared'
 import inlinable_instance from '../inlinable'
 import lower_function from '../lower/lower'
 import trace_name from '../module_functions'
-import Block, Call, Closure, Expr, Inlined, Lazy, Let, MethodCallee, Statement, Var from './core'
 import
-  blocks_of, children_of, map_children, map_statement_children, statement_blocks, statement_children
+  Block, Call, Closure, Discard, Do, Expr, For, FunctionCallee, If, Inlined, IterSource, Lazy, Let,
+  MethodCallee, Statement, Try, Var, While, Yield
+from './core'
+import
+  any_in, any_in_block, blocks_of, children_of, map_children, map_statement_children,
+  statement_blocks, statement_children
 from './walk'
-import format_type from '../types'
+import format_type, void_type from '../types'
 
-export inline := (program: ProgramWide, block: Block): void ->
-  for statement in block.statements
-    map_statement_children statement, (child) -> inlined(program, child)
-    inline program, body for body in statement_blocks(statement)
-  if value := block.value
-    block.value = inlined(program, value)
+export inline := (program: ProgramWide, block: Block) -> Inliner(program).block(block)
 
-# The expression, or the body that it calls in place of it, with what it is made of put in place
-# first.
-inlined := (program: ProgramWide, expression: Expr): Expr ->
-  map_children expression, (child) -> inlined(program, child)
-  inline program, block for block in blocks_of(expression)
-  call := expression as Call else return expression
-  return found if found := in_place(program, call)
-  expression
+# The most copies of a loop's body that fusing may make: each yield of the function generates the
+# body, and a loop in that body that fuses another function copies that function's yields as many
+# times over.
+MOST_COPIES := 8
+
+# What the pass goes through code with: how many copies of the code it is in fusing makes, and the
+# functions whose bodies it is fusing, which it does not fuse again, as a recursive one would be.
+class Inliner
+  args
+    program: ProgramWide
+  var copies = 1
+  fusing: FunctionLiteral[] = []
+
+  block := (block: Block): void ->
+    statements := block.statements
+    for statement at i in statements
+      statements[i] = @statement(statement)
+    block.value = @expression(value) if value := block.value
+
+  # The statement, or the body put in place of a loop that fuses its function.
+  statement := (statement: Statement): Statement ->
+    map_statement_children statement, (child) -> @expression(child)
+    if loop := statement as For?
+      return fused if fused := @fused(loop)
+    @block body for body in statement_blocks(statement)
+    statement
+
+  # The expression, or the body that it calls in place of it, with what it is made of put in place
+  # first.
+  expression := (expression: Expr): Expr ->
+    map_children expression, (child) -> @expression(child)
+    @block block for block in blocks_of(expression)
+    call := expression as Call else return expression
+    return found if found := in_place(@program, call)
+    expression
+
+  # The body of the function that the loop goes through a call of, in place of the loop, if it can
+  # be (see fusable), and the loop names no index: its yields run the loop's body with their items,
+  # within MOST_COPIES, which its yields as written are checked against first. Its body is gone
+  # through before the loop's, as it may fuse loops of its own, which copy its yields.
+  fused := (loop: For): Statement? ->
+    return nil if loop.index != nil
+    source := loop.source as IterSource else return nil
+    call := source.iter as Call else return nil
+    (literal, name, module_index) := fusable(@program, call) else return nil
+    return nil if literal in @fusing
+    facts := @program.shared[module_index].facts
+    function := lower_function(@program, facts, literal, nil)
+    { body } := function
+
+    # A function fused in the body only copies the body's yields: so many as are written are the
+    # fewest it can have.
+    return nil if not yields_alone(body) or @copies * yields_in(body) > MOST_COPIES
+    @fusing.push literal
+    @block body
+    @fusing.pop()
+    yields := yields_in(body)
+    outer_copies := @copies
+    return nil if outer_copies * yields > MOST_COPIES
+    @copies = outer_copies * yields
+    @block loop.body
+    @copies = outer_copies
+    arguments := [
+      for (param, value) in function.params.zip(call.arguments)
+        core_let(param, value)
+    ]
+    inlined := Inlined
+      name
+      module_index
+      body
+      yields
+      arguments: Block(statements: arguments, value: nil)
+      consumer: { variable: loop.variable, body: loop.body }
+      type: void_type
+      position: loop.position
+    Discard(value: inlined, position: loop.position)
+
+# The function that the call calls, its name in traces and its module's index, if a loop can fuse
+# it: a top-level function, not generic, that yields, given every argument.
+fusable := (program: ProgramWide, call: Call): (FunctionLiteral, String, Int)? ->
+  callee := call.callee as FunctionCallee else return nil
+  { module_index, name } := callee.reference
+  literal := top_level_function(program, module_index, name) else return nil
+  return nil if not literal.yields or not literal.type_params.is_empty()
+  return nil if call.arguments.length != literal.params.length
+  (literal, trace_name(name, nil), module_index)
+
+top_level_function := (program: ProgramWide, module_index: Int, name: String) ->
+  for statement in program.modules[module_index].program
+    declaration := statement as Declaration else continue
+    return declaration.value as FunctionLiteral? if declaration.name.name == name
+  nil
+
+# Whether each yield of the block is a statement of its own, in blocks that are statements in turn,
+# so that the code holds no temporaries where a yield runs the loop's body.
+yields_alone := (block: Block): Bool ->
+  alone := (statement: Statement): Bool ->
+    holds_no_yield := statement_children(statement).all((child) -> not any_in(child, is_yield))
+    case statement
+      when Discard
+        { value } := statement
+        case value
+          when Yield then not any_in(value.value, is_yield)
+          when If, Do, Try
+            no_yield := children_of(value).all((child) -> not any_in(child, is_yield))
+            no_yield and blocks_of(value).all(yields_alone)
+          else holds_no_yield
+      when While, For then holds_no_yield and statement_blocks(statement).all(yields_alone)
+      else holds_no_yield
+  in_value := (block.value then any_in(block.value!, is_yield)) else false
+  block.statements.all(alone) and not in_value
+
+is_yield := (expression: Expr) -> expression is Yield
+
+# How many times the block's yields run the loop's body that takes its function in place: a yield
+# once, and one in the loop's body of a function fused in the block as many times as that function
+# yields.
+yields_in := (block: Block): Int ->
+  in_statement := (statement: Statement) ->
+    in_children := statement_children(statement).map(yields_in_expression).sum()
+    in_children + statement_blocks(statement).map(yields_in).sum()
+  in_value := (block.value then yields_in_expression(block.value!)) else 0
+  block.statements.map(in_statement).sum() + in_value
+
+# The yields of a function fused in the code are that function's, not the code's: only the loop's
+# body, which each of them runs, holds yields of the code.
+yields_in_expression := (expression: Expr): Int ->
+  return 1 if expression is Yield
+  own := children_of(expression).map(yields_in_expression).sum()
+  inlined := expression as Inlined?
+  if consumer := inlined?.consumer
+    return own + yields_in(inlined!.arguments) + yields_in(consumer.body) * inlined!.yields
+  own + blocks_of(expression).map(yields_in).sum()
 
 # The body of the method that the call calls, in place, if it can be: one that inlinable_instance
-# allows, given every argument, whose Core makes no closure, as a closure's code is generated with
-# the facts of the function around it, and gives the type of the call as it is.
+# allows, whose frame's body makes no closure, as a closure's code is generated with the facts of
+# the function around it, and which gives the type of the call as it is.
 in_place := (program: ProgramWide, call: Call): Inlined? ->
   callee := call.callee as MethodCallee else return nil
   instance := inlinable_instance(callee.source, callee.instance) else return nil
@@ -54,7 +181,7 @@ in_place := (program: ProgramWide, call: Call): Inlined? ->
       core_let(param, value)
   ]
   in_frame := Block(statements: [defaults..., body.statements...], value: body.value)
-  return nil if makes_closures(in_frame)
+  return nil if any_in_block(in_frame, (expression) -> expression is Closure | Lazy)
   Inlined(
     name: trace_name(instance.entry.name.name, this_type)
     module_index: instance.generic.module_index
@@ -66,14 +193,3 @@ in_place := (program: ProgramWide, call: Call): Inlined? ->
 
 core_let := (variable: Var, value: Expr): Statement ->
   Let(variable, value, position: value.position)
-
-# Whether the block makes a closure anywhere in it.
-makes_closures := (block: Block): Bool ->
-  in_expression := (expression: Expr): Bool ->
-    return true if expression is Closure | Lazy
-    children_of(expression).any(in_expression) or blocks_of(expression).any(makes_closures)
-  in_statement := (statement: Statement) ->
-    statement_children(statement).any(in_expression) or
-      statement_blocks(statement).any(makes_closures)
-  in_value := (block.value then in_expression(block.value!)) else false
-  block.statements.any(in_statement) or in_value

@@ -1,11 +1,11 @@
 # Emits the body of another function in place of a call of it (see Inlined in Core), as a frame of
 # its own within the function's code.
-import Inlined from '../core/core'
+import Consumer, Inlined from '../core/core'
 import emit_traced_unwind, TRACE_PUSH from './exceptions'
 import Frame, located from './generator'
 import ir_type, returns_nothing from './lerta_ir'
-import release_scope from './statement'
-import Emitter, emit_block, emit_statements from './emit'
+import release_scope, store_in_slot from './statement'
+import define, Emitter, emit_block, emit_statements from './emit'
 
 # The arguments are evaluated and held in a scope of the code around the body. The body's value, or
 # what its `return` gives, is stored where the frame says and read at its end; an exception that no
@@ -18,12 +18,14 @@ export emit_inlined := (e: Emitter, node: Inlined) ->
   scope := g.locals.push()
   emit_statements e, node.arguments.statements
   { type } := node
-  result_ir_type := ir_type(program, type)
-  result := returns_nothing(type) then nil else ir.alloca(result_ir_type)
+  gives := not returns_nothing(type)
+  result_ir_type := gives then ir_type(program, type) else ''
+  result := gives then ir.alloca(result_ir_type)
   frame: Frame = {
     result
+    consumer: node.consumer
     name: node.name
-    display_path: program.modules[node.module_index].display_path!
+    display_path: program.modules[node.module_index].display_path
     result_type: type
     end_label: ir.fresh_label('inlined.end')
     unwind_label: ir.fresh_label('inlined.unwind')
@@ -33,7 +35,9 @@ export emit_inlined := (e: Emitter, node: Inlined) ->
   }
   g.frames.push frame
   value := emit_block(e, node.body)
-  if result
+
+  # A body that ends by returning or throwing gives no value of its own.
+  if result and not value.is_empty()
     ir.store result_ir_type, value, result
   ir.branch frame.end_label
   g.frames.pop()
@@ -44,3 +48,32 @@ export emit_inlined := (e: Emitter, node: Inlined) ->
   release_scope g, scope
   g.locals.pop()
   loaded
+
+# A yield of a function put in place of a loop runs the loop's body with the item, owned, as the
+# code of the frame around the function's, whose `try`s are set aside meanwhile, as they do not take
+# an exception of the loop's body: its `break` leaves the function's scopes too and goes to the end
+# of the frame, and its `continue` goes on after the yield.
+export emit_consumed := (e: Emitter, value: String, consumer: Consumer) ->
+  g := e.g
+  ir := g.ir
+  frame := g.frames.pop()
+  handlers := g.handlers.split_off(frame.handler_depth)
+  after := ir.fresh_label('yield.after')
+  scope_depth := g.locals.depth()
+  scope := g.locals.push()
+  { variable } := consumer
+  define e, variable, store_in_slot(g, value, variable.type)
+  g.loops.push {
+    scope_depth
+    break_label: frame.end_label
+    continue_label: after
+    break_depth: frame.scope_depth
+  }
+  emit_block e, consumer.body
+  g.loops.pop()
+  release_scope g, scope
+  g.locals.pop()
+  ir.branch after
+  g.handlers.append handlers
+  g.frames.push frame
+  ir.start_block after

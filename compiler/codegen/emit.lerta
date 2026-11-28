@@ -56,7 +56,7 @@ import throw_if, UNWRAPPED_NIL from './runtime_errors'
 import release_scope, store_in_slot from './statement'
 import emit_binary_length, emit_extend from './string'
 import scalar_operand from './scalar'
-import emit_inlined from './emit_inlined'
+import emit_consumed, emit_inlined from './emit_inlined'
 import
   inner_of, InterfaceType, is_kind, is_one_of_kinds, IterType, ObjectType, PromiseType, Type,
   void_type
@@ -289,7 +289,11 @@ emit_node := (e: Emitter, expression: Expr): String ->
     when Intrinsic then emit_intrinsic_value(g, expression.name, expression.type)
     when Inlined then emit_inlined(e, expression)
     when Yield
-      emit_yield g, emit(e, expression.value)
+      value := emit(e, expression.value)
+      if consumer := g.frames.last()?.consumer
+        emit_consumed e, value, consumer
+      else
+        emit_yield g, value
       ''
     when Regex then emit_regex(ir, expression.pattern, expression.flags, expression.program)
     when Await
@@ -298,7 +302,8 @@ emit_node := (e: Emitter, expression: Expr): String ->
     when Jump
       loop := g.loops.last()!
       is_break := expression.kind == BREAK
-      leave_scopes g, loop.scope_depth
+      depth := is_break then loop.break_depth
+      leave_scopes g, depth else loop.scope_depth
       ir.branch is_break then loop.break_label else loop.continue_label
       ir.start_unreachable()
       'poison'

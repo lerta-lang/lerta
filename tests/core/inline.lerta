@@ -2,6 +2,7 @@
 # prints (see tests/cli/dump_core_inline.args), and the tests below run.
 import assert_throws, describe, run_tests, test from '../lib/test'
 import sleep from 'std:time'
+import guarded as imported from './lib/values'
 
 # A default that the call leaves out, computed in place.
 total := (numbers: Int[]) -> numbers.sum()
@@ -65,6 +66,161 @@ later := (n: Int) ->
   n
 
 yielded := (rows: Int[][]) -> yield row.sum() for row in rows
+
+# A loop over a call of a function that yields runs its body at each yield, where `continue` goes on
+# after the yield and `break` leaves the function too; a loop that names an index, and one over a
+# recursive function within itself, go through the Iter.
+pair := (n: Int) ->
+  yield n
+  yield n + 1
+
+fused := (n: Int) ->
+  var total = 0
+  for item in pair(n)
+    continue if item == n
+    total += item
+  for item in pair(n)
+    break if item == n
+    total += 100
+  total
+
+indexed := (n: Int) ->
+  var total = 0
+  total += item * i for item at i in pair(n)
+  total
+
+counted_down := (n: Int): Iter<Int> ->
+  yield n
+  return if n == 0
+  yield item for item in counted_down(n - 1)
+
+# A function that fuses two loops of its own yields as many times as their functions do, three each,
+# so that a loop over it fuses it within MOST_COPIES; and one whose loop would be copied more often
+# is gone through as an Iter.
+three := (n: Int) ->
+  yield n
+  yield n + 1
+  yield n + 2
+
+six := (n: Int) ->
+  yield a for a in three(n)
+  yield b for b in three(n)
+
+summed_six := (n: Int) ->
+  var total = 0
+  total += x for x in six(n)
+  total
+
+nine := (n: Int) ->
+  yield a for a in three(n)
+  yield b for b in six(n)
+
+summed_nine := (n: Int) ->
+  var total = 0
+  total += x for x in nine(n)
+  total
+
+# A `return` from the loop's body, which releases the function's locals too; an exception out of
+# the loop's body, which a catch around the yield does not take; and a `break` and a `continue` of
+# the loop's body within a loop of the function.
+words := (n: Int) ->
+  held := "held #{n}".to_string()
+  yield held
+  yield "after #{n}".to_string()
+
+first_word := (n: Int) ->
+  return word + '!' for word in words(n)
+  ''
+
+guarded := (n: Int) ->
+  try
+    yield n
+  catch _: ValueError
+    yield -1
+
+thrown_out := (n: Int) ->
+  try
+    throw ValueError("#{item}") for item in guarded(n)
+    'none'
+  catch error: ValueError
+    error.message
+
+rows := (n: Int) -> yield i for i in 0..n
+
+jumped := (n: Int) ->
+  var seen = ''
+  for row in rows(n)
+    continue if row == 1
+    break if row == 3
+    seen += "#{row}"
+  seen
+
+# A function of another module; one whose body makes a closure that captures a parameter; one whose
+# loop would be copied as often as MOST_COPIES allows; a fused function whose loop body yields,
+# itself fused by a loop; and a loop body that assigns the var given to the function, whose
+# parameter keeps the value given.
+from_module := (n: Int) ->
+  var total = 0
+  total += item for item in imported(n)
+  total
+
+scaled := (n: Int) ->
+  times := (x: Int) -> x * n
+  yield times(1)
+  yield times(2)
+
+summed_scaled := (n: Int) ->
+  var total = 0
+  total += item for item in scaled(n)
+  total
+
+eight := (n: Int) ->
+  yield a for a in three(n)
+  yield b for b in three(n)
+  yield n
+  yield n
+
+summed_eight := (n: Int) ->
+  var total = 0
+  total += x for x in eight(n)
+  total
+
+doubled := (n: Int) -> yield item * 2 for item in pair(n)
+
+summed_doubled := (n: Int) ->
+  var total = 0
+  total += x for x in doubled(n)
+  total
+
+echoed := (text: String) ->
+  yield text
+  yield text
+
+reassigning := ->
+  var text = 'a'.to_string()
+  var seen = ''
+  for item in echoed(text)
+    text = 'b'.to_string()
+    seen += item
+  seen + text
+
+describe 'a function that yields put in place of a loop', ->
+  test 'runs the loop body at each yield', ->
+    assert fused(1) == 2
+    assert indexed(1) == 2
+    assert counted_down(2).to_array() == [2, 1, 0]
+    assert summed_six(0) == 6
+    assert summed_nine(0) == 9
+    assert from_module(1) == 42
+    assert summed_scaled(3) == 9
+    assert summed_eight(1) == 14
+    assert summed_doubled(1) == 6
+    assert reassigning() == 'aab'
+
+  test 'leaves the function where the loop body returns, throws or breaks', ->
+    assert first_word(1) == 'held 1!'
+    assert thrown_out(2) == '2'
+    assert jumped(5) == '02'
 
 describe 'a method put in place', ->
   test 'computes the defaults left out', -> assert total([1, 2, 3]) == 6

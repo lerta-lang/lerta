@@ -29,7 +29,9 @@ export blocks_of := (expression: Expr): Block[] ->
       handlers := [handler.body for handler in expression.catches]
       [expression.body, handlers..., present_block(expression.finally_block)...]
     # The arguments are a block of their own, in whose scope the body is.
-    when Inlined then [expression.arguments, expression.body]
+    when Inlined
+      consumer := expression.consumer
+      [expression.arguments, expression.body, (consumer then [consumer.body] else [])...]
     else []
 
 # The expressions that the statement is made of, but blocks (see statement_blocks), as
@@ -130,3 +132,17 @@ export map_source := (source: ForSource, f: (Expr) -> Expr) ->
     when SequenceSource then source.sequence = f(source.sequence)
     when CharsSource then source.text = f(source.text)
     when IterSource then source.iter = f(source.iter)
+
+# Whether the expression, or any that it is made of, in its blocks too, is one that `f` tells.
+export any_in := (expression: Expr, f: (Expr) -> Bool): Bool ->
+  return true if f(expression)
+  children_of(expression).any((child) -> any_in(child, f)) or
+    blocks_of(expression).any((block) -> any_in_block(block, f))
+
+# Whether any expression of the block, in it or in what it is made of, is one that `f` tells.
+export any_in_block := (block: Block, f: (Expr) -> Bool): Bool ->
+  in_statement := (statement: Statement) ->
+    in_children := statement_children(statement).any((child) -> any_in(child, f))
+    in_children or statement_blocks(statement).any((body) -> any_in_block(body, f))
+  in_value := (block.value then any_in(block.value!, f)) else false
+  block.statements.any(in_statement) or in_value
