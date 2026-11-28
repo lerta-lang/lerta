@@ -4,10 +4,8 @@
 # it is read; and the batches of float field writes, which check at once (see
 # docs/internals/representation.md#nan-checks). With `--eager-nan-checks` it marks nothing.
 import ProgramWide from '../checker/shared'
-import
-  Assign, Block, Call, Constant, Expr, Field, Let, Operate, Read, Statement, Unary, Var
-from './core'
-import read_in_regions from './float_regions'
+import Assign, Block, Call, Constant, Expr, Field, Operate, Read, Statement, Unary from './core'
+import defer_consts from './float_deferred'
 import nan_free_operations, NanFree from './float_ranges'
 import plain_field from './ownership'
 import any_in, each_block, each_statement, map_all_in_block from './walk'
@@ -31,79 +29,6 @@ noted_inner := (expression: Expr, inner: Set<Operate>): Expr ->
   operation := expression as Operate?
   inner.add operation if operation and not operation.checks
   expression
-
-# Defers the check of each const whose value is the root of a tree that still checks to where the
-# const is read (see deferred_consts): its root checks nothing, and a read of the const checks its
-# value, but as a leaf of a tree, whose root checks it then, even where the ranges left it out, or
-# as a leaf of the value of a const deferred in turn or of a compound assignment.
-defer_consts := (program: ProgramWide, block: Block, inner: Set<Operate>) ->
-  deferred := deferred_consts(program, block, inner)
-  return if deferred.is_empty()
-  values: Set<Operate>
-  for (variable, value) in deferred
-    variable.unchecked = true
-    value.checks = false
-    values.add value
-  in_trees: Set<Read>
-  map_all_in_block block, (expression) ->
-    leaves_checked(program, expression, inner, values, in_trees)
-  each_statement block, (statement) ->
-    assign := statement as Assign else return
-    if assign.operator != '=' and is_float(assign.value.type)
-      in_trees.add read for read in unchecked_leaves(program, assign.value)
-  map_all_in_block block, (expression) ->
-    read := expression as Read else return expression
-    read.checks = true if read.variable.unchecked and read not in in_trees
-    expression
-
-# The root of a tree, which checks the reads of deferred consts among its leaves, which then check
-# nothing; the value of a deferred const passes them on to where it is read.
-leaves_checked := (
-  program: ProgramWide, expression: Expr, inner: Set<Operate>, values: Set<Operate>,
-  in_trees: Set<Read>
-): Expr ->
-  operation := expression as Operate else return expression
-  return expression if operation in inner or not is_tree(program, operation)
-  leaves := unchecked_leaves(program, operation)
-  in_trees.add read for read in leaves
-  operation.checks = true if not leaves.is_empty() and operation not in values
-  expression
-
-# The reads of deferred consts among the leaves of the tree.
-unchecked_leaves := (program: ProgramWide, expression: Expr): Read[] ->
-  reads: Read[]
-  collect_unchecked_leaves program, expression, reads
-  reads
-
-collect_unchecked_leaves := (program: ProgramWide, expression: Expr, reads: Read[]): void ->
-  case expression
-    when Read
-      reads.push expression if expression.variable.unchecked
-    when Operate
-      return unless is_tree(program, expression)
-      collect_unchecked_leaves program, expression.left, reads
-      collect_unchecked_leaves program, expression.right, reads
-    when Unary
-      if expression.operator == '-'
-        collect_unchecked_leaves program, expression.operand, reads
-    else pass
-
-# The consts whose check can be deferred, with their values: a Float or Float32 const of the
-# function, which no closure shares, whose value is the root of a tree that still checks, which no
-# region reads (see read_in_regions), as a loop would check it at each turn and a `try`'s catch
-# would take a NaN made outside of it.
-deferred_consts := (program: ProgramWide, block: Block, inner: Set<Operate>): (Var, Operate)[] ->
-  in_regions := read_in_regions(block)
-  found: (Var, Operate)[]
-  each_statement block, (statement) ->
-    declaration := statement as Let else return
-    { variable } := declaration
-    return if variable.mutable or variable.shared or variable.weak or variable.global != nil
-    return if variable.borrowed or not is_float(variable.type) or variable in in_regions
-    value := declaration.value as Operate else return
-    return if value in inner or not value.checks or not is_tree(program, value)
-    found.push (variable, value)
-  found
 
 # An operation that would check its result checks none where the ranges of the body's Floats show
 # that it gives no NaN (see nan_free_operations): a tree's root with its operands, which check none,
@@ -142,7 +67,7 @@ leave_unchecked := (program: ProgramWide, expression: Expr): void ->
     else pass
 
 # Whether the operation is float `+ - * /` of two leaves (see is_leaf).
-is_tree := (program: ProgramWide, operation: Operate) ->
+export is_tree := (program: ProgramWide, operation: Operate) ->
   return false if operation.operator not in ['+', '-', '*', '/'] or not is_float(operation.type)
   is_leaf(program, operation.left) and is_leaf(program, operation.right)
 
