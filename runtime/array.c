@@ -203,7 +203,9 @@ void lerta_array_append(LertaArray *array, const void *item) {
   memcpy(item_at(array, array->length - 1), item, (size_t)lerta_item_size(array->item_kind));
 }
 
-// The array's reference to the item passes to the caller.
+// The array's reference to the item passes to the caller. This is all that makes an array shorter,
+// which the checker records of the arrays whose items are taken out (see taken_items.lerta): a loop
+// over an array of another type reads its items without testing that they are in range.
 void lerta_array_take_last(LertaArray *array, void *item) {
   if (array->length == 0) {
     lerta_raise(LERTA_INDEX_ERROR, LERTA_STR(pop_from_empty));

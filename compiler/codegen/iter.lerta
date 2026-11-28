@@ -1,6 +1,6 @@
 # The kinds of Iter, and the methods of Iters, in the generated code (see
 # docs/internals/iteration.md#iter).
-import emit_checked_items, emit_get_from, emit_length from './array'
+import emit_borrowed_item, emit_checked_items, emit_get_from, emit_length from './array'
 import emit_closure_call, function_type_of from './closure'
 import fixed, value_field from './heap_object'
 import emit_check_with from './exceptions'
@@ -24,7 +24,9 @@ export emit_sequence_length := (ir: IrBuilder, sequence: String, type: Type) ->
   else
     emit_length(ir, sequence)
 
-# The item, owned where it is a reference and `owned`, and otherwise borrowed from the sequence.
+# The item, owned where it is a reference and `owned`, and otherwise borrowed from the sequence:
+# then the loop's array keeps its length, as no code of the program pops an item from an array of
+# its type, which is all that makes one shorter (see taken_items), so that the index is in range.
 export emit_sequence_get := (
   ir: IrBuilder
   sequence: String
@@ -32,11 +34,11 @@ export emit_sequence_get := (
   type: Type
   owned = true
 ) ->
-  if is_kind(type, 'Binary')
-    emit_binary_get(ir, sequence, index)
-  else
-    element := iterable_item(type)!
-    emit_get_from(ir, emit_checked_items(ir, sequence, index), index, element, owned)
+  element := iterable_item(type)!
+  case
+    when is_kind(type, 'Binary') then emit_binary_get(ir, sequence, index)
+    when not owned then emit_borrowed_item(ir, sequence, index, element)
+    else emit_get_from(ir, emit_checked_items(ir, sequence, index), index, element)
 
 # The items of an array or a Binary, which the Iter holds.
 emit_sequence_iter := (ir: IrBuilder, sequence: String, type: Type) ->

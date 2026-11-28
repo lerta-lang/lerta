@@ -421,6 +421,45 @@ dump_listed_check := ->
     reasons
   )
 
+# A function whose loop borrows the items of an array, from which the program takes out none.
+BORROWED_ITEMS := '''
+  struct Token
+    kind: Int
+  total := (tokens: Token[]) ->
+    var sum = 0
+    sum += token.kind for token in tokens
+    sum
+  popped := (counts: Int[]) ->
+    var sum = 0
+    sum += count for count in counts
+    sum
+  print total([{ kind: 1 }, { kind: 2 }])
+  print popped([1, 2]) + [3].pop()
+  '''
+
+# A loop that borrows its items reads each without testing that the array gave its items, as the
+# array keeps its length; one over an array of a type that the program pops from tests it.
+dump_borrowed_items_check := ->
+  Check(
+    name: 'lerta dump-llvm reads the items that a loop borrows without testing the range'
+    run: ->
+      dumped := await run_command(compiler, ['dump-llvm', '-'], cli_work_dir, BORROWED_ITEMS.binary)
+      reasons := expect_status(0, dumped.status)
+      lines := dumped.stdout_text().split("\n")
+
+      # Whether the line after the call that gives the items tests what it gave.
+      tests_range := (body: String[]) ->
+        for line at i in body
+          continue unless '@lerta_array_checked_items' in line
+          return i + 1 < body.length and 'icmp ne ptr' in body[i + 1]
+        false
+      total := function_body(lines, 'total') else return [reasons..., 'no function total']
+      reasons.push 'total tests the range' if tests_range(total)
+      popped := function_body(lines, 'popped') else return [reasons..., 'no function popped']
+      reasons.push 'popped does not test the range' unless tests_range(popped)
+      reasons
+  )
+
 UNCHECKED_METHODS := "#{root_dir}/tests/operator/unchecked_methods.lerta"
 
 # A builtin method after which no exception is pending is not followed by a check for one: no
@@ -1011,6 +1050,7 @@ export checks: Check[] = [
   dump_float_ranges_check()
   dump_compound_tree_check()
   dump_batched_writes_check()
+  dump_borrowed_items_check()
   dump_fixed_captures_check()
   dump_item_tag_check()
   dump_field_tag_check()
