@@ -58,7 +58,12 @@ The inline pass of Core (`compiler/core/inline.lerta`) puts the body of a functi
 - The function's end and its `return` go to the end of the node, and an exception that no `try` of it takes goes on from the loop, as from the `Iter`'s call there, so that its trace is the same as through the `Iter`.
 - **Release order** is innermost first where the loop ends or a jump leaves it: the loop's locals, then the function's, then the arguments. A generator that holds such a loop and is dropped while it waits releases them in an order that the reference leaves open (see [deinit](../reference/objects.md#deinit)).
 
-Core still goes through a lazy comprehension, and `map` and `filter` given a function literal, as through any `Iter`, so that what a generator holds is released with its `Iter`, in an order that the reference leaves open (see [deinit](../reference/objects.md#deinit)). The codegen before Core went through them in place too; the pass is to do so again.
+### Over a lazy comprehension, map and filter
+
+- **When.** A `for` without an index over a lazy comprehension of no index, or over `map` or `filter` of std:builtins over an array, a `Binary` or an `Iter`, given a function literal, which are gone through as the comprehensions that the methods are written as: `xs.map(f)` as one whose element is `f`, `xs.filter(keep)` as one whose guard is `keep` (`comprehension_of`).
+- The loop goes through the comprehension's source itself, its item held by a variable that the source cannot name, and for each item puts the guard's body, then the element's, in place with the item, then runs the loop's body with the element (`Inliner.comprehension`). The new loop is gone through in turn, so that a source that is itself such a comprehension, or a call of a function that yields, is taken in place too.
+- **Function literals in place** (`literal_in_place`). A literal that is not weak, captures nothing weakly, sees not itself, and neither yields nor awaits, whose parameter is of the item's type, is an `Inlined` frame named as its closure: what it captures, its body reads and assigns as the code around it does (`aliases`), so that it reads a var as it changes, as the closure does through its cell. An exception out of it goes on from the loop, as from the closure's call there, so that the trace has no site of `map`'s or `filter`'s own closure.
+- Core goes through an indexed comprehension, and one whose literal cannot be put in place, as through its `Iter`.
 
 ## Inlined methods
 
@@ -69,7 +74,10 @@ The inline pass of Core (`compiler/core/inline.lerta`) puts the body of a method
 - **Frame.** The body is a frame of its own (`emit_inlined` in `compiler/codegen/emit_inlined.lerta`): its sites are those of the method, named as its calls are, at its module's places; its `return` stores its value and goes to its end; and an exception that no `try` of it takes adds where the call is to the trace and goes on from there, as the call's check would. So a trace is the same as through the call.
 - The pass puts no body in place within a body that it put in place.
 
-The codegen before Core also went through the receiver in place in the method's loop, so that no `Iter` was made; that waits for the fusion of loops (see [fused loops](#fused-loops)).
+- **The receiver in place** (`receiver_in_place`). Where the receiver is a source that a loop goes through in place, a comprehension or a call of a function that yields, the method's loop goes through it rather than `@`, so that no `Iter` is made: it is evaluated where the loop starts, after the method's arguments, rather than before them. So the parts of it that are evaluated before its loop, the arguments of a function that yields, a range's bounds and a comprehension's source, must be values that can neither throw nor change (`is_stable`):
+  - literals;
+  - variables that are not vars, which the arguments could assign, nor top-level values whose reads check that they are initialized (a const read as its value is none), of types that are not floats, whose reads check for NaN, nor `Iter`s, which the arguments could traverse;
+  - fields of fields, and so on, of such values, which are not `Iter`s or floats either, and the `Binary` of one that is a `String`, where the method is given only such values and function literals, which assign none.
 
 ## Functions that await
 

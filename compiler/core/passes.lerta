@@ -9,33 +9,43 @@ import inline from './inline'
 import mark_ownership from './ownership'
 import Type from '../types'
 
+# Where code is: the name that traces give the function that it is in, and its module's index,
+# which a function literal that the inline pass puts in place is named after.
+export struct Place
+  name: String
+  module_index: Int
+
 # The function's Core (see lower_function).
 export core_function := (
-  program: ProgramWide, facts: NodeFacts, literal: FunctionLiteral, this_type: Type?
-) -> passed(program, lower_function(program, facts, literal, this_type))
+  program: ProgramWide, facts: NodeFacts, place: Place, literal: FunctionLiteral, this_type: Type?
+) -> passed(program, facts, place, lower_function(program, facts, literal, this_type))
 
 # A default's or a field's initial value's Core (see lower_computed_value).
 export core_computed_value := (
-  program: ProgramWide, facts: NodeFacts, value: Expression, type: Type, this_type: Type?,
-  params: Parameter[], param_types: Type[]
+  program: ProgramWide, facts: NodeFacts, place: Place, value: Expression, type: Type,
+  this_type: Type?, params: Parameter[], param_types: Type[]
 ) ->
   lowered := lower_computed_value(program, facts, value, type, this_type, params, param_types)
-  passed(program, lowered)
+  passed(program, facts, place, lowered)
 
 # The module's top-level code's Core (see lower_top_level).
 export core_top_level := (
-  program: ProgramWide, facts: NodeFacts, statements: Statement[], module_index: Int
+  program: ProgramWide, facts: NodeFacts, place: Place, statements: Statement[]
 ) ->
+  { module_index } := place
   suspends := program.shared[module_index].top_level_awaits
-  passed_block(program, lower_top_level(program, facts, statements, module_index), suspends)
+  lowered := lower_top_level(program, facts, statements, module_index)
+  passed_block(program, facts, place, lowered, suspends)
 
-passed := (program: ProgramWide, function: Function) ->
-  passed_block program, function.body, function.yields or function.settles
+passed := (program: ProgramWide, facts: NodeFacts, place: Place, function: Function) ->
+  passed_block program, facts, place, function.body, function.yields or function.settles
   function
 
-# Runs the passes, in order, on the block, a function's body or the top-level code, whose code
-# `suspends` where it yields or awaits.
-passed_block := (program: ProgramWide, block: Block, suspends: Bool) ->
-  inline program, block
+# Runs the passes, in order, on the block, a function's body or the top-level code, lowered with the
+# facts, at the place, whose code `suspends` where it yields or awaits.
+passed_block := (
+  program: ProgramWide, facts: NodeFacts, place: Place, block: Block, suspends: Bool
+) ->
+  inline program, facts, place, block
   mark_ownership program, block, suspends
   block

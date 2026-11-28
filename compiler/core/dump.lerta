@@ -4,7 +4,7 @@ import FunctionLiteral from '../ast'
 import Instance from '../checker/generics'
 import NodeFacts, ProgramWide from '../checker/shared'
 import module_functions, trace_name from '../module_functions'
-import core_function from './passes'
+import core_function, Place from './passes'
 import
   Assign, Await, Block, BuiltinCallee, Call, Callee, Cast, CharsSource, Closure, CodableCallee,
   Concat, Constant, Construct, Convert, ConvertKind, Discard, Do, Expr, ExternCallee, Field, For,
@@ -24,12 +24,13 @@ INDENT := '  '
 class Dump
   args
     program: ProgramWide
+    module_index: Int
     facts: NodeFacts
   lines: String[] = []
 
 export dump_core := (program: ProgramWide) ->
   index := program.modules.length - 1
-  d := Dump(program, facts: program.shared[index].facts)
+  d := Dump(program, module_index: index, facts: program.shared[index].facts)
   for function in module_functions(program, index)
     { literal, this_type } := function
     write_function d, literal, this_type, trace_name(function.name, this_type), ''
@@ -39,7 +40,8 @@ write_function := (
   d: Dump, literal: FunctionLiteral, this_type: Type?, name: String, indent: String
 ): void ->
   inner := indent + INDENT
-  function := core_function(d.program, d.facts, literal, this_type)
+  place: Place = { name, module_index: d.module_index }
+  function := core_function(d.program, d.facts, place, literal, this_type)
   settles :=
     case
       when function.settles then ' settles'
@@ -207,6 +209,8 @@ write_expression := (d: Dump, expression: Expr, indent: String): void ->
     when Intrinsic then line("intrinsic #{expression.name}")
     when Inlined
       line "inlined #{expression.name}"
+      for alias in expression.aliases
+        d.lines.push "#{inner}alias #{alias.captured.name} as #{alias.variable.name}"
       write_branch d, 'arguments', expression.arguments, inner
       write_branch d, 'body', expression.body, inner
       if consumer := expression.consumer

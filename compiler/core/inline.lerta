@@ -1,37 +1,53 @@
 # The inline pass: puts bodies of other functions in place, as Inlined frames, so that no call is
 # made and a trace is the same as through the call (see docs/internals/iteration.md):
 # - the body of a method of std:builtins that goes through `@` in one loop (see inlinable_instance)
-#   in place of a call of it;
+#   in place of a call of it, whose loop goes through the receiver in place where it can;
 # - the body of a function that yields in place of a `for` over a call of it, whose loop body each
-#   of the function's yields runs (see Inliner.fused).
-# A method's body is put in place as it is; a function's body is gone through in turn.
-import Declaration, FunctionLiteral from '../ast'
-import ProgramWide from '../checker/shared'
+#   of the function's yields runs (see Inliner.fused);
+# - a `for` over a lazy comprehension, or over `map` or `filter` of std:builtins given a function
+#   literal, through the comprehension's source, with the bodies of its function literals in place
+#   (see Inliner.comprehension).
+# A method's body is put in place as it is, but its loop; a function's body is gone through in
+# turn.
+import BooleanLiteral, Declaration, FunctionLiteral, IntegerLiteral, Position from '../ast'
+import TopLevelValue from '../checker/references'
+import ExtensionSource from '../checker/methods'
+import NodeFacts, ProgramWide from '../checker/shared'
 import inlinable_instance from '../inlinable'
+import is_builtins from '../loader'
 import lower_function from '../lower/lower'
+import Place from './passes'
 import trace_name from '../module_functions'
 import
-  Block, Call, Closure, Discard, Do, Expr, For, FunctionCallee, If, Inlined, IterSource, Lazy, Let,
-  MethodCallee, Statement, Try, Var, While, Yield
+  Alias, Block, Call, Closure, Constant, Discard, Expr, Field, For, ForSource, FunctionCallee, If,
+  Inlined, IterSource, Jump, Lazy, Let, MethodCallee, Property, RangeSource, Read, SequenceSource,
+  Statement, Text, Unary, Var, Yield, Do, Try, While
 from './core'
 import
-  any_in, any_in_block, blocks_of, children_of, map_children, map_statement_children,
+  any_in, any_in_block, blocks_of, children_of, map_children, map_statement_children, source_parts,
   statement_blocks, statement_children
 from './walk'
-import format_type, void_type from '../types'
+import
+  ArrayType, bool_type, format_type, int_type, is_float, is_kind, iterable_item, IterType,
+  never_type, ObjectType, Type, void_type
+from '../types'
 
-export inline := (program: ProgramWide, block: Block) -> Inliner(program).block(block)
+export inline := (program: ProgramWide, facts: NodeFacts, place: Place, block: Block) ->
+  Inliner(program, facts, place).block(block)
 
 # The most copies of a loop's body that fusing may make: each yield of the function generates the
 # body, and a loop in that body that fuses another function copies that function's yields as many
 # times over.
 MOST_COPIES := 8
 
-# What the pass goes through code with: how many copies of the code it is in fusing makes, and the
+# What the pass goes through code with: the facts that the code was lowered with and where it is,
+# which a function literal in place is named after; how many copies of it fusing makes; and the
 # functions whose bodies it is fusing, which it does not fuse again, as a recursive one would be.
 class Inliner
   args
     program: ProgramWide
+    var facts: NodeFacts
+    var place: Place
   var copies = 1
   fusing: FunctionLiteral[] = []
 
@@ -41,11 +57,12 @@ class Inliner
       statements[i] = @statement(statement)
     block.value = @expression(value) if value := block.value
 
-  # The statement, or the body put in place of a loop that fuses its function.
+  # The statement, or what is put in place of a loop that goes through its source in place.
   statement := (statement: Statement): Statement ->
     map_statement_children statement, (child) -> @expression(child)
     if loop := statement as For?
       return fused if fused := @fused(loop)
+      return @statement(through) if through := @comprehension(loop)
     @block body for body in statement_blocks(statement)
     statement
 
@@ -55,13 +72,14 @@ class Inliner
     map_children expression, (child) -> @expression(child)
     @block block for block in blocks_of(expression)
     call := expression as Call else return expression
-    return found if found := in_place(@program, call)
+    return found if found := @in_place(call)
     expression
 
   # The body of the function that the loop goes through a call of, in place of the loop, if it can
   # be (see fusable), and the loop names no index: its yields run the loop's body with their items,
   # within MOST_COPIES, which its yields as written are checked against first. Its body is gone
-  # through before the loop's, as it may fuse loops of its own, which copy its yields.
+  # through before the loop's, with its module's facts, as it may fuse loops of its own, which copy
+  # its yields.
   fused := (loop: For): Statement? ->
     return nil if loop.index != nil
     source := loop.source as IterSource else return nil
@@ -73,11 +91,18 @@ class Inliner
     { body } := function
 
     # A function fused in the body only copies the body's yields: so many as are written are the
-    # fewest it can have.
+    # fewest it can have. A closure's code is generated with the facts of the function that the
+    # code is in, which know no closure of another module's.
     return nil if not yields_alone(body) or @copies * yields_in(body) > MOST_COPIES
+    return nil if facts != @facts and any_in_block(body, makes_closure)
+    (outer_facts, outer_place) := (@facts, @place)
+    @facts = facts
+    @place = { name, module_index }
     @fusing.push literal
     @block body
     @fusing.pop()
+    @facts = outer_facts
+    @place = outer_place
     yields := yields_in(body)
     outer_copies := @copies
     return nil if outer_copies * yields > MOST_COPIES
@@ -99,6 +124,229 @@ class Inliner
       position: loop.position
     Discard(value: inlined, position: loop.position)
 
+  # A loop through the source of the comprehension that the loop goes through, if it can (see
+  # comprehension_of), and the loop names no index: for each item, the guard's body and the
+  # element's, in place with the item, then the loop's body with the element. The new loop, of which
+  # nothing is gone through yet but its source, is gone through in turn, as its source may be
+  # another that a loop goes through in place.
+  comprehension := (loop: For): For? ->
+    return nil if loop.index != nil
+    iterated := loop.source as IterSource else return nil
+    (source, guard, element) := comprehension_of(iterated.iter) else return nil
+    { position } := loop
+    item := Var(name: '(item)', type: item_of(source))
+    checks: Statement[]
+    if guard
+      kept := @literal_in_place(guard, item, position) else return nil
+      skip := core_block([Discard(Jump(kind: CONTINUE, type: never_type))])
+      dropped := Unary(operator: 'not', operand: kept, type: bool_type)
+      checks.push
+        Discard(
+          If(condition: dropped, then_block: skip, else_block: core_block([]), type: void_type)
+        )
+    var value: Expr = Read(variable: item, type: item.type)
+    if element
+      value = @literal_in_place(element, item, position) else return nil
+    declared := Let(value, position, variable: loop.variable)
+    statements := [checks..., declared, loop.body.statements...]
+    For(source, position, variable: item, index: nil, body: core_block(statements))
+
+  # The body of the function literal, in place, called with the item, if it can be: one that is not
+  # weak, captures nothing weakly, sees not itself and neither yields nor awaits, whose parameter
+  # is of the item's type. What it captures, it reads and assigns as the code around it does; a
+  # trace names it as its closure, at the call's place.
+  literal_in_place := (value: Expr, item: Var, position: Position?): Inlined? ->
+    closure := value as Closure else return nil
+    { literal } := closure
+    return nil if literal.weak or literal.yields or closure.captures.any((each) -> each.weak)
+    function := lower_function(@program, @facts, literal, nil)
+    return nil if function.settles or function.itself != nil or function.params.length != 1
+    param := function.params[0]
+    return nil if format_type(param.type) != format_type(item.type)
+    aliases: Alias[] = [
+      for (captured, each) in function.captures.zip(closure.captures)
+        { captured, variable: each.variable }
+    ]
+    { body } := function
+    argument := core_let(param, Read(variable: item, type: item.type))
+    Inlined(
+      body
+      position
+      aliases
+      name: "#{@place.name}.<anonymous>"
+      module_index: @place.module_index
+      arguments: core_block([argument])
+      type: function.type.result
+    )
+
+  # The body of the method that the call calls, in place, if it can be: one that inlinable_instance
+  # allows, whose frame's body makes no closure, as a closure's code is generated with the facts of
+  # the function around it, and which gives the type of the call as it is. Where the receiver is a
+  # source that a loop goes through in place (see receiver_in_place), the method's loop goes
+  # through it rather than `@`.
+  in_place := (call: Call): Inlined? ->
+    callee := call.callee as MethodCallee else return nil
+    instance := inlinable_instance(callee.source, callee.instance) else return nil
+    { literal, this_type } := instance.entry
+    given := call.arguments.length - 1
+    function := lower_function(@program, instance.facts, literal, this_type, given)
+    { result } := function.type
+    return nil if format_type(result) != format_type(call.type)
+    { params, body } := function
+    given_params := [
+      for (param, value) in params[..given].zip(call.arguments[1..])
+        core_let(param, value)
+    ]
+    receiver := call.arguments[0]
+    this := function.this!
+
+    # The defaults are the method's code, which its frame runs first, as the entry of the defaults
+    # would.
+    defaults := [
+      for (param, value) in params[given..].zip(function.defaults)
+        core_let(param, value)
+    ]
+    statements := [defaults..., body.statements...]
+    in_frame := Block(body..., statements)
+    return nil if any_in_block(in_frame, makes_closure)
+
+    # The receiver in place stands for `@` in the one loop that goes through it, where nothing else
+    # reads `@`; otherwise `@` holds it.
+    loops := [
+      for statement at i in statements when reads_this(statement, this)
+        i
+    ]
+    candidate := loops.length == 1 and receiver_in_place(@program, receiver, call.arguments[1..])
+    var in_place = false
+    if candidate
+      loop := statements[loops[0]] as For!
+      original := loop.source
+      loop.source = IterSource(receiver)
+      in_place = not any_in_block(in_frame, (each) -> (each as Read?)?.variable == this)
+      if in_place
+        statements[loops[0]] = @statement(loop)
+      else
+        loop.source = original
+    arguments := in_place then given_params else [core_let(this, receiver), given_params...]
+    Inlined(
+      name: trace_name(instance.entry.name.name, this_type)
+      module_index: instance.generic.module_index
+      arguments: core_block(arguments)
+      body: in_frame
+      type: call.type
+      position: call.position
+    )
+
+# Whether the statement is a loop that goes through `@`, the variable, read as it is.
+reads_this := (statement: Statement, this: Var) ->
+  loop := statement as For else return false
+  reads(loop.source, this)
+
+reads := (source: ForSource, variable: Var) ->
+  read := (value: Expr) -> (value as Read?)?.variable == variable
+  case source
+    when SequenceSource then read(source.sequence)
+    when IterSource then read(source.iter)
+    else false
+
+# The source, the guard and the element of the comprehension that the expression is, if a loop can
+# go through it in place: a lazy comprehension of no index, or `map` or `filter` of std:builtins
+# over an array, a Binary or an Iter, given a function literal, as the comprehensions that they are
+# written as (`(f(x) for x in @)` and `(x for x in @ when keep(x))`).
+comprehension_of := (expression: Expr): (ForSource, Expr?, Expr?)? ->
+  if lazy := expression as Lazy?
+    return nil if lazy.indexed
+    return (lazy.source, lazy.guard, lazy.element)
+  call := expression as Call else return nil
+  callee := call.callee as MethodCallee else return nil
+  source := callee.source as ExtensionSource else return nil
+  return nil if not is_builtins(source.method.module_name) or call.arguments.length != 2
+  literal := call.arguments[1] as Closure else return nil
+  receiver := call.arguments[0]
+  { type } := receiver
+  sequence: ForSource =
+    case
+      when type is ArrayType or is_kind(type, 'Binary') then SequenceSource(receiver)
+      when type is IterType then IterSource(receiver)
+      else return nil
+  case callee.name
+    when 'map' then (sequence, nil, literal)
+    when 'filter' then (sequence, literal, nil)
+    else nil
+
+item_of := (source: ForSource): Type ->
+  case source
+    when RangeSource then int_type
+    when SequenceSource then iterable_item(source.sequence.type)!
+    when IterSource then iterable_item(source.iter.type)!
+    else unreachable()
+
+# Whether the receiver of a method put in place is a source that its loop can go through in place,
+# where the loop starts, after the method's arguments rather than before them: one that a loop goes
+# through in place, as a comprehension or a call of a function that yields, whose parts that are
+# evaluated before its loop starts can neither throw nor change, as the arguments could change them
+# (see is_stable).
+receiver_in_place := (program: ProgramWide, receiver: Expr, arguments: Expr[]) ->
+  reads_fields :=
+    arguments.all((argument) -> argument is Closure or is_stable(program, argument, false))
+  is_source_in_place(program, receiver, reads_fields)
+
+is_source_in_place := (program: ProgramWide, expression: Expr, reads_fields: Bool): Bool ->
+  stable := (part: Expr) -> part is Closure or is_stable(program, part, reads_fields)
+  if comprehension := comprehension_of(expression)
+    (source, guard, element) := comprehension
+    parts := source_parts(source)
+    nested := parts.length == 1 and is_source_in_place(program, parts[0], reads_fields)
+    literals := [guard, element].all((each) -> (each then each is Closure) else true)
+    return (nested or parts.all(stable)) and literals
+  call := expression as Call else return false
+  return false if fusable(program, call) == nil
+  call.arguments.all(stable)
+
+# A literal, or a value that no code changes and whose read cannot throw: a variable that is not a
+# var, which the arguments could assign, nor a top-level value whose read checks that it is
+# initialized, of a type that is not a float, which a read checks for NaN, nor an Iter, which the
+# arguments could traverse; and, if `reads_fields`, where no argument can assign a field, a field of
+# a class or a struct of such a value, or the Binary of such a String.
+is_stable := (program: ProgramWide, expression: Expr, reads_fields: Bool): Bool ->
+  return false unless is_unchanging(expression.type)
+  case expression
+    when Constant, Text then true
+    when Read
+      { variable } := expression
+      return false if variable.mutable
+      global := variable.global else return true
+      is_constant(program, global)
+    when Field
+      reads_fields and
+        expression.object.type is ObjectType and
+        is_stable(program, expression.object, reads_fields)
+    when Property
+      reads_fields and
+        expression.property == STRING_BINARY and
+        is_stable(program, expression.object, reads_fields)
+    else false
+
+# Whether the top-level value is a const read as its value, which no read checks as initialized (see
+# constant_of in codegen): one whose value is a constant expression or a literal of its own type.
+is_constant := (program: ProgramWide, global: TopLevelValue) ->
+  { module_index, name } := global
+  facts := program.shared[module_index].facts
+  for statement in program.modules[module_index].program
+    declaration := statement as Declaration else continue
+    continue if declaration.name.name != name or declaration.mutable
+    { value } := declaration
+    declared := facts.types[declaration.name]!
+    return false if format_type(facts.types[value]!) != format_type(declared)
+    return facts.constants[value] != nil or value is BooleanLiteral | IntegerLiteral
+  false
+
+is_unchanging := (type: Type) -> not is_float(type) and type is not IterType
+
+makes_closure := (expression: Expr) -> expression is Closure | Lazy
+
+core_block := (statements: Statement[]) -> Block(statements, value: nil)
+
 # The function that the call calls, its name in traces and its module's index, if a loop can fuse
 # it: a top-level function, not generic, that yields, given every argument.
 fusable := (program: ProgramWide, call: Call): (FunctionLiteral, String, Int)? ->
@@ -114,6 +362,9 @@ top_level_function := (program: ProgramWide, module_index: Int, name: String) ->
     declaration := statement as Declaration else continue
     return declaration.value as FunctionLiteral? if declaration.name.name == name
   nil
+
+core_let := (variable: Var, value: Expr): Statement ->
+  Let(variable, value, position: value.position)
 
 # Whether each yield of the block is a statement of its own, in blocks that are statements in turn,
 # so that the code holds no temporaries where a yield runs the loop's body.
@@ -155,41 +406,3 @@ yields_in_expression := (expression: Expr): Int ->
   if consumer := inlined?.consumer
     return own + yields_in(inlined!.arguments) + yields_in(consumer.body) * inlined!.yields
   own + blocks_of(expression).map(yields_in).sum()
-
-# The body of the method that the call calls, in place, if it can be: one that inlinable_instance
-# allows, whose frame's body makes no closure, as a closure's code is generated with the facts of
-# the function around it, and which gives the type of the call as it is.
-in_place := (program: ProgramWide, call: Call): Inlined? ->
-  callee := call.callee as MethodCallee else return nil
-  instance := inlinable_instance(callee.source, callee.instance) else return nil
-  { literal, this_type } := instance.entry
-  given := call.arguments.length - 1
-  function := lower_function(program, instance.facts, literal, this_type, given)
-  { result } := function.type
-  return nil if format_type(result) != format_type(call.type)
-  { params, body } := function
-  given_params := [
-    for (param, value) in params[..given].zip(call.arguments[1..])
-      core_let(param, value)
-  ]
-  arguments := [core_let(function.this!, call.arguments[0]), given_params...]
-
-  # The defaults are the method's code, which its frame runs first, as the entry of the defaults
-  # would.
-  defaults := [
-    for (param, value) in params[given..].zip(function.defaults)
-      core_let(param, value)
-  ]
-  in_frame := Block(statements: [defaults..., body.statements...], value: body.value)
-  return nil if any_in_block(in_frame, (expression) -> expression is Closure | Lazy)
-  Inlined(
-    name: trace_name(instance.entry.name.name, this_type)
-    module_index: instance.generic.module_index
-    arguments: Block(statements: arguments, value: nil)
-    body: in_frame
-    type: call.type
-    position: call.position
-  )
-
-core_let := (variable: Var, value: Expr): Statement ->
-  Let(variable, value, position: value.position)
