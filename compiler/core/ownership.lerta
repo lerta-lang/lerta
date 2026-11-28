@@ -9,6 +9,7 @@ import FieldInfo, info_of from '../checker/object_types'
 import ProgramWide from '../checker/shared'
 import are_items_taken from '../checker/taken_items'
 import BuiltinMember from '../checker/builtins'
+import reads_in_statement from './reads'
 import is_boxed_narrowing from '../checker/value_layout'
 import
   Assign, Block, BuiltinCallee, Call, Discard, Expr, Field, FilledArray, For, Holds, Item, Let,
@@ -38,13 +39,26 @@ class Pass
   declared: Var[] = []
   var tries = 0
 
-# A block's value that reads a variable that the block declares moves it out.
+# A block's value that reads a variable that the block declares moves it out, and so does the item
+# of a push that is the block's last statement, which nothing reads after.
 visit_block := (o: Pass, block: Block): void ->
   visit_statement o, statement for statement in block.statements
-  value := block.value else return
   declared := [statement.variable for statement in block.statements when statement is Let]
+  value := block.value else return move_pushed(block, declared)
   move value, declared
   visit o, value
+
+# Moves the variable that the item of the block's last statement, a push, reads into the array,
+# where the statement reads it once.
+move_pushed := (block: Block, declared: Var[]) ->
+  statement := block.statements.last() else return
+  call := (statement as Discard?)?.value as Call else return
+  callee := call.callee as BuiltinCallee else return
+  return if callee.source.member != ARRAY_PUSH
+  item := call.arguments[1] as Read else return
+  return if reads_in_statement(statement, item.variable, true) != 1
+  move item, declared
+  item.borrowed = false if item.moved
 
 visit_statement := (o: Pass, statement: Statement) ->
   case statement

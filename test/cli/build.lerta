@@ -460,6 +460,32 @@ dump_borrowed_items_check := ->
       reasons
   )
 
+# Functions that push items: what a call gives, and the elements of a comprehension.
+PUSHED_ITEMS := '''
+  make := (n: Int) -> "x#{n}"
+  pushed := (names: String[], n: Int) -> names.push make(n)
+  built := -> [make(i) for i in 0..8]
+  names: String[]
+  pushed names, 1
+  print names + built()
+  '''
+
+# A push takes its item over, so that neither an item that a call gives nor the element of a
+# comprehension is retained and released for it.
+dump_pushed_items_check := ->
+  Check(name: 'lerta dump-llvm pushes owned items without retaining them', run: ->
+    dumped := await run_command(compiler, ['dump-llvm', '-'], cli_work_dir, PUSHED_ITEMS.binary)
+    reasons := expect_status(0, dumped.status)
+    lines := dumped.stdout_text().split("\n")
+    for name in ['pushed', 'built']
+      body := function_body(lines, name)
+      if body == nil
+        reasons.push "no function #{name}"
+        continue
+      reasons.push "#{name} retains" if body.any((line) -> '@lerta_retain' in line)
+    reasons
+  )
+
 UNCHECKED_METHODS := "#{root_dir}/tests/operator/unchecked_methods.lerta"
 
 # A builtin method after which no exception is pending is not followed by a check for one: no
@@ -1052,6 +1078,7 @@ export checks: Check[] = [
   dump_compound_tree_check()
   dump_batched_writes_check()
   dump_borrowed_items_check()
+  dump_pushed_items_check()
   dump_fixed_captures_check()
   dump_item_tag_check()
   dump_field_tag_check()

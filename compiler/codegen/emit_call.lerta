@@ -16,7 +16,8 @@ import
   call_user_function, check_after_method, emit_method_call, entry_symbol, MethodCall
 from './call'
 import emit_closure_call, function_type_of from './closure'
-import Emitter, reading_all, taking_all from './emit'
+import emit_push from './array'
+import Emitter, emit, is_borrowed, reading_all, taking_all from './emit'
 import Generator from './generator'
 import emit_exception_check from './exceptions'
 import IrBuilder from './ir_builder'
@@ -51,6 +52,7 @@ emit_callee := (e: Emitter, call: Call): String ->
       { source } := callee
       if takes_object(source.member)
         return emit_taking_builtin(e, call, source)
+      return emit_push_call(e, call) if source.member == ARRAY_PUSH
       emit_method(e, call, source, callee.name, callee.type, nil)
     when FunctionCallee, InstanceCallee, ExternCallee, ValueCallee, CodableCallee
       reading_all(e, call.arguments, (operands) ->
@@ -129,6 +131,15 @@ emit_method := (
     result := emit_method_call(g, source, operands[0], object_type, method_call)
     check_after_method g, source, object_type
     result
+  )
+
+# A push, which takes its item over where it is owned and retains it where it is borrowed (see
+# emit_push); the array is read, held while the item is evaluated.
+emit_push_call := (e: Emitter, call: Call) ->
+  (array, item) := (call.arguments[0], call.arguments[1])
+  reading_all(e, [array], (operands) ->
+    emit_push e.g.ir, operands[0], emit(e, item), item.type, is_borrowed(item)
+    ''
   )
 
 # A builtin method of no arguments that takes its object over (see takes_object), which is held

@@ -130,6 +130,29 @@ reassigned_bytes := ->
   )
   joined.length + text.byte_count()
 
+# A push takes over the item that the block's last statement reads once from a const of the block;
+# it retains one read again in the statement, one of a parameter, a weak local, a var, and one that
+# a later statement reads.
+chosen := (_: String, names: String[]) -> names
+pushed_twice := (names: String[], n: Int) ->
+  name := "n#{n}"
+  names.push name + name
+  names.push name
+read_again := (names: String[], n: Int) ->
+  other := "o#{n}"
+  chosen(other, names).push(other)
+kept_pushes := (names: String[], given: String, box: Box, boxes: Box?[]) ->
+  weak held: Box? = box
+  names.push given
+  boxes.push held
+  var changing = "c#{given}"
+  names.push changing
+  changing = 'later'
+  names.push changing
+  last := "l#{given}"
+  names.push last
+  names.push last + '!'
+
 lazily_assigned := (ns: Int[]) ->
   var text = 'a' + ns.length.to_string()
   # fmt: skip
@@ -401,6 +424,14 @@ describe 'reads that their consumers borrow', ->
     assert stepped([Box('s')]) == 's'
     assert chained(Chain(Box('c'))) == 8
     assert lazily_assigned([1, 2]) == 4
+    pushes: String[]
+    pushed_twice pushes, 1
+    read_again pushes, 1
+    boxes: Box?[]
+    box := Box('b')
+    kept_pushes pushes, 'g', box, boxes
+    assert pushes == ['n1n1', 'n1', 'o1', 'g', 'cg', 'later', 'lg', 'lg!']
+    assert boxes[0]! == box
     assert first_word('top level') == 'top'
     assert name_bytes(Box('four')) == 4
     assert reassigned_bytes() == 6
