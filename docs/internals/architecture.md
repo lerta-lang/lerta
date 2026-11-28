@@ -57,21 +57,23 @@ Compiling the runtime once takes 3.7 s more on the Mac. The benchmarks run as fa
 
 ### Checker and codegen
 
-- The checker records what each name and member refers to, where it resolves them; codegen generates names and members by them and looks nothing up again.
-  - A name's reference (`NodeFacts.references`, kinds in `compiler/checker/references.lerta`): a local of a scope (which codegen finds in its own scopes by the name), a module's top-level value, a function, a C function, a constructor, `Map` or `Set`, or an enum member.
+- The checker records what each name and member refers to, where it resolves them; lowering makes names and members by them and looks nothing up again.
+  - A name's reference (`NodeFacts.references`, kinds in `compiler/checker/references.lerta`): a local of a scope (which lowering finds in its own scopes by the name), a module's top-level value, a function, a C function, a constructor, `Map` or `Set`, or an enum member.
   - A member's target (`NodeFacts.members`, targets in `compiler/checker/member_targets.lerta`): a field or builtin property, a method with its source, a property of an interface value, an enum member, or an enum's `parse`.
   - An itab's entries hold the targets of the type's members alike.
-- The checker leaves the syntax tree as written, and records the nodes it makes for codegen in the facts, by the written ones: an operator's method call, say, and the arguments a call passes (`NodeFacts.arguments`), with variadic arguments packed into an array and named arguments gathered into a struct.
+- The checker leaves the syntax tree as written, and records the nodes it makes for lowering in the facts, by the written ones: an operator's method call, say, and the arguments a call passes (`NodeFacts.arguments`), with variadic arguments packed into an array and named arguments gathered into a struct.
   - Why: the instances of a generic function share their literal, and `lerta fmt` checks a program more than once.
 - The representation of the non-reference types (the integer types, `Float`, `Bool` and enums) comes from one row per type (`compiler/codegen/scalar.lerta`): the IR type, the bits and the sign. From these a value becomes a word and back, and is extended as an argument or result of C.
   - The integer types' bits and sign come from `compiler/types.lerta`, which the checker and the checked arithmetic read too.
 
 ### Core
 
-- Codegen is moving to Core (`compiler/core/core.lerta`), a typed tree of a function between the checker and the IR: lowering (`compiler/lower/`) makes it from the syntax tree and the checker's facts, which it alone reads, and `compiler/codegen/emit*.lerta` emit it node by node.
+- Codegen generates from Core (`compiler/core/core.lerta`), a typed tree of a function between the checker and the IR: lowering (`compiler/lower/`) makes it from the syntax tree and the checker's facts, which it alone reads, and `compiler/codegen/emit*.lerta` emit it node by node.
 - A variable is an object that the nodes refer to, rather than a name; a construct whose parts are evaluated in an order of its own is lowered to plain nodes.
-- emit retains each read and releases each operand that a node only reads after the node, but a read that the ownership pass marks borrowed (see [borrowing](memory.md#ownership-and-borrowing)), which it reads as it is held and does not release, or moved, which takes the variable's own reference.
-- Every function's body, the top-level code, and each default of a parameter or initial value of a field, as a function of its own that the entry of the defaults or the constructor calls, are generated from Core. Core checks each float operation for NaN where it is, as no pass defers the checks yet (see [NaN checks](representation.md#nan-checks)). It puts the methods of std:builtins that go through `@` in one loop in place (see [inlined methods](iteration.md#inlined-methods)), and the body of a function that yields in place of a loop over it, and goes through a lazy comprehension, `map` and `filter` in place (see [fused loops](iteration.md#fused-loops)).
+- Every function's body, the top-level code, and each default of a parameter or initial value of a field, as a function of its own that the entry of the defaults or the constructor calls, are lowered to Core, and then go through its passes in order (`passed_block` in `compiler/core/passes.lerta`), which mark the tree or put code in place but leave the order of what it evaluates:
+  - **inline** (`compiler/core/inline.lerta`) puts the methods of std:builtins that go through `@` in one loop in place (see [inlined methods](iteration.md#inlined-methods)), and the body of a function that yields in place of a loop over it, and goes through a lazy comprehension, `map` and `filter` in place (see [fused loops](iteration.md#fused-loops));
+  - **floats** (`compiler/core/floats.lerta`) marks the float operations that need not check their results for NaN, and the writes of float fields that check them at once (see [NaN checks](representation.md#nan-checks));
+  - **ownership** (`compiler/core/ownership.lerta`) marks the reads that are borrowed, which emit reads as they are held and does not release, and those moved, which take the variable's own reference (see [borrowing](memory.md#ownership-and-borrowing)); emit retains every other read, and releases each operand that a node only reads after the node.
 - A function literal's code is a function of its own, generated apart from the function that makes its closure.
 
 
