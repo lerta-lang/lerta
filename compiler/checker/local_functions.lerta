@@ -7,7 +7,7 @@ import lookup from './name'
 import Local from './scopes'
 import Body, Capture, LocalFunctionUse from './shared'
 import resolve, resolve_result from './type_names'
-import FunctionType from '../types'
+import format_type, FunctionType, is_assignable from '../types'
 
 # The local functions of the block whose types are written, seen from its start, so that they may
 # call each other whatever their order, and be called before their declarations.
@@ -52,6 +52,7 @@ export finish_local_functions := (body: Body) ->
   for literal in literals
     for use in uses[literal] else []
       reject_undeclared_capture body, use, captures(literal)
+      reject_wider_capture body, use, captures(literal)
 
 # The local functions of the innermost scope, whose types are written.
 local_functions := (body: Body) ->
@@ -93,6 +94,20 @@ reject_undeclared_capture := (body: Body, use: LocalFunctionUse, captures: Captu
     continue if not local or not is_after(local.identifier.position, at)
     name := use.name.name
     message := "'#{name}' is read before '#{capture.name}', which it captures, is declared"
+    fail body.program, use.name.position, message
+
+# The closure made where the function is read holds each capture as the type it has there, which
+# may be wider than the declaration sees it, where a check narrows it in between.
+reject_wider_capture := (body: Body, use: LocalFunctionUse, captures: Capture[]) ->
+  for capture in captures
+    seen := use.views[capture.name] else continue
+    continue if seen.original().identifier != capture.declaration
+    continue if is_assignable(seen.type, capture.type)
+    name := use.name.name
+    at_read := format_type(seen.type)
+    captured := format_type(capture.type)
+    message :=
+      "'#{name}' is read where '#{capture.name}' is #{at_read}, but captures it as #{captured}"
     fail body.program, use.name.position, message
 
 is_after := (a: Position, b: Position) ->

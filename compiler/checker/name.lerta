@@ -16,7 +16,7 @@ import
   ExternReference, FunctionReference, LocalFunction, Reference, ScopedLocal, TopLevelValue
 from './references'
 import Local from './scopes'
-import Body, has_declared_type, Shared from './shared'
+import Body, has_declared_type, LocalFunctionUse, Shared from './shared'
 import abort_if_failed, fail_runs_later, reject_pending from './top_level_values'
 import has_alias from './type_names'
 
@@ -106,7 +106,20 @@ export type_of_identifier := (body: Body, identifier: Identifier, is_callee: Boo
 # body reading it captures for it (see finish_local_functions).
 record_local_function_use := (body: Body, identifier: Identifier, literal: FunctionLiteral) ->
   record_reference body, identifier, LocalFunction(literal)
-  body.facts.local_function_uses[literal, default: []].push({ reader: body, name: identifier })
+  views := visible_from(declaring_body(body, identifier.name))
+  use := LocalFunctionUse(views, reader: body, name: identifier)
+  body.facts.local_function_uses[literal, default: []].push(use)
+
+# The names seen from the body and the bodies around it, as each sees them where it is now.
+visible_from := (body: Body): Map<String, Local> ->
+  enclosing := body.enclosing else return body.scopes.visible()
+  seen := visible_from(enclosing)
+  seen[name] = local for (name, local) in body.scopes.visible()
+  seen
+
+declaring_body := (body: Body, name: String): Body ->
+  return body if body.scopes.lookup_local(name)
+  declaring_body(body.enclosing!, name)
 
 # Why a local function does not see its own name in its body, or in a function literal in it: its
 # type is not written.

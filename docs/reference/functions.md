@@ -14,7 +14,7 @@ greet := -> print 'hello'
 - A function is declared as a top-level `const` whose value is a [function literal](#function-literals): `(<parameters>): <return type> -> <body>`.
 - A function literal held by a local `const` is a [function value](#function-values) instead. Unlike a top-level function, it cannot be generic.
 - Where its return type is written, on it or on the declaration, which then gives its type before its body is checked, it is seen from the start of its block, as top-level functions are from anywhere: it calls itself, local functions call each other in whichever order, and the block reads it before its declaration.
-  - Read before its declaration, it is a closure made there, of what it captures. So what it captures of the block must be declared there, or where the block makes the function literal reading it: `'later' is read before 'base', which it captures, is declared`.
+  - Read before its declaration, it is a closure made there, of what it captures. So what it captures of the block must be declared there, or where the block makes the function literal reading it: `'later' is read before 'base', which it captures, is declared`. And what it captures must there be as narrow as its declaration sees it: `'g' is read where 'o' is String?, but captures it as String`.
 - Parameters are `name: Type`. With no parameters, `()` may be omitted.
 
 ### A declared function type
