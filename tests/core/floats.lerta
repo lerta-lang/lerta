@@ -1,0 +1,66 @@
+# The float operations that the floats pass leaves unchecked, which dump-core prints (see
+# tests/cli/dump_core_floats.args), and the tests below run.
+import assert_throws, describe, run_tests, test from '../lib/test'
+import INFINITY from 'std:math'
+
+struct Point
+  x: Float
+  y: Float
+
+class Body
+  args
+    var position: Point
+    var speed: Float
+
+# A tree of locals, fields, literals, negations and calls checks only its root.
+square := (x: Float) -> x * x
+
+tree := (a: Float, b: Float, p: Point) -> (a + b) * -(p.x - 1.0) / square(p.y)
+
+# A compound assignment of a float is a tree whose root is the combining operation.
+moved := (body: Body, step: Float) ->
+  body.speed += step * 2.0 - step
+  var total = 0.0
+  total += body.speed * step
+  total
+
+# A Float32 tree; nested negations, and a negated tree as the value of a compound assignment; a
+# tree as an argument, whose root checks before the call; and a weak field, which is no leaf.
+narrow := (a: Float32, b: Float32) -> a * b + a
+
+negated := (a: Float, b: Float) ->
+  var t = --(a * b) + a
+  t -= -(a * b)
+  t
+
+argument := (a: Float) -> square(a * 2.0 + 1.0)
+
+class Holder
+  args
+    weak body: Body!
+
+held_speed := (holder: Holder) -> holder.body.speed * 2.0 + 1.0
+
+# A top-level value is no leaf, so that the operations on it check their own results.
+SCALE := 2.0
+var factor = 3.0
+
+scaled := (x: Float) -> x * factor + x * SCALE
+
+describe 'a tree of float arithmetic', ->
+  test 'gives its value', ->
+    assert tree(1.0, 2.0, { x: 3.0, y: 2.0 }) == -1.5
+    assert moved(Body(position: { x: 0.0, y: 0.0 }, speed: 1.0), 2.0) == 6.0
+    assert scaled(1.0) == 5.0
+    assert narrow(2.0, 3.0) == 8.0
+    assert negated(1.0, 2.0) == 5.0
+    assert argument(1.0) == 9.0
+    body := Body(position: { x: 0.0, y: 0.0 }, speed: 1.5)
+    assert held_speed(Holder(body)) == 4.0
+
+  test 'checks a NaN at its root', ->
+    nan := ArithmeticError('not a number')
+    assert_throws nan, -> tree(1.0, 2.0, { x: 1.0, y: 0.0 })
+    assert_throws nan, -> moved(Body(position: { x: 0.0, y: 0.0 }, speed: INFINITY), -INFINITY)
+
+await run_tests()

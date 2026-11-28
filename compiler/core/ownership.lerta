@@ -189,6 +189,8 @@ mark_borrowed := (operand: Expr): void ->
 is_borrowable := (program: ProgramWide, operand: Expr, assigned: Var[]?, in_place: Bool): Bool ->
   case operand
     when Read then keeps_variable(operand.variable, assigned)
+    # A field that its read takes out is not borrowed, as the codegen before Core borrowed none;
+    # borrowing it is left to the tuning of stage 5.
     when Field
       field := plain_field(program, operand) else return false
       object_type := operand.object.type as ObjectType!
@@ -215,9 +217,8 @@ keeps_variable := (variable: Var, assigned: Var[]?) ->
   assigned != nil and variable not in assigned
 
 # The field of a class or a struct that the read reads as it is held: not weak, nor narrowed to a
-# member of a union in a box, which the read takes out. The codegen before Core borrowed no such
-# field either; borrowing it is left to the tuning of stage 5.
-plain_field := (program: ProgramWide, field: Field): FieldInfo? ->
+# member of a union in a box, which the read takes out.
+export plain_field := (program: ProgramWide, field: Field): FieldInfo? ->
   object_type := field.object.type as ObjectType else return nil
   info := info_of(program, object_type).fields.find((each) -> each.name.name == field.name)!
   return nil if info.weak or is_boxed_narrowing(program, field.declared, field.type)

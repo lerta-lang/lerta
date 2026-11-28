@@ -164,7 +164,12 @@ What `std:builtins`, in the files of `std/builtins/`, cannot write in Lerta (see
 
 ### NaN checks
 
-No `Float` or `Float32` is NaN (see [the reference](../reference/types.md)), so arithmetic checks its result for NaN (`fcmp uno`), which needs no magnitude, as a check for an infinity would. Core checks each operation's result where it is, so that `--eager-nan-checks` (`ModuleCode.eager_nan_checks`) changes nothing yet, though an uncaught `not a number` still ends with the hint at it. The codegen before Core checked only the root of a tree of float arithmetic, deferred the check of a `const` to where it was read, batched the checks of float field writes, and left out those that the ranges of a body's Floats showed to give no NaN; a pass of Core is to check fewer again, within what [the reference](../reference/types.md#where-nan-is-checked) allows.
+No `Float` or `Float32` is NaN (see [the reference](../reference/types.md)), so arithmetic checks its result for NaN (`fcmp uno`), which needs no magnitude, as a check for an infinity would. The floats pass of Core (`compiler/core/floats.lerta`) marks the operations that check none (`Operate.checks`); `--eager-nan-checks` (`ModuleCode.eager_nan_checks`, given to the pass as `Place.eager_nan_checks`) turns it off, so that each operation checks its result where it is.
+
+- **Trees.** A tree of `+ - * /` and negations, of locals, the fields of classes and structs read through them or `@`, literals, and calls that give a float, checks only its root (`is_tree`). A NaN in it, which each operation gives for a NaN operand, is a NaN at the root, which is in the same `try`s as the operation. The error is the same, reported where the tree is rather than where its operation is, after the calls in it, which check their arguments as they are called.
+- **Compound assignments.** `x += e`, `-=`, `*=` and `/=` of a `Float` or `Float32` are a tree too: its root is the combining operation, so that `e`, a tree, checks none of its own. The target keeps its value when it throws.
+
+The codegen before Core also deferred the check of a `const` whose value is such a tree to where it was read, batched the checks of float field writes, and left out those that the ranges of a body's Floats showed to give no NaN; the floats pass is to do so again, within what [the reference](../reference/types.md#where-nan-is-checked) allows.
 
 ## Maps
 
