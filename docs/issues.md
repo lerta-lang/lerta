@@ -80,12 +80,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: `t 'a name of some ninety characters…', ->` over `  await f('a long string', f('another', 'string'))`, each line longer than 100 columns: `lerta fmt` says that its rewrites would not parse. Either line alone is laid out, and so is the body line as `x := f(…)`.
 - How to fix it: find the rewrite that the body line takes, and lay it out at the indentation that the literal's body has once the call's arguments are on lines of their own.
 
-## fmt takes the parentheses off a call that ends a branch of an `if` that is a value
-
-- Where: `result_calls` and `possible_result_calls` in `compiler/format/typed.lerta`, which find the calls that give a function's result, but not those that give the value of an `if` or a `try` in a declaration.
-- How to see it: `n :=` over an `if` whose branches end with `make(1)` and `make(2)`, too long for `c then a else b`: `lerta fmt` asks for `make 1` and `make 2`, which no longer give the value; so does it for a `try` whose block ends with a call.
-- How to fix it: count the last values of an `if`, a `case` or a `try` that is a value among the results, as `add_result_calls` does for the arms of one that gives a function's result.
-
 ## fmt cannot fix a postfix statement whose condition holds a multi-line literal
 
 - Where: Postfix forms, in `compiler/format/`: a statement written postfix whose condition holds a `'''` or `"""` literal is only reported, as is one that Joined lines writes so.

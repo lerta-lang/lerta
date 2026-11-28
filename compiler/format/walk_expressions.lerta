@@ -7,6 +7,7 @@ import
   TupleTypeName, TypeName, UnaryOperation, Unwrap, Yield
 from '../ast'
 import TokenKind from '../lexer/tokens'
+import add_result_calls from './typed'
 import FUNCTION_BODIES from './rules'
 import
   is_block_call, is_block_literal, is_simple, is_taken_apart, is_written_in_block,
@@ -143,7 +144,9 @@ extend Walker
         else
           @comprehension node, before
       when Cast then @cast(node, before)
-      when If then @if_statement(node, before, true)
+      when If
+        add_result_calls @value_calls, node
+        @if_statement node, before, true
       when Conditional
         # Its parts are operands, whose operations stay on their lines.
         breaks := @breaks_operations
@@ -165,8 +168,12 @@ extend Walker
           lines: false
         @bracketed '(', before, ')', NONE, tuple_items
       when FunctionLiteral then @function(node, before)
-      when Case then @case_value(node, before)
-      when Try then @try_value(node, before)
+      when Case
+        add_result_calls @value_calls, node
+        @case_value node, before
+      when Try
+        add_result_calls @value_calls, node
+        @try_value node, before
       when Return
         return_at := @take('return', before)
         if value := node.value
@@ -348,7 +355,7 @@ extend Walker
     shape := @shapes.pop() as ListShape!
     { known, possible } := @results
     takes_parentheses :=
-      node in @elements or node in known or (node in possible and shape.bracketed)
+      node in @value_calls or node in known or (node in possible and shape.bracketed)
     unbracketable := shape.bracketed and
       not takes_parentheses and
       is_block_call(node) and
