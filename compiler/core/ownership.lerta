@@ -12,12 +12,12 @@ import BuiltinMember from '../checker/builtins'
 import is_boxed_narrowing from '../checker/value_layout'
 import
   Assign, Block, BuiltinCallee, Call, Discard, Expr, Field, FilledArray, For, Holds, Item, Let,
-  Present, Property, Read, SequenceSource, ForSource, Slice, Statement, Var, While
+  Present, Property, Read, Return, SequenceSource, ForSource, Slice, Statement, Try, Var, While
 from './core'
 import
   blocks_of, children_of, present, source_parts, statement_blocks, statement_children
 from './walk'
-import ArrayType, ObjectType from '../types'
+import ArrayType, format_type, ObjectType from '../types'
 
 # Whether the builtin method takes its object over, as an Iter's do; the others read it.
 export takes_object := (member: BuiltinMember) -> member in [ITER_HAS_NEXT, ITER_NEXT]
@@ -26,20 +26,31 @@ export takes_object := (member: BuiltinMember) -> member in [ITER_HAS_NEXT, ITER
 # borrow; one whose code `suspends`, as it yields or awaits, borrows nothing for longer than an
 # expression, as what it borrows from may change while it waits.
 export mark_ownership := (program: ProgramWide, block: Block, suspends: Bool) ->
-  visit_block { program, suspends }, block
+  visit_block Pass(program, suspends), block
 
-# What the pass goes through code with.
-struct Pass
-  program: ProgramWide
-  suspends: Bool
+# What the pass goes through code with, and what it has found so far: the variables that `let`s and
+# `var`s of the code before declare, out of scope or not, as a read names only one in scope; and how
+# many `try`s are around it.
+class Pass
+  args
+    program: ProgramWide
+    suspends: Bool
+  declared: Var[] = []
+  var tries = 0
 
+# A block's value that reads a variable that the block declares moves it out.
 visit_block := (o: Pass, block: Block): void ->
   visit_statement o, statement for statement in block.statements
-  visit o, value if value := block.value
+  value := block.value else return
+  declared := [statement.variable for statement in block.statements when statement is Let]
+  move value, declared
+  visit o, value
 
 visit_statement := (o: Pass, statement: Statement) ->
   case statement
-    when Let then hold(o, statement.variable, statement.value)
+    when Let
+      hold o, statement.variable, statement.value
+      o.declared.push statement.variable
     when Discard then visit(o, statement.value)
     when Assign
       { target, value } := statement
@@ -64,6 +75,16 @@ visit_statement := (o: Pass, statement: Statement) ->
 # Marks what the expression's consumers borrow in it, and in what it is made of.
 visit := (o: Pass, expression: Expr): void ->
   case expression
+    # A `return` outside every `try` moves out the variable that it reads, as nothing reads it
+    # after; one in a `try` does not, as a finally block may.
+    when Return
+      value := expression.value else return
+      move value, o.declared if o.tries == 0
+      visit o, value
+    when Try
+      o.tries += 1
+      visit_block o, block for block in blocks_of(expression)
+      o.tries -= 1
     when Call
       { arguments } := expression
       if reads_arguments(expression)
@@ -92,6 +113,16 @@ visit := (o: Pass, expression: Expr): void ->
     else
       visit o, child for child in children_of(expression)
       visit_block o, block for block in blocks_of(expression)
+
+# Marks the read moved where it reads one of the variables, which own their values, as it holds its
+# value: its consumer takes the value over, and the variable holds nothing from then on. A read
+# narrowed to another type takes the value out of the variable's, which stays the owner.
+move := (value: Expr, variables: Var[]) ->
+  read := value as Read else return
+  { variable } := read
+  return if variable.shared or variable.weak or variable.borrowed or variable.global != nil
+  return if variable not in variables or format_type(read.type) != format_type(variable.type)
+  read.moved = true
 
 # Marks the variable borrowed, with its value, where the variable can hold the value as it is for
 # its whole scope: a const, of a value that is borrowable from no var, which any statement of the

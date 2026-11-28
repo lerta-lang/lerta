@@ -58,6 +58,11 @@ A value is borrowed only by these consumers, which read it:
 - **A `const` initialized by a borrowed value** holds it borrowed for its whole scope (`hold`), which does not release it, where the value is borrowed from no `var`, which any statement of the scope may assign, and the code does not suspend, as what it is borrowed from may change while the code waits. Reading the `const`, as returning or capturing it, retains it as reading any local does.
 - **The variable of a `for` over an array** borrows each item, which the loop neither retains nor releases (`borrows_items`), where no code of the program takes out an item of an array of its type and the code does not suspend; the loop holds the array.
 
+### What is moved
+
+- **A block's value that reads a variable that the block declares**, in a `try` or not, and **a `return`'s value that reads a variable that a `let` or `var` of its function declares**, where the `return` is outside every `try`, whose finally block may read the variable after, move the variable's reference out (`move`): the read retains nothing, and the variable is left holding the zero value, whose release at the end of its scope, or on the way out of it, releases nothing. So `Do { result := []; for … push; result }`, which lowering makes of a comprehension, and a function that returns a local retain and release nothing for it.
+- Not a variable that a closure captures as a var, a weak one, a `const` that holds a borrowed value, nor a read narrowed to another type, which takes the value out of the variable's.
+
 Not borrowed: a value converted to another type, which the conversion makes anew, and any operand of a consumer that takes it over, as a constructor, an array literal, a `let` or a `return` do.
 
 ## Leak checking

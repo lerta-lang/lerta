@@ -248,6 +248,112 @@ awaited := (boxes: Box[]) ->
     names += box.name
   first + names
 
+# A block's value and a `return` outside every `try` move out the variable that they read; a
+# `return` in a `try`, whose finally block may read the variable, does not, nor does a read narrowed
+# to another type or of a var that a closure captures.
+returned_box := (name: String) ->
+  box := Box(name)
+  return box if name == 'early'
+  copy := Box(box.name + '!')
+  copy
+
+finally_read := (seen: String[]) ->
+  box := Box('kept')
+  try
+    return box
+  finally
+    seen.push box.name
+
+narrowed_box := (maybe: Box?) ->
+  held := maybe
+  return held if held != nil
+  Box('none')
+
+captured_box := ->
+  var box = Box('captured')
+  rename := -> box = Box('renamed')
+  rename()
+  box
+
+# A `return` in a catch is in a `try`, and moves nothing; a block's value in a `try` body moves the
+# variable that the block declares; a `return` of the array that a loop goes through, from the loop,
+# moves it out of the variable while the loop holds it.
+caught := ->
+  box := Box('caught')
+  try
+    failing 'x'
+  catch _: ValueError
+    return box
+  box
+
+tried := ->
+  try
+    inner := Box('inner')
+    inner
+  catch _: ValueError
+    Box('none')
+
+found := (name: String): Box[] ->
+  boxes := [Box('a'), Box(name)]
+  for box in boxes
+    return boxes if box.name == name
+  []
+
+# Values whose zero is no nil: a union of no nil and a struct that holds a reference.
+either_moved := (flag: Bool) ->
+  value: Box | Int = flag then Box('either') else 1
+  value
+
+struct Pair
+  first: Box
+  second: Int
+
+pair_moved := ->
+  pair := Pair(first: Box('pair'), second: 2)
+  pair
+
+# A read that its consumer borrows is not moved, though it is a block's value.
+borrowed_value := (flag: Bool) ->
+  # fmt: skip
+  length_of(
+    case
+      when flag
+        text := 'do'.to_string()
+        text
+      else 'no'
+  )
+
+# A var that a loop assigns, read as a block's value; a `return` from a nested loop of a local of
+# the outer loop's body; a `return` in a `try` nested in a catch, after which the `return` outside
+# the `try`s moves again; and a `return` in a function that awaits, whose locals are in its frame.
+joined := (names: String[]) ->
+  var out = ''
+  out += name for name in names
+  out
+
+outer_local := (rows: Int[][]) ->
+  for row in rows
+    label := Box("row #{row.length}")
+    for n in row
+      return label if n == 0
+  Box('none')
+
+nested_try := (flag: Bool) ->
+  box := Box('nested')
+  try
+    failing 'x'
+  catch _: ValueError
+    try
+      return box if flag
+    finally
+      box.label = 'seen'
+  box
+
+awaited_return := ->
+  box := Box('awaited')
+  await sleep(0)
+  return box
+
 describe 'reads that their consumers borrow', ->
   test 'of variables give their values', ->
     assert reads(Box('box')) == 3 + 3 + 5 + 3
@@ -285,6 +391,27 @@ describe 'reads that their consumers borrow', ->
     assert held_items([Box('a'), Box('b')]) == ['a', 'a', 'ab']
     assert emptied([Taken('e'), Taken('f')]) == 'e'
     assert await awaited([Box('w')]) == 'ww'
+
+  test 'that move their variables out give their values', ->
+    assert returned_box('early').name == 'early'
+    assert returned_box('late').name == 'late!'
+    seen: String[]
+    assert finally_read(seen).name == 'kept'
+    assert seen == ['kept']
+    assert narrowed_box(Box('n')).name == 'n'
+    assert captured_box().name == 'renamed'
+    assert caught().name == 'caught'
+    assert tried().name == 'inner'
+    assert found('b').length == 2
+    assert either_moved(true) is Box
+    assert either_moved(false) == 1
+    assert pair_moved().first.name == 'pair'
+    assert borrowed_value(true) == 2
+    assert joined(['a', 'b']) == 'ab'
+    assert outer_local([[1], [2, 0]]).name == 'row 2'
+    assert nested_try(true).label == 'seen'
+    assert nested_try(false).name == 'nested'
+    assert (await awaited_return()).name == 'awaited'
 
   test 'leave their consumers with the values held', -> assert thrown(Box('t')) == 'no t'
 

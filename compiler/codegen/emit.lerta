@@ -44,7 +44,10 @@ import
 from './lerta_ir'
 import top_level_tag from './alias_tags'
 import emit_mark_initialized from './top_level'
-import emit_box_value, emit_narrowed, emit_narrowed_owned, read_borrowed, read_local from './local'
+import
+  emit_box_value, emit_narrowed, emit_narrowed_owned, held_value, read_borrowed, read_local,
+  slot_pointer
+from './local'
 import emit_map_length from './map'
 import apply_binary, invert, negate from './operator'
 import emit_is_nil, emit_is_present, emit_unwrap, emit_wrap, nil_constant from './optional'
@@ -221,10 +224,10 @@ emit_node := (e: Emitter, expression: Expr): String ->
     when Nil then nil_constant(ir.program, expression.type)
     when Read
       local := local_of(e, expression.variable)
-      if expression.borrowed
-        read_borrowed(g, local, expression.type)
-      else
-        read_local(g, local, expression.type)
+      case
+        when expression.borrowed then read_borrowed(g, local, expression.type)
+        when expression.moved then moved_out(g, local as SlotLocal!)
+        else read_local(g, local, expression.type)
     when Call then emit_call(e, expression)
     when Construct then emit_construct(e, expression)
     when Concat then emit_concat_node(e, expression)
@@ -297,6 +300,14 @@ emit_node := (e: Emitter, expression: Expr): String ->
       ir.branch is_break then loop.break_label else loop.continue_label
       ir.start_unreachable()
       'poison'
+
+# The value of the local's slot, which is left holding nothing, the zero value, whose release at
+# the end of the scope, or on the way out of it, releases nothing.
+moved_out := (g: Generator, local: SlotLocal) ->
+  ir := g.ir
+  value := held_value(g, local)
+  ir.store ir_type(ir.program, local.type), 'zeroinitializer', slot_pointer(g, local)
+  value
 
 # Whether the read is borrowed (see the ownership pass), which its consumer does not release.
 export is_borrowed := (expression: Expr) ->
