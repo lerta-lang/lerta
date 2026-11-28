@@ -60,6 +60,7 @@
 - A box is a heap object of the value, whose type is `linkonce_odr`, named by the value's type, and so the same in every module: a box made in one module is told by another. The types of tuples and anonymous structs are made the same way.
 - A `Bool`'s box is one of two immortal ones, `linkonce_odr` too, so that boxing one allocates nothing.
 - A value is boxed where it becomes a union's, and taken out where a test, a cast or a `case` narrows it to its member.
+- A `case` on the types of its subject with no `else` tests its last arm too, and reaches `unreachable` past it (`lower_case`, `Unreachable` in Core), so that LLVM keeps the arms apart rather than merging the code they share.
 - A value converted to an interface member is made an interface value first, through the itab that the checker records for it, as where the interface is expected.
 - A method called on a union tests the members in turn and calls that of the member the value is, on the value taken out (`emit_member_dispatch`).
 - A `T?`, of one member and nil, stays the pair of a flag and the value (see [nil](memory.md#nil)).

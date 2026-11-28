@@ -9,7 +9,9 @@ import lower_body, lower_condition from './statement'
 import bool_type, inner_of, OptionalType, Type from '../types'
 
 # The arms are tested in order. One that has no `else` arm covers every case, as the checker
-# requires, so its last arm is taken where none before it is, untested.
+# requires, so its last arm is taken where none before it is, untested; but one whose arms test the
+# types of its subject tests its last arm too, and reaches no else, so that LLVM keeps the arms
+# apart rather than merging the code that they share.
 export lower_case := (l: Lowering, expression: Case, type: Type): core.Expr ->
   statements: core.Statement[]
   var subject: core.Var?
@@ -18,8 +20,13 @@ export lower_case := (l: Lowering, expression: Case, type: Type): core.Expr ->
     statements.push declaration
     subject = variable
   { arms, otherwise } := expression
-  var rest = lower_body(l, otherwise else arms.last()!.body, type)
-  tested := otherwise then arms else arms.all_but_last()
+  by_type := subject != nil and otherwise == nil and not has_value_patterns(inner_of(subject.type))
+  var rest =
+    case
+      when otherwise then lower_body(l, otherwise, type)
+      when by_type then ending([], core.Unreachable(type))
+      else lower_body(l, arms.last()!.body, type)
+  tested := otherwise or by_type then arms else arms.all_but_last()
   for arm in tested.reversed()
     body := lower_body(l, arm.body, type)
     test := arm_test(l, arm, subject)
