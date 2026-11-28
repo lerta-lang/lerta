@@ -11,8 +11,8 @@ import char_at, sequence_length from './utf8'
 # The first `count` threads in their order, each the place of its instruction and its slots, which
 # lie one thread after another in `slots`, and the generation in which each place was added, so
 # that a place is added once each step without clearing them all. So there are as many threads as
-# places at most, which the arrays hold from the start: a search allocates nothing, and pops and
-# truncates nothing, which take an item at a time.
+# places at most, which the arrays hold from the start: a search allocates nothing, and truncates
+# nothing, which pops an item at a time.
 class Threads
   args
     length: Int
@@ -64,26 +64,20 @@ export class Searcher
     var current = Threads(length: @length, slot_count: @slot_count)
     var next = Threads(length: @length, slot_count: @slot_count)
 
-    # The slots of the thread being added, which a SAVE writes, and what `add` has yet to follow,
-    # the first `depth` of them: places, and slots to give back their values, as `-1 - slot`, once a
-    # SAVE's threads are added. An add visits each place once, which pushes two at most.
+    # The slots of the thread being added, which a SAVE writes, and what `add` has yet to follow:
+    # places, and slots to give back their values, as `-1 - slot`, once a SAVE's threads are added.
     work := Array(@slot_count, -1)
-    pending_places := Array(2 * @length + 1, 0)
-    pending_values := Array(2 * @length + 1, 0)
-    var depth = 0
+    pending: (Int, Int)[] = []
 
     # Of the search by backtracking: a bit for each pair of a place in the program and one in the
-    # text, set once it is visited, 64 to a word; the first `touched_count` places of the words it
-    # set bits in, which the next search clears, so that clearing costs as much as visiting did,
-    # rather than as the text left; and what it has yet to follow, the first `job_depth` of them,
-    # places with the place in the text, or slots to give back their values, as `-1 - slot`. They
-    # grow to what the longest text so searched needs, the bits to 32 KiB.
+    # text, set once it is visited, 64 to a word; the places of the words it set bits in, which
+    # the next search clears, so that clearing costs as much as visiting did, rather than as the
+    # text left; and what it has yet to follow, places with the place in the text, or slots to give
+    # back their values, as `-1 - slot`. They grow to what the longest text so searched needs, the
+    # bits to 32 KiB.
     visited: UInt64[] = []
     touched: Int[] = []
-    var touched_count = 0
-    job_places: Int[] = []
-    job_values: Int[] = []
-    var job_depth = 0
+    jobs: (Int, Int)[] = []
 
   word := (place: Int) -> word_at(@code, place)
 
@@ -107,9 +101,7 @@ export class Searcher
     columns := text.length - from + 1
     words := (@row_count * columns + 63) / 64
     @visited.push 0 while @visited.length < words
-    for i in 0..@touched_count
-      @visited[@touched[i]] = 0
-    @touched_count = 0
+    @visited[@touched.pop()] = 0 until @touched.is_empty()
     var start = from
     while true
       start = next_start(text, start, @first_bytes) else return nil
@@ -122,12 +114,10 @@ export class Searcher
   # The match of the threads from `start`, or nil. Each job is a place to go on at, with the place
   # in the text, or a slot to give back its value, which a SAVE pushes before it goes on.
   backtrack_from := (text: Binary, from: Int, columns: Int, start: Int) ->
-    @job_depth = 0
-    @push_job 0, start
-    until @job_depth == 0
-      @job_depth -= 1
-      var place = @job_places[@job_depth]
-      var at = @job_values[@job_depth]
+    @jobs.clear()
+    @jobs.push (0, start)
+    until @jobs.is_empty()
+      var (place, at) = @jobs.pop()
       if place < 0
         @work[-1 - place] = at
         continue
@@ -138,7 +128,7 @@ export class Searcher
           word := visit / 64
           bit: UInt64 = 1 << (visit % 64).to_uint64()!
           break if @visited[word] & bit != 0
-          @touch word if @visited[word] == 0
+          @touched.push word if @visited[word] == 0
           @visited[word] |= bit
         case @word(place)
           when MATCH then return @work[0..]
@@ -166,11 +156,11 @@ export class Searcher
             place += 2 + 2 * @word(place + 1)
           when JUMP then place = @word(place + 1)
           when SPLIT
-            @push_job @word(place + 2), at
+            @jobs.push (@word(place + 2), at)
             place = @word(place + 1)
           when SAVE
             slot := @word(place + 1)
-            @push_job -1 - slot, @work[slot]
+            @jobs.push (-1 - slot, @work[slot])
             @work[slot] = at
             place += 2
           when ASSERT
@@ -178,22 +168,6 @@ export class Searcher
             place += 2
           else break
     nil
-
-  touch := (word: Int) ->
-    if @touched_count == @touched.length
-      @touched.push word
-    else
-      @touched[@touched_count] = word
-    @touched_count += 1
-
-  push_job := (place: Int, value: Int) ->
-    if @job_depth == @job_places.length
-      @job_places.push place
-      @job_values.push value
-    else
-      @job_places[@job_depth] = place
-      @job_values[@job_depth] = value
-    @job_depth += 1
 
   # The search by the Pike VM, which steps every thread over each code point at once.
   step := (text: Binary, from: Int) ->
@@ -275,35 +249,28 @@ export class Searcher
   # loops that read nothing. A SAVE writes `work` for the threads after it, and gives the slot its
   # value back after them.
   add := (text: Binary, threads: Threads, place: Int, at: Int) ->
-    @push_pending place, 0
-    until @depth == 0
-      @depth -= 1
-      current := @pending_places[@depth]
-      value := @pending_values[@depth]
+    @pending.push (place, 0)
+    until @pending.is_empty()
+      (current, value) := @pending.pop()
       if current < 0
         @work[-1 - current] = value
         continue
       continue if threads.added[current] == threads.generation
       threads.added[current] = threads.generation
       case @word(current)
-        when JUMP then @push_pending(@word(current + 1), 0)
+        when JUMP then @pending.push((@word(current + 1), 0))
         when SPLIT
-          @push_pending @word(current + 2), 0
-          @push_pending @word(current + 1), 0
+          @pending.push (@word(current + 2), 0)
+          @pending.push (@word(current + 1), 0)
         when SAVE
           slot := @word(current + 1)
-          @push_pending -1 - slot, @work[slot]
+          @pending.push (-1 - slot, @work[slot])
           @work[slot] = at
-          @push_pending current + 2, 0
+          @pending.push (current + 2, 0)
         when ASSERT
           if holds(text, @word(current + 1), at)
-            @push_pending current + 2, 0
+            @pending.push (current + 2, 0)
         else threads.push(current, @work)
-
-  push_pending := (place: Int, value: Int) ->
-    @pending_places[@depth] = place
-    @pending_values[@depth] = value
-    @depth += 1
 
 # The most pairs of a join of the program and a place in the text that a search follows by
 # backtracking, which keeps a bit for each: 32 KiB.

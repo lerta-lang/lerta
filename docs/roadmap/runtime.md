@@ -105,10 +105,7 @@ The size classes of the allocator ([internals](../internals/memory.md#allocation
 
 ### Arrays as stacks
 
-`xs.truncate(n)` costs more than a stack's push should, which std/internal/regex_vm.lerta avoided by counting its threads and its stack itself, where they took 40% of `bench/regex`'s instructions:
-
-- `truncate` pops one item at a time: dropping the items above the length at once, releasing those that are references, as each `pop` does.
-- `pop` is generated in place now, as an index is: a push and a pop of an `Int` ran 59% fewer instructions than through the runtime's copy of the item. Whether regex_vm can go back to `pop` is to be measured.
+`xs.truncate(n)` pops one item at a time, so std/internal/regex_vm.lerta counts its threads itself rather than truncating them. The plan is to drop the items above the length at once, releasing those that are references, as each `pop` does.
 
 ## Concurrency
 
