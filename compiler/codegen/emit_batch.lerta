@@ -7,10 +7,11 @@ import pop_temporaries, push_temporary from './exceptions'
 import emit_is_nan from './float'
 import located, locate from './generator'
 import any_of, emit_seldom_branch from './ir_builder'
-import emit_release, ir_type from './lerta_ir'
+import emit_release_value, ir_type from './lerta_ir'
 import throw_nan_if from './runtime_errors'
-import Emitter, emit from './emit'
+import Emitter, emit, is_borrowed from './emit'
 import Position from '../ast'
+import Type from '../types'
 
 # The writes compute every value first, the object, then the value, then the old value combined
 # with it, as an assignment does, held while the others are computed; then one branch checks them
@@ -22,14 +23,17 @@ export emit_batch := (e: Emitter, batch: Assign[]) ->
   ir := g.ir
   outer := g.position
   depth := g.temporaries.length
-  held: String[]
+  held: (String, Type)[]
   writes: Write[] = [
     for assign in batch
       locate g, assign.position
       { object, name, type } := assign.target as Field!
       operand := emit(e, object)
-      push_temporary g, operand, object.type
-      held.push operand
+
+      # No value of a batch assigns a variable (see batched_write), so a borrowed object stays.
+      unless is_borrowed(object)
+        push_temporary g, operand, object.type
+        held.push (operand, object.type)
       pointer := field_place(g, operand, object.type, name)
       tag := field_tag(ir, type)
       value := emit(e, assign.value)
@@ -51,7 +55,8 @@ export emit_batch := (e: Emitter, batch: Assign[]) ->
     locate g, write.position
     ir.emit write.store
   pop_temporaries g, depth
-  emit_release ir, operand for operand in held
+  for (operand, type) in held
+    emit_release_value ir, operand, type
   locate g, outer
 
 struct Write

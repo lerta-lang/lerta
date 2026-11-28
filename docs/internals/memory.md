@@ -42,7 +42,7 @@
 A value is borrowed only by these consumers, which read it:
 
 - an argument of a call, the object of a method among them, but that of an `Iter`'s `has_next` and `next`, which take it over (`takes_object`);
-- the array or map of an index and the index, also as the target of an assignment, and the parts of a slice;
+- the array or map of an index and the index, also as the target of an assignment, the object of a field as the target of an assignment, and the parts of a slice;
 - the length and the value of `Array(n, v)`;
 - in place, where the consumer runs no code of the program before it is done with it: the object of a field or a property read (`a.b` of `a.b.c`, but not the String whose `binary` passes it on), and the value of a test against nil or of a type. There, a field is borrowed even where the program assigns it, as nothing can meanwhile; what is read of it is owned or borrowed by its own consumer, so that in `f(a.b.c)`, where `b` is assigned somewhere, `a.b` is borrowed and `a.b.c` owned.
 
