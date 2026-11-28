@@ -203,16 +203,24 @@ void lerta_array_append(LertaArray *array, const void *item) {
   memcpy(item_at(array, array->length - 1), item, (size_t)lerta_item_size(array->item_kind));
 }
 
-// The array's reference to the item passes to the caller. This is all that makes an array shorter,
+// The items, the last of which, now at the length, the caller takes out with the array's reference
+// to it; or NULL where the array is empty, having thrown. This is all that makes an array shorter,
 // which the checker records of the arrays whose items are taken out (see taken_items.lerta): a loop
 // over an array of another type reads its items without testing that they are in range.
-void lerta_array_take_last(LertaArray *array, void *item) {
+uint8_t *lerta_array_popped_items(LertaArray *array) {
   if (array->length == 0) {
     lerta_raise(LERTA_INDEX_ERROR, LERTA_STR(pop_from_empty));
-    return;
+    return NULL;
   }
   array->length--;
-  memcpy(item, item_at(array, array->length), (size_t)lerta_item_size(array->item_kind));
+  __builtin_assume(array->items != NULL);
+  return array->items;
+}
+
+// What the seed's IR calls for a pop, until the seed is refreshed: the item, copied to `item`.
+void lerta_array_take_last(LertaArray *array, void *item) {
+  uint8_t *items = lerta_array_popped_items(array);
+  if (items) memcpy(item, item_at(array, array->length), (size_t)lerta_item_size(array->item_kind));
 }
 
 // An item that the program's own `equals` or `hash` is given is copied and held across the call, as

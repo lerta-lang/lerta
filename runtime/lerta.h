@@ -205,8 +205,7 @@ LertaString *lerta_binary_slice(const LertaString *binary, int64_t start, int64_
 LertaString *lerta_string_slice(const LertaString *s, int64_t start, int64_t end);
 // The same object as a String (retained) if its bytes are valid UTF-8, else NULL.
 LertaString *lerta_binary_text(LertaString *binary);
-// Arrays (array.c). Items are passed through pointers to them. Items in are borrowed; pop writes
-// the item owned.
+// Arrays (array.c). Items are passed through pointers to them. Items in are borrowed.
 // The type of every array, whatever its items, which a union tests (see
 // docs/internals/representation.md#objects).
 extern const LertaType lerta_array_type;
@@ -217,11 +216,15 @@ int64_t lerta_array_length(const LertaArray *array);
 // A new array of the items from `start` up to `end`, each retained; throws unless
 // 0 <= start <= end <= length.
 LertaArray *lerta_array_slice(const LertaArray *array, int64_t start, int64_t end);
+// The seed's pop, until the seed is refreshed.
 void lerta_array_take_last(LertaArray *array, void *item);
-// These two give all the items, not the one at hand, whose place the generated code computes, as
+// These three give all the items, not the one at hand, whose place the generated code computes, as
 // only it knows the item size without a branch on the kind (see compiler/codegen/array.lerta).
 // The items, if the index is in range; otherwise throws and returns NULL.
 uint8_t *lerta_array_checked_items(const LertaArray *array, int64_t index);
+// The items, the last item now at the new length, which the caller takes out; throws and returns
+// NULL if the array is empty.
+uint8_t *lerta_array_popped_items(LertaArray *array);
 // The items, after the array has grown by one item, its last, which the caller then writes.
 uint8_t *lerta_array_pushed_items(LertaArray *array);
 // Whether two arrays hold equal items in the same order, and a hash of the items in order.
