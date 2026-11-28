@@ -1,8 +1,8 @@
 # The floats pass: marks the float operations that need not check their results for NaN: the
 # operations under the root of a tree, the value of a compound assignment, those that the ranges of
 # the body's Floats show to give no NaN, and the value of a const whose check is deferred to where
-# it is read (see docs/internals/representation.md#nan-checks). With `--eager-nan-checks` it marks
-# nothing.
+# it is read; and the batches of float field writes, which check at once (see
+# docs/internals/representation.md#nan-checks). With `--eager-nan-checks` it marks nothing.
 import ProgramWide from '../checker/shared'
 import
   Assign, Block, Call, Constant, Expr, Field, Let, Operate, Read, Statement, Unary, Var
@@ -10,8 +10,8 @@ from './core'
 import read_in_regions from './float_regions'
 import nan_free_operations, NanFree from './float_ranges'
 import plain_field from './ownership'
-import each_statement, map_all_in_block from './walk'
-import is_float from '../types'
+import any_in, each_block, each_statement, map_all_in_block from './walk'
+import is_float, ObjectType from '../types'
 
 export mark_floats := (program: ProgramWide, block: Block, eager: Bool, suspends: Bool) ->
   return if eager
@@ -23,6 +23,7 @@ export mark_floats := (program: ProgramWide, block: Block, eager: Bool, suspends
   map_all_in_block block, (expression) -> free_of_nan(program, expression, nan_free)
   unless suspends
     defer_consts program, block, inner
+  each_block block, (each) -> mark_batches(program, each.statements)
 
 # The operations under the root of a tree, which check nothing, as noted before the ranges leave
 # out checks of their own.
@@ -164,3 +165,46 @@ is_field_path := (program: ProgramWide, expression: Expr): Bool ->
     when Field
       plain_field(program, expression) != nil and is_field_path(program, expression.object)
     else false
+
+# Marks the batches of writes of float fields among the statements: compound assignments in a row,
+# each of which can be one alone (see batched_write). A batch ends before one that reads a field of
+# a name that one before it writes, of whatever object, as two variables may hold the same one, as
+# its value or as its target's old value, since its stores come after all the values. A batch is
+# two writes at least.
+mark_batches := (program: ProgramWide, statements: Statement[]) ->
+  var start = 0
+  while start < statements.length
+    written: String[]
+    var count = 0
+    while start + count < statements.length
+      assign := batched_write(program, statements[start + count]) else break
+      target := assign.target as Field!
+      read := [target.name, field_names_read(assign.value)...]
+      break if read.any((name) -> name in written)
+      written.push target.name
+      count += 1
+    if count >= 2
+      (statements[start] as Assign!).batch_length = count
+    start += count > 0 then count else 1
+
+# The statement as a write of a batch, if it can be one alone (see mark_batches).
+batched_write := (program: ProgramWide, statement: Statement): Assign? ->
+  assign := statement as Assign else return nil
+  return nil if assign.operator == '='
+  target := assign.target as Field else return nil
+  return nil if not is_float(target.type) or target.object.type is not ObjectType
+  read := target.object as Read else return nil
+  return nil if read.variable.global != nil
+  return nil unless is_leaf(program, assign.value)
+
+  # A call could read a field before the writes before it are stored.
+  return nil if any_in(assign.value, (each) -> each is Call)
+  assign
+
+# The names of the fields that a leaf or a tree of float arithmetic reads.
+field_names_read := (expression: Expr): String[] ->
+  case expression
+    when Field then [expression.name, field_names_read(expression.object)...]
+    when Operate then field_names_read(expression.left) + field_names_read(expression.right)
+    when Unary then field_names_read(expression.operand)
+    else []

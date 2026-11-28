@@ -58,6 +58,7 @@ import emit_binary_length, emit_extend from './string'
 import scalar_operand from './scalar'
 import emit_nan_check from './float'
 import emit_consumed, emit_inlined from './emit_inlined'
+import emit_batch from './emit_batch'
 import
   inner_of, InterfaceType, is_kind, is_one_of_kinds, IterType, ObjectType, PromiseType, Type,
   void_type
@@ -120,8 +121,18 @@ export emit_block := (e: Emitter, block: Block) ->
   g.locals.pop()
   value
 
+# The writes of a batch (see Assign.batch_length) are emitted together.
 export emit_statements := (e: Emitter, statements: Statement[]) ->
-  emit_statement e, statement for statement in statements
+  var i = 0
+  while i < statements.length
+    statement := statements[i]
+    length := (statement as Assign?)?.batch_length else 0
+    if length == 0
+      emit_statement e, statement
+      i += 1
+    else
+      emit_batch e, [each as Assign! for each in statements[i..(i + length)]]
+      i += length
 
 emit_statement := (e: Emitter, statement: Statement) ->
   at(e, statement.position, ->

@@ -173,7 +173,7 @@ No `Float` or `Float32` is NaN (see [the reference](../reference/types.md)), so 
   - It is checked where it is read, but as a leaf of a tree, whose root checks it, even where its ranges show that the root gives no NaN of its own, or of the value of a `const` deferred in turn or of a compound assignment: so where its value leaves the arithmetic (`Read.checks`), as an argument, into a field or in a comparison. A NaN that is never read throws nowhere.
   - A closure checks it as it captures it, before retaining any capture (`check_deferred`); a function literal put in place reads what it captures where the literal is, as the inline pass puts there (`captured_reads`), which checks it too.
 
-The codegen before Core also batched the checks of float field writes; the floats pass is to do so again.
+- **Batched writes.** Two or more compound assignments in a row to `Float` or `Float32` fields of a local or `@`, each of a value that is a leaf or a tree calling nothing, are a batch (`mark_batches`, `Assign.batch_length`), up to one that reads a field of a name that an earlier one writes, of whatever object, as two variables may hold the same one. Codegen (`compiler/codegen/emit_batch.lerta`) computes every result first, then checks them all in one branch before the stores, so that LLVM can keep the writes together. Where one is NaN, the branch (`nan.one.by.one`) takes the writes one by one, each checked where its statement is, so that the first NaN throws after the writes before it are stored.
 
 ### Ranges
 

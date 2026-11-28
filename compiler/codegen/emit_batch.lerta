@@ -1,0 +1,60 @@
+# Emits a batch of writes of float fields (see Assign.batch_length in Core), which check their
+# values for NaN at once.
+import Assign, Field from '../core/core'
+import field_tag from './alias_tags'
+import combine, field_place from './assignment'
+import pop_temporaries, push_temporary from './exceptions'
+import emit_is_nan from './float'
+import located, locate from './generator'
+import any_of, emit_seldom_branch from './ir_builder'
+import emit_release, ir_type from './lerta_ir'
+import throw_nan_if from './runtime_errors'
+import Emitter, emit from './emit'
+import Position from '../ast'
+
+# The writes compute every value first, the object, then the value, then the old value combined
+# with it, as an assignment does, held while the others are computed; then one branch checks them
+# all for NaN, and the stores follow, so that LLVM can keep the writes together. Where one is NaN,
+# the branch takes the writes one by one, each checked where its statement is and then stored, so
+# that the first that is NaN throws after the fields before it are written; one of them throws.
+export emit_batch := (e: Emitter, batch: Assign[]) ->
+  g := e.g
+  ir := g.ir
+  outer := g.position
+  depth := g.temporaries.length
+  held: String[]
+  writes: Write[] = [
+    for assign in batch
+      locate g, assign.position
+      { object, name, type } := assign.target as Field!
+      operand := emit(e, object)
+      push_temporary g, operand, object.type
+      held.push operand
+      pointer := field_place(g, operand, object.type, name)
+      tag := field_tag(ir, type)
+      value := emit(e, assign.value)
+      old := ir.load(ir_type(ir.program, type), pointer, tag)
+      result := combine(g, assign.operator, old, value, type, assign.value.type, false)
+      store := "store #{ir_type(ir.program, type)} #{result}, ptr #{pointer}#{tag}"
+      { store, is_nan: emit_is_nan(ir, result, type), position: assign.position }
+  ]
+  one_by_one := ir.fresh_label('nan.one.by.one')
+  stored := ir.fresh_label('nan.none')
+  emit_seldom_branch ir, any_of(ir, [write.is_nan for write in writes]), one_by_one, stored
+  ir.start_block one_by_one
+  for write in writes
+    located g, write.position, -> throw_nan_if(g, write.is_nan)
+    ir.emit write.store
+  ir.emit 'unreachable'
+  ir.start_block stored
+  for write in writes
+    locate g, write.position
+    ir.emit write.store
+  pop_temporaries g, depth
+  emit_release ir, operand for operand in held
+  locate g, outer
+
+struct Write
+  store: String
+  is_nan: String
+  position: Position?

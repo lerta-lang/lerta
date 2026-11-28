@@ -115,6 +115,39 @@ yielded_deferred := (a: Float) ->
   d := a * a - a
   yield d + 1.0
 
+# Compound assignments of float fields in a row are a batch, up to one that reads a field that one
+# before it writes; a NaN in the batch leaves the fields before its write written.
+class Mover
+  args
+    var x: Float
+    var speed: Float
+
+pushed := (mover: Mover, step: Float) ->
+  mover.speed += step
+  mover.x -= step * 2.0
+  mover.speed *= mover.speed
+  mover.speed
+
+# A write that reads a field written before it, of another object too, which may be the same one,
+# begins a batch of its own; a batch's object may be a variable that holds its own reference.
+split := (a: Mover, b: Mover) ->
+  var c = a
+  c.x += 1.0
+  c.speed += 1.0
+  b.x += a.speed
+  b.speed -= 1.0
+  a.x + a.speed + b.x + b.speed
+
+class Narrow
+  args
+    var x: Float32
+    var y: Float32
+
+pushed_narrow := (n: Narrow, step: Float32) ->
+  n.x += step
+  n.y -= step * 2.0
+  n.x + n.y
+
 # A top-level value is no leaf, so that the operations on it check their own results.
 SCALE := 2.0
 var factor = 3.0
@@ -143,6 +176,11 @@ describe 'a tree of float arithmetic', ->
     assert argument(1.0) == 9.0
     body := Body(position: { x: 0.0, y: 0.0 }, speed: 1.5)
     assert held_speed(Holder(body)) == 4.0
+    assert pushed(Mover(x: 1.0, speed: 1.0), 2.0) == 9.0
+    assert split(Mover(x: 1.0, speed: 1.0), Mover(x: 1.0, speed: 1.0)) == 2.0 + 2.0 + 3.0 + 0.0
+    same := Mover(x: 1.0, speed: 1.0)
+    assert split(same, same) == 4.0 + 1.0 + 4.0 + 1.0
+    assert pushed_narrow(Narrow(x: 1.0, y: 1.0), 1.0) == 1.0
 
   test 'checks a NaN at its root', ->
     nan := ArithmeticError('not a number')
@@ -156,5 +194,17 @@ describe 'a tree of float arithmetic', ->
     assert_throws nan, -> found_above(INFINITY, [3.0])
     assert_throws nan, -> consumed(INFINITY)
     assert_throws nan, -> moved(Body(position: { x: 0.0, y: 0.0 }, speed: INFINITY), -INFINITY)
+
+  test 'writes the fields of a batch before the one that is NaN', ->
+    mover := Mover(x: INFINITY, speed: 1.0)
+    assert_throws ArithmeticError('not a number'), -> pushed(mover, INFINITY)
+    assert mover.speed == INFINITY
+    assert mover.x == INFINITY
+    first := Mover(x: 1.0, speed: INFINITY)
+    assert_throws ArithmeticError('not a number'), -> pushed(first, -INFINITY)
+    assert first.speed == INFINITY and first.x == 1.0
+    held := Mover(x: 1.0, speed: INFINITY)
+    assert_throws ArithmeticError('not a number'), -> split(held, Mover(x: -INFINITY, speed: 1.0))
+    assert held.x == 2.0
 
 await run_tests()
