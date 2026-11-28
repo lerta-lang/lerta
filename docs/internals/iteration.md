@@ -53,7 +53,14 @@ Core goes through a call of a function that yields, a lazy comprehension, and `m
 
 ## Inlined methods
 
-Core calls a method of std:builtins that goes through `@` in one loop, such as `sum`, `fold` or `any`, as any other, so that a trace shows its frame. The codegen before Core generated its body in place, its loop going through the receiver in place, so that no `Iter` was made; a pass of Core is to do so again.
+The inline pass of Core (`compiler/core/inline.lerta`) puts the body of a method of std:builtins in place of a call of it, as an `Inlined` node, so that no call is made:
+
+- **When.** The method neither yields nor awaits, and its body goes through `@` in one `for` without an index and reads `@` nowhere else, such as `sum`, `fold`, `count`, `any`, `all` and `find` of an Iterable (`inlinable_instance` in `compiler/inlinable.lerta`); its instance's Core makes no closure, whose code would be generated with the facts of the function around it, and gives the call's type as it is.
+- **Arguments.** The receiver and the arguments, then the defaults of those left out, which the method's own lowering gives, are declared first, in order, and held until the body ends.
+- **Frame.** The body is a frame of its own (`emit_inlined` in `compiler/codegen/emit_inlined.lerta`): its sites are those of the method, named as its calls are, at its module's places; its `return` stores its value and goes to its end; and an exception that no `try` of it takes adds where the call is to the trace and goes on from there, as the call's check would. So a trace is the same as through the call.
+- The pass puts no body in place within a body that it put in place.
+
+The codegen before Core also went through the receiver in place in the method's loop, so that no `Iter` was made; that waits for the fusion of loops (see [fused loops](#fused-loops)).
 
 ## Functions that await
 

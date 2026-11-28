@@ -22,8 +22,14 @@ export class Lowering
   variables: Map<Identifier, core.Var> = Map()
   globals: Map<TopLevelValue, core.Var> = Map()
 
+# The function as Core, with the defaults of its parameters from the place `defaults_from` on, which
+# a body put in place of a call that leaves them out computes first (see the inline pass).
 export lower_function := (
-  program: ProgramWide, facts: NodeFacts, literal: FunctionLiteral, this_type: Type?
+  program: ProgramWide
+  facts: NodeFacts
+  literal: FunctionLiteral
+  this_type: Type?
+  defaults_from: Int = literal.params.length
 ) ->
   type := facts.types[literal] as FunctionType!
   captured := facts.captures[literal] else []
@@ -52,7 +58,11 @@ export lower_function := (
   settles := settles_promise(facts, literal)
   { yields } := literal
   body := lower_body(l, literal.body, core.body_result(type, settles, yields))
-  core.Function(type, this, params, captures, itself, body, settles, yields, held_this)
+  defaults := [
+    for param in literal.params[defaults_from..]
+      lower_expression(l, param.default!)
+  ]
+  core.Function(type, this, params, captures, itself, body, settles, yields, held_this, defaults)
 
 # A value of the type that a function or a constructor computes where a call leaves it out, as a
 # function of its own: a parameter's default, which sees `@` and the parameters before it, or a

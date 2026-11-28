@@ -5,31 +5,20 @@ import
   Discard, Do, Expr, Field, FilledArray, For, ForSource, FunctionValue, Holds, If, InterfaceRead,
   Intrinsic, Item, IterSource, Jump, Lazy, Let, MakeArray, MakeMap, MakeValues, Nil, Operate,
   Present, Property, RangeSource, Read, Regex, Return, SequenceSource, Slice, Statement, Text,
-  Throw, Try, Unary, Unwrap, While, Yield
+  Throw, Try, Unary, Unwrap, While, Yield, Inlined
 from './core'
 
-# The expressions that the expression is made of, but blocks (see blocks_of). A closure's function
-# is lowered apart, and what it captures is read by no expression.
+# The expressions that the expression is made of, but blocks (see blocks_of), as map_children
+# goes through them, so that the two never disagree. A closure's function is lowered apart, and what
+# it captures is read by no expression.
 export children_of := (expression: Expr): Expr[] ->
-  case expression
-    when Call then expression.arguments
-    when Item then [expression.object, expression.index, present(expression.default)...]
-    when Field, Property, InterfaceRead then [expression.object]
-    when Slice then [expression.object, present(expression.start)..., present(expression.end)...]
-    when FilledArray then [expression.length, expression.value]
-    when Present, Holds, Cast, Unwrap, Convert, Throw, Yield then [expression.value]
-    when Operate then [expression.left, expression.right]
-    when Unary then [expression.operand]
-    when Construct then [argument.value for argument in expression.arguments]
-    when Concat then expression.parts
-    when MakeArray then expression.items
-    when MakeMap then [part for entry in expression.entries for part in [entry.key, entry.value]]
-    when MakeValues then [value.value for value in expression.values]
-    when Return then present(expression.value)
-    when Await then [expression.promise]
-    when If then [expression.condition]
-    when Lazy then source_parts(expression.source)
-    when Do, Try, Constant, Text, Nil, Read, Jump, Regex, Intrinsic, Closure, FunctionValue then []
+  children: Expr[]
+  map_children expression, (child) -> collected(children, child)
+  children
+
+collected := (children: Expr[], child: Expr) ->
+  children.push child
+  child
 
 # The blocks that the expression is made of, which children_of leaves out.
 export blocks_of := (expression: Expr): Block[] ->
@@ -39,29 +28,105 @@ export blocks_of := (expression: Expr): Block[] ->
     when Try
       handlers := [handler.body for handler in expression.catches]
       [expression.body, handlers..., present_block(expression.finally_block)...]
+    # The arguments are a block of their own, in whose scope the body is.
+    when Inlined then [expression.arguments, expression.body]
     else []
 
-# The expressions that the statement is made of, but blocks (see statement_blocks).
+# The expressions that the statement is made of, but blocks (see statement_blocks), as
+# map_statement_children goes through them: an assignment's target's, not the target itself.
 export statement_children := (statement: Statement): Expr[] ->
-  case statement
-    when Let, Discard then [statement.value]
-    when Assign then [statement.target, statement.value]
-    when While then [statement.condition]
-    when For then source_parts(statement.source)
+  children: Expr[]
+  map_statement_children statement, (child) -> collected(children, child)
+  children
 
 # The blocks that the statement is made of.
 export statement_blocks := (statement: Statement): Block[] ->
   statement is While | For then [statement.body] else []
 
-# The expressions that the source of a loop is made of.
+# The expressions that the source of a loop is made of, as map_source goes through them.
 export source_parts := (source: ForSource): Expr[] ->
-  case source
-    when RangeSource then [source.start, source.end, present(source.step)...]
-    when SequenceSource then [source.sequence]
-    when CharsSource then [source.text]
-    when IterSource then [source.iter]
+  parts: Expr[]
+  map_source source, (part) -> collected(parts, part)
+  parts
 
 # The expression, if any, as a list.
 export present := (expression: Expr?): Expr[] -> expression then [expression] else []
 
 present_block := (block: Block?): Block[] -> block then [block] else []
+
+# Replaces each expression that the expression is made of, but blocks, by what `f` gives for it.
+export map_children := (expression: Expr, f: (Expr) -> Expr) ->
+  map_all := (values: Expr[]) ->
+    for value at i in values
+      values[i] = f(value)
+  case expression
+    when Call then map_all(expression.arguments)
+    when Item
+      expression.object = f(expression.object)
+      expression.index = f(expression.index)
+      expression.default = f(default) if default := expression.default
+    when Field, Property, InterfaceRead then expression.object = f(expression.object)
+    when Slice
+      expression.object = f(expression.object)
+      expression.start = f(start) if start := expression.start
+      expression.end = f(end) if end := expression.end
+    when FilledArray
+      expression.length = f(expression.length)
+      expression.value = f(expression.value)
+    when Present, Holds, Cast, Unwrap, Convert, Throw, Yield
+      expression.value = f(expression.value)
+    when Operate
+      expression.left = f(expression.left)
+      expression.right = f(expression.right)
+    when Unary then expression.operand = f(expression.operand)
+    # An entry is made again only where `f` gives another value, so that a walk that only reads
+    # leaves the entries as they are.
+    when Construct
+      arguments := expression.arguments
+      for argument at i in arguments
+        value := f(argument.value)
+        if value != argument.value
+          arguments[i] = { value, name: argument.name }
+    when Concat then map_all(expression.parts)
+    when MakeArray then map_all(expression.items)
+    when MakeMap
+      entries := expression.entries
+      for entry at i in entries
+        (key, value) := (f(entry.key), f(entry.value))
+        if key != entry.key or value != entry.value
+          entries[i] = { key, value }
+    when MakeValues
+      values := expression.values
+      for each at i in values
+        value := f(each.value)
+        if value != each.value
+          values[i] = { value, name: each.name }
+    when Return then expression.value = f(value) if value := expression.value
+    when Await then expression.promise = f(expression.promise)
+    when If then expression.condition = f(expression.condition)
+    when Lazy then map_source(expression.source, f)
+    when Do, Try, Inlined, Constant, Text, Nil, Read, Jump, Regex, Intrinsic, Closure, FunctionValue
+      pass
+
+# Replaces each expression that the statement is made of, but blocks, by what `f` gives for it.
+export map_statement_children := (statement: Statement, f: (Expr) -> Expr) ->
+  case statement
+    when Let then statement.value = f(statement.value)
+    when Discard then statement.value = f(statement.value)
+    when Assign
+      # A target is never replaced, as what replaces a call is no target.
+      map_children statement.target, f
+      statement.value = f(statement.value)
+    when While then statement.condition = f(statement.condition)
+    when For then map_source(statement.source, f)
+
+# Replaces each expression that the source of a loop is made of by what `f` gives for it.
+export map_source := (source: ForSource, f: (Expr) -> Expr) ->
+  case source
+    when RangeSource
+      source.start = f(source.start)
+      source.end = f(source.end)
+      source.step = f(step) if step := source.step
+    when SequenceSource then source.sequence = f(source.sequence)
+    when CharsSource then source.text = f(source.text)
+    when IterSource then source.iter = f(source.iter)

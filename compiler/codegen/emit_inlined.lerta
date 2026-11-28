@@ -1,0 +1,46 @@
+# Emits the body of another function in place of a call of it (see Inlined in Core), as a frame of
+# its own within the function's code.
+import Inlined from '../core/core'
+import emit_traced_unwind, TRACE_PUSH from './exceptions'
+import Frame, located from './generator'
+import ir_type, returns_nothing from './lerta_ir'
+import release_scope from './statement'
+import Emitter, emit_block, emit_statements from './emit'
+
+# The arguments are evaluated and held in a scope of the code around the body. The body's value, or
+# what its `return` gives, is stored where the frame says and read at its end; an exception that no
+# `try` of the body takes leaves it at its unwind label, which adds where the node is to the trace,
+# as the call's check would, and goes on from there.
+export emit_inlined := (e: Emitter, node: Inlined) ->
+  g := e.g
+  ir := g.ir
+  program := ir.program
+  scope := g.locals.push()
+  emit_statements e, node.arguments.statements
+  { type } := node
+  result_ir_type := ir_type(program, type)
+  result := returns_nothing(type) then nil else ir.alloca(result_ir_type)
+  frame: Frame = {
+    result
+    name: node.name
+    display_path: program.modules[node.module_index].display_path!
+    result_type: type
+    end_label: ir.fresh_label('inlined.end')
+    unwind_label: ir.fresh_label('inlined.unwind')
+    scope_depth: g.locals.depth()
+    temporary_depth: g.temporaries.length
+    handler_depth: g.handlers.length
+  }
+  g.frames.push frame
+  value := emit_block(e, node.body)
+  if result
+    ir.store result_ir_type, value, result
+  ir.branch frame.end_label
+  g.frames.pop()
+  ir.start_block frame.unwind_label
+  located g, node.position, -> emit_traced_unwind(g, TRACE_PUSH)
+  ir.start_block frame.end_label
+  loaded := result then ir.load(result_ir_type, result) else ''
+  release_scope g, scope
+  g.locals.pop()
+  loaded

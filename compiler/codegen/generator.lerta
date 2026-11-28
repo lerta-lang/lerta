@@ -157,6 +157,21 @@ struct Loop
   continue_label: String
   scope_depth: Int
 
+# The body of another function that the code is in (see Inlined): what traces name it and the
+# display path of its module; where its `return` stores its value, of the type, and goes; where an
+# exception that no `try` of it takes goes; and how many scopes, temporaries and handlers the code
+# around it holds.
+export struct Frame
+  name: String
+  display_path: String
+  result: String?
+  result_type: Type
+  end_label: String
+  unwind_label: String
+  scope_depth: Int
+  temporary_depth: Int
+  handler_depth: Int
+
 # A body that suspends, an LLVM coroutine (see coroutine): its `id` token and its `handle`. It
 # leaves through `end_label`, rather than by returning, once it has released what it holds;
 # `free_label` frees the frame, and `suspended_label` gives control back to the caller.
@@ -208,6 +223,9 @@ export class Generator
   # What the body of a coroutine does with the value it returns, owned, or '', before it ends.
   var on_return: ((String) -> void)?
 
+  # The bodies of other functions that the code is in, innermost last (see Inlined).
+  frames: Frame[] = []
+
   # Where the code being generated is in the source, the innermost statement or expression; nil
   # outside them, as in the code that a function runs before its body.
   var position: Position?
@@ -226,9 +244,12 @@ source_scope := (code: ModuleCode, function_name: String) ->
   SourceScope(name: function_name, path: code.module.key)
 
 # Moves the place of the code being generated in the source, for traces and source lines.
+# The body of a function of another module, in place, has no place in this module's source lines,
+# so that its code keeps the location of the call.
 export locate := (g: Generator, position: Position?) ->
   g.position = position
-  g.ir.location = position
+  own_path := g.code.module.display_path
+  g.ir.location = position if g.frames.all((frame) -> frame.display_path == own_path)
 
 # Generates `body` at the position, after which the place is where it was.
 export located := (g: Generator, position: Position?, body: () -> void) ->

@@ -1,0 +1,79 @@
+# The inline pass: puts the body of a method of std:builtins that goes through `@` in one loop (see
+# inlinable_instance) in place of each call of it that gives every argument, as an Inlined frame, so
+# that a trace shows the method as a call of it would, and no call is made (see
+# docs/internals/iteration.md#inlined-methods). It puts no body in place within a body that it put
+# in place.
+import ProgramWide from '../checker/shared'
+import inlinable_instance from '../inlinable'
+import lower_function from '../lower/lower'
+import trace_name from '../module_functions'
+import Block, Call, Closure, Expr, Inlined, Lazy, Let, MethodCallee, Statement, Var from './core'
+import
+  blocks_of, children_of, map_children, map_statement_children, statement_blocks, statement_children
+from './walk'
+import format_type from '../types'
+
+export inline := (program: ProgramWide, block: Block): void ->
+  for statement in block.statements
+    map_statement_children statement, (child) -> inlined(program, child)
+    inline program, body for body in statement_blocks(statement)
+  if value := block.value
+    block.value = inlined(program, value)
+
+# The expression, or the body that it calls in place of it, with what it is made of put in place
+# first.
+inlined := (program: ProgramWide, expression: Expr): Expr ->
+  map_children expression, (child) -> inlined(program, child)
+  inline program, block for block in blocks_of(expression)
+  call := expression as Call else return expression
+  return found if found := in_place(program, call)
+  expression
+
+# The body of the method that the call calls, in place, if it can be: one that inlinable_instance
+# allows, given every argument, whose Core makes no closure, as a closure's code is generated with
+# the facts of the function around it, and gives the type of the call as it is.
+in_place := (program: ProgramWide, call: Call): Inlined? ->
+  callee := call.callee as MethodCallee else return nil
+  instance := inlinable_instance(callee.source, callee.instance) else return nil
+  { literal, this_type } := instance.entry
+  given := call.arguments.length - 1
+  function := lower_function(program, instance.facts, literal, this_type, given)
+  { result } := function.type
+  return nil if format_type(result) != format_type(call.type)
+  { params, body } := function
+  given_params := [
+    for (param, value) in params[..given].zip(call.arguments[1..])
+      core_let(param, value)
+  ]
+  arguments := [core_let(function.this!, call.arguments[0]), given_params...]
+
+  # The defaults are the method's code, which its frame runs first, as the entry of the defaults
+  # would.
+  defaults := [
+    for (param, value) in params[given..].zip(function.defaults)
+      core_let(param, value)
+  ]
+  in_frame := Block(statements: [defaults..., body.statements...], value: body.value)
+  return nil if makes_closures(in_frame)
+  Inlined(
+    name: trace_name(instance.entry.name.name, this_type)
+    module_index: instance.generic.module_index
+    arguments: Block(statements: arguments, value: nil)
+    body: in_frame
+    type: call.type
+    position: call.position
+  )
+
+core_let := (variable: Var, value: Expr): Statement ->
+  Let(variable, value, position: value.position)
+
+# Whether the block makes a closure anywhere in it.
+makes_closures := (block: Block): Bool ->
+  in_expression := (expression: Expr): Bool ->
+    return true if expression is Closure | Lazy
+    children_of(expression).any(in_expression) or blocks_of(expression).any(makes_closures)
+  in_statement := (statement: Statement) ->
+    statement_children(statement).any(in_expression) or
+      statement_blocks(statement).any(makes_closures)
+  in_value := (block.value then in_expression(block.value!)) else false
+  block.statements.any(in_statement) or in_value

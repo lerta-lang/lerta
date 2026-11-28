@@ -1,0 +1,100 @@
+# The methods of std:builtins that the inline pass puts in place of their calls, which dump-core
+# prints (see tests/cli/dump_core_inline.args), and the tests below run.
+import assert_throws, describe, run_tests, test from '../lib/test'
+import sleep from 'std:time'
+
+# A default that the call leaves out, computed in place.
+total := (numbers: Int[]) -> numbers.sum()
+
+# Arguments given, evaluated before the body, and a `return` of the body, which gives its value.
+folded := (numbers: Int[]) -> numbers.fold(10, (acc, n) -> acc + n)
+found := (numbers: Int[], wanted: Int) -> numbers.any((n) -> n == wanted)
+
+# An exception out of the body goes on from where it is, which a `try` around it takes.
+checked := (numbers: Int[]) ->
+  try
+    numbers.all((n) -> n > 0 or throw ValueError("#{n}"))
+  catch error: ValueError
+    false
+
+# A method whose body goes through `@` in more than one loop is called as it is.
+largest := (numbers: Int[]) -> numbers.max()
+
+# A default converted to the receiver's item type, an Iter's and a String's methods, and a call put
+# in place in the arguments of another.
+float_total := (numbers: Float[]) -> numbers.sum()
+counted := (numbers: Int[]) -> (n * 2 for n in numbers).count() + 'abc'.count()
+nested := (numbers: Int[]) -> numbers.fold(numbers.sum(), (acc, n) -> acc * n)
+
+class Noisy
+  args
+    name: String
+  var items = [1, 2]
+
+made := (log: String[]) ->
+  log.push 'made'
+  Noisy('made')
+
+# A temporary receiver, released when the body throws; a `return` out of the body within a loop of
+# the code around it; and a receiver whose var a closure argument reassigns during the loop.
+failed := (log: String[]) ->
+  try
+    made(log).items.all((n) -> n < 2 or throw ValueError('two'))
+  catch _: ValueError
+    false
+
+looped := (rows: Int[][]) ->
+  var found = 0
+  for row in rows
+    found += 1 if row.any((n) -> n == 0)
+  found
+
+reassigned := ->
+  var numbers = [1, 2, 3]
+  numbers.fold(0, (acc, n) ->
+    numbers = []
+    acc + n
+  )
+
+# A call put in place in a function that awaits, with an `await` in its arguments, and in one that
+# yields.
+awaited := (numbers: Int[]) -> numbers.fold(await later(1), (acc, n) -> acc + n)
+
+later := (n: Int) ->
+  await sleep(0)
+  n
+
+yielded := (rows: Int[][]) -> yield row.sum() for row in rows
+
+describe 'a method put in place', ->
+  test 'computes the defaults left out', -> assert total([1, 2, 3]) == 6
+
+  test 'takes its arguments and gives what its body returns', ->
+    assert folded([1, 2]) == 13
+    assert found([1, 2], 2)
+    assert not found([1, 2], 3)
+
+  test 'lets an exception out of its body go on', ->
+    assert checked([1, 2])
+    assert not checked([1, -2])
+    assert_throws ValueError('-1'), -> [-1].all((n) -> n > 0 or throw ValueError("#{n}"))
+
+  test 'leaves other methods called', -> assert largest([3, 1, 2]) == 3
+
+  test 'takes defaults of other types, other receivers and calls in its arguments', ->
+    assert float_total([0.5, 1.0]) == 1.5
+    assert counted([1, 2]) == 5
+    assert nested([2, 3]) == 30
+
+  test 'releases what it holds where it ends', ->
+    log: String[]
+    assert not failed(log)
+    assert log == ['made']
+    assert looped([[1, 0], [2], [0]]) == 2
+    assert reassigned() == 6
+
+  test 'runs in functions that await and yield', ->
+    assert await awaited([1, 2]) == 4
+    assert yielded([[1, 2], [3]]).to_array() == [3, 3]
+
+await run_tests()

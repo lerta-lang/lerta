@@ -105,9 +105,12 @@ emit_trace_entry := (g: Generator, add: String) ->
   code := g.code
   return unless code.traces
   position := g.position else return
-  file := module_location(code.program.entry_path, code.module.display_path)
+  frame := g.frames.last()
+  display_path := frame then frame.display_path else code.module.display_path
+  file := module_location(code.program.entry_path, display_path)
+  name := frame then frame.name else g.function_name
   fields :=
-    "ptr #{shared_string_constant(g.ir, g.function_name)}"
+    "ptr #{shared_string_constant(g.ir, name)}"
     "ptr #{shared_string_constant(g.ir, file)}"
     "i32 #{position.line}"
     "i32 #{position.column}"
@@ -117,8 +120,15 @@ emit_trace_entry := (g: Generator, add: String) ->
 
 # Releases what the code holds up to the innermost `try`, and goes to its catches; outside every
 # `try`, releases what the function holds and returns a value that the caller never reads.
+# One in the body of another function that no `try` of it takes goes on from where the body is (see
+# emit_inlined).
 emit_unwind := (g: Generator) ->
   ir := g.ir
+  if frame := g.frames.last()
+    if g.handlers.length == frame.handler_depth
+      release_held g, frame.scope_depth, frame.temporary_depth
+      ir.branch frame.unwind_label
+      return
   handler := g.handlers.last()
   release_held g, handler?.scope_depth else 0, handler?.temporary_depth else 0
   if handler

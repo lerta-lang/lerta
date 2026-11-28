@@ -10,7 +10,7 @@ import emit_function_body, emit_top_level from './emit'
 import emit_exception_check, leave_scopes, while_holding from './exceptions'
 import held_value from './local'
 import type_of from './expression'
-import CodegenLocal, function_generator, Generator, TopLevelGlobal from './generator'
+import CodegenLocal, Frame, function_generator, Generator, TopLevelGlobal from './generator'
 import access_tag, emit_weak_box_of, emit_weak_object, fixed, value_field from './heap_object'
 import IrBuilder, IrModule from './ir_builder'
 import
@@ -255,6 +255,14 @@ generate_default_entry := (
   entry := default_entry_symbol(symbol, given)
   finish g, "#{linkage}#{ir_return_type(program, type.result)} #{entry}(#{params.join(', ')})"
 
+# The `return` of the body of another function stores its value, owned, and goes to the end of the
+# body, leaving its scopes alone.
+return_from_frame := (g: Generator, frame: Frame, value: String, type: Type) ->
+  while_holding g, value, type, -> leave_scopes(g, frame.scope_depth)
+  if result := frame.result
+    g.ir.store ir_type(g.code.program, frame.result_type), value, result
+  g.ir.branch frame.end_label
+
 # A weak local or field holds the box of its object, which stays borrowed.
 export weak_box_of := (g: Generator, object: String, type: Type) ->
   emit_weak_box_of(g.ir, g.code.program, object, type)
@@ -266,6 +274,9 @@ export finish := (g: Generator, signature: String) -> g.ir.finish signature
 # decides the instruction: a returned value that never comes (`return throw ...`) is poison. The
 # body of a coroutine gives its value to `on_return`, if any, and goes to its end instead.
 export emit_return := (g: Generator, value: String, type: Type) ->
+  if frame := g.frames.last()
+    return_from_frame g, frame, value, type
+    return
   while_holding g, value, type, -> leave_scopes(g, 0)
   on_return value if on_return := g.on_return
   if coroutine := g.coroutine
