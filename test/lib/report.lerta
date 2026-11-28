@@ -33,8 +33,7 @@ is_named := (name: String, patterns: String[]) ->
 # What the driver asks of the suites: the checks whose names hold one of `patterns`, or all of them
 # where it has none, and, unless `only` is nil, are among those it names by their keys (see key);
 # whether to list them rather than run them; whether to print only the failures; how many checks
-# run at once; whether to run a failed check once more; and the keys of the checks that are allowed
-# to fail, which then count as neither passed nor failed, while one of them that passes fails.
+# run at once; and whether to run a failed check once more.
 export struct Options
   patterns: String[]
   only: Set<String>?
@@ -42,7 +41,6 @@ export struct Options
   quiet: Bool
   jobs: Int
   retry: Bool
-  allowed := Set<String>()
 
 # Set by the driver before any suite selects its checks.
 var given_options: Options?
@@ -96,7 +94,7 @@ export ran_keys: String[]
 export failed_keys: String[]
 
 # What names a check among those of every suite: the suite's title and the check's name.
-export key := (title: String, name: String) -> "#{title}\t#{name}"
+key := (title: String, name: String) -> "#{title}\t#{name}"
 
 # The checks to run of a suite, or nil if there are none, which is also the case when they are only
 # listed, so that the suite skips what it would do before it runs them.
@@ -180,7 +178,6 @@ class Tally
     failed: String[] = []
     var run_count = 0
     var flaky_count = 0
-    var allowed_count = 0
     var started: Float?
     var finished = 0.0
     var setup_error: String?
@@ -224,17 +221,9 @@ class ChecksRun
       ran_keys.push @key_of(entry)
       reasons := result.reasons else return
       tally.run_count += 1
-      is_allowed := @key_of(entry) in options().allowed
-      if reasons.is_empty() and is_allowed
-        @fail entry
-        @show 'FAIL', entry.check, result, ['passes, but is allowed to fail: take it off the list']
-      else if reasons.is_empty()
+      if reasons.is_empty()
         unless options().quiet
           @show 'ok', entry.check, result, reasons
-      else if is_allowed
-        tally.allowed_count += 1
-        unless options().quiet
-          @show 'ALLOW', entry.check, result, reasons
       else if options().retry
         @retried.push entry
         @show 'FAIL?', entry.check, result, reasons
@@ -298,11 +287,8 @@ class ChecksRun
         failed_suites += 1 unless failed.is_empty()
         total := format_duration(tally.finished - (tally.started else tally.finished))
         flaky := tally.flaky_count > 0 then ", #{tally.flaky_count} flaky" else ''
-        allowed := tally.allowed_count
-        allowed_text := allowed > 0 then ", #{allowed} allowed to fail" else ''
-        passed := tally.run_count - failed.length - allowed
-        counts := "#{passed} passed, #{failed.length} failed#{flaky}#{allowed_text}"
-        print "#{suite.title}: #{counts} in #{total}"
+        passed := tally.run_count - failed.length
+        print "#{suite.title}: #{passed} passed, #{failed.length} failed#{flaky} in #{total}"
         print "  FAIL #{name}" for name in failed.sorted()
         print ''
       failed_suites

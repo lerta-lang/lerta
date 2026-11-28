@@ -151,9 +151,3 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: `captured` in `compiler/checker/closure.lerta` takes a capture's type where the literal is declared, which may be narrowed there; a local function called before its declaration makes its closure where it is called (see `LocalFunction`), and reads the capture with that type, which may not hold there.
 - How to see it: `f := (o: String?) ->` that calls `r := g()`, then returns unless `o`, then declares `g := (): String -> o + '!'`: `f(nil)` reads nil as a String, and the program crashes.
 - How to fix it: give a local function called before its declaration the capture's type where it is called, or reject a call before a narrowing that the function's declaration sees.
-
-## bin/test takes an allowed failure of a check that the target does not run for one that is gone
-
-- Where: `stale_keys` in `test/main.lerta` reports an allowed key of a suite that ran but not among its checks, and the run tests do not give `select` the checks of the directories that the target does not run (`skipped_dirs` in `test/run.lerta`), so that they are not known.
-- How to see it: list `run tests: tests/io/windows/<test>` in `tests/allowed_failures.txt` and run `bin/test run` on macOS: it says the list names a check that its suite does not have, and exits with 1.
-- How to fix it: have the run tests make the skipped directories' checks known without selecting them, or take an allowed key of a skipped directory as known.

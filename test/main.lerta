@@ -4,12 +4,10 @@
 # not run them, and 2 for wrong arguments or when no check is selected, as when -k is mistyped.
 # The self checks (self.lerta) run it with LERTA_TEST_RUN_DIR, which has the run tests be those of
 # another directory (see run.lerta), LERTA_TEST_FAILED_FILE, which names another file than
-# FAILED_FILE, LERTA_TEST_ALLOWED_FILE, which names another file than ALLOWED_FILE, and
-# LERTA_TEST_CACHE_DIR, the compiler's cache that they use (see lib/lerta).
+# FAILED_FILE, and LERTA_TEST_CACHE_DIR, the compiler's cache that they use (see lib/lerta).
 import remove_work_root, root_dir from './lib/lerta'
 import
-  failed_keys, key, known_keys, Options, ran_keys, run_checks, selected_keys, set_options,
-  SuiteChecks
+  failed_keys, known_keys, Options, ran_keys, run_checks, selected_keys, set_options, SuiteChecks
 from './lib/report'
 import target_of from './lib/target'
 import is_file, read_text, write_file from 'std:io'
@@ -27,11 +25,6 @@ import suite as self_suite from './self'
 # The keys of the checks that failed when they last ran, one per line (see key in lib/report);
 # LERTA_TEST_FAILED_FILE names another file, for the self checks (see self.lerta).
 FAILED_FILE := env('LERTA_TEST_FAILED_FILE') else "#{root_dir}/build/test-failed.txt"
-
-# The checks that are allowed to fail, each as its suite's title and its name, as in
-# `run tests: tests/a`, one per line, and comments of lines that begin with `#` (see Options in
-# lib/report); LERTA_TEST_ALLOWED_FILE names another file, for the self checks.
-ALLOWED_FILE := env('LERTA_TEST_ALLOWED_FILE') else "#{root_dir}/tests/allowed_failures.txt"
 
 # The bootstrap first, as the longest check, so that no run ends waiting on it.
 enum Suite
@@ -130,36 +123,6 @@ parse_arguments := ->
     only: nil
   Run(suites, target, failed, options)
 
-# The keys of the checks that ALLOWED_FILE lists, or nil, once said why, if a line names none.
-read_allowed_keys := (): Promise<Set<String>?> ->
-  return Set() unless is_file(ALLOWED_FILE)
-  text := await read_text(ALLOWED_FILE) else ''
-  entries := [
-    for line in text.split("\n")
-      entry := line.trim()
-      continue if entry.is_empty() or entry.starts_with('#')
-      entry
-  ]
-  keys: Set<String>
-  for entry in entries
-    parts := entry.split(': ')
-    if parts.length < 2
-      print_error "#{ALLOWED_FILE}: `#{entry}` is not `<suite>: <check>`"
-      return nil
-    keys.add key(parts[0], parts[1..].join(': '))
-  keys
-
-# The allowed keys that name a check that a suite that ran does not have, as when it is renamed or
-# gone.
-stale_keys := (allowed: Set<String>) ->
-  ran_titles := Set([title_of(key) for key in known_keys])
-  [
-    for key in allowed when title_of(key) in ran_titles and key not in known_keys
-      key
-  ]
-
-title_of := (key: String) -> key.split("\t")[0]
-
 read_failed_keys := (): Promise<String[]> ->
   return [] unless is_file(FAILED_FILE)
   text := await read_text(FAILED_FILE) else ''
@@ -168,6 +131,7 @@ read_failed_keys := (): Promise<String[]> ->
 # What failed now, and what failed before and did not run now, but not a check that a suite that ran
 # no longer has.
 write_failed_keys := (before: String[]) ->
+  title_of := (key: String) -> key.split("\t")[0]
   ran_titles := Set([title_of(key) for key in known_keys])
   is_kept := (key: String) ->
     key not in ran_keys and (key in known_keys or title_of(key) not in ran_titles)
@@ -223,8 +187,7 @@ run_suites := (suites: Suite[], target: String?) ->
 main := ->
   arguments := await parse_arguments()
   before := await read_failed_keys()
-  allowed := await read_allowed_keys() else return 2
-  options: Options = { arguments.options..., allowed }
+  options := arguments.options
   if arguments.failed
     if before.is_empty()
       print 'no check failed when it last ran'
@@ -233,10 +196,6 @@ main := ->
   else
     set_options options
   failed_suites := await run_suites(arguments.suites, arguments.target)
-  stale: String[] = options.listing then [] else stale_keys(allowed)
-  for stale_key in stale
-    entry := stale_key.replace("\t", ': ')
-    print_error "#{ALLOWED_FILE} lists a check that its suite does not have: #{entry}"
 
   # Only the host's runs are kept, so that the runs for other targets, which make test-targets may
   # run at the same time, neither overwrite them nor take one target's failures for another's.
@@ -245,7 +204,7 @@ main := ->
   if failed_suites == 0 and selected_keys.is_empty()
     print_error 'no check is selected'
     return 2
-  failed_suites > 0 or not stale.is_empty() then 1 else 0
+  failed_suites > 0 then 1 else 0
 
 status :=
   try
