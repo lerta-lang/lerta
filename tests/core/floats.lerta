@@ -48,6 +48,73 @@ bounded := (x: Float) ->
   return x * 3.0 - x * 3.0 if x >= 0.0 and x <= 4.0  # fmt: skip
   0.0
 
+# A const whose value is a tree holds it unchecked: a tree that reads it checks it at its root, even
+# where the ranges would leave the root unchecked, and a read where it leaves the arithmetic, as an
+# argument or a closure's capture, checks it there; one that a loop reads is checked where it is
+# declared.
+deferred := (a: Float, b: Float) ->
+  d := a * b - a
+  e := d * 2.0 + 1.0
+  square(e) + d
+
+captured_deferred := (a: Float) ->
+  d := a * a - a
+  f := -> d + 1.0
+  f()
+
+looped_deferred := (a: Float) ->
+  d := a * 2.0 - a
+  var total = 0.0
+  total += d for _ in 0..2
+  total
+
+# A const read in a try's body is checked where it is declared, so that the catch does not take its
+# NaN; one read in a comparison, or as the value of a compound assignment, is deferred to there; and
+# a literal put in place by map checks it where the literal is.
+in_try := (a: Float) ->
+  d := a * a - a
+  try
+    d + 1.0
+  catch _: ArithmeticError
+    -1.0
+
+compared := (a: Float) ->
+  d := a * a - a
+  var t = 1.0
+  t += d
+  d < t
+
+only_compared := (a: Float) ->
+  d := a * a - a
+  d < 0.0
+
+mapped := (a: Float, xs: Float[]) ->
+  d := a * a - a
+  xs.map((x) -> x + d).sum()
+
+# A literal that a method calls in place checks a deferred const where the literal is; one read in
+# the loop body that a function put in place runs at each yield, with a try around the yield, is
+# checked where it is declared; and a function that yields defers nothing.
+found_above := (a: Float, xs: Float[]) ->
+  d := a * a - a
+  xs.any((x) -> x > d)
+
+guarded_yields := ->
+  try
+    yield 1.0
+  catch _: ArithmeticError
+    yield -1.0
+
+consumed := (a: Float) ->
+  d := a * a - a
+  var total = 0.0
+  total += x + d for x in guarded_yields()
+  total
+
+yielded_deferred := (a: Float) ->
+  d := a * a - a
+  yield d + 1.0
+
 # A top-level value is no leaf, so that the operations on it check their own results.
 SCALE := 2.0
 var factor = 3.0
@@ -59,6 +126,16 @@ describe 'a tree of float arithmetic', ->
     assert tree(1.0, 2.0, { x: 3.0, y: 2.0 }) == -1.5
     assert moved(Body(position: { x: 0.0, y: 0.0 }, speed: 1.0), 2.0) == 6.0
     assert scaled(1.0) == 5.0
+    assert deferred(2.0, 3.0) == 81.0 + 4.0
+    assert captured_deferred(2.0) == 3.0
+    assert looped_deferred(1.0) == 2.0
+    assert in_try(2.0) == 3.0
+    assert compared(2.0)
+    assert not only_compared(2.0)
+    assert mapped(2.0, [1.0]) == 3.0
+    assert found_above(2.0, [3.0])
+    assert consumed(2.0) == 3.0
+    assert yielded_deferred(2.0).to_array() == [3.0]
     assert squared(1.0, 2.0) == 5.0
     assert bounded(1.0) == 0.0
     assert narrow(2.0, 3.0) == 8.0
@@ -70,6 +147,14 @@ describe 'a tree of float arithmetic', ->
   test 'checks a NaN at its root', ->
     nan := ArithmeticError('not a number')
     assert_throws nan, -> tree(1.0, 2.0, { x: 1.0, y: 0.0 })
+    assert_throws nan, -> deferred(INFINITY, 1.0)
+    assert_throws nan, -> captured_deferred(INFINITY)
+    assert_throws nan, -> in_try(INFINITY)
+    assert_throws nan, -> compared(INFINITY)
+    assert_throws nan, -> only_compared(INFINITY)
+    assert_throws nan, -> mapped(INFINITY, [1.0])
+    assert_throws nan, -> found_above(INFINITY, [3.0])
+    assert_throws nan, -> consumed(INFINITY)
     assert_throws nan, -> moved(Body(position: { x: 0.0, y: 0.0 }, speed: INFINITY), -INFINITY)
 
 await run_tests()

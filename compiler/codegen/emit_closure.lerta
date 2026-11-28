@@ -1,5 +1,7 @@
 # Emits the closures of function literals and what their functions read of them, in Core (see emit).
-import Captured, Closure, Function from '../core/core'
+import Captured, Closure, Function, Var from '../core/core'
+import emit_nan_check from './float'
+import Type from '../types'
 import
   emit_capture_pointer, emit_closure, emit_local_closure, emit_static_closure, slot_of_capture
 from './closure'
@@ -22,6 +24,11 @@ export emit_closure_node := (e: Emitter, closure: Closure) ->
     for capture in captures
       slot_of_capture(ir.program, capture.type, capture.variable.shared)
   ]
+
+  # A float const whose check is deferred is checked as it is captured, before any capture is
+  # retained (see the floats pass).
+  for capture in captures
+    check_deferred e, capture.variable, capture.type
   operands := [
     for capture in captures
       captured(e, capture, on_stack)
@@ -75,3 +82,10 @@ export emit_captures := (e: Emitter, function: Function) ->
         ValueLocal type, weak: variable.weak, operand: value
   if itself := function.itself
     e.locals[itself] = ValueLocal(operand: '%closure', type: itself.type)
+
+# Checks the value of a float const whose check is deferred, where it leaves the arithmetic, as a
+# capture does (see the floats pass).
+export check_deferred := (e: Emitter, variable: Var, type: Type) ->
+  return unless variable.unchecked
+  g := e.g
+  emit_nan_check g, read_borrowed(g, local_of(e, variable), type), type

@@ -164,7 +164,7 @@ class Inliner
   # element's, in place with the item, then the loop's body with the element. The new loop, of which
   # nothing is gone through yet but its source, is gone through in turn, as its source may be
   # another that a loop goes through in place.
-  comprehension := (loop: For): For? ->
+  comprehension := (loop: For): Statement? ->
     return nil if loop.index != nil
     iterated := loop.source as IterSource else return nil
     (source, guard, element) := comprehension_of(iterated.iter) else return nil
@@ -185,7 +185,11 @@ class Inliner
       value = @literal_in_place(element, [read_item], position) else return nil
     declared := Let(value, position, variable: loop.variable)
     statements := [checks..., declared, loop.body.statements...]
-    For(source, position, variable: item, index: nil, body: core_block(statements))
+    through := For(source, position, variable: item, index: nil, body: core_block(statements))
+    literals := [guard, element].filter((each) -> each != nil).map((each) -> each as Closure!)
+    reads := captured_reads(literals.to_array())
+    return through if reads.is_empty()
+    Discard(position, value: Do(position, block: core_block([reads..., through]), type: void_type))
 
   # The body of the function literal, in place, called with the arguments, if it can be: one that is
   # not weak, captures nothing weakly, sees not itself and neither yields nor awaits, whose
@@ -299,6 +303,11 @@ class Inliner
       for each in given_params when (each as Let!).variable not in called
         each
     ]
+    literals := [
+      for (param, value) in params[..given].zip(call.arguments[1..]) when param in called
+        value as Closure!
+    ]
+    kept_params.append captured_reads(literals)
     arguments := in_place then kept_params else [core_let(this, receiver), kept_params...]
     Inlined(
       name: trace_name(instance.entry.name.name, this_type)
@@ -584,3 +593,14 @@ count_in_block := (block: Block, f: (Expr) -> Bool) ->
 is_call_of := (expression: Expr, variable: Var) ->
   call := expression as Call else return false
   call.callee is ValueCallee and (call.arguments[0] as Read?)?.variable == variable
+
+# The reads of the Floats that the function literals capture as they are made, where they are put
+# in place: their closures are not made, but a float const whose check is deferred is checked there,
+# as a capture of it would be (see the floats pass).
+captured_reads := (literals: Closure[]): Statement[] ->
+  reads: Statement[]
+  for literal in literals
+    for captured in literal.captures
+      continue if captured.variable.shared or not is_float(captured.type)
+      reads.push Discard(Read(variable: captured.variable, type: captured.type))
+  reads

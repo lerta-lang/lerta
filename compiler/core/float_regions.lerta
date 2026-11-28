@@ -1,0 +1,75 @@
+# The variables that regions of a body read, whose NaN checks are not deferred into them (see
+# defer_consts in the floats pass): a loop's body and a while's condition, which would check them at
+# each turn, a `try`'s body, whose catch would take a NaN made outside of it, the loop's body that
+# a function put in place runs at each yield. A closure reads what it captures as it is made; a
+# function literal in place reads it where the literal is, as the inline pass puts there (see
+# captured_reads), not through its aliases. A `try`'s catches and finally throw to the `try`s that
+# it is in.
+import Block, Closure, Expr, For, Inlined, Lazy, Let, Read, Statement, Try, Var, While from './core'
+import blocks_of, children_of, source_parts, statement_children from './walk'
+
+# The variables that a region reads while they are declared outside of it.
+export read_in_regions := (block: Block) ->
+  regions := Regions()
+  regions.block block
+  regions.read
+
+# How many regions the code walked is in, and that of each variable's declaration.
+class Regions
+  read: Set<Var> = Set()
+  depths: Map<Var, Int> = Map()
+  var depth = 0
+
+  block := (block: Block): void ->
+    @statement statement for statement in block.statements
+    @expression value if value := block.value
+
+  statement := (statement: Statement) ->
+    case statement
+      when Let
+        @depths[statement.variable] = @depth
+        @expression statement.value
+      when While
+        @within ->
+          @expression statement.condition
+          @block statement.body
+      when For
+        @expression part for part in source_parts(statement.source)
+        @within -> @block statement.body
+      else @expression(child) for child in statement_children(statement)
+
+  expression := (expression: Expr): void ->
+    case expression
+      when Read then @note(expression.variable)
+      when Closure
+        @note captured.variable for captured in expression.captures
+      when Lazy
+        @expression part for part in source_parts(expression.source)
+        @note captured.variable for captured in closures_of(expression)
+      when Try
+        @within -> @block expression.body
+        @block handler.body for handler in expression.catches
+        @block finally_block if finally_block := expression.finally_block
+      when Inlined
+        @block expression.arguments
+        @block expression.body
+        @within -> @block consumer.body if consumer := expression.consumer
+      else
+        @expression child for child in children_of(expression)
+        @block block for block in blocks_of(expression)
+
+  within := (walk: () -> void) ->
+    @depth += 1
+    walk()
+    @depth -= 1
+
+  # Notes a read of the variable, where it is declared outside the regions that the read is in.
+  note := (variable: Var) ->
+    depth := @depths[variable] else return
+    @read.add variable if depth < @depth
+
+# What the comprehension's closures capture.
+closures_of := (lazy: Lazy) ->
+  guards: Closure[] = lazy.guard then [lazy.guard] else []
+  closures := [lazy.element, guards...]
+  [captured for closure in closures for captured in closure.captures]
