@@ -1,0 +1,360 @@
+# The float operations of a body that cannot give a NaN, whose check the floats pass leaves out (see
+# docs/internals/representation.md#ranges). What is known of each Float variable is its sign and a
+# bound of its magnitude, found through the statements in the order they run, and narrowed by the
+# comparisons that a branch or a loop takes. Only Floats are followed: a Float32's operations round
+# in 32 bits, which a bound computed as a double may fall short of.
+import
+  BuiltinCallee, Block, Call, Constant, Discard, Do, Expr, For, If, Let, Operate, Read, Statement,
+  Unary, Var, While, Assign
+from './core'
+import blocks_of, children_of, each_statement, source_parts from './walk'
+import is_kind from '../types'
+import abs, INFINITY from 'std:math'
+
+# What is known of a Float: whether it is at least 0 or at most 0, and a bound of its magnitude,
+# INFINITY where none is known. A bound computed with the operation's own rounding holds, as
+# rounding is monotonic: |a + b| is at most |a| + |b|, and so is its rounding at most that of the
+# bounds' sum.
+struct FloatRange
+  nonnegative: Bool
+  nonpositive: Bool
+  bound: Float
+
+UNKNOWN := FloatRange(nonnegative: false, nonpositive: false, bound: INFINITY)
+
+# The float operations that give no NaN: `alone`, for an operation whose operands have checked
+# theirs, and `whole`, with its operands, for the root of a tree, whose operands check none.
+export class NanFree
+  alone: Set<Operate> = Set()
+  whole: Set<Operate> = Set()
+
+# Of an expression: its range, and whether it, with its operands, can give no NaN.
+struct Found
+  range: FloatRange
+  nan_free: Bool
+
+FREE := Found(range: UNKNOWN, nan_free: true)
+
+# The ranges of the Float variables that are followed: those of the function, not shared with
+# closures, which a call could assign, nor top-level values.
+class Analysis
+  var ranges: Map<Var, FloatRange> = Map()
+  found := NanFree()
+
+# The float operations of the block, at any depth, that give no NaN.
+export nan_free_operations := (block: Block) ->
+  analysis := Analysis()
+  analyze_block analysis, block
+  analysis.found
+
+# The statements in the order they run, and the block's value.
+analyze_block := (analysis: Analysis, block: Block): Found ->
+  analyze_statement analysis, statement for statement in block.statements
+  value := block.value else return FREE
+  found_of(analysis, value)
+
+analyze_statement := (analysis: Analysis, statement: Statement): void ->
+  case statement
+    when Let
+      found := found_of(analysis, statement.value)
+      follow analysis, statement.variable, found.range
+    when Assign
+      found := found_of(analysis, statement.value)
+      found_of analysis, statement.target unless statement.target is Read
+      variable := (statement.target as Read?)?.variable
+      if variable and is_followed(variable)
+        analysis.ranges[variable] = statement.operator == '=' then found.range else UNKNOWN
+    when Discard then found_of(analysis, statement.value)
+    when While then analyze_while(analysis, statement)
+    when For then analyze_for(analysis, statement)
+
+# The ranges of the variables that the loop assigns are known neither as it starts again nor after
+# it.
+analyze_while := (analysis: Analysis, loop: While) ->
+  forget analysis, assigned_in_block(loop.body)
+  forget analysis, assigned_in(loop.condition)
+  found_of analysis, loop.condition
+  narrowed analysis, loop.condition, -> analyze_block(analysis, loop.body)
+
+analyze_for := (analysis: Analysis, loop: For) ->
+  found_of analysis, part for part in source_parts(loop.source)
+  forget analysis, assigned_in_block(loop.body)
+  kept analysis, -> analyze_block(analysis, loop.body)
+
+# The range of the expression, recording the float operations in it that give no NaN.
+found_of := (analysis: Analysis, expression: Expr): Found ->
+  case expression
+    when Constant then constant_found(expression)
+    # Only followed variables have ranges.
+    when Read then { range: analysis.ranges[expression.variable] else UNKNOWN, nan_free: true }
+    when Unary
+      if expression.operator != '-' or not is_kind(expression.type, 'Float')
+        return unknown_found(analysis, expression)
+      operand := found_of(analysis, expression.operand)
+      { nonnegative, nonpositive, bound } := operand.range
+      {
+        range: { bound, nonnegative: nonpositive, nonpositive: nonnegative }
+        nan_free: operand.nan_free
+      }
+    when Operate then operation_found(analysis, expression)
+    when Call
+      return unknown_found(analysis, expression) unless is_integer_to_float(expression)
+      found_of analysis, expression.arguments[0]
+
+      # Every integer type's values are of magnitude at most 2^64, which the largest UInt64,
+      # 2^64 less 1, is nearest as a Float.
+      {
+        range: { nonnegative: false, nonpositive: false, bound: 18446744073709551616.0 }
+        nan_free: true
+      }
+    # Straight code, whose statements run in order.
+    when Do
+      analyze_block analysis, expression.block
+      FREE
+    when If then if_found(analysis, expression)
+    else
+      # Blocks of other kinds, as a try's and a body put in place, may run in any part: the
+      # variables that they assign are known in none.
+      found_of analysis, child for child in children_of(expression)
+      blocks := blocks_of(expression)
+      for block in blocks
+        forget analysis, assigned_in_block(block)
+      for block in blocks
+        kept analysis, -> analyze_block(analysis, block)
+      FREE
+
+# An if, whose then block runs where its condition holds, which narrows the ranges there: the
+# variables that either block assigns are known after it in neither.
+if_found := (analysis: Analysis, expression: If) ->
+  found_of analysis, expression.condition
+  narrowed analysis, expression.condition, -> analyze_block(analysis, expression.then_block)
+  kept analysis, -> analyze_block(analysis, expression.else_block)
+  forget analysis, assigned_in_block(expression.then_block)
+  forget analysis, assigned_in_block(expression.else_block)
+  FREE
+
+unknown_found := (analysis: Analysis, expression: Expr) ->
+  found_of analysis, child for child in children_of(expression)
+  FREE
+
+constant_found := (constant: Constant): Found ->
+  return FREE unless is_kind(constant.type, 'Float')
+  value := constant.text.parse_float() else return FREE
+  { range: constant_range(value), nan_free: true }
+
+constant_range := (value: Float) ->
+  FloatRange(nonnegative: value >= 0.0, nonpositive: value <= 0.0, bound: abs(value))
+
+# `n.to_float()` of an integer of any integer type, which is finite.
+is_integer_to_float := (call: Call) ->
+  callee := call.callee as BuiltinCallee else return false
+  callee.source.member == INTEGER_TO_FLOAT
+
+operation_found := (analysis: Analysis, operation: Operate): Found ->
+  left := found_of(analysis, operation.left)
+  right := found_of(analysis, operation.right)
+  return FREE unless is_kind(operation.type, 'Float')
+
+  # An operation whose range is not followed may give a NaN.
+  (range, nan_free) :=
+    ranged(operation, left.range, right.range) else return { range: UNKNOWN, nan_free: false }
+  whole := nan_free and left.nan_free and right.nan_free
+  analysis.found.alone.add operation if nan_free
+  analysis.found.whole.add operation if whole
+  { range, nan_free: whole }
+
+# The range of `+ - * /` of the ranges, and whether it can give no NaN, which takes an infinity
+# less an infinity of the same sign, zero times an infinity, or zero, or an infinity, divided by
+# one.
+ranged := (operation: Operate, left: FloatRange, right: FloatRange): (FloatRange, Bool)? ->
+  case operation.operator
+    when '+' then (sum(left, right), finite(left) or finite(right) or same_sign(left, right))
+    when '-'
+      negated := negation(right)
+      (sum(left, negated), finite(left) or finite(right) or same_sign(left, negated))
+    when '*'
+      if is_square(operation)
+        return ({ nonnegative: true, nonpositive: false, bound: product_bound(left, left) }, true)
+      (product(left, right), finite(left) and finite(right))
+    when '/' then quotient(left, constant_of(operation.right))
+    else nil
+
+finite := (range: FloatRange) -> range.bound < INFINITY
+
+# Both of one sign, so that two infinities are of one sign too and add up to one.
+same_sign := (left: FloatRange, right: FloatRange) ->
+  (left.nonnegative and right.nonnegative) or (left.nonpositive and right.nonpositive)
+
+negation := (range: FloatRange) ->
+  FloatRange(range..., nonnegative: range.nonpositive, nonpositive: range.nonnegative)
+
+sum := (left: FloatRange, right: FloatRange) ->
+  bound :=
+    if finite(left) and finite(right)
+      left.bound + right.bound
+    else
+      INFINITY
+  FloatRange(
+    bound
+    nonnegative: left.nonnegative and right.nonnegative
+    nonpositive: left.nonpositive and right.nonpositive
+  )
+
+product := (left: FloatRange, right: FloatRange) ->
+  nonnegative := same_sign(left, right)
+  nonpositive :=
+    (left.nonnegative and right.nonpositive) or (left.nonpositive and right.nonnegative)
+  FloatRange(nonnegative, nonpositive, bound: product_bound(left, right))
+
+# The bounds multiplied, where both are finite, as an infinity times 0 has no bound.
+product_bound := (left: FloatRange, right: FloatRange) ->
+  if finite(left) and finite(right)
+    left.bound * right.bound
+  else
+    INFINITY
+
+# Only a division by a constant other than 0 is followed, which gives no NaN: a range tells no
+# least magnitude, so that a divisor of any other range may be 0.
+quotient := (left: FloatRange, divisor: Float?): (FloatRange, Bool)? ->
+  constant := divisor else return nil
+  return nil if constant == 0.0
+  bound := finite(left) then left.bound / abs(constant) else INFINITY
+  range := product(left, constant_range(constant))
+  ({ range..., bound }, true)
+
+# `x * x` of one Float variable, which is at least 0 whatever x is.
+is_square := (operation: Operate) ->
+  return false if operation.operator != '*'
+  left := operation.left as Read else return false
+  right := operation.right as Read else return false
+  left.variable == right.variable
+
+constant_of := (expression: Expr) ->
+  constant := expression as Constant else return nil
+  return nil unless is_kind(constant.type, 'Float')
+  constant.text.parse_float()
+
+# Runs `body` with the ranges narrowed by the condition, which holds there, and then restores them.
+narrowed := (analysis: Analysis, condition: Expr, body: () -> Found) ->
+  kept analysis, ->
+    narrow analysis, condition
+    body()
+
+# Runs `body`, after which the ranges are what they were before it.
+kept := (analysis: Analysis, body: () -> Found) ->
+  before := analysis.ranges.to_array()
+  body()
+  analysis.ranges = Map(before)
+
+# Narrows the ranges of the variables by the condition, which holds: each comparison of an
+# expression with a constant that `and` joins, an if whose else gives false. A block's value, as a
+# range's test is lowered to, sees through the variables that the block declares for what they read
+# or for constants.
+narrow := (analysis: Analysis, condition: Expr) -> narrow_through(analysis, condition, Map())
+
+narrow_through := (analysis: Analysis, condition: Expr, aliases: Map<Var, Expr>): void ->
+  case condition
+    # Only a block of no statements but such declarations, which change no variable.
+    when Do
+      { block } := condition
+      return unless block.statements.all((statement) -> statement is Let)
+      for statement in block.statements
+        { variable, value } := statement as Let else continue
+        if value is Read | Constant
+          aliases[variable] = resolved(value, aliases)
+      if value := block.value
+        narrow_through analysis, value, aliases
+    when If
+      return unless is_false(condition.else_block)
+      narrow_through analysis, condition.condition, aliases
+      if value := condition.then_block.value
+        narrow_through analysis, value, aliases
+    when Operate
+      { operator } := condition
+      left := resolved(condition.left, aliases)
+      right := resolved(condition.right, aliases)
+      if constant := constant_of(right)
+        narrow_comparison analysis, operator, left, constant
+      else if constant := constant_of(left)
+        narrow_comparison analysis, MIRRORED[operator] else '', right, constant
+    else pass
+
+# What a variable that a block declares stands for.
+resolved := (expression: Expr, aliases: Map<Var, Expr>): Expr ->
+  read := expression as Read else return expression
+  aliases[read.variable] else expression
+
+is_false := (block: Block) ->
+  return false unless block.statements.is_empty()
+  constant := block.value as Constant else return false
+  constant.text == 'false'
+
+# The comparison read from the other side.
+MIRRORED := { '<': '>', '<=': '>=', '>': '<', '>=': '<=' }
+
+# `e <= c` or `e < c` bounds an e that is at least 0 by c, and `e >= c` or `e > c` for a c of at
+# least 0 makes e at least 0, if e is a followed variable.
+narrow_comparison := (analysis: Analysis, operator: String, expression: Expr, constant: Float) ->
+  return unless is_kind(expression.type, 'Float')
+  if operator in ['<=', '<']
+    bound_by analysis, expression, constant
+  else if operator in ['>=', '>'] and constant >= 0.0
+    variable := followed(expression) else return
+    range := analysis.ranges[variable] else UNKNOWN
+    analysis.ranges[variable] = { range..., nonnegative: true }
+
+# Bounds an expression that is at least 0, and at most the constant, through what it is made of:
+# a followed variable, a sum of two such, each at most the sum, which rounds to no less than either,
+# and a square, whose root is at most the constant plus 1, as the square may have rounded down.
+bound_by := (analysis: Analysis, expression: Expr, constant: Float): void ->
+  return if constant >= INFINITY or constant < 0.0
+  if variable := followed(expression)
+    range := analysis.ranges[variable] else UNKNOWN
+    return unless range.nonnegative
+    analysis.ranges[variable] = { range..., bound: min(range.bound, constant) }
+    return
+  operation := expression as Operate else return
+  { left, right } := operation
+  if operation.operator == '+' and is_nonnegative(analysis, left) and is_nonnegative(
+    analysis, right
+  )
+    bound_by analysis, left, constant
+    bound_by analysis, right, constant
+  else if is_square(operation)
+    variable := followed(left) else return
+    range := analysis.ranges[variable] else UNKNOWN
+    analysis.ranges[variable] = { range..., bound: min(range.bound, constant + 1.0) }
+
+is_nonnegative := (analysis: Analysis, expression: Expr) ->
+  operation := expression as Operate?
+  return true if operation and is_square(operation)
+  variable := followed(expression) else return false
+  (analysis.ranges[variable] else UNKNOWN).nonnegative
+
+# The variable that the expression reads, if it is followed.
+followed := (expression: Expr): Var? ->
+  read := expression as Read else return nil
+  is_followed(read.variable) then read.variable
+
+# A Float variable of the function, which no closure shares, so that no call changes it, and not a
+# top-level value, which a call may assign.
+is_followed := (variable: Var) ->
+  not variable.shared and variable.global == nil and is_kind(variable.type, 'Float')
+
+follow := (analysis: Analysis, variable: Var, range: FloatRange) ->
+  analysis.ranges[variable] = range if is_followed(variable)
+
+forget := (analysis: Analysis, variables: Var[]) ->
+  analysis.ranges.remove variable for variable in variables
+
+# The variables that the block assigns, at any depth.
+assigned_in_block := (block: Block): Var[] ->
+  assigned: Var[]
+  each_statement block, (statement) ->
+    assign := statement as Assign else return
+    target := assign.target as Read else return
+    assigned.push target.variable
+  assigned
+
+assigned_in := (expression: Expr): Var[] ->
+  assigned_in_block(Block(statements: [], value: expression))

@@ -169,7 +169,21 @@ No `Float` or `Float32` is NaN (see [the reference](../reference/types.md)), so 
 - **Trees.** A tree of `+ - * /` and negations, of locals, the fields of classes and structs read through them or `@`, literals, and calls that give a float, checks only its root (`is_tree`). A NaN in it, which each operation gives for a NaN operand, is a NaN at the root, which is in the same `try`s as the operation. The error is the same, reported where the tree is rather than where its operation is, after the calls in it, which check their arguments as they are called.
 - **Compound assignments.** `x += e`, `-=`, `*=` and `/=` of a `Float` or `Float32` are a tree too: its root is the combining operation, so that `e`, a tree, checks none of its own. The target keeps its value when it throws.
 
-The codegen before Core also deferred the check of a `const` whose value is such a tree to where it was read, batched the checks of float field writes, and left out those that the ranges of a body's Floats showed to give no NaN; the floats pass is to do so again, within what [the reference](../reference/types.md#where-nan-is-checked) allows.
+The codegen before Core also deferred the check of a `const` whose value is such a tree to where it was read, and batched the checks of float field writes; the floats pass is to do so again, within what [the reference](../reference/types.md#where-nan-is-checked) allows.
+
+### Ranges
+
+An operation that would check its result, a tree's root or one of no tree, checks none where the ranges of the body's Floats show that it gives no NaN (`compiler/core/float_ranges.lerta`). A root needs this shown with its operands, which check none; an operation of no tree needs it alone, as its operands check theirs. The ranges are found before the body is emitted.
+
+- What is known of each Float variable: whether it is at least 0 or at most 0, and a bound of its magnitude, computed with the operations' own rounding, which is monotonic, so that the bound holds.
+- `x * x` of one variable is at least 0.
+- A sum gives no NaN where either term is finite or both are of one sign; a product where both are finite; a division where it divides by a constant other than 0.
+- A condition that holds narrows by its comparisons with constants, which `and` joins: that of an `if` or a `while`, for its block, and the left of `and`, for its right. A range's test, `e in a..=b`, which lowering makes a block of `let`s and comparisons, narrows as `e >= a and e <= b` does.
+  - `e <= c` bounds an `e` of at least 0 by `c`: through a sum of such terms, each of which is at most the sum, and a square, whose root is at most `c + 1`.
+- To stay sound simply:
+  - only the variables that no closure shares are followed, so that no call changes them, and not top-level values, which their functions may assign;
+  - a loop forgets what it assigns, from its start, and so does an `if` after it; a `try`, and a body put in place, forget what any of their blocks assigns, from their start;
+  - a `Float32` is not followed, as its operations round in 32 bits, which a bound computed as a double may fall short of.
 
 ## Maps
 

@@ -3,6 +3,7 @@
 # docs/internals/representation.md#nan-checks). With `--eager-nan-checks` it marks nothing.
 import ProgramWide from '../checker/shared'
 import Assign, Block, Call, Constant, Expr, Field, Operate, Read, Statement, Unary from './core'
+import nan_free_operations, NanFree from './float_ranges'
 import plain_field from './ownership'
 import each_statement, map_all_in_block from './walk'
 import is_float from '../types'
@@ -11,6 +12,18 @@ export mark_floats := (program: ProgramWide, block: Block, eager: Bool) ->
   return if eager
   map_all_in_block block, (expression) -> marked(program, expression)
   each_statement block, (statement) -> mark_assignment(program, statement)
+  nan_free := nan_free_operations(block)
+  map_all_in_block block, (expression) -> free_of_nan(program, expression, nan_free)
+
+# An operation that would check its result checks none where the ranges of the body's Floats show
+# that it gives no NaN (see nan_free_operations): a tree's root with its operands, which check none,
+# and an operation of no tree alone, as its operands check theirs.
+free_of_nan := (program: ProgramWide, expression: Expr, nan_free: NanFree): Expr ->
+  operation := expression as Operate else return expression
+  return expression unless operation.checks
+  safe := is_tree(program, operation) then nan_free.whole else nan_free.alone
+  operation.checks = false if operation in safe
+  expression
 
 # The expression, the root of its tree marked to check alone.
 marked := (program: ProgramWide, expression: Expr): Expr ->
