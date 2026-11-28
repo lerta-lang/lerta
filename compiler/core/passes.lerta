@@ -4,7 +4,8 @@ import Expression, FunctionLiteral, Parameter, Statement from '../ast'
 import NodeFacts, ProgramWide from '../checker/shared'
 import lower_computed_value, lower_function from '../lower/lower'
 import lower_top_level from '../lower/statement'
-import Block, Function from './core'
+import Block, Function, Var from './core'
+import read_fields_once from './fields'
 import inline from './inline'
 import mark_floats from './floats'
 import mark_ownership from './ownership'
@@ -43,16 +44,25 @@ export core_top_level := (
   passed_block(program, facts, place, lowered, suspends)
 
 passed := (program: ProgramWide, facts: NodeFacts, place: Place, function: Function) ->
-  passed_block program, facts, place, function.body, function.yields or function.settles
+  { body, this } := function
+  passed_block program, facts, place, body, function.yields or function.settles, this
   function
 
-# Runs the passes, in order, on the block, a function's body or the top-level code, lowered with the
-# facts, at the place, whose code `suspends` where it yields or awaits. No pass after the floats
-# pass adds or takes away statements, which would break its batches (see Assign.batch_length).
+# Runs the passes, in order, on the block, a function's body, of `this` if it is a method's, or the
+# top-level code, lowered with the facts, at the place, whose code `suspends` where it yields or
+# awaits. No pass after the floats pass adds or takes away statements, which would break its batches
+# (see Assign.batch_length).
 passed_block := (
-  program: ProgramWide, facts: NodeFacts, place: Place, block: Block, suspends: Bool
+  program: ProgramWide
+  facts: NodeFacts
+  place: Place
+  block: Block
+  suspends: Bool
+  this: Var? = nil
 ) ->
   inline program, facts, place, block
+  if this
+    read_fields_once program, block, this
   mark_floats program, block, place.eager_nan_checks, suspends
   mark_ownership program, block, suspends
   block

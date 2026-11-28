@@ -208,10 +208,11 @@ is_borrowable := (program: ProgramWide, operand: Expr, assigned: Var[]?, in_plac
     # A field that its read takes out is not borrowed, as the codegen before Core borrowed none;
     # borrowing it is left to the tuning of stage 5.
     when Field
-      field := plain_field(program, operand) else return false
-      object_type := operand.object.type as ObjectType!
       keeps :=
-        in_place or not field.mutable or not is_assigned_field(program, object_type, operand.name)
+        if in_place
+          plain_field(program, operand) != nil
+        else
+          keeps_value program, operand
       keeps and is_borrowable(program, operand.object, assigned, in_place)
     when Item
       return false if operand.default != nil
@@ -235,6 +236,13 @@ keeps_variable := (variable: Var, assigned: Var[]?) ->
   return true unless variable.mutable
   return false if variable.shared or variable.global != nil
   assigned != nil and variable not in assigned
+
+# Whether the read is of a field of a class or a struct, read as it is held (see plain_field), that
+# keeps its value as long as its object lives: a const, or a var that no assignment changes.
+export keeps_value := (program: ProgramWide, field: Field) ->
+  info := plain_field(program, field) else return false
+  object_type := field.object.type as ObjectType!
+  not info.mutable or not is_assigned_field(program, object_type, field.name)
 
 # The field of a class or a struct that the read reads as it is held: not weak, nor narrowed to a
 # member of a union in a box, which the read takes out.

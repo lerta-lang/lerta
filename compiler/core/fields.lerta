@@ -1,0 +1,47 @@
+# The fields pass: reads each field of `@` that a loop of the function pushes to, and that keeps its
+# value, once at the start of the function, into a const that its reads read instead. LLVM reads
+# such a field again after each push, which may grow the array through a call it cannot see into.
+import ProgramWide from '../checker/shared'
+import Block, BuiltinCallee, Call, Expr, Field, Let, Read, Var from './core'
+import keeps_value from './ownership'
+import each_statement, map_all_in_block, statement_blocks from './walk'
+
+export read_fields_once := (program: ProgramWide, block: Block, this: Var) ->
+  pushed := pushed_in_loops(block, this)
+  held: Map<String, Var>
+  lets: Let[]
+  map_all_in_block block, (expression) ->
+    field := expression as Field else return expression
+    return expression if not is_this(field.object, this) or field.name not in pushed
+    return expression unless keeps_value(program, field)
+    variable := held.get_or_add(field.name, -> held_in(lets, field, this))
+    Read(variable, type: field.type, position: field.position)
+  block.statements.insert i, let for let at i in lets
+
+# A new const that holds the field of `@`, which a new Let in `lets` reads.
+held_in := (lets: Let[], field: Field, this: Var) ->
+  { name, declared } := field
+  variable := Var(name: "@#{name}", type: declared)
+  object := Read(variable: this, type: this.type)
+  lets.push Let(variable, value: Field(object, name, declared, type: declared))
+  variable
+
+# The names of the fields of `@` that the block pushes to in a loop. A push is the one way of
+# growing an array generated in place; the others, as `append` and `insert`, are methods of std,
+# after whose calls LLVM reads fields again anyway, unless it inlines them. Any other field is read
+# where it is: reading first all that loops read took 0.7% more instructions of bench/regex, as its
+# search reads many fields, then held in registers or on the stack, each time it is called.
+pushed_in_loops := (block: Block, this: Var) ->
+  names: Set<String>
+  note := (expression: Expr) ->
+    call := expression as Call else return expression
+    callee := call.callee as BuiltinCallee else return expression
+    return expression if callee.source.member != ARRAY_PUSH
+    field := call.arguments[0] as Field else return expression
+    names.add field.name if is_this(field.object, this)
+    expression
+  each_statement block, (statement) ->
+    map_all_in_block body, note for body in statement_blocks(statement)
+  names
+
+is_this := (object: Expr, this: Var) -> (object as Read?)?.variable == this

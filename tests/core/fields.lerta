@@ -1,0 +1,92 @@
+# The fields of `@` that the fields pass reads once, at the start of a method, which dump-core
+# prints (see tests/cli/dump_core_fields.args), and the tests below run.
+import describe, run_tests, test from '../lib/test'
+
+class Stack
+  items: Int[] = []
+  others: Int[] = []
+  maybe: Int[]? = []
+
+  # Pushes to `items` in a loop, which is read once; `others`, pushed to outside of a loop, is read
+  # where it is.
+  fill := (n: Int) ->
+    @items.push i for i in 0..n
+    @others.push n
+    @items.length + @others.length
+
+  # A loop of a literal is a function of its own, whose `@` is the literal's capture.
+  filled_later := (n: Int) ->
+    fill := -> @items.push i for i in 0..n
+    fill()
+    @items.length
+
+  # Pushes while it yields, from a frame of its own.
+  each_filled := (n: Int) ->
+    for i in 0..n
+      @items.push i
+      yield @items.length
+
+  # Read before its loop and in an `if` of a nested loop, by one const; and an optional field,
+  # narrowed where it is pushed to.
+  nested := (n: Int) ->
+    before := @items.length
+    for i in 0..n
+      for j in 0..n
+        @items.push j if i == j
+        @maybe.push i if @maybe
+    before + @items.length + (@maybe?.length else 0)
+
+# A const field, read once, and a push outside of a loop, in an `if`, which leaves its field read
+# where it is.
+class Kept
+  args
+    items: Int[]
+
+  fill := (n: Int) ->
+    @items.push i for i in 0..n
+    @items.length
+
+  once := (pushed: Bool) ->
+    @items.push 9 if pushed
+    @items.length
+
+class Held
+  args
+    var parts: String[]
+
+  # A field that the program assigns is read where it is, as a push may run after it changes.
+  grow := (n: Int) ->
+    for i in 0..n
+      @parts.push "#{i}"
+      @parts = [@parts.join()] if @parts.length == 3
+    @parts
+
+describe 'a field pushed to in a loop', ->
+  test 'is read once, and holds what the loop pushed', ->
+    stack := Stack()
+    assert stack.fill(3) == 4
+    assert stack.fill(2) == 7
+    assert stack.items == [0, 1, 2, 0, 1]
+    assert stack.others == [3, 2]
+
+  test 'in a literal or a function that yields, gives what it gives', ->
+    stack := Stack()
+    assert stack.filled_later(2) == 2
+    assert [n for n in stack.each_filled(2)] == [3, 4]
+
+  test 'in an `if` of a nested loop, read before it too or narrowed, gives what it pushed', ->
+    stack := Stack()
+    assert stack.nested(2) == 6
+    assert stack.items == [0, 1]
+    assert stack.maybe == [0, 0, 1, 1]
+
+  test 'of a const field, or outside of a loop, gives what it pushed', ->
+    kept := Kept([])
+    assert kept.fill(2) == 2
+    assert kept.once(true) == 3
+    assert kept.items == [0, 1, 9]
+
+  test 'that the program assigns is read after each change', ->
+    assert Held(['a']).grow(4) == ['a0123']
+
+await run_tests()
