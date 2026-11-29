@@ -1,10 +1,9 @@
 # Emits calls and constructions in Core (see emit).
 import
-  BuiltinCallee, Call, CodableCallee, Construct, ExternCallee, Expr, FunctionCallee, InstanceCallee,
-  MethodCallee, ParseCallee, ValueCallee
+  Argument, BuiltinCallee, Call, CodableCallee, Construct, ExternCallee, Expr, FunctionCallee,
+  InstanceCallee, MethodCallee, ParseCallee, ValueCallee
 from '../core/core'
-import emit_decode from './decode'
-import emit_encode from './encode'
+import decode_symbol, encode_symbol from './derived'
 import emit_parse from './enum'
 import info_of, is_argument from '../checker/object_types'
 import BuiltinMethod from '../checker/builtins'
@@ -22,10 +21,10 @@ import Generator from './generator'
 import emit_exception_check from './exceptions'
 import IrBuilder from './ir_builder'
 import constructor_symbol, instance_symbol, ir_type from './lerta_ir'
-import emit_as_caller, nil_constant from './optional'
+import emit_as_caller, emit_unwrap, nil_constant from './optional'
 import function_reference_symbol from './references'
 import emit_runtime_call from './runtime_calls'
-import is_kind, ObjectType, Type from '../types'
+import is_kind, ObjectType, OptionalType, Type from '../types'
 
 # A call typed `never` does not come back to the code after it.
 export emit_call := (e: Emitter, call: Call) ->
@@ -87,9 +86,22 @@ call_callee := (g: Generator, call: Call, callee: ReadingCallee, operands: Strin
       { program } := g.code
       case callee.direction
         when ENCODE
-          emit_encode ir, program, coder_type, operands[0], operands[1], callee.type
+          symbol := encode_symbol(g, coder_type, callee.type)
+          coder := "#{ir_type(program, coder_type)} #{operands[0]}"
+          args := "#{coder}, #{ir_type(program, callee.type)} #{operands[1]}"
+          ir.emit "call void #{symbol}(#{args})"
           ''
-        when DECODE then emit_decode(ir, program, coder_type, operands[0], callee.type)
+        when DECODE
+          symbol := decode_symbol(g, coder_type, callee.type)
+          coder := "#{ir_type(program, coder_type)} #{operands[0]}"
+          ir.assign("call #{ir_type(program, callee.type)} #{symbol}(#{coder})")
+
+# The operand of the argument, as the field's type: one with a flag of whether it is given holds a
+# field that is not optional as the field's type made optional, and is taken out of it; where it is
+# not given it is nil, whose value holds nothing that the constructor would release.
+passed := (ir: IrBuilder, argument: Argument?, operand: String, field_type: Type) ->
+  return operand unless argument?.given and field_type is not OptionalType
+  emit_unwrap(ir, operand, argument!.value.type)
 
 # Calls a function written in Lerta by its symbol, or the entry that computes the defaults of the
 # arguments left out.
@@ -164,23 +176,35 @@ export emit_construct := (e: Emitter, construct: Construct) ->
   ir := g.ir
   type := construct.type as ObjectType!
   info := info_of(ir.program, type)
-  values := [argument.value for argument in construct.arguments]
-  object := taking_all(e, values, (operands) ->
-    given := Map(
-      [
-        for argument at i in construct.arguments
-          (argument.name, operands[i])
-      ]
-    )
+
+  # Each value is evaluated before whether it is given, as the walk of Core goes through them.
+  parts: Expr[]
+  for argument in construct.arguments
+    parts.push argument.value
+    parts.push given if given := argument.given
+  object := taking_all(e, parts, (operands) ->
+    var next = 0
+    taken := ->
+      next += 1
+      operands[next - 1]
+    arguments: Map<String, Argument>
+    given: Map<String, String>
+    flags: Map<String, String>
+    for argument in construct.arguments
+      arguments[argument.name] = argument
+      given[argument.name] = taken()
+      flags[argument.name] = taken() if argument.given
     args: String[]
     for field in info.fields
       continue unless is_argument(field)
       field_type := field.type!
-      operand := given[field.name.name]
+      { name } := field.name
       left_out := ->
         field.has_default then 'zeroinitializer' else nil_constant(ir.program, field_type)
-      args.push "#{ir_type(ir.program, field_type)} #{operand else left_out()}"
-      args.push "i1 #{operand != nil}" if field.has_default
+      operand := given[name] else left_out()
+      args.push
+        "#{ir_type(ir.program, field_type)} #{passed(ir, arguments[name], operand, field_type)}"
+      args.push "i1 #{flags[name] else "#{given[name] != nil}"}" if field.has_default
     ir.assign("call #{ir_type(ir.program, type)} #{constructor_symbol(type)}(#{args.join(', ')})")
   )
   emit_exception_check g

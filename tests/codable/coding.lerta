@@ -29,6 +29,14 @@ struct Line
   from: Spot
   to: Spot
 
+# Defaults of a value type, a tuple and a union in a box, which a decoder may leave out.
+class Defaults
+  args
+    at: Spot = { x: 1, y: 2 }
+    pair := (3, true)
+    either: Int | Spot = Spot(x: 4, y: 5)
+    maybe: Int? = 6
+
 # What the encoder is given, as Trace writes it. Top-level, as only those can be generic so far.
 encoded := <T: Codable>(value: T) ->
   trace := Trace()
@@ -103,6 +111,34 @@ describe 'decode', ->
     assert
       decoded<(Int | Point)[]>('[ int:1 { field:x int:3 } ]') ==
         '[ int:1 { field:x int:3 field:label nil field:color member:Color.RED } ]'
+
+  test 'reads defaults of value types and of a union in a box, given or left out', ->
+    spot := '{ field:x int:1 field:y int:2 }'
+    either := '{ field:x int:4 field:y int:5 }'
+    pair := '(2 int:3 bool:true )'
+    left_out := "{ field:at #{spot} field:pair #{pair} field:either #{either} field:maybe int:6 }"
+    assert decoded<Defaults>('{ }') == left_out
+    other := '{ field:x int:6 field:y int:7 }'
+    given :=
+      "{ field:at #{other} field:pair (2 int:8 bool:false ) field:either int:9 field:maybe nil }"
+    assert decoded<Defaults>(given) == given
+
+  # The defaults read so far, and the value that a key given twice held first, are released.
+  test 'reads a key twice and fails after a default, releasing what it read', ->
+    twice := 'map{ key:a [ string:x ] key:a [ string:y ] }'
+    assert decoded<Map<String, String[]>>(twice) == 'map{ key:a [ string:y ] }'
+    bad := '{ field:at { field:x int:6 field:y int:7 } field:either member:Color.RED }'
+    assert decoded<Defaults>(bad) == 'error: expected Spot | Int, found member:Color.RED'
+
+  test 'reads integers of other types to their limits', ->
+    assert decoded<(Int8, Int8)>('(2 int:-128 int:127 )') == '(2 int:-128 int:127 )'
+    assert decoded<Byte>('int:256') == 'error: expected a Byte, found 256'
+
+  test 'reads entries of enum keys and optional values', ->
+    entries := 'entries[ entry( member:Color.RED : nil ) entry( member:Color.GREEN : int:2 ) ]'
+    assert decoded<Map<Color, Int?>>(entries) == entries
+    twice := 'entries[ entry( member:Color.RED : nil ) entry( member:Color.RED : int:2 ) ]'
+    assert decoded<Map<Color, Int?>>(twice) == 'error: the same as one before'
 
   test 'reads unions, optionals, Chars and other numbers', ->
     assert decoded<(Int | String)[]>('[ int:1 string:one ]') == '[ int:1 string:one ]'

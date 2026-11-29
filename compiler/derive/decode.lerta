@@ -1,0 +1,329 @@
+# The function that reads values of a type through a Decoder, of its type, as Core (see
+# std:codable), which gives the value owned: it calls the decoder's methods directly, and reads a
+# part that has a function of its own by a call of it (see is_inline), through which a type that
+# holds itself is read by a recursive call. What the function holds, and what a method's exception
+# releases, are Core's.
+import BuiltinMethod, builtin_method from '../checker/builtins'
+import codable_kind from '../checker/codable'
+import OwnMethod from '../checker/methods'
+import info_of, is_argument from '../checker/object_types'
+import ProgramWide from '../checker/shared'
+import is_boxed_member from '../checker/value_layout'
+import
+  Argument, Assign, Block, BuiltinCallee, Call, CodableCallee, Constant, Construct, Convert,
+  ConvertKind, Discard, Do, Expr, Function, If, Item, Let, MakeArray, MakeMap, MakeValues,
+  MethodCallee, Nil, Operate, ParseCallee, Present, Read, Statement, Text, Unary, Unwrap, Var, While
+from '../core/core'
+import is_inline, map_shape, MAP, SCALARS, SET from './codable'
+import
+  ArrayType, bool_type, EnumType, format_type, FunctionType, int_type, integer_range, kind_of,
+  MapType, never_type, ObjectType, optional_type, OptionalType, RecordType, string_type, TupleType,
+  Type, UnionType, void_type
+from '../types'
+
+# The function of the decoder's type giving a value of the type: `(decoder) -> T`.
+export decode_function := (program: ProgramWide, coder: ObjectType, type: Type) ->
+  reader := Var(name: 'decoder', type: coder)
+  d := Decoding(program, coder, reader)
+  statements: Statement[]
+  value := d.read_parts(statements, type)
+  Function(
+    type: { params: [coder], result: type }
+    this: nil
+    params: [reader]
+    captures: []
+    itself: nil
+    body: Block(statements, value)
+    settles: false
+    yields: false
+    held_this: nil
+  )
+
+# A field read from a record's key, into a var of its own, with whether its key was given: a field
+# with a default, or of an optional type, may be left out. A var of a type that is not optional
+# holds nil until its key is read; that of a required field is read as of the field's type once
+# its key is known to be given.
+struct FieldToRead
+  name: String
+  type: Type
+  has_default: Bool
+  value: Var
+  given: Var
+
+class Decoding
+  args
+    program: ProgramWide
+    coder: ObjectType
+    reader: Var
+
+  # A value of the type, read with the statements put in `out` first.
+  read_parts := (out: Statement[], type: Type): Expr ->
+    case type
+      when ArrayType then @read_array(out, type)
+      when MapType then @read_map(out, type)
+      when TupleType then @read_tuple(out, type)
+      when RecordType, ObjectType then @read_fields(out, type)
+      when UnionType then @read_union(out, type)
+      else @read(out, type)
+
+  # The value, inline or by the function of its type.
+  read := (out: Statement[], type: Type): Expr ->
+    unless is_inline(type)
+      callee := CodableCallee(type, direction: DECODE)
+      return Call(callee, type, arguments: [@decoder()])
+    case type
+      when OptionalType
+        inner: Statement[]
+        read := @read(inner, type.inner)
+        present := Block(statements: inner, value: Convert(type, kind: WRAP, value: read))
+        absent := Block(statements: [], value: Nil(type))
+        condition := @call('read_nil', [], [], bool_type)
+        If(type, condition, then_block: absent, else_block: present)
+      when EnumType then @read_member(out, type)
+      else
+        return @call(scalar.read, [], [], scalar.type) if scalar := SCALARS[kind_of(type)]
+        @read_integer(type)
+
+  # An integer of a type that SCALARS has not, read as an Int in the type's range.
+  read_integer := (type: Type): Expr ->
+    { least, most } := integer_range(type)
+    name := format_type(type)
+    article := name.starts_with('I') then 'an' else 'a'
+    args: Expr[] = [@text("#{article} #{name}"), @int(least), @int(most)]
+    word := @call('read_integer', args, [string_type, int_type, int_type], int_type)
+    return word if kind_of(type) == 'Int'
+
+    # The conversion gives nil where the Int is out of the type's range, which the decoder has
+    # ruled out.
+    Unwrap(type, value: @builtin(word, "to_#{name.to_lower()}"))
+
+  # The member that the name read names.
+  read_member := (out: Statement[], type: EnumType) ->
+    enum_name := @text(format_type(type))
+    text := @held(out, @call('read_member', [enum_name], [string_type], string_type))
+    optional := optional_type(type)
+    member :=
+      @held(out, Call(callee: ParseCallee(type), arguments: [@read_var(text)], type: optional))
+    params: Type[] = [string_type, string_type]
+    fail := @call('fail_member', [enum_name, @read_var(text)], params, never_type)
+    out.push
+      @only_if(@negated(Present(value: @read_var(member), type: bool_type)), [@discard(fail)])
+    Read(type, variable: member)
+
+  # The array, which the function holds while it reads the items.
+  read_array := (out: Statement[], type: ArrayType) ->
+    array := @held(out, MakeArray(type, items: []))
+    out.push @discard(@call('begin_array', [], [], void_type))
+    body: Statement[]
+    item := @read(body, type.element)
+    body.push @discard(@builtin_call(@read_var(array), 'push', [item], void_type))
+    out.push
+      While(
+        condition: @call('next_item', [], [], bool_type)
+        body: Block(statements: body, value: nil)
+      )
+    @read_var(array)
+
+  # The map, which the function holds while it reads the items of a set, the keys of String and the
+  # values of a map, or the entries of another map, each of a key and a value (see map_shape). An
+  # item of a set, or a key of another map, that it holds already fails.
+  read_map := (out: Statement[], type: MapType) ->
+    map := @held(out, MakeMap(type, entries: []))
+    shape := map_shape(type)
+    out.push @discard(@call("begin_#{shape}", [], [], void_type))
+    case shape
+      when MAP
+        @for_each_key out, 'read_key', (key, body) ->
+          body.push @set_item(map, key, @read(body, type.value))
+      when SET
+        body: Statement[]
+        item := @held(body, @read(body, type.key))
+        added := @builtin_call(@read_var(map), 'add', [@read_var(item)], bool_type)
+        body.push @only_if(@negated(added), [@discard(@fail_duplicate())])
+        out.push @loop(@call('next_item', [], [], bool_type), body)
+      else
+        body: Statement[]
+        key := @held(body, @read(body, type.key))
+
+        # Whether the map holds the key, whatever its value, which may be nil.
+        source := BuiltinMethod
+          member: SET_CONTAINS
+          type: FunctionType(params: [type.key], result: bool_type)
+        callee := BuiltinCallee(source, name: 'contains', type: source.type)
+        holds := Call(callee, arguments: [@read_var(map), @read_var(key)], type: bool_type)
+        body.push @only_if(holds, [@discard(@fail_duplicate())])
+        body.push @discard(@call('entry_value', [], [], void_type))
+        body.push @set_item(map, @read_var(key), @read(body, type.value))
+        body.push @discard(@call('end_entry', [], [], void_type))
+        out.push @loop(@call('next_entry', [], [], bool_type), body)
+    @read_var(map)
+
+  # The items in their order, which the function holds until it makes the tuple of them.
+  read_tuple := (out: Statement[], type: TupleType) ->
+    count := @int(type.items.length)
+    out.push @discard(@call('begin_tuple', [count], [int_type], void_type))
+    values: Argument[]
+    for item_type at i in type.items
+      out.push @discard(@call('next_tuple_item', [count], [int_type], void_type))
+      item := @held(out, @read(out, item_type))
+      values.push { name: "#{i}", value: @read_var(item) }
+    out.push @discard(@call('end_tuple', [count], [int_type], void_type))
+    MakeValues(type, values)
+
+  # An anonymous struct, or a class or struct, which is constructed as a call of its constructor
+  # does it, of the fields that are its arguments, each with a default given or not.
+  read_fields := (out: Statement[], type: Type): Expr ->
+    fields := @fields_to_read(out, type)
+    out.push @discard(@call('begin_record', [], [], void_type))
+    @for_each_key out, 'read_field', (key, body) -> body.push @read_field_of_key(fields, key)
+    for field in fields
+      continue if field.has_default or field.type is OptionalType
+      fail := @call('fail_missing_field', [@text(field.name)], [string_type], never_type)
+      out.push @only_if(@negated(@read_var(field.given)), [@discard(fail)])
+    arguments := [
+      for field in fields
+        # A field with a default is passed as it is held, nil where its key is not given.
+        value :=
+          Read(variable: field.value, type: field.has_default then field.value.type else field.type)
+        given := field.has_default then @read_var(field.given)
+        Argument(value, given, name: field.name)
+    ]
+    return Construct(type, arguments) if type is ObjectType
+    MakeValues(type, values: arguments)
+
+  fields_to_read := (out: Statement[], type: Type) ->
+    declared: (String, Type, Bool)[] =
+      if object := type as ObjectType?
+        info := info_of(@program, object)
+        [
+          for field in info.fields when is_argument(field)
+            (field.name.name, field.type!, field.has_default)
+        ]
+      else
+        [
+          for field in (type as RecordType!).fields
+            (field.name, field.type, false)
+        ]
+    [
+      for (name, field_type, has_default) in declared
+        held_type := field_type is OptionalType then field_type else optional_type(field_type)
+        value := Var(name, type: held_type, mutable: true)
+        out.push Let(variable: value, value: Nil(held_type))
+        given := Var(name: "#{name} given", type: bool_type, mutable: true)
+        out.push Let(variable: given, value: @bool(false))
+        FieldToRead(name, has_default, value, given, type: field_type)
+    ]
+
+  # Reads the value of the key into the field whose key it is, as the decoder tells, or skips it if
+  # no field has it as its key.
+  read_field_of_key := (fields: FieldToRead[], key: Expr): Statement ->
+    var otherwise: Statement[] = [@discard(@call('skip_value', [], [], void_type))]
+    for field in fields.reversed()
+      read: Statement[]
+      value := @read(read, field.type)
+      held_type := field.value.type
+      wrapped :=
+        if field.type is OptionalType
+          value
+        else
+          Convert(value, type: held_type, kind: WRAP)
+      read.push Assign(target: @read_var(field.value), operator: '=', value: wrapped)
+      read.push Assign(target: @read_var(field.given), operator: '=', value: @bool(true))
+      args: Expr[] = [key, @text(field.name)]
+      matches := @call('is_field', args, [string_type, string_type], bool_type)
+      otherwise = [@branch(matches, read, otherwise)]
+    otherwise[0]
+
+  # Runs `body` with each key of the map or record being read, which the method gives, in a var.
+  for_each_key := (out: Statement[], method: String, body: (Expr, Statement[]) -> void) ->
+    optional := optional_type(string_type)
+    key := Var(name: 'key', type: optional, mutable: true)
+    out.push Let(variable: key, value: Nil(optional))
+    next := Assign(target: @read_var(key), operator: '=', value: @call(method, [], [], optional))
+    more := Do
+      block: Block(statements: [next], value: Present(value: @read_var(key), type: bool_type))
+      type: bool_type
+    statements: Statement[]
+    body Read(variable: key, type: string_type), statements
+    out.push @loop(more, statements)
+
+  # The member that the kind of the value tells (see checker/codable), in its box if it has one.
+  read_union := (out: Statement[], type: UnionType) ->
+    kind := @held(out, @call('peek_kind', [], [], int_type))
+    fail := @call('fail_expected', [@text(format_type(type))], [string_type], never_type)
+    var otherwise: Block = Block(statements: [], value: fail)
+    for member in type.members.reversed()
+      read: Statement[]
+      value := @read(read, member)
+      boxing: ConvertKind = is_boxed_member(@program, member) then BOX else WRAP
+      converted := Convert(type, value, kind: boxing)
+      tested := Operate
+        type: bool_type
+        operator: '=='
+        left: @read_var(kind)
+        right: @int(codable_kind(member)!)
+      otherwise = Block
+        statements: []
+        value: If(
+          type
+          condition: tested
+          then_block: Block(statements: read, value: converted)
+          else_block: otherwise
+        )
+    otherwise.value!
+
+  # A const that holds the value, which the code reads again.
+  held := (out: Statement[], value: Expr) ->
+    variable := Var(name: 'part', type: value.type)
+    out.push Let(variable, value)
+    variable
+
+  read_var := (variable: Var) -> Read(variable, type: variable.type)
+
+  decoder := -> @read_var(@reader)
+
+  # A call of the decoder's method of the name, of the parameters and the result, with the
+  # arguments.
+  call := (name: String, args: Expr[], params: Type[], result: Type) ->
+    type := FunctionType(params, result)
+    source := OwnMethod(receiver: @coder, generic: nil)
+    callee := MethodCallee(source, name, type, instance: nil)
+    Call(callee, arguments: [@decoder(), args...], type: result)
+
+  # A call of the value's builtin method of the name, with the arguments.
+  builtin_call := (value: Expr, name: String, args: Expr[], result: Type) ->
+    source := builtin_method(@program, value.type, name)!
+    callee := BuiltinCallee(source, name, type: source.type)
+    Call(callee, arguments: [value, args...], type: result)
+
+  builtin := (value: Expr, name: String) ->
+    source := builtin_method(@program, value.type, name)!
+    method_type := source.type as FunctionType!
+    callee := BuiltinCallee(source, name, type: method_type)
+    Call(callee, arguments: [value], type: method_type.result)
+
+  set_item := (map: Var, key: Expr, value: Expr): Statement ->
+    target := Item(object: @read_var(map), index: key, default: nil, type: value.type)
+    Assign(target, value, operator: '=')
+
+  fail_duplicate := -> @call('fail_duplicate', [], [], never_type)
+
+  loop := (condition: Expr, body: Statement[]): Statement ->
+    While(condition, body: Block(statements: body, value: nil))
+
+  only_if := (condition: Expr, body: Statement[]): Statement -> @branch(condition, body, [])
+
+  branch := (condition: Expr, chosen: Statement[], otherwise: Statement[]): Statement ->
+    then_block := Block(statements: chosen, value: nil)
+    else_block := Block(statements: otherwise, value: nil)
+    @discard(If(condition, then_block, else_block, type: void_type))
+
+  discard := (value: Expr): Statement -> Discard(value)
+
+  negated := (value: Expr) -> Unary(operator: 'not', operand: value, type: bool_type)
+
+  text := (text: String) -> Text(bytes: text.binary, type: string_type)
+
+  int := (value: Int) -> Constant(text: "#{value}", type: int_type)
+
+  bool := (value: Bool) -> Constant(text: "#{value}", type: bool_type)

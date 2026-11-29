@@ -1,0 +1,254 @@
+# The function that writes values of a type through an Encoder, of its type, as Core (see
+# std:codable): it calls the encoder's methods directly, and writes a part that has a function of
+# its own by a call of it (see is_inline), through which a type that holds itself is written by a
+# recursive call. What the function holds, and what a method's exception releases, are Core's.
+import BuiltinMethod, builtin_method from '../checker/builtins'
+import OwnMethod from '../checker/methods'
+import field_names, part_types from '../checker/object_types'
+import ProgramWide from '../checker/shared'
+import is_value_type from '../checker/value_layout'
+import
+  Block, BuiltinCallee, Call, CodableCallee, Constant, Discard, Expr, Field, For, Function, Holds,
+  If, IterSource, Let, MethodCallee, Present, Read, SequenceSource, Statement, Text, Var
+from '../core/core'
+import is_inline, map_shape, MAP, SCALARS, SET from './codable'
+import
+  ArrayType, bool_type, EnumType, format_type, FunctionType, int_type, kind_of, MapType, ObjectType,
+  OptionalType, RecordType, string_type, TupleType, Type, type_key, UnionType, void_type
+from '../types'
+
+# The function of the encoder's type and the value's: `(encoder, value) -> void`.
+export encode_function := (program: ProgramWide, coder: ObjectType, type: Type) ->
+  writer := Var(name: 'encoder', type: coder)
+  value := Var(type, name: 'value')
+  d := Encoding(program, coder, writer)
+  statements: Statement[]
+  d.write_parts statements, Read(type, variable: value), type
+  Function(
+    type: { params: [coder, type], result: void_type }
+    this: nil
+    params: [writer, value]
+    captures: []
+    itself: nil
+    body: Block(statements, value: nil)
+    settles: false
+    yields: false
+    held_this: nil
+  )
+
+class Encoding
+  args
+    program: ProgramWide
+    coder: ObjectType
+    writer: Var
+
+  # The parts of a value of the type, or the value itself for a type that others write inline.
+  write_parts := (out: Statement[], value: Expr, type: Type) ->
+    case type
+      when ArrayType then @write_array(out, value, type)
+      when MapType then @write_map(out, value, type)
+      when TupleType then @write_tuple(out, value, type)
+      when RecordType, ObjectType then @write_fields(out, value, type)
+      when UnionType then @write_union(out, value, type)
+      else @write(out, value, type)
+
+  # The value, inline or by the function of its type.
+  write := (out: Statement[], value: Expr, type: Type): void ->
+    unless is_inline(type)
+      callee := CodableCallee(type, direction: ENCODE)
+      out.push Discard(Call(callee, arguments: [@encoder(), value], type: void_type))
+      return
+    case type
+      when OptionalType
+        held := @held(out, value, type)
+        present: Statement[]
+        @write present, Read(variable: held, type: type.inner), type.inner
+        absent: Statement[] = [@method('write_nil', [], [])]
+        condition := Present(value: Read(type, variable: held), type: bool_type)
+        out.push @branch(condition, present, absent)
+      when EnumType
+        name := @builtin(value, 'to_string', string_type)
+        args: Expr[] = [Text(bytes: format_type(type).binary, type: string_type), name]
+        out.push @method('write_member', args, [string_type, string_type])
+      else
+        if scalar := SCALARS[kind_of(type)]
+          out.push @method(scalar.write, [value], [type])
+        else
+          out.push @method('write_int', [@builtin(value, 'to_int', int_type)], [int_type])
+
+  write_array := (out: Statement[], array: Expr, type: ArrayType) ->
+    held := @held(out, array, type)
+    may_cycle := leads_to_value_cycle(@program, type.element, Set())
+    @enter out, held if may_cycle
+    out.push @method('begin_array', [], [])
+    item := Var(name: 'item', type: type.element)
+    body: Statement[]
+    body.push @method('next_item', [], [])
+    @write body, Read(variable: item, type: type.element), type.element
+    source := SequenceSource(Read(type, variable: held))
+    out.push
+      For(
+        source
+        variable: item
+        index: nil
+        body: Block(statements: body, value: nil)
+        position: nil
+      )
+    out.push @method('end_array', [], [])
+    out.push @method('leave', [], []) if may_cycle
+
+  # The entries in their order: a set's items, a map's keys of String with their values, or another
+  # map's entries, each of a key and a value (see map_shape).
+  write_map := (out: Statement[], map: Expr, type: MapType) ->
+    shape := map_shape(type)
+    held := @held(out, map, type)
+    may_cycle := [type.key, type.value].any((part) -> leads_to_value_cycle(@program, part, Set()))
+    @enter out, held if may_cycle
+    out.push @method("begin_#{shape}", [], [])
+    entry_type := shape == SET then type.key else TupleType([type.key, type.value])
+    entry := Var(name: 'entry', type: entry_type)
+    read_entry := Read(variable: entry, type: entry_type)
+    part := (index: Int, part_type: Type) ->
+      Field(object: read_entry, name: "#{index}", declared: part_type, type: part_type)
+    body: Statement[]
+    case shape
+      when SET
+        body.push @method('next_item', [], [])
+        @write body, read_entry, type.key
+      when MAP
+        body.push @method('write_key', [part(0, type.key)], [string_type])
+        @write body, part(1, type.value), type.value
+      else
+        body.push @method('next_entry', [], [])
+        @write body, part(0, type.key), type.key
+        body.push @method('entry_value', [], [])
+        @write body, part(1, type.value), type.value
+        body.push @method('end_entry', [], [])
+    iter := @builtin(Read(type, variable: held), 'iter', nil)
+    source := IterSource(iter)
+    out.push
+      For(
+        source
+        variable: entry
+        index: nil
+        body: Block(statements: body, value: nil)
+        position: nil
+      )
+    out.push @method("end_#{shape}", [], [])
+    out.push @method('leave', [], []) if may_cycle
+
+  write_tuple := (out: Statement[], tuple: Expr, type: TupleType) ->
+    held := @held(out, tuple, type)
+    count := Constant(text: "#{type.items.length}", type: int_type, position: nil)
+    out.push @method('begin_tuple', [count], [int_type])
+    for item_type at i in type.items
+      out.push @method('next_item', [], [])
+      object := Read(type, variable: held)
+      item := Field(object, name: "#{i}", declared: item_type, type: item_type)
+      @write out, item, item_type
+    out.push @method('end_tuple', [], [])
+
+  # The fields of an anonymous struct, a class or a struct. A class or struct that may hold itself
+  # is entered, so that the encoder finds a cycle; a struct's value has no address, so the array or
+  # the map on its way back to itself is entered instead (see leads_to_value_cycle).
+  write_fields := (out: Statement[], object: Expr, type: Type) ->
+    held := @held(out, object, type)
+    may_cycle :=
+      type is ObjectType and not is_value_type(@program, type) and may_hold_itself(@program, type)
+    @enter out, held if may_cycle
+    out.push @method('begin_record', [], [])
+    names := field_names(@program, type)
+    for part at i in part_types(@program, type, nil)
+      name := Text(bytes: names[i].binary, type: string_type)
+      out.push @method('write_field', [name], [string_type])
+      object := Read(type, variable: held)
+      field := Field(object, name: names[i], declared: part, type: part)
+      @write out, field, part
+    out.push @method('end_record', [], [])
+    out.push @method('leave', [], []) if may_cycle
+
+  # The member that the value is, as it is written alone: each but the last is tested in turn.
+  write_union := (out: Statement[], union: Expr, type: UnionType) ->
+    held := @held(out, union, type)
+    var otherwise: Statement[]
+    @write otherwise, Read(variable: held, type: type.members.last()!), type.members.last()!
+    for member in type.members.all_but_last().reversed()
+      written: Statement[]
+      @write written, Read(variable: held, type: member), member
+      tested := Holds(value: Read(type, variable: held), tested: member, type: bool_type)
+      otherwise = [@branch(tested, written, otherwise)]
+    out.append otherwise
+
+  # A const that holds the value, which the code reads again or narrows.
+  held := (out: Statement[], value: Expr, type: Type) ->
+    variable := Var(type, name: 'part')
+    out.push Let(variable, value)
+    variable
+
+  enter := (out: Statement[], held: Var) ->
+    address := @address_of(Read(variable: held, type: held.type))
+    out.push @method('enter', [address], [int_type])
+
+  encoder := -> Read(variable: @writer, type: @coder)
+
+  # A call of the encoder's method of the name, of the parameters, with the arguments.
+  method := (name: String, args: Expr[], params: Type[]): Statement ->
+    type := FunctionType(params, result: void_type)
+    source := OwnMethod(receiver: @coder, generic: nil)
+    callee := MethodCallee(source, name, type, instance: nil)
+    Discard(Call(callee, arguments: [@encoder(), args...], type: void_type))
+
+  branch := (condition: Expr, chosen: Statement[], otherwise: Statement[]): Statement ->
+    then_block := Block(statements: chosen, value: nil)
+    else_block := Block(statements: otherwise, value: nil)
+    Discard(If(condition, then_block, else_block, type: void_type))
+
+  # A call of the value's builtin method of the name, of no arguments, giving the result, or what
+  # the method's type gives where it is nil.
+  builtin := (value: Expr, name: String, result: Type?) ->
+    source := builtin_method(@program, value.type, name)!
+    method_type := source.type as FunctionType!
+    callee := BuiltinCallee(source, name, type: method_type)
+    Call(callee, arguments: [value], type: result else method_type.result)
+
+  address_of := (value: Expr) ->
+    source := BuiltinMethod
+      member: OBJECT_ADDRESS
+      type: FunctionType(params: [], result: int_type)
+      parts: nil
+    callee := BuiltinCallee(source, name: 'address', type: source.type)
+    Call(callee, arguments: [value], type: int_type)
+
+# Whether a value of the type, an array's item or a map's key or value, leads to a struct's value
+# that may hold itself, through objects of which the array or the map may be the one on its way
+# back; as that value has no address, the array or the map is entered instead. An object, an array
+# or a map further in is entered itself.
+leads_to_value_cycle := (program: ProgramWide, type: Type, visited: Set<String>): Bool ->
+  return false if type is ArrayType | MapType
+  if type is ObjectType
+    return false unless is_value_type(program, type)
+    return true if may_hold_itself(program, type)
+    return false unless visited.add(type_key(type))
+  part_types(program, type, nil).any((part) -> leads_to_value_cycle(program, part, visited))
+
+# Whether a value of the class or struct may hold itself, through its parts and theirs.
+may_hold_itself := (program: ProgramWide, type: ObjectType) ->
+  reach := Reach(program, target: type_key(type))
+  part_types(program, type, nil).any((part) -> reach.reaches(part))
+
+# The parts of types that lead to a value of the target, a class or struct by its key.
+class Reach
+  args
+    program: ProgramWide
+    target: String
+
+  # The classes and structs looked through already.
+  private
+    visited := Set<String>()
+
+    reaches := (part: Type): Bool ->
+      if part is ObjectType
+        key := type_key(part)
+        return true if key == @target
+        return false unless @visited.add(key)
+      part_types(@program, part, nil).any(@reaches)
