@@ -16,7 +16,7 @@ import Body from './shared'
 import resolve from './type_names'
 import is_pattern, infer, substitute from './type_patterns'
 import
-  inner_of, InterfaceType, is_kind, is_one_of_kinds, OptionalType, Type, TypeParameterType
+  inner_of, InterfaceType, is_kind, never_type, OptionalType, Type, TypeParameterType
 from '../types'
 
 # A type argument, and where it was given or inferred from.
@@ -81,6 +81,7 @@ export infer_type_arguments := (
   inferrer.bind_from_bounds()
   for i in 0..args.length
     inferrer.check_argument i if is_function(i)
+  inferrer.bind_never()
   Inference(bindings, inferred: inferrer.inferred)
 
 # The type arguments of a call as they are found, from those written on.
@@ -96,11 +97,16 @@ class Inferrer
   private
     fixed := Set(@bindings.keys())
     inferred: InferredArgument[] = []
+    never_at := Map<String, Position>()
 
     bind_at := (at: Position) ->
       (name: String, bound_type: Type) ->
-        # nil and never tell nothing about the type.
-        return if is_one_of_kinds(bound_type, ['nil', 'never'])
+        # nil and never tell nothing about the type, but never gives it where nothing else does
+        # (see bind_never).
+        if is_kind(bound_type, 'never')
+          @never_at[name] = at
+          return
+        return if is_kind(bound_type, 'nil')
         if bound := @bindings[name]
           return if name in @fixed or not widens(bound.type, bound_type)
         @bindings[name] = { at, type: bound_type }
@@ -137,6 +143,15 @@ class Inferrer
         fail body.program, arg.position, 'expected a value, got void'
       @bind_from declared, type, arg.position
       @inferred.push { arg, type, index }
+
+    # A function literal that never returns gives never, as one that throws or exits does; not to a
+    # bounded type parameter, which never satisfies no bound, so that the call is asked to write it.
+    bind_never := ->
+      for (type_param, bound) in @generic.type_params.zip(@generic.bounds)
+        name := type_param.name.name
+        continue if bound or name in @bindings
+        at := @never_at[name] else continue
+        @bindings[name] = { at, type: never_type }
 
     # The type argument of a bounded type parameter gives those that its bound names, as `X:
     # Iterable<T>` gives T, before function literals take their parameters' types.

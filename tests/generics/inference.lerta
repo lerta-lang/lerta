@@ -1,6 +1,6 @@
 # The type arguments of generic functions: inferred from the arguments, in their order and through
 # arrays, maps, anonymous structs, function types and optionals, or helped by the expected type;
-# written, all or the first alone; and the results that follow them.
+# or from never alone; written, all or the first alone; and the results that follow them.
 import describe, run_tests, test from '../lib/test'
 
 enum Color
@@ -14,6 +14,24 @@ class ValueBox
 extend<T> T[]
   painted := (color: Color, names: String[]) -> "#{@length} #{color} #{names.length}"
   paired := <U, V>(other: V): (U?, V) -> (nil, other)
+
+# What the body gives, or the message of what it throws; its code after the call cannot run where
+# the body never returns, of which no warning is given.
+outcome := <T>(body: () -> T) ->
+  try
+    body()
+    'returned'
+  catch error
+    error.message
+fail := (message: String) -> throw ValueError(message)
+later := <T>(body: () -> T) ->
+  ->
+    try
+      body()
+      'returned'
+    catch error
+      error.message
+kept := <T>(body: () -> T): (() -> T) -> body
 
 # The second of the two.
 pick := <T>(a: T, b: T): T -> b
@@ -137,6 +155,14 @@ describe 'the type arguments of a call', ->
     (none, other) := [1].paired<Int>('x')
     assert none == nil
     assert other == 'x'
+
+  # Where nothing else gives it, as a function literal that never returns.
+  test 'are inferred from never', ->
+    assert outcome(-> fail('no')) == 'no'
+    assert outcome(-> 1) == 'returned'
+    assert later(-> fail('no'))() == 'no'
+    expected: () -> Int = kept(-> fail('no'))
+    assert outcome(expected) == 'no'
 
   test 'that are optional are written', ->
     assert first_given<Int?>(nil, 1) else 2 == 2
