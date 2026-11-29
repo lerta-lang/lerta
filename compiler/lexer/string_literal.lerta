@@ -2,6 +2,7 @@
 # escapes and `#{expression}` interpolation. `'''` literals span lines as `"""` ones do, without
 # escapes or interpolation. `b"..."` literals read as `"..."` ones, into a Binary.
 import SourceLine from './source_line'
+import find_interpolation_end from './tokens'
 
 # The bytes are valid UTF-8, except in a Binary literal.
 export struct TextPart
@@ -17,7 +18,9 @@ export type TemplatePart = TextPart | CodePart
 
 # Reads the literal whose opening quote is at `start`, of a Binary literal if `is_binary`. Returns
 # its parts and the index after it.
-export scan_double_quoted := (line: SourceLine, start: Int, is_binary: Bool) ->
+export scan_double_quoted := (
+  line: SourceLine, start: Int, is_binary: Bool
+): { parts: TemplatePart[], end: Int } ->
   template := Template()
   at_end := (i: Int) -> i == line.length or line.bytes[i] == b'"'
   close := read_template(line, start + 1, template, is_binary, at_end)
@@ -196,46 +199,3 @@ export parse_char := (digits: Binary) ->
     digit_value := digit.hex_value() else return nil
     value = value << 4 | digit_value
   value.to_char()
-
-# The code of an interpolation being read: the braces open in it, and where the string literal
-# being read in it starts, if one is.
-class InterpolationLevel
-  private
-    var braces = 0
-    var string_start: Int?
-
-# The index of the `}` that closes an interpolation, skipping nested braces and string literals with
-# the interpolations in them. It reads them in a loop, not by recursion, as they may nest deep.
-export find_interpolation_end := (line: SourceLine, start: Int) ->
-  # The innermost last.
-  levels := [InterpolationLevel()]
-  var i = start
-  while i < line.length
-    byte := line.bytes[i]
-    level := levels.last()!
-    if level.string_start != nil
-      if byte == b'\'
-        i += 1
-      else if byte == b'"'
-        level.string_start = nil
-      else if byte == b'#' and line.bytes.occurs_at(i + 1, b'{')
-        levels.push InterpolationLevel()
-        i += 1
-    else
-      case byte
-        when b'"' then level.string_start = i
-        when b"'" then i = line.index_of(b"'", i + 1) else return nil
-        when b'{' then level.braces += 1
-        when b'}'
-          if level.braces > 0
-            level.braces -= 1
-          else
-            levels.pop()
-            return i if levels.is_empty()
-        else pass
-    i += 1
-
-  # The innermost string left open: every level but the innermost is in one.
-  for level in levels.reversed()
-    line.fail 'unterminated string literal', start if start := level.string_start
-  nil

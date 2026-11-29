@@ -44,12 +44,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: `mail me@lerta.org` comes out as its text, without an error, where GitHub links the address. None is in `docs/` so far.
 - How to fix it: fail on a word with an `@` between a name and a domain, as on a bare URL.
 
-## A regular expression literal in an interpolation is cut at a `}` or a `"` in it
-
-- Where: `find_interpolation_end` in `compiler/lexer/string_literal.lerta` passes over a string literal in `#{...}`, but not over a regular expression literal.
-- How to see it: `print "#{/}/.test('}')}"` fails with `unterminated regular expression`, and `print "#{/"/.test('"')}"` with `unterminated interpolation`, where `"#{'}'}"` gives `}`.
-- How to fix it: pass over a regular expression literal there as over a string, where a `/` starts one as the lexer tells it.
-
 ## The reference names an option `-e` of `lerta run` that does not exist
 
 - Where: `docs/reference/syntax.md` and `docs/reference/style.md` say that `;` is for a program given on the command line, and link to `-e` in [the compiler](reference/compiler.md#run), which has no such option.

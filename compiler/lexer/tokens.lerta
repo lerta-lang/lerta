@@ -220,18 +220,28 @@ source_lines := (source: String, path: String): SourceLine[] ->
 # The line without a CR at its end, which it has where CRLF ends it.
 export without_carriage_return := (line: String) -> line.without_suffix("\r") else line
 
-# The tokens of an interpolated expression, placed where it is in the source line.
+# The tokens of an interpolated expression, placed where it is in the source line, which
+# find_interpolation_end has read as code of an interpolation.
 export tokenize_fragment := (source: String, path: String, line: Int, column: Int) ->
   fragment := SourceLine(path, bytes: source.binary, number: line, column_offset: column - 1)
   scanner := LineScanner(line: fragment, position: 0, depth: 0)
   tokens := scanner.run()
-  fragment.fail 'unterminated string literal', start if start := scanner.multiline_start
-  fragment.fail 'a comment cannot be in an interpolation', index if index := scanner.comment_index
-  fragment.fail "';' cannot be in an interpolation", index if index := scanner.separator_index
   end := fragment.column(fragment.length)
   tokens.push layout_token(NEWLINE, line, end)
   tokens.push layout_token(EOF, line, end)
   tokens
+
+# The index of the `}` that closes an interpolation whose code starts at `start`: the first that
+# closes no `{` opened in the code, which is read as tokens, so that a string or a regular
+# expression in it may hold any. Its errors are told as those of the code, which is read again as a
+# fragment once the literal is (see tokenize_fragment).
+export find_interpolation_end := (line: SourceLine, start: Int) ->
+  scanner := LineScanner(line, position: start, depth: 0, in_interpolation: true)
+  scanner.run()
+  line.fail 'a comment cannot be in an interpolation', index if index := scanner.comment_index
+  line.fail 'unterminated string literal', start if start := scanner.multiline_start
+  at := scanner.position
+  at < line.length and line.bytes[at] == b'}' then at
 
 layout_token := (kind: TokenKind, line: Int, column: Int) ->
   Token(kind, line, column, text: '', spaced: true)
@@ -274,6 +284,10 @@ class LineScanner
     # The brackets open here, from the lines before too, which a closing bracket that opens none
     # leaves as they are, for the parser to report.
     var depth: Int
+
+    # Scanning the code of an interpolation, which ends at a `}` that closes no `{`, whatever other
+    # brackets are left open, for the parser of the code to report.
+    in_interpolation := false
   private
     tokens: Token[] = []
 
@@ -287,15 +301,21 @@ class LineScanner
     # Where the first `;` on the line is, if any.
     var separator_index: Int?
 
+    # The `{`s open in the code of an interpolation.
+    var braces = 0
+
     run := ->
       while @position < @line.length
         c := @line.bytes[@position]
         case
           when c == b' ' then @position += 1
+          when c == b'}' and @in_interpolation and @braces == 0 then break
           when c == b'#'
             @comment_index = @position
             break
           # Ends a statement as a line end does, for a program on one line, as on the command line.
+          when c == b';' and @in_interpolation
+            @line.fail "';' cannot be in an interpolation", @position
           when c == b';' then @scan_separator()
           when @at_multiline_quotes()
             quotes := @line.text(@position, @position + 3)
@@ -393,6 +413,8 @@ class LineScanner
     @tokens.push { kind, text, spaced, parts, column, end_column, line: @line.number }
     @depth += 1 if kind in OPENING_BRACKETS
     @depth -= 1 if kind in CLOSING_BRACKETS and @depth > 0
+    @braces += 1 if kind == '{'
+    @braces -= 1 if kind == '}'
     @position = end
 
   private
