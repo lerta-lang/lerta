@@ -4,7 +4,10 @@
 # it is read; and the batches of float field writes, which check at once (see
 # docs/internals/representation.md#nan-checks). With `--eager-nan-checks` it marks nothing.
 import ProgramWide from '../checker/shared'
-import Assign, Block, Call, Constant, Expr, Field, Operate, Read, Statement, Unary from './core'
+import
+  Assign, Block, Call, Constant, Expr, ExternCallee, Field, FunctionCallee, Operate, Read,
+  Statement, Unary
+from './core'
 import defer_consts from './float_deferred'
 import nan_free_operations, NanFree from './float_ranges'
 import plain_field from './ownership'
@@ -17,7 +20,7 @@ export mark_floats := (program: ProgramWide, block: Block, eager: Bool, suspends
   each_statement block, (statement) -> mark_assignment(program, statement)
   inner: Set<Operate>
   map_all_in_block block, (expression) -> noted_inner(expression, inner)
-  nan_free := nan_free_operations(block)
+  nan_free := nan_free_operations(program, block)
   map_all_in_block block, (expression) -> free_of_nan(program, expression, nan_free)
   unless suspends
     defer_consts program, block, inner
@@ -64,15 +67,40 @@ leave_unchecked := (program: ProgramWide, expression: Expr): void ->
       leave_unchecked program, expression.right
     when Unary
       leave_unchecked program, expression.operand if expression.operator == '-'
+    when Call
+      leave_unchecked program, argument if argument := passed_argument(program, expression)
     else pass
+
+# The functions of std:math that give NaN for a NaN argument and do nothing else for it, as each of
+# its checks fails for NaN; exp is libm's own.
+PASSING_FUNCTIONS := Set(['sqrt', 'exp', 'sin', 'cos', 'tan', 'log', 'log2', 'log10'])
+
+# The argument of a call that passes a NaN in it on as its result (see PASSING_FUNCTIONS), which
+# the root of a tree that the call is a leaf of checks for it, as the call's result.
+export passed_argument := (program: ProgramWide, expression: Expr): Expr? ->
+  call := expression as Call else return nil
+  name := math_function_name(program, call) else return nil
+  return nil if name not in PASSING_FUNCTIONS or call.arguments.length != 1
+  argument := call.arguments[0]
+  is_float(argument.type) then argument
+
+# The name of the function of std:math, or of libm, that the call calls.
+math_function_name := (program: ProgramWide, call: Call) ->
+  case call.callee
+    when FunctionCallee
+      { module_index, name } := call.callee.reference
+      program.modules[module_index].symbol_name == 'std:math' then name
+    when ExternCallee then call.callee.symbol
+    else nil
 
 # Whether the operation is float `+ - * /` of two leaves (see is_leaf).
 export is_tree := (program: ProgramWide, operation: Operate) ->
   return false if operation.operator not in ['+', '-', '*', '/'] or not is_float(operation.type)
   is_leaf(program, operation.left) and is_leaf(program, operation.right)
 
-# A literal; a call that gives a float, which checks its arguments as it is called and its result
-# as it returns; a local, `@` or a field of one, read as it is held; a negated leaf; or a tree.
+# A literal; a call that gives a float, which checks its arguments as it is called, but for one that
+# passes a NaN on (see passed_argument), and its result as it returns; a local, `@` or a field of
+# one, read as it is held; a negated leaf; or a tree.
 is_leaf := (program: ProgramWide, expression: Expr): Bool ->
   case expression
     when Constant then true

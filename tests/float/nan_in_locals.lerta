@@ -1,17 +1,17 @@
 # A local whose value, a tree of float arithmetic, is NaN holds it unchecked, and throws where the
 # value leaves it: as the argument of a call, which is not made, into a field, in a comparison, as
 # a return value, and in a tree whose root gives no NaN of its own, as an infinity plus one, which
-# checks its result for the locals' NaNs, after the calls in it. A NaN that never leaves its local
-# throws nowhere, but a local that a loop or a comprehension reads, declared outside of it, throws
-# where it is declared, before the loop, even one that never turns; one declared in the loop stays
-# unchecked. A local that the body of a `try` reads, declared outside of it, throws where it is
-# declared too, so that the `try`'s catch does not take it: read anywhere in the body, as in a
-# case's pattern or an assignment's target, or captured by a function literal or a local function
-# called there before its declaration, even where the `try`, or a loop, is in a value. One that only
-# a catch or a `finally` reads stays unchecked, as what they throw goes past their `try`. One made
-# in a `try` throws in it. One that a generator, a map or a filter that a loop takes in place
-# captures throws at the loop, and one in a generator, or in one that a loop in a generator runs in
-# place, throws where it is declared, before the `yield` after which it is read.
+# checks its result for the locals' NaNs, after the calls in it. A NaN that never leaves its local,
+# nor the local whose value reads it, throws nowhere, but a local that a loop or a comprehension
+# reads, declared outside of it, throws where it is declared, before the loop, even one that never
+# turns; one declared in the loop stays unchecked. A local that the body of a `try` reads, declared
+# outside of it, throws where it is declared too, so that the `try`'s catch does not take it: read
+# anywhere in the body, as in a case's pattern or an assignment's target, or captured by a function
+# literal or a local function called there before its declaration, even where the `try`, or a loop,
+# is in a value. One that only a catch or a `finally` reads stays unchecked, as what they throw goes
+# past their `try`. One made in a `try` throws in it. One that a generator, a map or a filter that a
+# loop takes in place captures throws at the loop, and one in a generator, or in one that a loop in
+# a generator runs in place, throws where it is declared, before the `yield` after which it is read.
 # tests/cli/eager_nan_locals runs this with `--eager-nan-checks`, where each throws at the
 # subtraction, the unused one too.
 class Box
@@ -54,6 +54,9 @@ locals := (big: Float) ->
   box := Box(1.0)
   attempt 'unused', ->
     _nan := big * big - big * big
+  attempt 'unused through another local', ->
+    nan := big * big - big * big
+    _more := nan + 1.0
   attempt 'argument', ->
     nan := big * big - big * big
     show nan
@@ -70,11 +73,11 @@ locals := (big: Float) ->
     give()
   attempt 'tree that gives no NaN', ->
     nan := big * big - big * big
-    _one_more := nan + 1.0
+    box.x = nan + 1.0
   attempt 'after a call in a tree that gives no NaN', ->
     nan := big * big - big * big
     half := 0.5
-    _sum := (half * half).to_int()!.to_float() + nan
+    box.x = (half * half).to_int()!.to_float() + nan
   attempt 'compound assignment of a field', ->
     nan := big * big - big * big
     box.x += nan
@@ -86,20 +89,20 @@ locals := (big: Float) ->
     box.x += 1.0
   attempt 'negated in a tree that gives no NaN', ->
     nan := big * big - big * big
-    _sum := -nan + 1.0
+    box.x = -nan + 1.0
   attempt 'argument in a tree that gives no NaN', ->
     nan := big * big - big * big
-    _sum := pass_on(nan) + 1.0
+    box.x = pass_on(nan) + 1.0
   attempt 'nested in a tree that gives no NaN', ->
     nan := big * big - big * big
-    _sum := 2.0 + (nan + 1.0)
+    box.x = 2.0 + (nan + 1.0)
   attempt 'sum of squares of locals', ->
     dx := big * big - big * big
     dy := big - 1.0
-    _sum := dx * dx + dy * dy
+    box.x = dx * dx + dy * dy
   attempt 'before a call in a tree that gives no NaN', ->
     nan := big * big - big * big
-    _sum := nan + counted().to_float()
+    box.x = nan + counted().to_float()
   attempt 'string', ->
     nan := big * big - big * big
     print "#{nan}"

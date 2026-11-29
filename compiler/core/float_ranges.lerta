@@ -7,7 +7,9 @@ import
   BuiltinCallee, Block, Call, Constant, Discard, Do, Expr, For, If, Let, Operate, Read, Statement,
   Unary, Var, While, Assign
 from './core'
+import passed_argument from './floats'
 import blocks_of, children_of, each_statement, source_parts from './walk'
+import ProgramWide from '../checker/shared'
 import is_kind from '../types'
 import abs, INFINITY from 'std:math'
 
@@ -38,12 +40,14 @@ FREE := Found(range: UNKNOWN, nan_free: true)
 # The ranges of the Float variables that are followed: those of the function, not shared with
 # closures, which a call could assign, nor top-level values.
 class Analysis
+  args
+    program: ProgramWide
   var ranges: Map<Var, FloatRange> = Map()
   found := NanFree()
 
 # The float operations of the block, at any depth, that give no NaN.
-export nan_free_operations := (block: Block) ->
-  analysis := Analysis()
+export nan_free_operations := (program: ProgramWide, block: Block) ->
+  analysis := Analysis(program)
   analyze_block analysis, block
   analysis.found
 
@@ -98,6 +102,9 @@ found_of := (analysis: Analysis, expression: Expr): Found ->
       }
     when Operate then operation_found(analysis, expression)
     when Call
+      # A NaN in the argument is one in its result, which may give no other.
+      if argument := passed_argument(analysis.program, expression)
+        return { range: UNKNOWN, nan_free: found_of(analysis, argument).nan_free }
       return unknown_found(analysis, expression) unless is_integer_to_float(expression)
       found_of analysis, expression.arguments[0]
 

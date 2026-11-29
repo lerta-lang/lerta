@@ -223,6 +223,7 @@ print [kana(c) for c in 'ひらがな'].join()
 A NaN is thrown somewhere from the operation that makes it to where its value is used, which the compiler chooses, as the operations that a NaN goes on through give a NaN:
 
 - A value is used where it leaves arithmetic: as the argument of a call, into a field or an item, in a comparison, as a return value, or converted.
+  - The argument of `sqrt`, `exp`, `sin`, `cos`, `tan`, `log`, `log2` or `log10` of [std:math](std.md) does not leave it: each gives NaN for a NaN and throws nothing else for it, so that its value is used where the call's is.
 - What runs in between, such as a call in a chain of operations, may or may not have run when it throws.
 - A NaN that is never used may throw or not.
 - It is thrown within the same `try`s as the operation that makes it, so that which `catch` takes it does not depend on where it is checked.
