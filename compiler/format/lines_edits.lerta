@@ -7,7 +7,10 @@ import
 from './rules'
 import Change from './edits'
 import Breaker, WIDTH from './lines'
-import ArmShape, BodyShape, ListShape, PostfixShape, Spaces, UnionShape from './shapes'
+import
+  ArmShape, BodyShape, CallShape, ListShape, OperationShape, PostfixShape, Shape, Spaces,
+  UnionShape, ValueShape
+from './shapes'
 
 extend Breaker
   # The statement keeps its gaps as written, as a rewrite of its tokens lays it out: the edit of the
@@ -135,6 +138,10 @@ extend Breaker
     # joined it, in a later round.
     return if @has_member_line(items[0], last)
 
+    # Nor can a list in a block of its own in them, which only a statement or a whole value takes:
+    # they keep their block, where that list is right.
+    return if @has_list_block(args.shapes)
+
     # Arguments in a block below the callee stay there, and they, or a function's body below its
     # `->`, end before a `)` on a line of its own.
     in_block := items[0] in @line_starts
@@ -155,6 +162,20 @@ extend Breaker
   has_member_line := (first: Int, last: Int) ->
     for at in first..=last
       return true if at in @line_starts and @code[at].kind == '.'
+    false
+
+  # Whether the shapes hold a list without brackets in a block of its own, the arguments of a call
+  # or a literal, which parentheses cannot hold; not in the body of a function, which they can.
+  has_list_block := (shapes: Shape[]): Bool ->
+    for shape in shapes
+      inner: Shape[] =
+        case shape
+          when ListShape
+            return true if not shape.bracketed and shape.items[0] in @line_starts
+            shape.shapes
+          when CallShape, OperationShape, ValueShape then shape.shapes
+          else []
+      return true if @has_list_block(inner)
     false
 
   # The arguments in parentheses without them, where they can go so: `opening` for the `(`, a space

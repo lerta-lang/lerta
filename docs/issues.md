@@ -50,12 +50,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: a program that imports `std:process` but never reads `platform` dumps such calls too, so the check would pass if a read of `platform` in the program were compiled to a constant.
 - How to fix it: look for the call in the function of the program's top level, or compare the count with that of a program that does not read `platform`.
 
-## fmt fails on a call with its arguments in a block that is an argument in the block of another
-
-- Where: the layout of a call whose arguments are in a block (`compiler/format/lines.lerta`), when it gives the outer call its parentheses: an argument in the block that is itself a call with its arguments in a block keeps them there, inside the parentheses.
-- How to see it: `v := make` over a block of `2` and `make`, that `make` over a block of `1` and `'z'`: the program runs, but `lerta fmt` says its rewrites would not parse.
-- How to fix it: give the inner call its parentheses too, before or with the outer one.
-
 ## fmt fails on a multi-line literal argument of a call in a function body inside brackets
 
 - Where: not located; the layout of a call in the body of a function literal on the line of `->` inside brackets, whose argument is a `'''` or `"""` literal that its other arguments follow (`compiler/format/`).
