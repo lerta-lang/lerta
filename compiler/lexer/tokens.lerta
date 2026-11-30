@@ -235,13 +235,26 @@ export tokenize_fragment := (source: String, path: String, line: Int, column: In
 # closes no `{` opened in the code, which is read as tokens, so that a string or a regular
 # expression in it may hold any. Its errors are told as those of the code, which is read again as a
 # fragment once the literal is (see tokenize_fragment).
-export find_interpolation_end := (line: SourceLine, start: Int) ->
-  scanner := LineScanner(line, position: start, depth: 0, in_interpolation: true)
+# `enclosing` counts the interpolations that the one at `start` is in. Their nesting is limited here
+# only so that reading them by recursion cannot overflow the stack; the parser's limit is stricter,
+# as it counts more than one level for each interpolation.
+export find_interpolation_end := (line: SourceLine, start: Int, enclosing: Int) ->
+  if enclosing == MAX_NESTING
+    line.fail "nesting deeper than #{MAX_NESTING}", start - 2
+  scanner := LineScanner
+    line
+    position: start
+    depth: 0
+    in_interpolation: true
+    interpolations: enclosing + 1
   scanner.run()
   line.fail 'a comment cannot be in an interpolation', index if index := scanner.comment_index
   line.fail 'unterminated string literal', start if start := scanner.multiline_start
   at := scanner.position
   at < line.length and line.bytes[at] == b'}' then at
+
+# The most brackets or interpolations that may nest.
+export MAX_NESTING := 500
 
 layout_token := (kind: TokenKind, line: Int, column: Int) ->
   Token(kind, line, column, text: '', spaced: true)
@@ -288,6 +301,9 @@ class LineScanner
     # Scanning the code of an interpolation, which ends at a `}` that closes no `{`, whatever other
     # brackets are left open, for the parser of the code to report.
     in_interpolation := false
+
+    # The interpolations whose code this is in.
+    interpolations := 0
   private
     tokens: Token[] = []
 
@@ -401,7 +417,7 @@ class LineScanner
         parts: TemplatePart[] = [TextPart(@line.bytes[(quote + 1)..close])]
         @add BINARY, '', close + 1, parts
       else
-        { parts, end } := scan_double_quoted(@line, quote, true)
+        { parts, end } := scan_double_quoted(@line, quote, true, @interpolations)
         @add BINARY, '', end, parts
 
   # Adds the token that starts at the position, and moves to `end`, after it.
@@ -432,7 +448,7 @@ class LineScanner
       @line.index_of(b"'", start + 1) else @line.fail('unterminated string literal', start)
 
     read_double_quoted := ->
-      { parts, end } := scan_double_quoted(@line, @position, false)
+      { parts, end } := scan_double_quoted(@line, @position, false, @interpolations)
       if text := plain_text(parts)
         @add STRING, text, end, nil
       else

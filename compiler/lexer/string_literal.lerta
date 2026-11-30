@@ -16,14 +16,14 @@ export struct CodePart
 
 export type TemplatePart = TextPart | CodePart
 
-# Reads the literal whose opening quote is at `start`, of a Binary literal if `is_binary`. Returns
-# its parts and the index after it.
+# Reads the literal whose opening quote is at `start`, of a Binary literal if `is_binary`, inside
+# `interpolations` enclosing interpolations. Returns its parts and the index after it.
 export scan_double_quoted := (
-  line: SourceLine, start: Int, is_binary: Bool
+  line: SourceLine, start: Int, is_binary: Bool, interpolations: Int
 ): { parts: TemplatePart[], end: Int } ->
   template := Template()
   at_end := (i: Int) -> i == line.length or line.bytes[i] == b'"'
-  close := read_template(line, start + 1, template, is_binary, at_end)
+  close := read_template(line, start + 1, template, is_binary, interpolations, at_end)
   line.fail 'unterminated string literal', start if close == line.length
   { parts: template.finish(), end: close + 1 }
 
@@ -67,7 +67,7 @@ export scan_multiline := (lines: SourceLine[], first: Int, start: Int) ->
     if is_raw
       template.bytes += line.bytes[width..end]
     else
-      read_template line, width, template, false, (j) -> j == end
+      read_template line, width, template, false, 0, (j) -> j == end
   MultilineLiteral(parts: template.finish(), line: lines[last], end: close + 3)
 
 # The least of the leading spaces of the lines that are not blank, which a `"""` or `'''` literal
@@ -94,7 +94,7 @@ closing_quotes := (line: SourceLine) ->
   while i < line.length
     return i if line.bytes.occurs_at(i, b'"""')
     if line.bytes.occurs_at(i, b'#{')
-      brace := find_interpolation_end(line, i + 2)
+      brace := find_interpolation_end(line, i + 2, 0)
       i = (brace else line.fail('unterminated interpolation', i)) + 1
     else
       i += line.bytes[i] == b'\' then 2 else 1
@@ -117,10 +117,12 @@ class Template
       @parts.push TextPart(@bytes) if not @bytes.is_empty() or @parts.is_empty()
       @parts
 
-# Reads the text from `start` into the template, up to where `at_end` holds, which it holds at the
-# end of the line, if not before. Returns the index there.
+# Reads the text from `start`, inside `interpolations` enclosing interpolations, into the template,
+# up to where `at_end` holds, which it holds at the end of the line, if not before. Returns the
+# index there.
 read_template := (
-  line: SourceLine, start: Int, template: Template, is_binary: Bool, at_end: (Int) -> Bool
+  line: SourceLine, start: Int, template: Template, is_binary: Bool, interpolations: Int,
+  at_end: (Int) -> Bool
 ) ->
   # The bytes from `plain` on need no change and are taken whole; escapes and interpolations split
   # them only between whole characters.
@@ -136,7 +138,7 @@ read_template := (
         i = escape.end
         plain = i
       when c == b'#' and line.bytes.occurs_at(i + 1, b'{')
-        brace := find_interpolation_end(line, i + 2)
+        brace := find_interpolation_end(line, i + 2, interpolations)
         close := brace else line.fail('unterminated interpolation', i)
         template.bytes += line.bytes[plain..i]
         source := line.text(i + 2, close)
