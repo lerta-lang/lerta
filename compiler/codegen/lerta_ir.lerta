@@ -70,7 +70,26 @@ export ir_return_type := (program: ProgramWide, type: Type) ->
 
 # The parameters of a function of the types, typed, `%p<i>` each.
 export typed_params := (program: ProgramWide, types: Type[]) ->
-  ["#{ir_type(program, type)} %p#{i}" for type at i in types]
+  ["#{param_ir_type(program, type)} %p#{i}" for type at i in types]
+
+# Whether values of the type are references that are never null, which LLVM is told: those of a
+# type that is not optional.
+export is_never_null := (program: ProgramWide, type: Type) ->
+  ir_type(program, type) == 'ptr' and type is not OptionalType and is_reference(program, type)
+
+# The IR type of a parameter of the type, with what LLVM is told of its values (see is_never_null).
+export param_ir_type := (program: ProgramWide, type: Type) ->
+  if is_never_null(program, type)
+    'ptr nonnull'
+  else
+    ir_type(program, type)
+
+# The same of a result, whose attribute comes first, or void for one that returns nothing.
+export result_ir_type := (program: ProgramWide, type: Type) ->
+  if not returns_nothing(type) and is_never_null(program, type)
+    'nonnull ptr'
+  else
+    ir_return_type(program, type)
 
 export returns_nothing := (result: Type) -> is_one_of_kinds(result, ['void', 'never'])
 

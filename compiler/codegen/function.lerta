@@ -14,8 +14,8 @@ import CodegenLocal, Frame, function_generator, Generator, TopLevelGlobal from '
 import access_tag, emit_weak_box_of, emit_weak_object, fixed, value_field from './heap_object'
 import IrBuilder, IrModule from './ir_builder'
 import
-  default_entry_symbol, emit_release, emit_retain, ir_return_type, ir_type, returns_nothing,
-  suffixed_symbol, typed_params
+  default_entry_symbol, emit_release, emit_retain, ir_type, param_ir_type, result_ir_type,
+  returns_nothing, suffixed_symbol, typed_params
 from './lerta_ir'
 import call_void_runtime from './runtime_calls'
 import emit_release_globals from './top_level'
@@ -157,7 +157,7 @@ export generate_function := (
   g.ir.declared_at = literal.position
   params: String[]
   params.push 'ptr %closure' if captures != nil
-  params.push "#{ir_type(g.code.program, this_type)} %this" if this_type
+  params.push "#{param_ir_type(g.code.program, this_type)} %this" if this_type
   params.append typed_params(g.code.program, type.params)
   generate_body := ->
     emit_function_body g, core_function(g.code.program, g.facts, place_of(g), literal, this_type)
@@ -174,7 +174,7 @@ export generate_function := (
     # A function that never returns throws or ends the program: a cold path, kept out of its
     # callers, so that those stay short enough to be inlined themselves.
     attributes := is_kind(type.result, 'never') then ' cold noinline' else ''
-    result_type := ir_return_type(g.code.program, type.result)
+    result_type := result_ir_type(g.code.program, type.result)
     signature := "#{result_type} #{symbol}(#{params.join(', ')})#{attributes}"
     finish g, "#{linkage}#{signature}"
   fewest := with_defaults then required_params(literal) else literal.params.length
@@ -210,9 +210,9 @@ export generate_computed_value := (g: Generator, symbol: String, function: core.
   inner.result_type = result
   emit_function_body inner, function
   params: String[]
-  params.push "#{ir_type(program, this.type)} %this" if this := function.this
+  params.push "#{param_ir_type(program, this.type)} %this" if this := function.this
   params.append typed_params(program, function.type.params)
-  finish inner, "private #{ir_return_type(program, result)} #{symbol}(#{params.join(', ')})"
+  finish inner, "private #{result_ir_type(program, result)} #{symbol}(#{params.join(', ')})"
 
 # The value that the function `symbol` computes (see generate_computed_value), owned, from the
 # arguments.
@@ -250,10 +250,10 @@ generate_default_entry := (
   emit_return g, result, type.result
   g.locals.pop()
   params: String[]
-  params.push "#{ir_type(program, this_type)} %this" if this_type
+  params.push "#{param_ir_type(program, this_type)} %this" if this_type
   params.append typed_params(program, type.params[..given])
   entry := default_entry_symbol(symbol, given)
-  finish g, "#{linkage}#{ir_return_type(program, type.result)} #{entry}(#{params.join(', ')})"
+  finish g, "#{linkage}#{result_ir_type(program, type.result)} #{entry}(#{params.join(', ')})"
 
 # The `return` of the body of another function stores its value, owned, and goes to the end of the
 # body, leaving its scopes alone.

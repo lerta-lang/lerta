@@ -7,8 +7,8 @@ import emit_box_test from './boxes'
 import any_of, emit_branch, IrBuilder, IrModule, phi_incoming from './ir_builder'
 import
   emit_each_reference, emit_load_reference, emit_release_as, emit_retain_value, ir_type, is_counted,
-  object_ir_type, Ownership, ownership, quoted_name, shared_string_constant, special_method_symbol,
-  suffixed_symbol, type_symbol, value_layout_of
+  is_never_null, object_ir_type, Ownership, ownership, quoted_name, shared_string_constant,
+  special_method_symbol, suffixed_symbol, type_symbol, value_layout_of
 from './lerta_ir'
 import call_runtime, call_void_runtime from './runtime_calls'
 import
@@ -44,6 +44,13 @@ invariant := (ir: IrBuilder) -> ", !invariant.group #{ir.module.metadata.node('!
 
 # The metadata of an access to the field: invariant for a fixed one.
 export access_tag := (ir: IrBuilder, field: HeapField) -> field.fixed then invariant(ir) else ''
+
+# The metadata of a read of a field of the type, other than a weak one, which tells LLVM that a
+# reference that is not optional is never null (see is_never_null). A field holds zero only while
+# its constructor runs, where an initializer reads only the fields before its own, which are
+# written, and init runs once all are.
+export never_null_tag := (ir: IrBuilder, type: Type) ->
+  is_never_null(ir.program, type) then ", !nonnull #{ir.module.metadata.node('!{}')}" else ''
 
 # The new object, as a pointer of its own for the fields that it keeps (see invariant).
 export emit_laundered := (ir: IrBuilder, object: String) ->
@@ -156,7 +163,9 @@ export emit_field_pointer := (ir: IrBuilder, object: String, info: ObjectInfo, n
 export emit_borrowed_field := (ir: IrBuilder, object: String, info: ObjectInfo, field: FieldInfo) ->
   name := field.name.name
   unless is_value_type(ir.program, info.type)
-    return ir.load(ir_type(ir.program, field.type!), emit_field_pointer(ir, object, info, name))
+    pointer := emit_field_pointer(ir, object, info, name)
+    tag := field.weak then '' else never_null_tag(ir, field.type!)
+    return ir.load(ir_type(ir.program, field.type!), pointer, tag)
   place := object_field_place(ir.program, info, name)
   ir.assign("extractvalue #{ir_type(ir.program, info.type)} #{object}, #{place}")
 

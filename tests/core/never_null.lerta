@@ -1,0 +1,85 @@
+# The paths where a reference that is not optional, which codegen tells LLVM is never null, could
+# hold null or zero for a while: run, as every test is, without and with optimization.
+import describe, run_tests, test from '../lib/test'
+
+class Box
+  args
+    name: String
+
+interface Named
+  name: String
+
+class Pair
+  args
+    first: Box
+    label := 'pair'
+
+  # An initializer that reads a field before its own.
+  second := Box("#{@first.name} 2")
+
+class Holder
+  args
+    weak strong: Box!
+    weak maybe: Box?
+
+failing := (fail: Bool) ->
+  throw ValueError('failed') if fail
+  Box('ok')
+
+first_of := <T>(items: T[]): T -> items[0]
+
+# A default of a parameter, which its function's entry of the defaults computes.
+labelled := (box: Box = Box('default')) -> box.name
+
+# A method that an interface value calls through its itab.
+interface Labeled
+  label: () -> String
+
+class Tag
+  args
+    text: String
+
+  label := -> @text
+
+describe 'a reference that is never null', ->
+  test 'is read by a field initializer after the field it reads', ->
+    assert Pair(Box('one')).second.name == 'one 2'
+
+  test 'of a default left out is the default', ->
+    assert Pair(Box('a')).label == 'pair'
+    assert labelled() == 'default'
+
+  test 'is passed through an itab and to a function value', ->
+    tag: Labeled = Tag('t')
+    assert tag.label() == 't'
+    naming := labelled
+    assert naming(Box('value')) == 'value'
+
+  test 'of a function that throws is not read', ->
+    caught :=
+      try
+        failing(true).name
+      catch error: ValueError
+        error.message
+    assert caught == 'failed'
+    assert failing(false).name == 'ok'
+
+  test 'is read through an interface reader of a field', ->
+    named: Named = Box('field')
+    assert named.name == 'field'
+
+  test 'is not assumed of a weak field once its object is gone', ->
+    holder := Holder(strong: Box('gone'), maybe: Box('gone too'))
+    assert holder.maybe == nil
+    gone :=
+      try
+        holder.strong.name
+      catch error: WeakError
+        'gone'
+    assert gone == 'gone'
+
+  test 'is not assumed of an instance of a generic for an optional type', ->
+    items: Box?[] = [nil]
+    assert first_of(items) == nil
+
+await run_tests()

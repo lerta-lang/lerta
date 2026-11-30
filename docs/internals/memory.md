@@ -154,6 +154,12 @@ The leak report is described in [the reference](../reference/compiler.md#build).
   - top-level values and the flags that tell that they are set;
   - the read of the pending exception, tagged as the C pointer clang tags it as (`any pointer`).
 - Other accesses are untagged, which LLVM takes as touching anything.
+
+## References that are never null
+
+- A reference of a type that is not optional is never null, which the generated code tells LLVM (`is_never_null` in `compiler/codegen/lerta_ir.lerta`), so that it drops the null tests of retains and releases where such a value is held: `nonnull` on the parameters, `@` and results of functions, and `!nonnull` on the reads of fields of classes and structs.
+- A field holds zero only while its constructor runs, where an initializer reads only the fields before its own, and `init` runs once all are written; a weak field's read is not tagged.
+- A constructor's parameters are not, as one with a default that a call leaves out is passed as zero; nor is what a function returns as it throws, `poison`, which nothing reads.
 - A kind stays sound as long as no access to its memory names another kind's tag: only the generated code reaches fields and top-level values, and only through tagged or untagged accesses of their own kind.
 - So writing the `Float` fields of `bodies[j]` in `bench/nbody` lets LLVM read the top-level `bodies`, its flag and the pending exception once before the loop.
 
