@@ -456,9 +456,11 @@ export class Breaker
     chain := (chain: ChainShape) ->
       { first, dots, last } := chain
       if chain.kept
-        # The arguments before them stay on the call's line (see unbracketed).
-        depth := @line_depth(first) + 1
+        # The arguments before them stay on the call's line (see unbracketed), but for a block of
+        # them, after which a member line as deep as the first applies to the call.
         for dot in dots
+          after_block := chain.block_end != nil and dot >= chain.block_end
+          depth := @line_depth(first) + (after_block then 0 else 1)
           @gaps[dot] = LineStart(depth, rule: LAYOUT)
         return
       if @fits(first, last, @column_of(first), false)
@@ -652,9 +654,15 @@ export class Breaker
         @opens_last(literal, last)
 
       # Arguments that kept member lines follow stay on the line, as in a block they would take the
-      # lines: the line is reported when it does not fit.
+      # lines: the line is reported when it does not fit. Those in a block take parentheses, as the
+      # call that the members apply to is a value, once no member line is left in them (see
+      # parenthesize); until then they stay in their block.
       before_kept := @kept_lines.any((kept) -> open in kept.first..kept.dot)
-      if on_line or opens or before_kept
+      if before_kept and in_block and not @has_member_line(items[0], last)
+        @parenthesize list
+      else if before_kept and in_block
+        @lay_out_items items, item_last, @line_depth(open) + 1, list.simple, list.commas, nil
+      else if on_line or opens or before_kept
         @opened.add literal!.open if opens
         @join_arguments list
         @flatten_items list, LONG_LISTS

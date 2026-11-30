@@ -215,6 +215,7 @@ extend Walker
     # after its last member, on its line.
     is_unbracketed := (shape: Shape) -> shape is ListShape and not shape.bracketed
     takes_unbracketed := inner.any(is_unbracketed)
+    in_block := (shape: Shape) -> (shape as ListShape!).items[0] in @line_starts
     kept := [dot for dot in dots when dot in @line_starts]
 
     # Member lines after an operation without parentheses apply to the whole of it, as `b + c` and
@@ -236,7 +237,8 @@ extend Walker
     if is_chain
       @shapes.push ChainShape(first, dots, last: @at - 1)
     if keeps_lines and not kept.is_empty() and literal_under_members(node) == nil
-      @shapes.push ChainShape(first, last: @at - 1, dots: kept, kept: true)
+      block := inner.find((shape) -> is_unbracketed(shape) and in_block(shape)) as ListShape?
+      @shapes.push ChainShape(first, last: @at - 1, dots: kept, kept: true, block_end: block?.close)
     @shapes.append inner
 
   walk_link := (node: Member | Call | Index, before: CodeGap): void ->

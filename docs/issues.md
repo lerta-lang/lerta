@@ -50,12 +50,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: `lerta run -e 'print 1'` answers `unknown option -e`.
 - How to fix it: give `run` the option, or name standard input (`lerta run -`) there instead.
 
-## fmt fails on a call with its arguments in a block that a member line follows
-
-- Where: not located; the layout of a call whose arguments are in a block (`compiler/format/`), when a member line follows that block.
-- How to see it: `y := make` over a block of `5` and `'f'`, then `.count()` on a line of its own at the indentation of `y`: the program runs, but `lerta fmt` says its rewrites would not parse, as it puts the arguments on the line of `make` and leaves `.count()` alone.
-- How to fix it: keep the arguments in their block when a member line follows it, or join the member to the call in parentheses.
-
 ## fmt fails on a long call ended by a function literal whose body holds a long awaited call
 
 - Where: not located; the layout of a call whose arguments go on lines of their own when its last argument is a function literal (`compiler/format/`), together with that of a long line in the literal's body.
@@ -97,3 +91,9 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: `is_control` in `compiler/format/joined_lines.lerta`, and `needs_no_escapes` in `compiler/format/escapes.lerta`, which tell a control character as below U+0020 or U+007F alone, where `to_literal` of String escapes U+0080 to U+009F too.
 - How to see it: a `"\u{85}"` in a list joined by `"\n"` may be written as a `'''` literal holding the invisible U+0085 itself, where `to_literal` writes `\u{85}`.
 - How to fix it: take U+0080 to U+009F for control characters there too.
+
+## fmt fails on a call with its arguments in a block that is an argument in the block of another
+
+- Where: the layout of a call whose arguments are in a block (`compiler/format/lines.lerta`), when it gives the outer call its parentheses: an argument in the block that is itself a call with its arguments in a block keeps them there, inside the parentheses.
+- How to see it: `v := make` over a block of `2` and `make`, that `make` over a block of `1` and `'z'`: the program runs, but `lerta fmt` says its rewrites would not parse.
+- How to fix it: give the inner call its parentheses too, before or with the outer one.
