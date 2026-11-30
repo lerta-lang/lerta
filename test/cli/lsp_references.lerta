@@ -5,8 +5,8 @@ import expect_status from '../lib/expect'
 import new_cli_dir from '../lib/cli'
 import make_dir, write_file from 'std:io'
 import
-  did_open, exact_responses, folders_session, locations_fragment, references_request, session,
-  uri_of, workspace_session
+  definition_request, did_open, exact_responses, folders_session, location_fragment,
+  locations_fragment, references_request, session, uri_of, workspace_session
 from '../lib/lsp'
 
 program_references_check := ->
@@ -99,6 +99,7 @@ workspace_references_check := ->
       shared :=
         (lib_uri, 0, 7, 13)
         (lib_uri, 1, 33, 39)
+        (main_uri, 0, 15, 21)
         (main_uri, 0, 25, 30)
         (main_uri, 1, 13, 18)
       [
@@ -169,6 +170,108 @@ indirect_references_check := ->
         )...
       ]
 
+imported_names_check := ->
+  Check
+    name: 'lerta lsp leads an imported enum and the names of an aliased import to the declarations'
+    run: ->
+      dir := new_cli_dir('lsp-references-imported')
+      lib := "#{dir}/b.lerta"
+      main := "#{dir}/a.lerta"
+      lib_text := "export enum Shade\n  LIGHT\n  DARK\nexport shared := 1\n"
+      main_text := "import Shade, shared as other from './b'\nprint Shade.LIGHT\nprint other\n"
+      await write_file(lib, lib_text)
+      await write_file(main, main_text)
+      lib_uri := uri_of(lib)
+      main_uri := uri_of(main)
+      messages :=
+        did_open(main_uri, main_text)
+        definition_request(main_uri, 0, 8, 1)
+        definition_request(main_uri, 0, 16, 2)
+        references_request(main_uri, 0, 8, 3)
+        references_request(main_uri, 0, 16, 4)
+      .join()
+      ran := await session(dir, messages)
+      [
+        expect_status(0, ran.status)...
+        exact_responses(
+          ran.stdout_text()
+          [
+            location_fragment(1, lib_uri, 0, 12, 17)
+            location_fragment(2, lib_uri, 3, 7, 13)
+            locations_fragment(
+              3
+              [(main_uri, 0, 7, 12), (main_uri, 1, 6, 11), (lib_uri, 0, 12, 17)]
+            )
+            locations_fragment(
+              4
+              [
+                (main_uri, 0, 14, 20)
+                (main_uri, 0, 24, 29)
+                (main_uri, 2, 6, 11)
+                (lib_uri, 3, 7, 13)
+              ]
+            )
+          ]
+        )...
+      ]
+
+imported_types_check := ->
+  Check name: 'lerta lsp leads imported types, through a re-export, to the declarations', run: ->
+    dir := new_cli_dir('lsp-references-imported-types')
+    lib := "#{dir}/b.lerta"
+    lib_text := '''
+      export interface Shape
+        area: () -> Int
+      export type Pair = (Int, Int)
+      export enum Shade
+        LIGHT
+      '''
+    main := "#{dir}/a.lerta"
+    main_text := "import Shape, Pair, Shade as S from './c'\nprint S.LIGHT\n"
+    broken := "#{dir}/d.lerta"
+    broken_text := "import gone from './missing'\nprint gone\n"
+    await write_file(lib, lib_text)
+    reexporter := "#{dir}/c.lerta"
+    reexporter_text := "export Shape, Pair, Shade from './b'\n"
+    await write_file(reexporter, reexporter_text)
+    await write_file(main, main_text)
+    await write_file(broken, broken_text)
+    lib_uri := uri_of(lib)
+    main_uri := uri_of(main)
+    broken_uri := uri_of(broken)
+    reexporter_uri := uri_of(reexporter)
+    messages :=
+      did_open(main_uri, main_text)
+      did_open(broken_uri, broken_text)
+      did_open(reexporter_uri, reexporter_text)
+      definition_request(main_uri, 0, 8, 1)
+      definition_request(main_uri, 0, 15, 2)
+      definition_request(main_uri, 0, 21, 3)
+      definition_request(main_uri, 0, 29, 4)
+      definition_request(broken_uri, 0, 8, 5)
+      definition_request(reexporter_uri, 0, 15, 6)
+      references_request(main_uri, 0, 8, 7)
+    .join()
+    ran := await session(dir, messages)
+    [
+      expect_status(0, ran.status)...
+      exact_responses(
+        ran.stdout_text()
+        [
+          location_fragment(1, lib_uri, 0, 17, 22)
+          location_fragment(2, lib_uri, 2, 12, 16)
+          location_fragment(3, lib_uri, 3, 12, 17)
+          location_fragment(4, lib_uri, 3, 12, 17)
+          '"id":5,"result":null'
+          location_fragment(6, lib_uri, 2, 12, 16)
+          locations_fragment(
+            7
+            [(main_uri, 0, 7, 12), (lib_uri, 0, 17, 22), (reexporter_uri, 0, 7, 12)]
+          )
+        ]
+      )...
+    ]
+
 limit_check := ->
   Check(name: 'lerta lsp gives 1000 references at most', run: ->
     dir := new_cli_dir('lsp-references-limit')
@@ -192,4 +295,6 @@ export checks :=
   program_references_check()
   workspace_references_check()
   indirect_references_check()
+  imported_names_check()
+  imported_types_check()
   limit_check()

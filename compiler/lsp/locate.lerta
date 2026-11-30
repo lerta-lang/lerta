@@ -183,7 +183,6 @@ module_candidates := (program: ProgramWide, module_index: Int) ->
     add_generic_callees add, program, facts
   add_type_names add, program, module_index
   add_imported_names add, program, module_index
-  add_reexported_names add, program, module_index
   found
 
 type AddCandidate = (Candidate) -> void
@@ -235,31 +234,17 @@ add_type_names := (add: AddCandidate, program: ProgramWide, module_index: Int) -
         type_declaration(program, type)
       add { type, name: written_name(type_name), declaration, names_alias: alias != nil }
 
-# The names that the module imports from other modules, which lead to their declarations.
+# The names that the module imports or exports from other modules, before `as` and after it, which
+# lead to their declarations, of values and of types alike.
 add_imported_names := (add: AddCandidate, program: ProgramWide, module_index: Int) ->
-  for imported in program.shared[module_index].imports.names.values()
-    source := imported.source
-    continue unless source is ExportRef
-    ref := source
-    add {
-      name: imported.name
-      type: nil
-      declaration: -> top_level_declaration(program, ref.module_index, ref.name)
-      names_alias: false
-    }
-
-# The names that the module exports from other modules, which lead to their declarations.
-add_reexported_names := (add: AddCandidate, program: ProgramWide, module_index: Int) ->
   module := program.modules[module_index]
   for statement in module.program
     continue unless statement is Import
-    reexport := statement
-    continue unless reexport.exported
-    exporter := module.imported[reexport]!
-    for exported in reexport.names
-      ref := export_ref(program, exporter, exported.name.name) else continue
-      names := [exported.name]
-      names.push alias if alias := exported.alias
+    exporter := module.imported[statement] else continue
+    for imported in statement.names
+      ref := export_ref(program, exporter, imported.name.name) else continue
+      names := [imported.name]
+      names.push alias if alias := imported.alias
       for name in names
         add {
           name
@@ -300,6 +285,10 @@ top_level_declaration := (program: ProgramWide, module_index: Int, name: String)
   is_generic := (each: GenericFunction) -> each.name.name == name and each.receiver == nil
   return declared(generic.name) if generic := shared.generics.find(is_generic)
   return declared(info.declaration.name) if info := shared.objects[name]
+  return type_declaration(program, enum_type) if enum_type := shared.enums[name]
+  if interface_info := shared.interfaces[name]
+    return interface_declaration(program, interface_info.type)
+  return declared(alias.alias.name) if alias := shared.aliases[name]
   imported := shared.imports.names[name] else return nil
   imported.source is ExportRef then nil else declared(imported.name)
 
