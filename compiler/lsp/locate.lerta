@@ -223,35 +223,61 @@ add_generic_callees := (add: AddCandidate, program: ProgramWide, facts: NodeFact
     add { name: callee, type: instance.entry.type, declaration: -> declared, names_alias: false }
 
 # The names of types that the module writes, which lead to their declarations or to their aliases.
+# One that an import binds, as `Pair` or `m.Pair`, leads to what the import names, as an alias the
+# module declares leads to the alias: by its type alone, an imported alias would lead to the type
+# that it stands for, or to nothing.
 add_type_names := (add: AddCandidate, program: ProgramWide, module_index: Int) ->
   shared := program.shared[module_index]
+  imports := import_refs(program, module_index)
   for (type_name, types) in shared.type_names
     alias := shared.alias_names[type_name]
     for type in types
       declaration := ->
         if alias
           return Declared(module_index, name: alias)
-        type_declaration(program, type)
+        ref := imports.of(type_name.name) else return type_declaration(program, type)
+        top_level_declaration(program, ref.module_index, ref.name)
       add { type, name: written_name(type_name), declaration, names_alias: alias != nil }
 
 # The names that the module imports or exports from other modules, before `as` and after it, which
 # lead to their declarations, of values and of types alike.
 add_imported_names := (add: AddCandidate, program: ProgramWide, module_index: Int) ->
+  for (name, ref) in import_refs(program, module_index).written
+    add {
+      name
+      type: nil
+      declaration: -> top_level_declaration(program, ref.module_index, ref.name)
+      names_alias: false
+    }
+
+# What the module's imports and exports from other modules bind: the names written in them, before
+# `as` and after it, the names they bind in the module, and the modules imported as names.
+class ImportRefs
+  args
+    program: ProgramWide
+  written: (Identifier, ExportRef)[] = []
+  names := Map<String, ExportRef>()
+  modules := Map<String, Int>()
+
+  # The export that the name, as `X` or `m.X`, names through an import, if one binds it.
+  of := (name: String): ExportRef? ->
+    (module, member) := name.split_once('.') else return @names[name]
+    exporter := @modules[module] else return nil
+    export_ref(@program, exporter, member)
+
+import_refs := (program: ProgramWide, module_index: Int) ->
+  refs := ImportRefs(program)
   module := program.modules[module_index]
   for statement in module.program
     continue unless statement is Import
     exporter := module.imported[statement] else continue
+    refs.modules[alias.name] = exporter if alias := statement.alias
     for imported in statement.names
       ref := export_ref(program, exporter, imported.name.name) else continue
-      names := [imported.name]
-      names.push alias if alias := imported.alias
-      for name in names
-        add {
-          name
-          type: nil
-          declaration: -> top_level_declaration(program, ref.module_index, ref.name)
-          names_alias: false
-        }
+      refs.written.push (imported.name, ref)
+      refs.written.push (alias, ref) if alias := imported.alias
+      refs.names[(imported.alias else imported.name).name] = ref
+  refs
 
 # The doc comments of the declaration, from the text that its module was checked from.
 doc_of := (program: ProgramWide, declared: Declared) ->

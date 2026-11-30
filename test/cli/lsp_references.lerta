@@ -225,17 +225,40 @@ imported_types_check := ->
       export type Pair = (Int, Int)
       export enum Shade
         LIGHT
+      export struct Point
+        x: Int
+      export type Pt = Point
       '''
     main := "#{dir}/a.lerta"
-    main_text := "import Shape, Pair, Shade as S from './c'\nprint S.LIGHT\n"
+    main_text := '''
+      import Shape, Pair, Shade as S, Point, Pt from './c'
+      print S.LIGHT
+      pair: Pair = (1, 2)
+      print pair == (1, 2)
+      shade: S = S.LIGHT
+      point: Pt = Point(x: 1)
+      count: Int = point.x
+      print shade == S.LIGHT
+      print count
+      '''
     broken := "#{dir}/d.lerta"
     broken_text := "import gone from './missing'\nprint gone\n"
+    qualified := "#{dir}/e.lerta"
+    qualified_text := '''
+      import './b' as m
+      import Pt as Q from './b'
+      p: m.Pt = m.Point(x: 1)
+      q: Q = p
+      xs: Q[] = [q]
+      print xs.length
+      '''
     await write_file(lib, lib_text)
     reexporter := "#{dir}/c.lerta"
-    reexporter_text := "export Shape, Pair, Shade from './b'\n"
+    reexporter_text := "export Shape, Pair, Shade, Point, Pt from './b'\n"
     await write_file(reexporter, reexporter_text)
     await write_file(main, main_text)
     await write_file(broken, broken_text)
+    await write_file(qualified, qualified_text)
     lib_uri := uri_of(lib)
     main_uri := uri_of(main)
     broken_uri := uri_of(broken)
@@ -244,6 +267,7 @@ imported_types_check := ->
       did_open(main_uri, main_text)
       did_open(broken_uri, broken_text)
       did_open(reexporter_uri, reexporter_text)
+      did_open(uri_of(qualified), qualified_text)
       definition_request(main_uri, 0, 8, 1)
       definition_request(main_uri, 0, 15, 2)
       definition_request(main_uri, 0, 21, 3)
@@ -251,6 +275,14 @@ imported_types_check := ->
       definition_request(broken_uri, 0, 8, 5)
       definition_request(reexporter_uri, 0, 15, 6)
       references_request(main_uri, 0, 8, 7)
+      definition_request(main_uri, 2, 7, 8)
+      references_request(main_uri, 0, 15, 9)
+      definition_request(main_uri, 4, 7, 10)
+      definition_request(main_uri, 5, 7, 11)
+      definition_request(main_uri, 6, 7, 12)
+      definition_request(uri_of(qualified), 2, 5, 13)
+      definition_request(uri_of(qualified), 3, 3, 14)
+      definition_request(uri_of(qualified), 4, 4, 15)
     .join()
     ran := await session(dir, messages)
     [
@@ -268,6 +300,22 @@ imported_types_check := ->
             7
             [(main_uri, 0, 7, 12), (lib_uri, 0, 17, 22), (reexporter_uri, 0, 7, 12)]
           )
+          location_fragment(8, lib_uri, 2, 12, 16)
+          locations_fragment(
+            9
+            [
+              (main_uri, 0, 14, 18)
+              (main_uri, 2, 6, 10)
+              (lib_uri, 2, 12, 16)
+              (reexporter_uri, 0, 14, 18)
+            ]
+          )
+          location_fragment(10, lib_uri, 3, 12, 17)
+          location_fragment(11, lib_uri, 7, 12, 14)
+          '"id":12,"result":null'
+          location_fragment(13, lib_uri, 7, 12, 14)
+          location_fragment(14, lib_uri, 7, 12, 14)
+          location_fragment(15, lib_uri, 7, 12, 14)
         ]
       )...
     ]
