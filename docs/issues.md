@@ -32,12 +32,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: `mail me@lerta.org` comes out as its text, without an error, where GitHub links the address. None is in `docs/` so far.
 - How to fix it: fail on a word with an `@` between a name and a domain, as on a bare URL.
 
-## The reference names an option `-e` of `lerta run` that does not exist
-
-- Where: `docs/reference/syntax.md` and `docs/reference/style.md` say that `;` is for a program given on the command line, and link to `-e` in [the compiler](reference/compiler.md#run), which has no such option.
-- How to see it: `lerta run -e 'print 1'` answers `unknown option -e`.
-- How to fix it: give `run` the option, or name standard input (`lerta run -`) there instead.
-
 ## The check that dump-llvm reads platform passes on std's reads alone
 
 - Where: `platform_dump_check` in `test/cli/build.lerta` looks for any call of `lerta_platform_member` in the dump, which std makes on its own, in `std/io.lerta`, `std/process.lerta` and `std/path.lerta`.

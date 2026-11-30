@@ -316,7 +316,7 @@ A list is parameters, arguments, an index, the items of an array or a map, the n
 
 ### Semicolons
 
-- Put each statement on a line of its own. `;` is for a program given on the command line (see [`-e`](compiler.md#run)).
+- Put each statement on a line of its own. `;` is for a program given on the command line, as on standard input to `lerta run -` (see [arguments](compiler.md#arguments)).
 
 ### Appends
 
