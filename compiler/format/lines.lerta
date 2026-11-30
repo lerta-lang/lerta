@@ -5,10 +5,11 @@
 # their lines keeps its gaps as written, and so does one that only a rewrite of its tokens would lay
 # out, as one of the commas between items: the rewrite is found as an edit (see
 # lines_edits.lerta), and the statement laid out once it is applied.
-import Token, TokenKind from '../lexer/tokens'
+import depth_change, Token, TokenKind from '../lexer/tokens'
 import
-  BRANCHES, COMMENTS, LAYOUT, LINE_LENGTH, LONG_CHAINS, LONG_LISTS, LONG_OPERATIONS,
-  MULTI_LINE_LITERALS, POSTFIX_FORMS, SPACING, StyleRule, TWO_WAY_VALUES, VALUE_LINES
+  BRANCHES, COMMENTS, FUNCTION_BODY_LITERALS, LAYOUT, LINE_LENGTH, LONG_CHAINS, LONG_LISTS,
+  LONG_OPERATIONS, MULTI_LINE_LITERALS, POSTFIX_FORMS, SPACING, StyleRule, TWO_WAY_VALUES,
+  VALUE_LINES
 from './rules'
 import Change, Edit from './edits'
 import
@@ -24,6 +25,11 @@ import is_long_two_way from './two_way'
 import './lines_edits'
 
 export WIDTH := 100
+
+# The rule that a statement held as written is reported by, at the code token `index`.
+struct Held
+  rule: StyleRule
+  index: Int
 
 # Kept member lines, from the first token of their value up to their first `.`.
 struct KeptLines
@@ -111,10 +117,11 @@ export class Breaker
     # The closing brackets of the lists decided.
     closes := Set<Int>()
 
-  # Whether the statement being decided keeps its gaps as written, and whether it has a rewrite to
-  # apply.
+  # Whether the statement being decided keeps its gaps as written, whether it has a rewrite to
+  # apply, and the rule and the token of its report where it is held as written (see hold).
   var keeps = false
   var rewritten = false
+  var held: Held?
 
   # The head, `->`, `then` or `else`, of the body on whose line the statement being decided is, if
   # it is one.
@@ -134,19 +141,24 @@ export class Breaker
 
     statement_on_line := (statement: StatementShape) ->
       outer := [@keeps, @rewritten]
+      outer_held := @held
       outer_joined := @joined
       outer_start := @start
       outer_end := @end
+      first_edit := @edits.length
       @keeps = false
       @rewritten = false
+      @held = nil
       @joined = nil
       @start = statement.start
       @end = statement.end
       @prepare statement.shapes
       @decide statement.shapes
       @keep statement if @keeps or not @ends_lines_at_comments(statement)
+      @report_held first_edit
       @keeps = outer[0]
       @rewritten = outer[1]
+      @held = outer_held
       @joined = outer_joined
       @start = outer_start
       @end = outer_end
@@ -700,6 +712,12 @@ export class Breaker
         @code[statement.start].line != @code[last].end_line and
         @breaks_in_literals_only(statement.start, last) and
         @code[closer.at].end_column <= WIDTH
+
+      # One whose literal more items of a list follow, which would put them on lines of their own,
+      # neither layout can hold: it is kept as written, and reported.
+      if kept_literal and @has_comma_after_lines(statement.start, last)
+        @hold FUNCTION_BODY_LITERALS, statement.start
+        return true
       fits := @fits(statement.start, last, @end_column(body.head) + 1, true)
       can_join and (kept_literal or fits)
 
@@ -852,6 +870,24 @@ export class Breaker
         else
           @to_block shape
       @decide body.shapes + shape.shapes
+
+    # Whether a comma follows a token from `first` up to `last` that spans lines, in a bracket open
+    # around that token, which separates it from more items of a list.
+    has_comma_after_lines := (first: Int, last: Int) ->
+      var depth = 0
+
+      # The least depth since a token that spans lines, while one has.
+      var around: Int?
+      for at in first..=last
+        { kind } := @code[at]
+        if enclosing := around
+          return true if kind == ',' and 0 < depth and depth <= enclosing
+        depth += depth_change(kind)
+        if least := around
+          around = depth if depth < least
+        else if @code[at].line != @code[at].end_line
+          around = depth
+      false
 
     # Whether the code tokens from `first` up to `last` are on one line but for the lines of their
     # multi-line literals.

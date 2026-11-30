@@ -49,9 +49,3 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: `platform_dump_check` in `test/cli/build.lerta` looks for any call of `lerta_platform_member` in the dump, which std makes on its own, in `std/io.lerta`, `std/process.lerta` and `std/path.lerta`.
 - How to see it: a program that imports `std:process` but never reads `platform` dumps such calls too, so the check would pass if a read of `platform` in the program were compiled to a constant.
 - How to fix it: look for the call in the function of the program's top level, or compare the count with that of a program that does not read `platform`.
-
-## fmt fails on a multi-line literal argument of a call in a function body inside brackets
-
-- Where: not located; the layout of a call in the body of a function literal on the line of `->` inside brackets, whose argument is a `'''` or `"""` literal that its other arguments follow (`compiler/format/`).
-- How to see it: `more := [1].map((n) -> joined('''` over `  a''', 'y', 3)).to_array()`: the program runs, but `lerta fmt` says its layout would not parse, at the `)` after `3`.
-- How to fix it: find the layout that the call takes, and keep the brackets after the literal where they parse, or put the arguments on lines of their own.

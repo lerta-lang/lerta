@@ -423,6 +423,7 @@ class Counter
 
 - A body of one statement that fits on the line of the `->`, all of it, goes on it (`(x) -> x + 1`). One that would take lines below, as a call with a function last whose body is a block or a `'''` literal, does not.
 - Otherwise it goes in a block below it, as does one statement that a line cannot hold: a declaration, or one that holds a block, as a `case`, a `try` or a loop without a postfix form.
+- Inside brackets, a body on the line of the `->` that takes lines only for its `'''` or `"""` literals stays there if its last line fits, as below the `->` the bracket would follow the closing quotes. One whose literal more items of a list follow is left to lay out by hand, as neither form holds it.
 
 ### Functions without parameters
 
