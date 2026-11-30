@@ -39,7 +39,8 @@ import
 from './two_way'
 import returned_branches from './returned_branches'
 import
-  bracket_depths, bracketed_body, BracketedBody, joined_constants, joined_list
+  bare_function_items, bracket_depths, holds_joined_lists, joined_constants, joined_list,
+  joined_list_calls
 from './joined_lines'
 import Span, two_way_leaves, TWO_WAY_LEAVES from './leaves'
 import written_return, written_type_edits from './written_types'
@@ -114,10 +115,12 @@ class Rewriting
     # Comprehensions); a named one is a named item.
     argument_comprehensions := Set<Expression>()
 
-    # The bodies of functions where Joined lines leaves a list (see bracketed_body), and the depths
-    # of brackets that tell them.
-    bracketed_bodies: BracketedBody[] = []
+    # The joins of lists that Joined lines leaves, as the innermost function that holds each does
+    # (see holds_joined_lists), the depths of brackets that tell them, and the functions that are
+    # items of lists or maps written without brackets.
+    held_joins := Set<Call>()
     depths := bracket_depths(@tokens)
+    bare_items := Set<FunctionLiteral>()
 
     # The last statements of functions, which give their results.
     ends_functions := Set<Statement>()
@@ -127,7 +130,15 @@ class Rewriting
     @with_else.add value.condition if value is If and not value.else_body.is_empty()
     if value is FunctionLiteral
       add_ends @ends_functions, value.body
-      @bracketed_bodies.push body if body := bracketed_body(@tokens, value, @depths)
+      holds := holds_joined_lists(@tokens, value, @depths, value in @bare_items)
+
+      # The functions inside it come later, so the innermost decides.
+      for call in joined_list_calls(value.body)
+        if holds
+          @held_joins.add call
+        else
+          @held_joins.remove call
+    @bare_items.add item for item in bare_function_items(@tokens, value)
     if value is Call
       for arg in value.args
         @argument_comprehensions.add arg if arg is Comprehension
@@ -192,7 +203,7 @@ class Rewriting
           spread_comprehension(tokens, value)
         ]
       when Index then index_ranges(tokens, value)
-      when Call then [joined_list(tokens, value, @bracketed_bodies)]
+      when Call then [joined_list(tokens, value, @held_joins)]
       else []
 
   # A double negation of a Bool taken out, whose inner negation it claims, so that a third goes

@@ -1,8 +1,8 @@
 # The lines of a list of string literals joined by line feeds as one multi-line literal (see Joined
 # lines): those of a list joined at once, or of a constant that is only read to be joined so.
 import
-  ArrayLiteral, Call, Declaration, Expression, FunctionLiteral, Identifier, Interpolation, Member,
-  Position, Statement, StringLiteral
+  ArrayLiteral, Call, Case, Declaration, Expression, For, FunctionLiteral, Identifier, If,
+  Interpolation, MapLiteral, Member, Position, RecordLiteral, Statement, StringLiteral, Try, While
 from '../ast'
 import NodeFacts from '../checker/shared'
 import depth_change from '../lexer/tokens'
@@ -14,13 +14,13 @@ import places_of from './places'
 import JOINED_LINES from './rules'
 import Tokens from './tokens'
 
-# The literal for `[...].join("\n")`, but not in one of the bodies.
-export joined_list := (tokens: Tokens, call: Call, bodies: BracketedBody[]) ->
+# The literal for `[...].join("\n")`, but not where a body holds it (see holds_joined_lists).
+export joined_list := (tokens: Tokens, call: Call, held: Set<Call>) ->
   joined := joined_lines_of(call) else return nil
   list := joined as ArrayLiteral else return nil
   literal := multi_line_literal(tokens, list) else return nil
   first := tokens.at(first_position(list)) else return nil
-  return nil if bodies.any((body) -> first in body.arrow..=body.last)
+  return nil if call in held
   list_end := list_last(tokens, list, first) else return nil
   close := join_close(tokens, list_end) else return nil
   change := Change(from: tokens.start(first), to: tokens.end(close), text: literal)
@@ -107,29 +107,46 @@ list_last := (tokens: Tokens, list: ArrayLiteral, first: Int) ->
   return tokens.matching(first) if tokens.is_kind(first, '[')
   tokens.at(list.elements.last()!.position)
 
-# The tokens of the body of a function of one statement inside brackets, from its `->` to the
-# token before the `,` or the bracket that ends it there, which the layout may write on the line of
-# the `->`, where it cannot put a multi-line literal.
-export struct BracketedBody
-  arrow: Int
-  last: Int
+# Whether Joined lines leaves the lists in the body of the function: one statement that is no
+# block, which the layout may write on the line of the `->`, where it cannot put a multi-line
+# literal. It does so inside brackets, which `depths` tells (see bracket_depths). It does so too in
+# an item of a list, a map or an anonymous struct written without them, as a later round may add
+# them.
+export holds_joined_lists := (
+  tokens: Tokens, literal: FunctionLiteral, depths: Int[], bare_item: Bool
+) ->
+  return false if literal.body.length != 1
+  return false if literal.body[0] is If | While | For | Try | Case
+  arrow := arrow_of(tokens, literal) else return false
+  bare_item or depths[arrow] > 0
 
-# Of the function, whose tokens are at the depths of brackets of `depths` (see bracket_depths).
-export bracketed_body := (
-  tokens: Tokens, literal: FunctionLiteral, depths: Int[]
-): BracketedBody? ->
-  return nil if literal.body.length != 1
-  arrow := arrow_of(tokens, literal) else return nil
-  return nil if depths[arrow] == 0
-  var depth = 0
-  var index = arrow + 1
-  while index < tokens.code.length
-    kind := tokens.code[index].kind
-    depth += depth_change(kind)
-    if depth < 0 or (depth == 0 and kind == ',')
-      return { arrow, last: index - 1 }
-    index += 1
-  nil
+# The function literals that are items of the list, the map or the anonymous struct written without
+# brackets.
+export bare_function_items := (tokens: Tokens, value: Expression): FunctionLiteral[] ->
+  items: Expression[] =
+    case value
+      when ArrayLiteral then value.elements
+      when MapLiteral then [entry.value for entry in value.entries]
+      when RecordLiteral then [field.value for field in value.fields]
+      else []
+  last_item := items.last() else return []
+  first := tokens.at(value.position) else return []
+  last := tokens.at(last_item.position) else return []
+
+  # Its brackets hold all of its items, not only the first, which may start with one.
+  opens := tokens.is_kind(first, '[') or tokens.is_kind(first, '{')
+  close := tokens.matching(first) else last
+  return [] if opens and close >= last
+  [item for item in items when item is FunctionLiteral]
+
+# The calls that join a list by line feeds in the statements, which Joined lines may rewrite.
+export joined_list_calls := (statements: Statement[]) ->
+  found: Call[]
+  places_of statements, { before: (value) ->
+    call := value as Call else return
+    found.push call if joined_lines_of(call) is ArrayLiteral
+  }
+  found
 
 # The `->` of the function: the first outside the brackets of its parameters.
 arrow_of := (tokens: Tokens, literal: FunctionLiteral) ->

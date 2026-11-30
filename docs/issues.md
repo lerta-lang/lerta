@@ -50,18 +50,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: `lerta run -e 'print 1'` answers `unknown option -e`.
 - How to fix it: give `run` the option, or name standard input (`lerta run -`) there instead.
 
-## Joined lines leaves a list in a block inside a body of one statement in brackets
-
-- Where: `bracketed_body` in `compiler/format/joined_lines.lerta` takes the whole body of a function of one statement inside brackets, the blocks in it too: those of a function nested in it, or of a `for`, an `if` or a `while` that is that statement.
-- How to see it: in `[1].map((n) -> [2].map((q) ->` with a body of `y := q` and `['h', 'i'].join("\n")`, or in `[1].each((n) ->` with a body of `for i in 0..2` and `print ['a', 'b'].join("\n")`, the list stays a list, unreported, though a literal would lay out there.
-- How to fix it: test only a body that the layout may write on the line of its `->`: the innermost function that holds the list, of a statement that is no block.
-
-## Joined lines reports a list that a round puts inside brackets, and leaves it
-
-- Where: `bracketed_body` in `compiler/format/joined_lines.lerta` reads the brackets of the source of the round, which another rewrite of that round may change.
-- How to see it: `handlers: ((Int) -> String)[] =` with the items `(n) -> ['a', 'b'].join("\n")` and `(n) -> 'x'` below it: `lerta fmt` reports Joined lines, but `--fix` writes the list in brackets first, inside which the rewrite is left out, and nothing is reported after.
-- How to fix it: leave out the report of a function that is an item of a list or a map written without brackets too.
-
 ## The check that dump-llvm reads platform passes on std's reads alone
 
 - Where: `platform_dump_check` in `test/cli/build.lerta` looks for any call of `lerta_platform_member` in the dump, which std makes on its own, in `std/io.lerta`, `std/process.lerta` and `std/path.lerta`.
