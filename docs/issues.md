@@ -50,12 +50,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: `lerta run -e 'print 1'` answers `unknown option -e`.
 - How to fix it: give `run` the option, or name standard input (`lerta run -`) there instead.
 
-## fmt cannot fix a postfix statement whose condition holds a multi-line literal
-
-- Where: Postfix forms, in `compiler/format/`: a statement written postfix whose condition holds a `'''` or `"""` literal is only reported, as is one that Joined lines writes so.
-- How to see it: `print 1 if ['a', 'b'].join("\n") == 'x'` in a function: `lerta fmt --fix` writes the literal, then reports `write a statement of three leaves at most postfix if it fits, and otherwise in a block (Postfix forms)`.
-- How to fix it: write such a statement in a block, its condition on the line of `if`.
-
 ## fmt cannot lay out a multi-line literal in a function body inside brackets
 
 - Where: the layout of a function literal inside the brackets of its statement whose body, on the line of `->`, holds a `'''` or `"""` literal, which Function bodies would move below the `->`.
