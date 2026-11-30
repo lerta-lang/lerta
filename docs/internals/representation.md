@@ -200,7 +200,7 @@ An operation that would check its result, a tree's root or one of no tree, check
   - its hash;
   - whether it is live;
   - its value, an item of the map's kind.
-- **Index.** An open-addressing index, a power of two of slots, each the position of an entry or empty, is probed linearly, with at most half the slots used.
+- **Index.** An open-addressing index, a power of two of slots, is probed linearly, with at most half the slots used. A slot is empty, or holds the position of an entry in its low 32 bits and the high 32 bits of the entry's hash in its high ones, so that a probe passes over a slot of another hash without reading its entry, which lies elsewhere in memory.
 - **Keys.**
   - Integer, `Float`, enum and Bool keys are compared as words; Strings by their bytes; objects by identity; other values, such as structs and arrays, by a hash and an equality function that the compiler generates for the type.
   - All keys but words are retained while the map holds them.

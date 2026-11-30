@@ -6,6 +6,17 @@
 // A removed entry stays in place until the entries are compacted, so that probes pass over it.
 #define EMPTY (-1)
 
+// A slot holds the position of its entry in its low 32 bits, and the high 32 bits of the entry's
+// hash in its high ones, so that a probe passes over a slot of another hash without reading its
+// entry, which lies elsewhere in memory. A map holds fewer than 2^32 entries (see grow), so no
+// position is 2^32 - 1, and no slot is EMPTY.
+static int64_t slot_of(int64_t position, uint64_t hash) {
+  return (int64_t)((hash & 0xFFFFFFFF00000000u) | (uint32_t)position);
+}
+
+// The position of the entry of the slot, or EMPTY.
+static int64_t position_in(int64_t slot) { return slot == EMPTY ? EMPTY : (int64_t)(uint32_t)slot; }
+
 // The program's own hash and equals, of value keys and of values, may run any code, which must not
 // change the map meanwhile: its search, or its comparison, would go on with entries freed or moved.
 static void start_comparing(const LertaMap *map) { ((LertaMap *)map)->comparing++; }
@@ -132,9 +143,10 @@ int64_t lerta_map_length(const LertaMap *map) { return map->length; }
 static int64_t find_slot(const LertaMap *map, int64_t key, uint64_t hash) {
   uint64_t mask = (uint64_t)map->slot_count - 1;
   for (uint64_t i = hash & mask;; i = (i + 1) & mask) {
-    int64_t position = map->slots[i];
-    if (position == EMPTY) return (int64_t)i;
-    const LertaMapEntry *entry = entry_at(map, position);
+    int64_t slot = map->slots[i];
+    if (slot == EMPTY) return (int64_t)i;
+    if (((uint64_t)slot ^ hash) >> 32 != 0) continue;
+    const LertaMapEntry *entry = entry_at(map, position_in(slot));
     if (entry->live && entry->hash == hash && same_key(map, entry->key, key)) return (int64_t)i;
   }
 }
@@ -150,6 +162,8 @@ static void grow(LertaMap *map) {
   int64_t kept = map->entry_count;
   int64_t capacity = 8;
   while (capacity < kept * 2) capacity *= 2;
+  // A slot holds a position in 32 bits (see slot_of).
+  if (capacity >= ((int64_t)1 << 32)) lerta_panic("a map of too many entries");
   map->entries = lerta_mem_realloc(map->entries, capacity * (int64_t)entry_size(map));
   map->entry_capacity = capacity;
   // At most half the slots are used, so that probes stay short and always end.
@@ -159,13 +173,13 @@ static void grow(LertaMap *map) {
   for (int64_t i = 0; i < map->slot_count; i++) map->slots[i] = EMPTY;
   for (int64_t i = 0; i < kept; i++) {
     const LertaMapEntry *entry = entry_at(map, i);
-    if (entry->live) map->slots[find_slot(map, entry->key, entry->hash)] = i;
+    if (entry->live) map->slots[find_slot(map, entry->key, entry->hash)] = slot_of(i, entry->hash);
   }
 }
 
 void *lerta_map_find(const LertaMap *map, int64_t key) {
   if (map->length == 0) return NULL;
-  int64_t position = map->slots[find_slot(map, key, hash_key(map, key))];
+  int64_t position = position_in(map->slots[find_slot(map, key, hash_key(map, key))]);
   return position == EMPTY ? NULL : value_of(entry_at(map, position));
 }
 
@@ -173,7 +187,7 @@ void *lerta_map_place(LertaMap *map, int64_t key) {
   check_not_comparing(map);
   uint64_t hash = hash_key(map, key);
   if (map->entry_count > 0) {
-    int64_t position = map->slots[find_slot(map, key, hash)];
+    int64_t position = position_in(map->slots[find_slot(map, key, hash)]);
     if (position != EMPTY) return value_of(entry_at(map, position));
   }
   if (map->entry_count == map->entry_capacity) grow(map);
@@ -182,7 +196,7 @@ void *lerta_map_place(LertaMap *map, int64_t key) {
   LertaMapEntry *entry = entry_at(map, position);
   *entry = (LertaMapEntry){key, hash, true};
   memset(value_of(entry), 0, value_size(map));
-  map->slots[find_slot(map, key, hash)] = position;
+  map->slots[find_slot(map, key, hash)] = slot_of(position, hash);
   map->length++;
   return value_of(entry);
 }
@@ -192,7 +206,7 @@ void *lerta_map_place(LertaMap *map, int64_t key) {
 bool lerta_map_remove(LertaMap *map, int64_t key) {
   check_not_comparing(map);
   if (map->length == 0) return false;
-  int64_t position = map->slots[find_slot(map, key, hash_key(map, key))];
+  int64_t position = position_in(map->slots[find_slot(map, key, hash_key(map, key))]);
   if (position == EMPTY) return false;
   LertaMapEntry *entry = entry_at(map, position);
   entry->live = false;
