@@ -50,12 +50,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: `lerta run -e 'print 1'` answers `unknown option -e`.
 - How to fix it: give `run` the option, or name standard input (`lerta run -`) there instead.
 
-## fmt cannot lay out a multi-line literal in a function body inside brackets
-
-- Where: the layout of a function literal inside the brackets of its statement whose body, on the line of `->`, holds a `'''` or `"""` literal, which Function bodies would move below the `->`.
-- How to see it: `print [1, 2].map((n) -> '''` with the lines `  a` and `  b'''` and a `)` after: `lerta fmt` says its layout would not parse. Joined lines leaves a list inside brackets as it is for this.
-- How to fix it: keep such a body on the line of `->`, or close the brackets on the line after the block.
-
 ## Joined lines leaves a list in a block inside a body of one statement in brackets
 
 - Where: `bracketed_body` in `compiler/format/joined_lines.lerta` takes the whole body of a function of one statement inside brackets, the blocks in it too: those of a function nested in it, or of a `for`, an `if` or a `while` that is that statement.
@@ -85,3 +79,9 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: the layout of a call whose arguments are in a block (`compiler/format/lines.lerta`), when it gives the outer call its parentheses: an argument in the block that is itself a call with its arguments in a block keeps them there, inside the parentheses.
 - How to see it: `v := make` over a block of `2` and `make`, that `make` over a block of `1` and `'z'`: the program runs, but `lerta fmt` says its rewrites would not parse.
 - How to fix it: give the inner call its parentheses too, before or with the outer one.
+
+## fmt fails on a multi-line literal argument of a call in a function body inside brackets
+
+- Where: not located; the layout of a call in the body of a function literal on the line of `->` inside brackets, whose argument is a `'''` or `"""` literal that its other arguments follow (`compiler/format/`).
+- How to see it: `more := [1].map((n) -> joined('''` over `  a''', 'y', 3)).to_array()`: the program runs, but `lerta fmt` says its layout would not parse, at the `)` after `3`.
+- How to fix it: find the layout that the call takes, and keep the brackets after the literal where they parse, or put the arguments on lines of their own.

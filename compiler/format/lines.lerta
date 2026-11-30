@@ -687,7 +687,21 @@ export class Breaker
       statement := body.block.statements.first() else return false
       @undecided.remove statement.start
       can_join := body.joinable and body.head not in @blocks and not @is_long_postfix(statement)
-      can_join and @fits(statement.start, statement.end - 1, @end_column(body.head) + 1, true)
+
+      # A body on the line of `->` inside brackets stays there with its multi-line literals, whose
+      # closing quotes the bracket follows: below the `->`, it would leave the bracket after them.
+      # Their lines stay as written, so it fits where its last line, after the quotes and through
+      # the bracket, does; what follows the bracket breaks as the outer value does. Otherwise the
+      # bracket goes on a line of its own below the block.
+      last := statement.end - 1
+      closer := @closers[body.head]
+      kept_literal := closer != nil and
+        statement.start not in @line_starts and
+        @code[statement.start].line != @code[last].end_line and
+        @breaks_in_literals_only(statement.start, last) and
+        @code[closer.at].end_column <= WIDTH
+      fits := @fits(statement.start, last, @end_column(body.head) + 1, true)
+      can_join and (kept_literal or fits)
 
     # Whether the statement is in a postfix form whose body has more leaves than POSTFIX_LEAVES,
     # which goes in a block (see postfix), so in the block of a body rather than on its head's line.
