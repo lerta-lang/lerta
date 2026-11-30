@@ -251,5 +251,5 @@ An operation that would check its result, a tree's root or one of no tree, check
 
 The C types of an extern, and the ownership of its arguments and result, are in [the reference](../reference/functions.md#c-functions).
 
-- A function of libm that std declares (`is_libm_function` in `compiler/core/libm.lerta`, by its symbol and a type of `Float`s alone) is declared to LLVM as touching no memory (`memory(none)`), and its call is followed by no check for an exception, as it throws none, so that LLVM can keep reads of memory around it out of a loop. It may set errno, which the program never reads, as clang's `-fno-math-errno` takes it.
+- A function of libm that std declares (`is_libm_function` in `compiler/core/libm.lerta`, by its symbol and a type of `Float`s alone) is declared to LLVM as touching no memory (`readnone`, which LLVM 16 and later read as `memory(none)`, and clang 15 reads too), and its call is followed by no check for an exception, as it throws none, so that LLVM can keep reads of memory around it out of a loop. It may set errno, which the program never reads, as clang's `-fno-math-errno` takes it.
 
