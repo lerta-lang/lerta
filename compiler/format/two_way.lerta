@@ -3,15 +3,19 @@
 # `a then x else b then y else z`, as a `case`. Where the value is the whole value of a statement on
 # one line, which a block can hold, the formatter writes it so; elsewhere it reports it.
 import
-  Assignment, Conditional, Declaration, Expression, Interpolation, operands_of, Position, Return,
-  Statement
+  Assignment, Coalesce, Conditional, Declaration, Expression, Interpolation, operands_of, Position,
+  Return, Statement
 from '../ast'
 import CodePart from '../lexer/string_literal'
-import CLOSING_BRACKETS, depth_change, Token, tokenize_fragment, TokenKind from '../lexer/tokens'
+import
+  CLOSING_BRACKETS, depth_change, matching_bracket, Token, tokenize_fragment, TokenKind
+from '../lexer/tokens'
 import COMPARISON_WORDS from '../parser/expression'
 import Change, Edit from './edits'
+import first_position from './expression_tokens'
 import Span, two_way_leaves, TWO_WAY_LEAVES from './leaves'
 import CHAINED_VALUES, LONG_TWO_WAY_VALUES, StyleRule from './rules'
+import places_of from './places'
 import is_layout from './text'
 import Tokens from './tokens'
 
@@ -51,8 +55,9 @@ interpolated_report := (tokens: Tokens, conditional: Conditional) ->
   { position } := conditional
   literal := tokens.code.find((token) -> holds(token, position)) else return nil
   code := fragment_at(literal, position) else return nil
-  at := code.find_index((token) -> token.position() == position) else return nil
-  parts := parts_in(code, conditional, at) else return nil
+  find := (start: Position) -> code.find_index((token) -> token.position() == start)
+  at := find(position) else return nil
+  parts := parts_in(code, conditional, at, find) else return nil
   rule := rule_of(code, parts) else return nil
   tokens.report(rule, code[parts.first].position())
 
@@ -158,48 +163,76 @@ export struct Parts
   values: Span[]
   otherwise: Span?
 
-# Those of the chain, found by its `then`s and `else`s outside brackets up to the end of its
-# statement; nil where they are not one for each link, as where the value is parenthesized.
+# Those of the chain (see parts_in); nil where a value's code token is not found, or the word
+# before it is not its `then` or `else`.
 export parts_of := (tokens: Tokens, conditional: Conditional): Parts? ->
   position := tokens.at(conditional.position) else return nil
-  parts_in(tokens.code, conditional, position)
+  parts_in(tokens.code, conditional, position, tokens.at)
 
-# Those of the chain whose position is that of the code token at `position`.
-parts_in := (code: Token[], conditional: Conditional, position: Int): Parts? ->
+# Those of the chain whose position is that of the code token at `position`, where `token_at` finds
+# the code token at a position. Each `then` and `else` is the word before a value of the syntax
+# tree, as one outside brackets may be that of a two-way value in the body of a function in a part.
+# The last value ends at an `else` that is not its own, of an outer value, which the tokens alone
+# could not tell from a fallback in it.
+parts_in := (
+  code: Token[], conditional: Conditional, position: Int, token_at: (Position) -> Int?
+): Parts? ->
   links := chain_of(conditional)
   last := statement_end(code, position)
-
-  # The value in parentheses has the position of the outer `(`, inside which its words are.
-  var first = position
-  while first < last and code[first].kind == '(' and words_of(code, first, last).is_empty()
-    first += 1
-  words := words_of(code, first, last)
-  ends_with_else := not links.last()!.without_else
-  return nil if words.length != 2 * links.length - (ends_with_else then 0 else 1)
+  index_of := (value: Expression) -> token_at(first_position(value))
+  word_before := (value: Expression) -> word_before_value(code, value, index_of)
+  first_then := word_before(conditional.then_value) else return nil
+  var first = index_of(conditional.condition) else return nil
+  first -= 1 while first > 0 and closes_before(code, first - 1, first_then)
   conditions: Span[]
   values: Span[]
   var start = first
-  for word at i in words
-    is_then := i % 2 == 0
-    expected: TokenKind = is_then then 'then' else 'else'
-    return nil unless code[word].kind == expected
-    span: Span = { first: start, last: word - 1 }
-    if is_then
-      conditions.push span
-    else
-      values.push span
-    start = word + 1
-  value_end := find_value_end(code, start, last)
-  if ends_with_else
-    return {
-      first
-      last: value_end
-      conditions
-      values
-      otherwise: { first: start, last: value_end }
-    }
-  values.push { first: start, last: value_end }
-  { first, last: value_end, conditions, values }
+  for link in links
+    then_word := word_before(link.then_value) else return nil
+    return nil unless code[then_word].kind == 'then'
+    conditions.push { first: start, last: then_word - 1 }
+    start = then_word + 1
+    break if link.without_else
+    else_word := word_before(link.else_value) else return nil
+    return nil unless code[else_word].kind == 'else'
+    values.push { first: start, last: else_word - 1 }
+    start = else_word + 1
+  final := links.last()!
+  final_value := final.without_else then final.then_value else final.else_value
+  owned := owned_elses(final_value, word_before)
+  value_end := find_value_end(code, start, last, owned)
+  if final.without_else
+    values.push { first: start, last: value_end }
+    return { first, last: value_end, conditions, values }
+  { first, last: value_end, conditions, values, otherwise: { first: start, last: value_end } }
+
+# The code token before the value, after the parentheses of its own that it may start with, as its
+# position is that of its first operand.
+word_before_value := (code: Token[], value: Expression, index_of: (Expression) -> Int?): Int? ->
+  start := index_of(value) else return nil
+  var at = start - 1
+  at -= 1 while at > 0 and code[at].kind == '('
+  at
+
+# Whether the token at `open` is a `(` that closes before the token at `limit`.
+closes_before := (code: Token[], open: Int, limit: Int) ->
+  close := matching_bracket(code, open) else limit
+  code[open].kind == '(' and close < limit
+
+# The `else`s of the fallbacks and the two-way values in the value, which are its own.
+owned_elses := (value: Expression, word_before: (Expression) -> Int?) ->
+  owned: Set<Int>
+  add := (part: Expression) ->
+    after :=
+      case part
+        when Coalesce then part.fallback
+        when Conditional
+          not part.without_else then part.else_value
+        else nil
+    value_after := after else return
+    owned.add word if word := word_before(value_after)
+  places_of [value], { before: add }
+  owned
 
 # Whether the parts are on one line, which the rewrites of a long value can move into a block.
 export is_on_one_line := (tokens: Tokens, parts: Parts) ->
@@ -283,13 +316,14 @@ words_of := (code: Token[], first: Int, last: Int) ->
   found
 
 # The last token of the value that starts at `start`, before a bracket that closes around it, a
-# comma, or the keyword of a postfix form.
-find_value_end := (code: Token[], start: Int, last: Int) ->
+# comma, the keyword of a postfix form, or an `else` that is not one of its own, `owned`.
+find_value_end := (code: Token[], start: Int, last: Int, owned: Set<Int>) ->
   var depth = 0
   for at in start..=last
     { kind } := code[at]
     depth += depth_change(kind)
-    return at - 1 if depth < 0 or (depth == 0 and kind in VALUE_ENDS)
+    ends := kind in VALUE_ENDS or (kind == 'else' and at not in owned)
+    return at - 1 if depth < 0 or (depth == 0 and ends)
   last
 
 # The tokens that end the head of a body on their line: `->`, and the `then`, which the block below
