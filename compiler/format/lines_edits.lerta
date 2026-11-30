@@ -196,14 +196,19 @@ extend Breaker
   unbracket := (literal: ListShape, members: Bool) ->
     { open, close, items } := literal
     first := items[0]
-    on_lines := first in @line_starts
+    on_lines := items.all((item) -> item in @line_starts)
     column := @code[first].column
 
     # A comment after the opening bracket would go on the line of the head, where no block follows.
     return false if open in @ending_comments
 
     return false if not on_lines and @spans_any(literal)
-    indentation := on_lines then column - 1 else @source_indentation(open) + 2
+
+    # Items on lines of their own and on shared ones are laid out one on each line first (see Long
+    # lists), and then taken whole in the next round.
+    return false if not on_lines and first in @line_starts
+    head := @source_indentation(open - 1)
+    indentation := on_lines then column - 1 else head + 2
     opening :=
       if on_lines
         Change(from: @tokens.end(open - 1), to: @tokens.end(open), text: '')
@@ -211,7 +216,7 @@ extend Breaker
         @line_start(open - 1, first, indentation)
     closing :=
       case
-        when members then @line_start(close - 1, close + 1, @source_indentation(open))
+        when members then @line_start(close - 1, close + 1, head)
         when close in @line_starts then @line_left_out(close)
         else @tokens.removed_with_spaces_before(close)
     @rewrite MULTI_LINE_LITERALS, [opening, closing]
