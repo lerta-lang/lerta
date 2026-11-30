@@ -50,12 +50,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: `lerta run -e 'print 1'` answers `unknown option -e`.
 - How to fix it: give `run` the option, or name standard input (`lerta run -`) there instead.
 
-## The build tool and the test driver are not rebuilt when only `site/` changes
-
-- Where: `BUILD_TOOL_SOURCES` in the `Makefile`, and the sources of `bin/test` in `tools/build/inputs.lerta`, leave out `site/*.lerta`, which `tools/build/samples.lerta` and `test/run.lerta` import.
-- How to see it: after a change to `site/markdown.lerta` alone, `make check` and the sample checks of `make test` run with the old code.
-- How to fix it: count `site/*.lerta` among the sources of both.
-
 ## fmt fails on a long list whose method is called, on a line of its own under `:=`
 
 - Where: not located; one of the rewrites that `lerta fmt` makes of a long line (`compiler/format/`).
