@@ -1,7 +1,9 @@
 # The float operations that the floats pass leaves unchecked, which dump-core prints (see
 # tests/cli/dump_core_floats.args), and the tests below run.
 import assert_throws, describe, run_tests, test from '../lib/test'
-import atan2, cos, exp, INFINITY, log, log10, log2, sin, sqrt, tan as math_tan from 'std:math'
+import
+  atan2, cos, exp, INFINITY, log, log10, log2, remainder, sin, sqrt, tan as math_tan
+from 'std:math'
 
 struct Point
   x: Float
@@ -68,10 +70,24 @@ looped_deferred := (a: Float) ->
   total += d for _ in 0..2
   total
 
-# A call of std:math that gives NaN for a NaN argument is a leaf whose argument is in the tree: the
-# root checks its result, also where the ranges show that its other leaves give no NaN; one at no
-# tree checks its argument. A const whose value reads a deferred one is deferred too, into such a
-# call.
+# A C function's float result is checked as arithmetic's is: by the root of the tree that the call
+# is a leaf of, also where the ranges show that its other leaves give no NaN, or where it is at no
+# tree; sqrtf is none of libm's that std declares.
+extern sqrtf: (Float32) -> Float32
+
+c_rooted := (x: Float32) -> sqrtf(x) * 2.0
+c_alone := (x: Float32) -> sqrtf(x)
+math_rooted := (x: Float) -> 1.0 + sqrt(x)
+pair_rooted := (x: Float) -> remainder(1.0, x) + 1.0
+
+looped := (xs: Float[]) ->
+  var total = 0.0
+  total += sqrt(x) for x in xs
+  total
+
+# A call of a function of libm of one argument, which gives NaN for a NaN one, holds its argument in
+# the tree: the root checks it as the call's result; one at no tree checks its argument. A const
+# whose value reads a deferred one is deferred too, into such a call.
 passed := (a: Float) -> sqrt(a * a - a + 2.0) * 2.0
 lone_passed := (a: Float) -> sqrt(a * a - a)
 squares_passed := (x: Float) -> x * x + sqrt(x * x - x)
@@ -95,16 +111,16 @@ lone_held := (a: Float) ->
   e := sqrt(d)
   e + 1.0
 
-# exp, libm's own, and log pass a NaN on too, also where the ranges show the rest of the tree to
-# give none; atan2, and a function of this module named as one of std:math, do not, and check their
-# arguments.
+# exp and log pass a NaN on too, also where the ranges show the rest of the tree to give none;
+# atan2, of two arguments, and a function of this module named as one of libm, do not, and check
+# their arguments.
 exp_passed := (a: Float) -> 1.0 + exp(a * a - a)
 log_passed := (a: Float) -> 0.0 * log(a * a - a + 1.0)
 not_passed := (a: Float) -> atan2(a * a - a, 1.0) + 1.0
 tan := (x: Float) -> x
 other_passed := (a: Float) -> tan(a * a - a) + 1.0
 
-# The other functions of std:math that pass a NaN on.
+# The other functions of libm of one argument that std:math declares.
 each_passed := (a: Float) ->
   d := a * a - a
   sin(d) + cos(d) + math_tan(d) + log2(d + 1.0) + log10(d + 1.0)
@@ -211,6 +227,11 @@ describe 'a tree of float arithmetic', ->
     assert consumed(2.0) == 3.0
     assert yielded_deferred(2.0).to_array() == [3.0]
     assert squared(1.0, 2.0) == 5.0
+    assert c_rooted(4.0) == 4.0
+    assert c_alone(4.0) == 2.0
+    assert math_rooted(4.0) == 3.0
+    assert pair_rooted(2.0) == 2.0
+    assert looped([1.0, 4.0]) == 3.0
     assert passed(2.0) == 4.0
     assert lone_passed(2.0) == sqrt(2.0)
     assert squares_passed(2.0) == 4.0 + sqrt(2.0)
@@ -239,6 +260,11 @@ describe 'a tree of float arithmetic', ->
     nan := ArithmeticError('not a number')
     assert_throws nan, -> tree(1.0, 2.0, { x: 1.0, y: 0.0 })
     assert_throws nan, -> deferred(INFINITY, 1.0)
+    assert_throws nan, -> c_rooted(-1.0)
+    assert_throws nan, -> c_alone(-1.0)
+    assert_throws nan, -> math_rooted(-1.0)
+    assert_throws nan, -> pair_rooted(0.0)
+    assert_throws nan, -> looped([1.0, -4.0])
     assert_throws nan, -> passed(INFINITY)
     assert_throws nan, -> lone_passed(INFINITY)
     assert_throws nan, -> squares_passed(INFINITY)

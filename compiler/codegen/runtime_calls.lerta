@@ -2,6 +2,7 @@
 # signature.
 import IrBuilder from './ir_builder'
 import ir_c_return_type, ir_param_type from './lerta_ir'
+import is_libm_function from '../core/libm'
 import FunctionType, is_kind, Type from '../types'
 
 # Calls a runtime function; the value of one that never returns is poison (see
@@ -13,7 +14,10 @@ export emit_runtime_call := (ir: IrBuilder, symbol: String, type: FunctionType, 
   ]
   params := param_types.join(', ')
   result := ir_c_return_type(ir.program, type.result)
-  ir.module.declare symbol, "declare #{result} @#{symbol}(#{params})"
+
+  # A function of libm reads and writes no memory that LLVM need keep.
+  pure := is_libm_function(symbol, type) then ' nounwind memory(none)' else ''
+  ir.module.declare symbol, "declare #{result} @#{symbol}(#{params})#{pure}"
   arg_list := ["#{ir_param_type(ir.program, type.params[i])} #{arg}" for arg at i in args]
   call := "call #{result} @#{symbol}(#{arg_list.join(', ')})"
   return ir.assign(call) if result != 'void'

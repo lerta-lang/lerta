@@ -400,8 +400,8 @@ Its type gives its parameters and result:
 | Lerta type | C type |
 |---|---|
 | `Int` | `int64_t` |
-| `Float` | `double`, which must not be NaN, as no `Float` is (see [Float](types.md#float)) |
-| `Float32` | `float`, which must not be NaN either |
+| `Float` | `double`; a NaN that the function gives is thrown as arithmetic's is (see [where NaN is checked](types.md#where-nan-is-checked)) |
+| `Float32` | `float`, likewise |
 | `Byte` | `uint8_t` |
 | `Bool` | `bool` |
 | an enum | `uint8_t`, its member's place among the members |

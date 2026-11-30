@@ -719,7 +719,7 @@ xs := decode_json<Int[]>(text)
 ## std:math
 
 - Functions of `Float`s, and constants.
-- The functions throw an `ArithmeticError` where the result would be NaN, as `Float`'s operators do (see [Float](types.md#float)).
+- The functions are libm's, as C functions (see [C functions](functions.md#c-functions)): where one gives NaN, as `sqrt` of a negative number does, `not a number` is thrown, as for `Float`'s operators (see [where NaN is checked](types.md#where-nan-is-checked)).
 - `min` and `max` are [builtins](builtins.md#functions).
 
 | Name | |
@@ -729,21 +729,21 @@ xs := decode_json<Int[]>(text)
 | `abs(x: Float): Float` | The value without its sign. |
 | `floor(x: Float): Float`, `ceil(x: Float): Float` | The greatest integer not above `x`, and the least not below it, as `Float`s. `.to_int()` makes an `Int?` of one, nil beyond an `Int`. |
 | `round(x: Float): Float` | The nearest integer, half way between two away from zero: `round(2.5)` is `3.0`, `round(-2.5)` is `-3.0`. |
-| `sqrt(x: Float): Float` | The square root. Throws `square root of a negative number` for one below 0. |
+| `sqrt(x: Float): Float` | The square root. Throws `not a number` for one below 0. |
 | `remainder(x: Float, y: Float): Float` | The remainder of `x` divided by `y` (below). |
 | `sin(x: Float): Float`, `cos(x: Float): Float`, `tan(x: Float): Float` | Of an angle in radians. Throw `not a number` for an infinite one. |
-| `asin(x: Float): Float`, `acos(x: Float): Float` | The angle whose sine or cosine `x` is, in `-PI / 2.0..=PI / 2.0` and `0.0..=PI`. Throw `a sine or cosine out of -1.0..=1.0` for an `x` out of it. |
+| `asin(x: Float): Float`, `acos(x: Float): Float` | The angle whose sine or cosine `x` is, in `-PI / 2.0..=PI / 2.0` and `0.0..=PI`. Throw `not a number` for an `x` out of `-1.0..=1.0`. |
 | `atan(x: Float): Float` | The angle whose tangent `x` is, in `-PI / 2.0..=PI / 2.0`. |
 | `atan2(y: Float, x: Float): Float` | The angle of the point (`x`, `y`), in `-PI..=PI`. Its sign is that of `y`, so a `y` of `-0.0` and a negative `x` give `-PI`. |
 | `exp(x: Float): Float` | e to the power `x`: an infinity where the result is too large, 0 where it is too small. |
-| `log(x: Float): Float`, `log2(x: Float): Float`, `log10(x: Float): Float` | The logarithm to the base e, 2 or 10; `-INFINITY` for 0. Throw `logarithm of a negative number` for one below 0. |
+| `log(x: Float): Float`, `log2(x: Float): Float`, `log10(x: Float): Float` | The logarithm to the base e, 2 or 10; `-INFINITY` for 0. Throw `not a number` for one below 0. |
 | `hypot(x: Float, y: Float): Float` | `sqrt(x * x + y * y)`, without overflowing where the result does not. |
 
 `remainder`:
 
 - It is `x - n * y`, for `n` the integer of `x / y` truncated toward zero, as `%` of `Int`s takes it. So it has the sign of `x`: `remainder(-7.5, 2.0)` is `-1.5`.
 - It is C's `fmod`, not its `remainder`, which rounds `n` to the nearest.
-- Throws `division by zero` for a `y` of 0, and `not a number` for an infinite `x`. An infinite `y` gives `x`.
+- Throws `not a number` for a `y` of 0 and for an infinite `x`. An infinite `y` gives `x`.
 
 ## std:net
 

@@ -1,7 +1,7 @@
 # Emits calls and constructions in Core (see emit).
 import
   Argument, BuiltinCallee, Call, CodableCallee, Construct, ExternCallee, Expr, FunctionCallee,
-  InstanceCallee, MethodCallee, ParseCallee, ValueCallee
+  gives_nan, InstanceCallee, MethodCallee, ParseCallee, ValueCallee
 from '../core/core'
 import decode_symbol, encode_symbol from './derived'
 import emit_parse from './enum'
@@ -24,6 +24,8 @@ import constructor_symbol, instance_symbol, ir_type from './lerta_ir'
 import emit_as_caller, emit_unwrap, nil_constant from './optional'
 import function_reference_symbol from './references'
 import emit_runtime_call from './runtime_calls'
+import emit_nan_check from './float'
+import is_libm_call from '../core/libm'
 import is_kind, ObjectType, OptionalType, Type from '../types'
 
 # A call typed `never` does not come back to the code after it.
@@ -56,7 +58,7 @@ emit_callee := (e: Emitter, call: Call): String ->
     when FunctionCallee, InstanceCallee, ExternCallee, ValueCallee, CodableCallee
       reading_all(e, call.arguments, (operands) ->
         result := call_callee(g, call, callee, operands)
-        emit_exception_check g
+        emit_exception_check g unless is_libm_call(call)
         result
       )
 
@@ -79,7 +81,10 @@ call_callee := (g: Generator, call: Call, callee: ReadingCallee, operands: Strin
       result := call_written(ir, instance_symbol(ir.program, instance), own, arguments, operands)
       emit_as_caller(ir, result, function_type_of(own).result, call.type)
     when ExternCallee
-      emit_runtime_call(ir, callee.symbol, function_type_of(callee.type), operands)
+      result := emit_runtime_call(ir, callee.symbol, function_type_of(callee.type), operands)
+      if gives_nan(call) and call.checks
+        emit_nan_check g, result, call.type
+      result
     when ValueCallee then emit_closure_call(ir, operands[0], callee.type, operands[1..])
     when CodableCallee
       coder_type := arguments[0].type as ObjectType!

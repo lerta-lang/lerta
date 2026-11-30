@@ -168,7 +168,8 @@ What `std:builtins`, in the files of `std/builtins/`, cannot write in Lerta (see
 No `Float` or `Float32` is NaN (see [the reference](../reference/types.md)), so arithmetic checks its result for NaN (`fcmp uno`), which needs no magnitude, as a check for an infinity would. The floats pass of Core (`compiler/core/floats.lerta`) marks the operations that check none (`Operate.checks`); `--eager-nan-checks` (`ModuleCode.eager_nan_checks`, given to the pass as `Place.eager_nan_checks`) turns it off, so that each operation checks its result where it is.
 
 - **Trees.** A tree of `+ - * /` and negations, of locals, the fields of classes and structs read through them or `@`, literals, and calls that give a float, checks only its root (`is_tree`). A NaN in it, which each operation gives for a NaN operand, is a NaN at the root, which is in the same `try`s as the operation. The error is the same, reported where the tree is rather than where its operation is, after the calls in it, which check their arguments as they are called.
-  - A call of a function of std:math that gives NaN for a NaN argument (`PASSING_FUNCTIONS`, `passed_argument`) holds its argument in the tree, which checks none of its own: the root checks it as the call's result. One at no tree's root checks its argument.
+  - A C function's float result checks itself (`Call.checks`, `gives_nan` in `compiler/core/core.lerta`) as an operation does: under a tree's root it checks nothing.
+  - A call of a function of libm of one argument (`passed_argument`; see `compiler/core/libm.lerta`), which gives NaN for a NaN one, holds its argument in the tree, which checks none of its own: the root checks it as the call's result. One at no tree's root checks its argument.
 - **Compound assignments.** `x += e`, `-=`, `*=` and `/=` of a `Float` or `Float32` are a tree too: its root is the combining operation, so that `e`, a tree, checks none of its own. The target keeps its value when it throws.
 
 - **Deferred `const`s.** A `const` whose value is such a tree, unless its ranges (below) show that it gives no NaN and it reads no `const` deferred before it, holds it unchecked (`defer_consts` in `compiler/core/float_deferred.lerta`, `Var.unchecked`), so that a tree that it goes on into checks it once, at its root. This does not apply to one that a closure shares, nor in a body that suspends, whose code after a suspension runs where other `try`s may be around it. Nor does it to one that a region reads while it is declared outside of it (`read_in_regions` in `compiler/core/float_regions.lerta`): a loop's body or a while's condition, which would check it at each turn, a `try`'s body, whose catch would take a NaN made outside of it, and the loop's body that a function put in place runs at each yield (see [where NaN is checked](../reference/types.md#where-nan-is-checked)).
@@ -184,7 +185,7 @@ An operation that would check its result, a tree's root or one of no tree, check
 - What is known of each Float variable: whether it is at least 0 or at most 0, and a bound of its magnitude, computed with the operations' own rounding, which is monotonic, so that the bound holds.
 - `x * x` of one variable is at least 0.
 - A sum gives no NaN where either term is finite or both are of one sign; a product where both are finite; a division where it divides by a constant other than 0.
-- Such a call of std:math gives no NaN where its argument gives none; its range is not followed.
+- A C function's float result may be NaN; its range is not followed.
 - A condition that holds narrows by its comparisons with constants, which `and` joins: that of an `if` or a `while`, for its block, and the left of `and`, for its right. A range's test, `e in a..=b`, which lowering makes a block of `let`s and comparisons, narrows as `e >= a and e <= b` does.
   - `e <= c` bounds an `e` of at least 0 by `c`: through a sum of such terms, each of which is at most the sum, and a square, whose root is at most `c + 1`.
 - To stay sound simply:
@@ -249,4 +250,6 @@ An operation that would check its result, a tree's root or one of no tree, check
 ## FFI
 
 The C types of an extern, and the ownership of its arguments and result, are in [the reference](../reference/functions.md#c-functions).
+
+- A function of libm that std declares (`is_libm_function` in `compiler/core/libm.lerta`, by its symbol and a type of `Float`s alone) is declared to LLVM as touching no memory (`memory(none)`), and its call is followed by no check for an exception, as it throws none, so that LLVM can keep reads of memory around it out of a loop. It may set errno, which the program never reads, as clang's `-fno-math-errno` takes it.
 
