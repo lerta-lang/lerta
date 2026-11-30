@@ -50,12 +50,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: `lerta run -e 'print 1'` answers `unknown option -e`.
 - How to fix it: give `run` the option, or name standard input (`lerta run -`) there instead.
 
-## fmt fails on a long call ended by a function literal whose body holds a long awaited call
-
-- Where: not located; the layout of a call whose arguments go on lines of their own when its last argument is a function literal (`compiler/format/`), together with that of a long line in the literal's body.
-- How to see it: `t 'a name of some ninety characters…', ->` over `  await f('a long string', f('another', 'string'))`, each line longer than 100 columns: `lerta fmt` says that its rewrites would not parse. Either line alone is laid out, and so is the body line as `x := f(…)`.
-- How to fix it: find the rewrite that the body line takes, and lay it out at the indentation that the literal's body has once the call's arguments are on lines of their own.
-
 ## fmt cannot fix a postfix statement whose condition holds a multi-line literal
 
 - Where: Postfix forms, in `compiler/format/`: a statement written postfix whose condition holds a `'''` or `"""` literal is only reported, as is one that Joined lines writes so.
