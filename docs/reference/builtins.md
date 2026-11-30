@@ -90,7 +90,7 @@ The classes of regular expressions and their matches (see [Regex](types.md#regex
 
 | Value | Literal |
 |---|---|
-| `String` | In single quotes if it has no `'` and no control character. Otherwise in double quotes, with `\\`, `\"`, `\#`, `\n`, `\t`, `\r` and `\0` escaped and the other control characters as `\u{7F}`. |
+| `String` | In single quotes if it has no `'` and no control character (U+0000 to U+001F, U+007F to U+009F). Otherwise in double quotes, with `\\`, `\"`, `\#`, `\n`, `\t`, `\r` and `\0` escaped and the other control characters as `\u{7F}` or `\u{80}`. |
 | `Char` | That of the `String` of it. |
 | enum value | Its member as declared: its name, or the literal of its text. |
 | numbers, `Bool` | Their `to_string()`, but an infinity (below). |

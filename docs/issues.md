@@ -104,8 +104,8 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: a program that imports `std:process` but never reads `platform` dumps such calls too, so the check would pass if a read of `platform` in the program were compiled to a constant.
 - How to fix it: look for the call in the function of the program's top level, or compare the count with that of a program that does not read `platform`.
 
-## `to_literal` leaves the C1 control characters unescaped
+## fmt takes the C1 control characters for visible ones
 
-- Where: `to_literal` of String in `std/builtins/text.lerta` escapes what `is_control` in `std/internal/chars.lerta` calls a control character, which is below U+0020 or U+007F alone, so U+0080 to U+009F stay as they are.
-- How to see it: `print "\u{80}".to_literal()` prints `'`, the invisible U+0080 and `'`; the old `tests/regex/long_text.out` held such a line, which looked like `["\u{7F}"]` where the String was `"\x7F\u{80}"`.
-- How to fix it: escape U+0080 to U+009F in `to_literal` as `\u{...}`, with a `to_literal` of its own or a wider test than `is_control`, which the HTTP code also uses for what it rejects.
+- Where: `is_control` in `compiler/format/joined_lines.lerta`, and `needs_no_escapes` in `compiler/format/escapes.lerta`, which tell a control character as below U+0020 or U+007F alone, where `to_literal` of String escapes U+0080 to U+009F too.
+- How to see it: a `"\u{85}"` in a list joined by `"\n"` may be written as a `'''` literal holding the invisible U+0085 itself, where `to_literal` writes `\u{85}`.
+- How to fix it: take U+0080 to U+009F for control characters there too.
