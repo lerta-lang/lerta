@@ -98,12 +98,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: `handlers: ((Int) -> String)[] =` with the items `(n) -> ['a', 'b'].join("\n")` and `(n) -> 'x'` below it: `lerta fmt` reports Joined lines, but `--fix` writes the list in brackets first, inside which the rewrite is left out, and nothing is reported after.
 - How to fix it: leave out the report of a function that is an item of a list or a map written without brackets too.
 
-## An assert cannot compare a union of which a member is an array or a map
-
-- Where: `literal_text` in `compiler/checker/intrinsics.lerta` shows each side of a failed comparison by its `to_literal`, which `is_literal` allows on such a union, but `to_literal` of an array or a map is generic, and the checker calls no generic method on a union (`generic_problem` in `compiler/checker/member.lerta`).
-- How to see it: `u: Int[] | String = [1]` then `assert u == [1]` fails to compile: "'to_literal' is a generic method, or one of a generic type, of Int[], a member of Int[] | String".
-- How to fix it: show a side of such a union by a `case` over its members, each by its own `to_literal`, or leave its value out of the message.
-
 ## The check that dump-llvm reads platform passes on std's reads alone
 
 - Where: `platform_dump_check` in `test/cli/build.lerta` looks for any call of `lerta_platform_member` in the dump, which std makes on its own, in `std/io.lerta`, `std/process.lerta` and `std/path.lerta`.

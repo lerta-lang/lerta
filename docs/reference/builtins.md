@@ -45,7 +45,7 @@ catch error
 n := dbg(xs.length) + 1
 ```
 
-- It writes a line to stderr, `scores.lerta:4:6: dbg(xs.length) = 3`: where the call is, its code as written, through its `)`, and the [literal](#literal) of `x`, as [`assert`](errors.md#assert) gives an operand's; `<T>` for a value of a type `T` that has no `to_literal`, as `<Counter[]>` for an array of objects of a class, or a map or set of them; `nil` or the literal of what it holds for an optional value.
+- It writes a line to stderr, `scores.lerta:4:6: dbg(xs.length) = 3`: where the call is, its code as written, through its `)`, and the [literal](#literal) of `x`, as [`assert`](errors.md#assert) gives an operand's; `<T>` for a value of a type `T` that has no `to_literal`, as `<Counter[]>` for an array of objects of a class, or a map or set of them, or `<Int[] | String>` for a union with an array, a map or a set among its members, or a value that holds one; `nil` or the literal of what it holds for an optional value.
 - It gives `x`, which it evaluates once, typed as it is where the call's value is expected: `small: Int8 = dbg(3)`. A value of type `nil`, `void` or `never` is an error.
 - It writes as `print_error` does, which a name of the program's own does not hide.
 - It can only be called, not used as a value.
