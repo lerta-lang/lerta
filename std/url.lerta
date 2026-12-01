@@ -78,8 +78,9 @@ export struct Url
     { @..., path, query, fragment }
 
 ## The URL of the text, which starts with its scheme, or nil if it is not one: a scheme of a letter
-## and then letters, digits, `+`, `-` and `.`; a host of printable ASCII without `/`, `?`, `#`, `@`,
-## `[`, `]` or `:`, or an IPv6 address in brackets; a port of digits up to 65535.
+## and then letters, digits, `+`, `-` and `.`; a user of printable ASCII without `\`; a host of
+## printable ASCII without `/`, `\`, `?`, `#`, `@`, `[`, `]`, `:`, `%`, `|`, `^`, `<` or `>`, or an
+## IPv6 address in brackets; a port of digits up to 65535.
 export parse_url := (text: String) ->
   parts := reference_parts(text) else return nil
   return nil if parts.scheme == nil
@@ -152,7 +153,7 @@ is_scheme := (scheme: String) -> /^[A-Za-z][A-Za-z0-9+.-]*$/.test(scheme)
 # The user, the host and the port of an authority, or nil if one is not well formed.
 authority_parts := (authority: String) ->
   (user, host_and_port) := split_user(authority)
-  return nil if user and not user.all(is_visible)
+  return nil if user and not user.all(is_user_char)
   (host, port_text) := split_host(host_and_port) else return nil
 
   # A host in brackets is an IPv6 address, and one without them a name.
@@ -208,7 +209,12 @@ is_ipv4 := (address: String) ->
 
 is_visible := (c: Char) -> c.to_int() > 0x20 and c.to_int() < 0x7F
 
-is_host_char := (c: Char) -> is_visible(c) and c not in '/?#@[]:'
+# A browser reads `\` as `/`, which would end the authority before it, in a user or a host alike;
+# and it decodes `%XX` in a host, not in a user, so a host alone that holds one would name another
+# host there. The rest are the code points that the WHATWG URL Standard forbids in a domain.
+is_user_char := (c: Char) -> is_visible(c) and c != '\'
+
+is_host_char := (c: Char) -> is_user_char(c) and c not in '/?#@[]:%|^<>'
 
 authority_of := (user: String?, host: String, port: Int?) ->
   written_host := ':' in host then "[#{host}]" else host
