@@ -58,7 +58,6 @@ See [the reference](../reference/std-io.md#stdprocess).
   - Each protocol has functions named by it, as TCP's `listen_tcp` and UDP's `bind_udp`.
   - Types are named by the shape of what they carry. A Unix domain socket, a stream, is a `Socket` of `connect_unix(path)` and a `Listener` of `listen_unix(path)`, as TCP's are.
 - In [std:http](../reference/std-net.md#stdhttp), later:
-  - a URL module for the parts of `request.url`, with which `fetch` would parse its URLs;
   - a cookie jar that a `Client` may be given, which stores the cookies of `Set-Cookie` and sends them with the requests they match;
   - HTTP/2.
 - **Not planned:** a server that goes on after an accept fails for want of a socket, as on Windows.

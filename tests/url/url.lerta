@@ -1,0 +1,218 @@
+# std:url: the parts of URLs as they are written, with what the WHATWG URL Standard escapes escaped;
+# what does not parse; the decoded parts of a path and pairs of a query; references resolved as by
+# RFC 3986's examples; the escapes of a part and of a form.
+import encode_query, parse_url, percent_decode, percent_encode, Url from 'std:url'
+import describe, run_tests, test from '../lib/test'
+
+parsed := (text: String) -> parse_url(text)!
+
+describe 'parse_url', ->
+  test 'gives the parts as they are written', ->
+    url := parsed('HTTPS://user:pw@Example.com:8080/a/b%20c?q=x+y&n=1#top')
+    assert url.scheme == 'https'
+    assert url.user == 'user:pw'
+    assert url.host == 'Example.com'
+    assert url.port == 8080
+    assert url.path == '/a/b%20c'
+    assert url.query == 'q=x+y&n=1'
+    assert url.fragment == 'top'
+
+  test 'leaves nil what is not written, and tells an empty query or fragment from none', ->
+    url := parsed('http://example.com')
+    assert url.user == nil and url.port == nil and url.query == nil and url.fragment == nil
+    assert url.path.is_empty()
+    empty := parsed('http://example.com/?#')
+    assert empty.query == '' and empty.fragment == ''
+
+  test 'takes the forms of IPv6 addresses', ->
+    for host in ['::', '1:2:3:4:5:6:7:8', '1::8', '::ffff:192.0.2.1', 'fe80::1:2']
+      assert parsed("http://[#{host}]/").host == host
+
+  test 'takes an IPv6 host in brackets, without them', ->
+    url := parsed('http://[::1]:80/')
+    assert url.host == '::1'
+    assert url.port == 80
+    assert url.to_string() == 'http://[::1]:80/'
+
+  test 'takes an empty port as none, and a port of up to five digits', ->
+    assert parsed('http://h:/').port == nil
+    assert parsed('http://h:080/').port == 80
+    assert parse_url('http://h:000080/') == nil
+
+  test 'takes a URL without an authority, or with an empty one', ->
+    mail := parsed('mailto:someone@example.com')
+    assert mail.host == nil
+    assert mail.path == 'someone@example.com'
+    file := parsed('file:///etc/hosts')
+    assert file.host == ''
+    assert file.path == '/etc/hosts'
+
+  test 'escapes what the WHATWG URL Standard escapes, and keeps a `%`', ->
+    url := parsed("http://h/a b<é>?x y\"'#f g`")
+    assert url.path == '/a%20b%3C%C3%A9%3E'
+    assert url.query == 'x%20y%22%27'
+    assert url.fragment == 'f%20g%60'
+    assert parsed('http://h/100%').path == '/100%'
+
+  test 'takes out dot segments', -> assert parsed('http://h/a/./b/../c').path == '/a/c'
+
+  test 'keeps a `#` in the fragment', -> assert parsed('http://h/a#c#d').fragment == 'c#d'
+
+  test 'gives nil for a text that is not a URL', ->
+    texts :=
+      'no scheme'
+      '/relative'
+      '1http://h/'
+      'http://exa mple.com/'
+      'http://h:65536/'
+      'http://h:8x/'
+      'http://[::1/'
+      'http://a@b@c/'
+      'http://a b@h/'
+      'http://[abc]/'
+      'http://[]/'
+      'http://[:]/'
+      'http://[1:2:3:4:5:6:7:8:9]/'
+      'http://[::1.2]/'
+      'http://[1::2::3]/'
+      'http://[1.2.3.4::]/'
+      'http://[::1]x/'
+      "http://h\n/a"
+      'http://café.example/'
+    for text in texts
+      assert parse_url(text) == nil
+
+describe 'Url', ->
+  test 'is written back as it was parsed', ->
+    texts :=
+      'https://user@example.com:8080/a/b%20c?q=1#top'
+      'mailto:someone@example.com'
+      'file:///etc/hosts'
+      'http://example.com'
+    for text in texts
+      assert parsed(text).to_string() == text
+
+  test 'writes a path that starts with `//` without a host after `/.`', ->
+    assert parsed('foo:/.//x').to_string() == 'foo:/.//x'
+    assert parsed('foo:/a').resolve('..//x')!.to_string() == 'foo:/.//x'
+
+  test 'writes a path that does not start with `/` after one with a host', ->
+    url := parsed('http://h/a')
+    changed: Url = { url..., path: 'b' }
+    assert changed.to_string() == 'http://h/b'
+
+  test 'is made anew with a spread of the parts that change', ->
+    url := parsed('http://example.com/a?q=1')
+    changed: Url = { url..., path: '/b', query: nil }
+    assert changed.to_string() == 'http://example.com/b'
+
+  test 'gives the parts of its path, decoded', ->
+    assert parsed('http://h/a/b%20c').path_parts()! == ['a', 'b c']
+    assert parsed('http://h/').path_parts()! == ['']
+    assert parsed('http://h/a/').path_parts()! == ['a', '']
+    assert parsed('http://h').path_parts()! == []
+    assert parsed('http://h/%2F').path_parts()! == ['/']
+    assert parsed('http://h/%zz').path_parts() == nil
+
+    # Escaped dot segments are not taken out.
+    assert parsed('http://h/a/%2E%2E/b').path_parts()! == ['a', '..', 'b']
+
+  test 'gives the pairs of its query, decoded as a form', ->
+    url := parsed('http://h/?a=1&b=x+y%26z&flag&&c=')
+    assert url.query_pairs()! == [('a', '1'), ('b', 'x y&z'), ('flag', ''), ('c', '')]
+    assert parsed('http://h/').query_pairs()! == []
+    assert parsed('http://h/?a=%FF').query_pairs() == nil
+    assert parsed('http://h/?a=1%2B1').query_pairs()! == [('a', '1+1')]
+    assert parsed('http://h/?a+b=1').query_pairs()! == [('a b', '1')]
+
+# RFC 3986's examples of section 5.4, of the base http://a/b/c/d;p?q.
+describe 'resolve', ->
+  base := -> parsed('http://a/b/c/d;p?q')
+
+  test 'resolves the normal examples', ->
+    cases :=
+      ('g:h', 'g:h')
+      ('g', 'http://a/b/c/g')
+      ('./g', 'http://a/b/c/g')
+      ('g/', 'http://a/b/c/g/')
+      ('/g', 'http://a/g')
+      ('//g', 'http://g')
+      ('?y', 'http://a/b/c/d;p?y')
+      ('g?y', 'http://a/b/c/g?y')
+      ('#s', 'http://a/b/c/d;p?q#s')
+      ('g#s', 'http://a/b/c/g#s')
+      ('g?y#s', 'http://a/b/c/g?y#s')
+      (';x', 'http://a/b/c/;x')
+      ('g;x', 'http://a/b/c/g;x')
+      ('', 'http://a/b/c/d;p?q')
+      ('.', 'http://a/b/c/')
+      ('./', 'http://a/b/c/')
+      ('..', 'http://a/b/')
+      ('../', 'http://a/b/')
+      ('../g', 'http://a/b/g')
+      ('../..', 'http://a/')
+      ('../../', 'http://a/')
+      ('../../g', 'http://a/g')
+    for (reference, expected) in cases
+      assert base().resolve(reference)!.to_string() == expected
+
+  test 'resolves the abnormal examples', ->
+    cases :=
+      ('../../../g', 'http://a/g')
+      ('../../../../g', 'http://a/g')
+      ('/./g', 'http://a/g')
+      ('/../g', 'http://a/g')
+      ('g.', 'http://a/b/c/g.')
+      ('.g', 'http://a/b/c/.g')
+      ('g..', 'http://a/b/c/g..')
+      ('..g', 'http://a/b/c/..g')
+      ('./../g', 'http://a/b/g')
+      ('./g/.', 'http://a/b/c/g/')
+      ('g/./h', 'http://a/b/c/g/h')
+      ('g/../h', 'http://a/b/c/h')
+      ('g;x=1/./y', 'http://a/b/c/g;x=1/y')
+      ('g;x=1/../y', 'http://a/b/c/y')
+      ('g?y/./x', 'http://a/b/c/g?y/./x')
+      ('g#s/../x', 'http://a/b/c/g#s/../x')
+    for (reference, expected) in cases
+      assert base().resolve(reference)!.to_string() == expected
+
+  test 'resolves a reference with an authority of its own, or a scheme in capitals', ->
+    assert base().resolve('//u@g:81/x')!.to_string() == 'http://u@g:81/x'
+    assert base().resolve('HTTPS://x/')!.to_string() == 'https://x/'
+
+  test 'resolves a query alone against a base with a fragment, which it leaves out', ->
+    assert parsed('http://a/b?q#f').resolve('?y')!.to_string() == 'http://a/b?y'
+
+  test 'resolves `..` out of a path without a root to `/`', ->
+    assert parsed('foo:a/b').resolve('..')!.to_string() == 'foo:/'
+    assert parsed('foo:a').resolve('../x')!.to_string() == 'foo:x'
+    assert parsed('foo:a').resolve('..')!.to_string() == 'foo:'
+    assert parsed('foo:/a/b').resolve('../c')!.to_string() == 'foo:/c'
+
+  test 'gives nil for a reference that does not parse', ->
+    assert base().resolve('//exa mple.com/') == nil
+
+describe 'escapes', ->
+  test 'percent_encode escapes all but the unreserved characters', ->
+    assert percent_encode('a b/c?d=é~') == 'a%20b%2Fc%3Fd%3D%C3%A9~'
+
+  test 'percent_decode decodes the escapes, or gives nil for one that is not', ->
+    assert percent_decode('a%20b%C3%A9') == 'a bé'
+    assert percent_decode('plain') == 'plain'
+    assert percent_decode('%2') == nil
+    assert percent_decode('a%') == nil
+    assert percent_decode('a%41') == 'aA'
+    assert percent_decode('%00') == "\0"
+    assert percent_decode('%zz') == nil
+    assert percent_decode('%FF') == nil
+
+  test 'encode_query encodes the pairs as a form, which query_pairs decodes', ->
+    pairs := [('q', 'a b&c'), ('n', '1*')]
+    query := encode_query(pairs)
+    assert query == 'q=a+b%26c&n=1*'
+    assert parsed("http://h/?#{query}").query_pairs()! == pairs
+    assert encode_query([]).is_empty()
+    assert encode_query([('é', 'x')]) == '%C3%A9=x'
+
+await run_tests()

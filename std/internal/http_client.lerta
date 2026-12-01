@@ -11,7 +11,7 @@ import Connection from './http_connection'
 import
   ascii_lower, Body, check_field, Headers, is_token, keeps_alive, Response
 from './http_message'
-import origin_of, parse_url, resolve, Target from './http_url'
+import origin_of, resolve, Target, target_of from './http_url'
 import bytes_of from './utf8'
 
 ## What a request sends besides its URL, whether a redirect is followed, and the seconds that each
@@ -52,7 +52,7 @@ export class Client
     throw ValueError("not a method: #{method}") unless is_token(method)
     throw ValueError("a negative timeout: #{options.timeout}") if options.timeout < 0.0
     check_field name, value for (name, value) in options.headers.fields
-    target := parse_url(url)
+    target := target_of(url)
     var request = Outgoing(method, body, target, headers: options.headers, seconds: options.timeout)
     var response = await @exchange(request)
     var redirects = 0
@@ -157,7 +157,8 @@ export class Client
       @idle[origin] = kept
 
 connected := (target: Target, seconds: Float, trusted: String?) ->
-  { scheme, host, port } := target
+  { host, port } := target
+  { scheme } := target.url
   connecting :=
     if scheme == 'https'
       connect_tls(host, port, trusted: trusted)
@@ -363,11 +364,13 @@ redirected := (request: Outgoing, response: Response): Outgoing? ->
   { status } := response
   return nil unless status in REDIRECTS
   location := response.headers.get('location') else return nil
+  malformed := -> IOError("a malformed redirect: #{location}")
+  resolved := resolve(request.target, location) else throw malformed()
   target :=
     try
-      parse_url(resolve(request.target, location))
+      target_of(resolved)
     catch _: ValueError
-      throw IOError("a malformed redirect: #{location}")
+      throw malformed()
   headers := Headers()
   headers.fields = [request.headers.fields...]
   if origin_of(target) != origin_of(request.target)

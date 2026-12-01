@@ -1,0 +1,279 @@
+# URLs, parsed by the generic syntax of RFC 3986, with the characters that the WHATWG URL Standard
+# escapes in a path, a query and a fragment escaped as they are parsed (see
+# docs/reference/std-net.md#stdurl). Hosts of names that are not ASCII, which need IDNA, are not
+# taken.
+
+import is_ascii_control from './internal/chars'
+
+## A URL, its parts as they are written, escapes and all: `scheme` in lower case; `user`, the part
+## of the authority before its `@`; `host`, without the brackets of an IPv6 address, nil without
+## an authority; `port`, nil if none is written; `path`, which may be empty; `query`, after its
+## `?`, and `fragment`, after its `#`, each nil without one.
+export struct Url
+  scheme: String
+  user: String?
+  host: String?
+  port: Int?
+  path: String
+  query: String?
+  fragment: String?
+
+  ## The URL as text.
+  to_string := ->
+    var text = "#{@scheme}:"
+    if @host != nil
+      text += "//#{authority_of(@user, @host, @port)}"
+
+      # Else read back as a part of the host.
+      text += '/' if not @path.is_empty() and not @path.starts_with('/')
+    else if @path.starts_with('//')
+      # Else read back as an authority.
+      text += '/.'
+    text += @path
+    text += "?#{query}" if query := @query
+    text += "##{fragment}" if fragment := @fragment
+    text
+
+  ## The parts of the path between its `/`s, decoded, as `percent_decode` does: `/a/b%20c` gives
+  ## `a` and `b c`, and `/` one empty part. Nil if one does not decode.
+  path_parts := (): String[]? ->
+    return [] if @path.is_empty()
+    absolute := @path.without_prefix('/') else @path
+    parts: String[]
+    for raw in absolute.split('/')
+      part := percent_decode(raw) else return nil
+      parts.push part
+    parts
+
+  ## The names and values of the query, as an HTML form encodes them, decoded: `a=1&b=x+y` gives
+  ## `('a', '1')` and `('b', 'x y')`; a pair without `=` has an empty value. Nil if one does not
+  ## decode.
+  query_pairs := (): (String, String)[]? ->
+    query := @query else return []
+    pairs: (String, String)[]
+    for pair in query.split('&')
+      continue if pair.is_empty()
+      (name, value) := pair.split_once('=') else (pair, '')
+      decoded_name := percent_decode(name.replace('+', ' ')) else return nil
+      decoded_value := percent_decode(value.replace('+', ' ')) else return nil
+      pairs.push (decoded_name, decoded_value)
+    pairs
+
+  ## The URL that the reference names relative to this one, as RFC 3986 resolves it: `../c` of
+  ## `http://a/b/d` is `http://a/c`. Nil for a reference that does not parse.
+  resolve := (reference: String): Url? ->
+    parts := reference_parts(reference) else return nil
+    return absolute_of(parts) if parts.scheme != nil
+    { user, host, port, query, fragment } := parts
+    if parts.has_authority
+      path := without_dot_segments(parts.path)
+      return { user, host, port, path, query, fragment, scheme: @scheme }
+    if parts.path.is_empty()
+      return { @..., fragment, query: query == nil then @query else query }
+    path :=
+      if parts.path.starts_with('/')
+        without_dot_segments(parts.path)
+      else
+        without_dot_segments(merged(@path, @host != nil, parts.path))
+    { @..., path, query, fragment }
+
+## The URL of the text, which starts with its scheme, or nil if it is not one: a scheme of a letter
+## and then letters, digits, `+`, `-` and `.`; a host of printable ASCII without `/`, `?`, `#`, `@`,
+## `[`, `]` or `:`, or an IPv6 address in brackets; a port of digits up to 65535.
+export parse_url := (text: String) ->
+  parts := reference_parts(text) else return nil
+  return nil if parts.scheme == nil
+  absolute_of(parts)
+
+## The pairs as an HTML form encodes them, as `query_pairs` decodes them: `q=a+b&n=1`.
+export encode_query := (pairs: (String, String)[]) ->
+  ["#{form_encoded(name)}=#{form_encoded(value)}" for (name, value) in pairs].join('&')
+
+## The text with each byte of its UTF-8 but letters and digits of ASCII, `-`, `.`, `_` and `~`
+## written as `%XX`, as a part of a path or a query is to be.
+export percent_encode := (text: String) -> escaped(text, (c) -> not is_unreserved(c))
+
+## The text with each `%XX` written as its byte, or nil if a `%` starts no such escape or the bytes
+## are not UTF-8.
+export percent_decode := (text: String) ->
+  return text unless '%' in text
+  bytes := text.binary
+  decoded: Byte[]
+  var at = 0
+  while at < bytes.length
+    byte := bytes[at]
+    if byte != b'%'
+      decoded.push byte
+      at += 1
+      continue
+    return nil if at + 2 >= bytes.length
+    high := hex_value(bytes[at + 1]) else return nil
+    low := hex_value(bytes[at + 2]) else return nil
+    decoded.push (high * 16 + low).to_byte()!
+    at += 3
+  decoded.to_binary().text()
+
+# The parts of a URL or a relative reference, as RFC 3986's appendix B splits them, with its
+# authority parsed and its path, query and fragment escaped.
+struct ReferenceParts
+  scheme: String?
+  has_authority: Bool
+  user: String?
+  host: String?
+  port: Int?
+  path: String
+  query: String?
+  fragment: String?
+
+REFERENCE := /^(?:([^:\/?#]+):)?(?:\/\/([^\/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/s
+
+reference_parts := (text: String): ReferenceParts? ->
+  found := REFERENCE.find(text)!
+  written_scheme := found.group(1)
+  return nil if written_scheme and not is_scheme(written_scheme)
+  scheme := written_scheme?.to_lower()
+  path := escaped(found.group(3)!, needs_escape(PATH_ESCAPED))
+  written_query := found.group(4)
+  query := written_query then escaped(written_query, needs_escape(QUERY_ESCAPED))
+  written_fragment := found.group(5)
+  fragment := written_fragment then escaped(written_fragment, needs_escape(FRAGMENT_ESCAPED))
+  written_authority :=
+    found.group(2) else return { scheme, path, query, fragment, has_authority: false }
+  (user, host, port) := authority_parts(written_authority) else return nil
+  { scheme, user, host, port, path, query, fragment, has_authority: true }
+
+absolute_of := (parts: ReferenceParts) ->
+  { user, host, port, query, fragment } := parts
+  path := without_dot_segments(parts.path)
+  Url(user, host, port, path, query, fragment, scheme: parts.scheme!)
+
+is_scheme := (scheme: String) -> /^[A-Za-z][A-Za-z0-9+.-]*$/.test(scheme)
+
+# The user, the host and the port of an authority, or nil if one is not well formed.
+authority_parts := (authority: String) ->
+  (user, host_and_port) := split_user(authority)
+  return nil if user and not user.all(is_visible)
+  (host, port_text) := split_host(host_and_port) else return nil
+
+  # A host in brackets is an IPv6 address, and one without them a name.
+  in_brackets := host_and_port.starts_with('[')
+  return nil unless in_brackets then is_ipv6(host) else host.all(is_host_char)
+  port := port_of(port_text) else return nil
+  (user, host, port.value)
+
+# The user before the first `@`, if there is one, and the rest, where a second `@` is in the host,
+# which takes none.
+split_user := (authority: String): (String?, String) ->
+  (user, rest) := authority.split_once('@') else return (nil, authority)
+  (user, rest)
+
+# The port of its text, in an anonymous struct, whose value is nil for an empty text; nil if it is
+# not one of 0 to 65535.
+port_of := (text: String): { value: Int? }? ->
+  return { value: nil } if text.is_empty()
+  return nil if not text.is_digits() or text.byte_count() > 5
+  port := text.parse_int()!
+  port <= 65535 then { value: port }
+
+# The host, without the brackets of an IPv6 address, and the text of the port, '' without one.
+split_host := (text: String) ->
+  if inside := text.without_prefix('[')
+    (address, after) := inside.split_once(']') else return nil
+    return (address, '') if after.is_empty()
+    port_text := after.without_prefix(':') else return nil
+    return (address, port_text)
+  text.split_once(':') else (text, '')
+
+# RFC 3986's IPv6address: eight groups of one to four hex digits apart by `:`, the last two of which
+# may be an IPv4 address, with `::` once at most for one group of zeros or more.
+is_ipv6 := (host: String) ->
+  halves := host.split('::')
+  return false if halves.length > 2
+  groups := [
+    for half in halves
+      continue if half.is_empty()
+      group for group in half.split(':')
+  ]
+  last := groups.last() else return halves.length == 2
+  ipv4 := '.' in last and host.ends_with(last)
+  return false if ipv4 and not is_ipv4(last)
+  hex_groups := ipv4 then groups.all_but_last() else groups
+  return false unless hex_groups.all((group) -> /^[0-9A-Fa-f]{1,4}$/.test(group))
+  count := groups.length + (ipv4 then 1 else 0)
+  halves.length == 2 then count <= 7 else count == 8
+
+is_ipv4 := (address: String) ->
+  parts := address.split('.')
+  parts.length == 4 and parts.all((part) -> /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/.test(part))
+
+is_visible := (c: Char) -> c.to_int() > 0x20 and c.to_int() < 0x7F
+
+is_host_char := (c: Char) -> is_visible(c) and c not in '/?#@[]:'
+
+authority_of := (user: String?, host: String, port: Int?) ->
+  written_host := ':' in host then "[#{host}]" else host
+  var authority = user then "#{user}@#{written_host}" else written_host
+  authority += ":#{port}" if port != nil
+  authority
+
+# The characters that the WHATWG URL Standard escapes in each part, besides controls and those
+# beyond ASCII; a `%` is kept, as it may start an escape already written.
+PATH_ESCAPED := ' "<>^`{}'
+QUERY_ESCAPED := " \"<>'"
+FRAGMENT_ESCAPED := ' "<>`'
+
+needs_escape := (escaped: String) ->
+  (c: Char) -> c.to_int() >= 0x7F or is_ascii_control(c) or c in escaped
+
+escaped := (text: String, needs: (Char) -> Bool) ->
+  return text unless text.any(needs)
+  var result = ''
+  for c in text
+    if needs(c)
+      result += "%#{byte.to_hex(2).to_upper()}" for byte in c.to_string().binary
+    else
+      result += c
+  result
+
+is_unreserved := (c: Char) -> (c.is_ascii() and c.is_alphanumeric()) or c in '-._~'
+
+# As application/x-www-form-urlencoded: a space as `+`, and `*` kept.
+form_encoded := (text: String) ->
+  escaped(text, (c) -> not is_unreserved(c) and c != '*').replace('%20', '+')
+
+# RFC 3986's merge: the reference's path after the base's last `/`, or after `/` for a base with an
+# authority and no path.
+merged := (base_path: String, has_authority: Bool, path: String) ->
+  return "/#{path}" if has_authority and base_path.is_empty()
+  parts := base_path.split('/')
+  return path if parts.length == 1
+  "#{parts.all_but_last().join('/')}/#{path}"
+
+# RFC 3986's remove_dot_segments: `.` and `..` taken out of the path, a `..` with the part before
+# it.
+without_dot_segments := (path: String) ->
+  return path unless path.split('/').any((part) -> part in ['.', '..'])
+  parts := path.split('/')
+  kept: String[]
+  for at in 0..parts.length
+    part := parts[at]
+    last := at == parts.length - 1
+    if part == '.'
+      kept.push '' if last
+    else if part == '..'
+      # A path without a root that climbs out of all of its parts is `/`, as RFC 3986's step C
+      # writes it; a `..` that comes first in one is dropped.
+      climbs_out := kept.length == 1 and not kept[0].is_empty()
+      kept.pop() if kept.length > 1 or climbs_out
+      kept.push '' if climbs_out
+      kept.push '' if last
+    else
+      kept.push part
+  kept.join('/')
+
+hex_value := (byte: Byte) ->
+  c := byte.to_int()
+  return c - 0x30 if c in 0x30..=0x39
+  lower := c | 0x20
+  return lower - 0x61 + 10 if lower in 0x61..=0x66
+  nil

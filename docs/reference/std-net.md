@@ -1,6 +1,6 @@
 # Standard modules for the network
 
-TCP, UDP and TLS, and HTTP over them. The other standard modules, and what they all share, are in [Standard modules](std.md).
+TCP, UDP and TLS, HTTP over them, and URLs. The other standard modules, and what they all share, are in [Standard modules](std.md).
 
 ## std:http
 
@@ -187,11 +187,11 @@ server := serve(serve_files('public'), port: 8080)
 
 #### URLs
 
-- A URL is `http://` or `https://`, of a host, an IPv6 address in brackets, a port, 80 or 443 if none, a path and a query, which the request line takes.
+- A URL is parsed as [std:url](#stdurl) parses it, of the scheme `http` or `https`, with a host and no user; its port is 80 or 443 if none is written. Its path and its query, `/` for an empty path, make the target of the request line.
 - An `https` URL is fetched over a connection of `connect_tls` (see [TLS](#tls)), whose failure, as of a certificate that is not trusted, rejects the request.
-- The scheme is told regardless of case, and the fragment is left out.
-- `fetch` throws a `ValueError`, `not an http URL: <url>`, for another scheme, a URL without a host, with a user, a host with a space, a control character or one that is not ASCII, or a port that is not digits or is past 65535.
-- In the path and the query, these are sent as `%XX` of each byte of their UTF-8, as the WHATWG URL Standard has them: a space, a control character, one that is not ASCII, `"`, `<` and `>`; `^`, `` ` ``, `{` and `}` in the path; `'` in the query. A `%` is sent as it is.
+- The fragment is left out.
+- `fetch` throws a `ValueError`, `not an http URL: <url>`, for a text that `parse_url` does not take, another scheme, a URL without a host or with a user.
+- The path and the query are sent as `parse_url` escapes them.
 
 #### Sending a request
 
@@ -241,9 +241,7 @@ server := serve(serve_files('public'), port: 8080)
 
 #### Redirects
 
-- A 301, 302, 303, 307 or 308 with a `Location` is followed to the URL it names, unless `follow_redirects` is false, up to 20 in a row.
-  - The URL is relative to that of the request; an empty one or a fragment names that URL itself.
-  - Its `.` and `..` segments are kept as they are, for the server to resolve.
+- A 301, 302, 303, 307 or 308 with a `Location` is followed to the URL it names, resolved against the request's as `resolve` of [std:url](#stdurl) does, unless `follow_redirects` is false, up to 20 in a row.
 - It is rejected with an `IOError`:
   - `too many redirects: <url>` for one more;
   - `a malformed redirect: <location>` for a `Location` that is not an http URL, as `fetch` would take it.
@@ -328,3 +326,44 @@ print datagram.data.text()!
 - **receive** gives the next datagram, whole, an empty one too. It is rejected with `cannot receive at <host>:<port>`, where the socket is bound, on failure.
   - It throws a `ValueError`, `a UdpSocket is received by another receive that has not ended`, while another receive is pending, as a `Reader` does.
 - **Lifetime, close and cancels** are as of a `Socket`, a receive for a read and a send for a write, but a cancelled send to a name that is still being resolved is given up.
+
+## std:url
+
+URLs, by the generic syntax of RFC 3986.
+
+```lerta
+import parse_url from 'std:url'
+
+url := parse_url('https://example.com/a/b%20c?q=x+y#top')!
+print url.host!
+print url.path_parts()!
+print url.query_pairs()!
+print url.resolve('../d')!
+```
+
+```output
+example.com
+['a', 'b c']
+[('q', 'x y')]
+https://example.com/d
+```
+
+| Name | |
+|---|---|
+| `parse_url(text: String): Url?` | The URL of the text, which starts with its scheme, or nil if it is not one. |
+| `Url` | A struct of its parts as they are written, escapes and all: `scheme: String`, in lower case; `user: String?`, the part of the authority before its `@`; `host: String?`, without the brackets of an IPv6 address, nil without an authority (`mailto:x@y`) and empty for an empty one (`file:///etc`); `port: Int?`; `path: String`, which may be empty; `query: String?` and `fragment: String?`, after their `?` and `#`, nil without them and empty for `?` or `#` alone. |
+| `url.to_string(): String` | The URL as text, from its parts, so that `{ url..., path: '/b' }` makes another. |
+| `url.path_parts(): String[]?` | The parts of the path between its `/`s, each as `percent_decode` gives it: `/a/b%20c` gives `a` and `b c`, `/` one empty part, an empty path none. Nil if one does not decode. A part may be `.` or `..` decoded from escapes, as `%2E%2E`, which parsing does not take out: a program that makes a file's path of them refuses those. |
+| `url.query_pairs(): (String, String)[]?` | The names and values of the query, as an HTML form encodes them, decoded: a `+` is a space; a pair without `=` has an empty value; empty pairs are skipped. Nil if one does not decode. |
+| `url.resolve(reference: String): Url?` | The URL that the reference names relative to this one, as RFC 3986 resolves it, or nil if it does not parse. |
+| `encode_query(pairs: (String, String)[]): String` | The pairs as an HTML form encodes them: a space as `+`, and each byte of the UTF-8 of other characters but ASCII letters and digits, `-`, `.`, `_`, `~` and `*` as `%XX`. |
+| `percent_encode(text: String): String` | The text with each byte of the UTF-8 of its characters but ASCII letters and digits, `-`, `.`, `_` and `~` as `%XX`, as a part of a path or a value of a query is written. |
+| `percent_decode(text: String): String?` | The text with each `%XX` as its byte, or nil if a `%` starts no such escape or the bytes are not UTF-8. |
+
+- **What parses.** A scheme of a letter and then letters, digits, `+`, `-` and `.`; a user and a host of printable ASCII, the host without `/`, `?`, `#`, `@`, `[`, `]` and `:`, or an IPv6 address in brackets, of eight groups of hex digits or fewer with `::`, the last two of which may be an IPv4 address; a port of up to five digits, at most 65535, or none after a `:`. A host that is not ASCII, which needs IDNA, does not parse.
+- **Escapes.** In the path, the query and the fragment, the characters that the WHATWG URL Standard escapes are written as `%XX` of each byte of their UTF-8 as they are parsed: controls and those beyond ASCII; a space, `"`, `<` and `>`; `^`, `` ` ``, `{` and `}` in the path, `'` in the query and `` ` `` in the fragment. A `%` is kept, as it may start an escape already written.
+- **Dot segments** of the path, `.` and `..`, are taken out as it is parsed, and as a reference is resolved, as RFC 3986 does: `http://h/a/./b/../c` has the path `/a/c`.
+- A `Url` that a program makes is written as its parts are: `to_string` escapes nothing, and leaves out a user and a port without a host. A path that does not start with `/` with a host is written after a `/`, so that it is not read back as a part of the host. A path that starts with `//` without a host, as `..//x` resolved against `foo:/a` gives, is written after `/.`, `foo:/.//x`, so that it is not read back as a host, as the WHATWG URL Standard writes it.
+- Why the parts as they are written: decoded, an escaped `/` of a path, `%2F`, could not be told from one that separates its parts, nor an escaped `&` of a query from one that separates its pairs.
+- A request's `url` (see [std:http](#stdhttp)) is a `String`, which `parse_url` parses.
+

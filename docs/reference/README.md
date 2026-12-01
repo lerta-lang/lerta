@@ -16,7 +16,7 @@ This reference documents only implemented behavior. The planned design of what i
 | [Standard modules](std.md) | The `std:` modules, and those of arguments, tasks, math, random numbers, text scanning and time |
 | [Standard modules for data](std-data.md) | JSON, std:codable and std:enums |
 | [Standard modules for input and output](std-io.md) | Files, streams, paths and processes |
-| [Standard modules for the network](std-net.md) | TCP, UDP, TLS and HTTP |
+| [Standard modules for the network](std-net.md) | TCP, UDP, TLS, HTTP and URLs |
 | [Compiler](compiler.md) | `--version`, the commands (`build`, `run`, `fmt`, `lsp` and the dumps), the cache and diagnostics |
 | [fmt](fmt.md) | What `lerta fmt` checks and rewrites |
 | [Style](style.md) | Coding conventions for Lerta code |
