@@ -1,0 +1,214 @@
+# Whether a value holds a NaN, as Core: a function of each type that holds floats, which looks at
+# each float in it, through its parts, its items and its entries, without throwing, so that the code
+# that compares or hashes such a value can throw a NaN before it does (see
+# docs/reference/types.md#where-nan-is-checked).
+import builtin_method, BuiltinMethod from '../checker/builtins'
+import own_equality from '../checker/equality'
+import part_types from '../checker/object_types'
+import ProgramWide from '../checker/shared'
+import
+  Block, BuiltinCallee, Call, Constant, Discard, Expr, Field, For, Function, Holds, If, IterSource,
+  Operate, Present, Read, Return, SequenceSource, Statement, Var
+from '../core/core'
+import part_names from './parts'
+import
+  ArrayType, bool_type, FunctionType, is_composite, is_float, is_set, MapType, never_type,
+  OptionalType, TupleType, Type, type_key, UnionType, void_type
+from '../types'
+
+# Whether the code that compares or hashes values of the type looks for a NaN in them first: they
+# may hold floats, and none may hold itself, as through an array of its own type, which a look at
+# its floats would never end in. A value that may hold itself is left to the comparison, which
+# panics at a NaN (see emit_value_equals).
+export looks_for_nan := (program: ProgramWide, type: Type) ->
+  floats := floats_of(program, type)
+  floats.holds and not floats.cycles
+
+# Whether a value of the type may hold floats, and whether one of them is in a part that may hold
+# itself.
+struct Floats
+  holds: Bool
+  cycles: Bool
+
+floats_of := (program: ProgramWide, type: Type) ->
+  finder := FloatFinder(program)
+  holds := finder.holds(type)
+  Floats(holds, cycles: finder.cycles)
+
+# Goes through the parts of types that a comparison by contents goes through: a class or struct
+# that compares by its own method, or as the same object, ends the way, as its comparison observes
+# what it reads itself. A type met again on its own way is a cycle, which counts where it holds
+# floats, as a look at them would go round it; one of no floats is never looked into. The result of
+# a type is kept once its walk has met no type that is on the way above it, as Tarjan's lowlink
+# tells, so that a part that many parts share is walked once; one that met such a type is partial
+# until that type's walk ends.
+class FloatFinder
+  args
+    program: ProgramWide
+
+  var cycles = false
+
+  private
+    # The types on the way, each by its depth.
+    on_way := Map<String, Int>()
+    met_again := Set<String>()
+    done := Map<String, Bool>()
+
+    # The least depth on the way that the walk of the type now gone through has met again.
+    var reached = NONE_REACHED
+
+  holds := (type: Type): Bool ->
+    return true if is_float(type)
+    key := type_key(type)
+    if depth := @on_way[key]
+      @met_again.add key
+      @reached = min(@reached, depth)
+      return false
+    return found if found := @done[key]
+    depth := @on_way.length
+    @on_way[key] = depth
+    outer := @reached
+    @reached = NONE_REACHED
+
+    # Every part is gone through, past one that holds floats, so that each way back is met.
+    var result = false
+    for part in parts_of(@program, type)
+      result = @holds(part) or result
+    @on_way.remove key
+    @cycles = true if result and key in @met_again
+    @done[key] = result if @reached >= depth
+    @reached = min(outer, @reached < depth then @reached else NONE_REACHED)
+    result
+
+NONE_REACHED := 1 << 62
+
+# The types that a comparison by contents of a value of the type compares.
+parts_of := (program: ProgramWide, type: Type): Type[] ->
+  case type
+    when OptionalType then [type.inner]
+    when UnionType then type.members
+    when ArrayType then [type.element]
+    when MapType then [type.key, type.value]
+    else
+      return [] unless is_composite(type)
+      return [] if own_equality(program, type) != nil
+      part_types(program, type, nil)
+
+# `(value) -> Bool`: whether it holds a NaN, a float's own or one of its parts'.
+export has_nan_function := (program: ProgramWide, type: Type) ->
+  value := Var(type, name: 'value')
+  statements: Statement[]
+  finder := FloatFinder(program)
+  result := looking(program, finder, type, Read(type, variable: value), statements)
+  Function(
+    type: { params: [type], result: bool_type }
+    this: nil
+    params: [value]
+    captures: []
+    itself: nil
+    body: Block(statements, value: result)
+    settles: false
+    yields: false
+  )
+
+# Whether the value holds a NaN, after the statements: each part that may hold one asked in turn.
+looking := (
+  program: ProgramWide, finder: FloatFinder, type: Type, value: Expr, statements: Statement[]
+): Expr ->
+  case type
+    when OptionalType
+      inner := Read(variable: (value as Read!).variable, type: type.inner)
+      present := Present(value, type: bool_type)
+      choose(present, has_nan(inner), boolean(false))
+    when UnionType
+      variable := (value as Read!).variable
+      members := [member for member in type.members when finder.holds(member)]
+      members.reversed().fold(boolean(false), (otherwise, member) ->
+        holds := Holds(value: Read(variable, type), tested: member, type: bool_type)
+        choose(holds, has_nan(Read(variable, type: member)), otherwise)
+      )
+    when ArrayType
+      statements.push found_in(finder, SequenceSource(value), type.element, (item) -> [item])
+      boolean(false)
+    when MapType
+      iter := iter_of(program, value)
+      if is_set(type)
+        statements.push found_in(finder, IterSource(iter), type.key, (item) -> [item])
+      else
+        parts := [type.key, type.value]
+        fields := (entry: Expr): Expr[] ->
+          [
+            for part at i in parts
+              Field(object: entry, name: "#{i}", declared: part, type: part)
+          ]
+        statements.push found_in(finder, IterSource(iter), TupleType(parts), fields)
+      boolean(false)
+    else
+      names := part_names(program, type)
+      parts := part_types(program, type, nil)
+      looks := [
+        for part at i in parts when finder.holds(part)
+          has_nan(Field(object: value, name: names[i], declared: part, type: part))
+      ]
+      looks.fold(boolean(false), either)
+
+# A loop over the items of the source, of the type, which returns true at the first of which a part
+# that `parts` gives, of those that may hold floats, holds a NaN.
+found_in := (
+  finder: FloatFinder, source: SequenceSource | IterSource, item_type: Type, parts: (Expr) -> Expr[]
+) ->
+  item := Var(name: 'item', type: item_type)
+  looks := [
+    has_nan(part)
+    for part in parts(Read(variable: item, type: item_type))
+    when finder.holds(part.type)
+  ]
+  found := looks.fold(boolean(false), (any, each) -> either(any, each))
+  returned := Discard(Return(value: boolean(true), type: never_type, position: nil))
+  leave := If
+    condition: found
+    then_block: Block(statements: [returned], value: nil)
+    else_block: Block(statements: [], value: nil)
+    type: void_type
+    position: nil
+  For(
+    source
+    variable: item
+    index: nil
+    body: Block(statements: [Discard(leave)], value: nil)
+    position: nil
+  )
+
+# Whether the value, which may hold floats, holds a NaN (see emit_has_nan).
+has_nan := (value: Expr): Expr ->
+  type := FunctionType(params: [], result: bool_type)
+  source := BuiltinMethod(type, member: HAS_NAN, parts: nil)
+  Call(
+    callee: BuiltinCallee(source, type, name: 'has_nan')
+    arguments: [value]
+    type: bool_type
+    position: nil
+  )
+
+iter_of := (program: ProgramWide, map: Expr) ->
+  method := builtin_method(program, map.type, 'iter')!
+  Call(
+    callee: BuiltinCallee(name: 'iter', source: method, type: method.type)
+    arguments: [map]
+    type: (method.type as FunctionType!).result
+    position: nil
+  )
+
+either := (left: Expr, right: Expr): Expr ->
+  Operate(left, right, operator: '|', type: bool_type, position: nil)
+
+choose := (condition: Expr, chosen: Expr, otherwise: Expr): Expr ->
+  If(
+    condition
+    then_block: Block(statements: [], value: chosen)
+    else_block: Block(statements: [], value: otherwise)
+    type: bool_type
+    position: nil
+  )
+
+boolean := (value: Bool): Expr -> Constant(text: "#{value}", type: bool_type, position: nil)

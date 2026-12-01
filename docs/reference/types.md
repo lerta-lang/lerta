@@ -199,7 +199,7 @@ print [kana(c) for c in 'ひらがな'].join()
 
 ## Float
 
-- `Float` is a 64-bit IEEE 754 double that is never NaN: an operation whose result would be NaN throws `not a number` instead.
+- `Float` is a 64-bit IEEE 754 double that is never seen as NaN: a NaN that an operation makes throws `not a number` where it is first observed (see [where NaN is checked](#where-nan-is-checked)), and one that is never observed is ignored.
 - So `==` holds for every value and its own copy, and `<` orders all values, the infinities beyond all others.
 - [std:math](std.md#stdmath) names the infinities `INFINITY` and `-INFINITY`.
 
@@ -215,22 +215,23 @@ print [kana(c) for c in 'ひらがな'].join()
 
 - `+` `-` `*` `/` and prefix `-` follow IEEE 754.
 - A result too large to be finite is an infinity of its sign; so is a nonzero number divided by zero, of the sign of the two: `1.0 / -0.0` is `-INFINITY`.
-- A result that would be NaN throws `not a number`: `0.0 / 0.0`, an infinity less itself, zero times an infinity, an infinity divided by one.
+- A result that is NaN, as `0.0 / 0.0`, an infinity less itself, zero times an infinity or an infinity divided by one, throws `not a number` where it is observed.
 - `x ** y` is `x` to the power `y`, as C's `pow` gives it: an infinity where the result is too large, or for 0 to a negative power. A result below the normal range may be one ulp off, as on 64-bit Windows. It throws `a negative number to a fractional power` for a finite negative `x` and a `y` that is no integer. A literal base is a `Float` where the exponent is one: `2 ** 0.5`.
 - There is no `%`.
 
 #### Where NaN is checked
 
-A NaN is thrown somewhere from the operation that makes it to where its value is used, which the compiler chooses, as the operations that a NaN goes on through give a NaN:
+A NaN goes on through arithmetic, as IEEE 754 has it, and through the places that hold a value, until an operation observes it, which throws `not a number`:
 
-- A value is used where it leaves arithmetic: as the argument of a call, into a field or an item, in a comparison, as a return value, or converted.
-  - A C function's result (see [C functions](functions.md#c-functions)) is a value of arithmetic, which a NaN goes on from.
-  - The argument of a C function of libm of one argument, as those of [std:math](std.md#stdmath) are, which gives NaN for a NaN, does not leave it: its value is used where the call's is. Such a function is known by its symbol, with a type of `Float`s alone.
-- What runs in between, such as a call in a chain of operations, may or may not have run when it throws.
-- A NaN that is never used may throw or not.
-- It is thrown within the same `try`s as the operation that makes it, so that which `catch` takes it does not depend on where it is checked.
+- **Observed:** a comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`, `compare`, `equals`), a hash, as a map's key or a set's item takes, and the argument of a C function (see [C functions](functions.md#c-functions)), through which conversions such as `to_int`, `to_bits` and `to_string` observe it too.
+  - A comparison or a hash by contents, of a struct, a tuple, an array or a map, and a map's key or a set's item, observe every float in the value, through its parts, items and entries, before they compare or hash it. `x == nil` reads no float of `x`, and observes none.
+  - A value that may hold itself, as a struct through an array of its own type, is not looked at so, as the look might never end: a NaN that its comparison or hash meets panics, as an `equals` that throws does (see [panics](errors.md#panics)).
+  - The argument of a C function of libm of one argument, as those of [std:math](std.md#stdmath) are, which gives NaN for a NaN, is not observed: the call's result is a NaN in turn. Such a function is known by its symbol, with a type of `Float`s alone.
+- **Not observed:** arithmetic, a conversion between `Float` and `Float32`, a variable, a field or an item that holds it, the argument and the result of a function written in Lerta, a closure's capture, and a union or an interface value that holds it.
+- **Leaving a `try`:** in the body of a `try`, a value that goes anywhere but arithmetic or a variable declared in the body, which no function literal of the body captures, is observed: the `try`'s value, a return, a field, an item or a variable outside the body that it is written to, an argument, and a value that a construction or a collection takes. So a NaN made in a `try` is thrown in it, which its `catch` takes, and one that dies in it is ignored.
+- A NaN that is never observed throws nothing.
 
-So `not a number` may be reported at a line after the one that makes the NaN. [`--eager-nan-checks`](compiler.md#--eager-nan-checks) throws at each operation that makes one; without it, one that ends the program adds a line to its trace that says so. Where the compiler checks is in [NaN checks](../internals/representation.md#nan-checks).
+So `not a number` may be reported far from the line that makes the NaN, where it is observed. [`--eager-nan-checks`](compiler.md#--eager-nan-checks) throws at each operation that makes one instead; without it, one that ends the program adds a line to its trace that says so. Where the compiler checks is in [NaN checks](../internals/representation.md#nan-checks).
 
 ### Comparison
 
@@ -259,14 +260,15 @@ So `not a number` may be reported at a line after the one that makes the NaN. [`
 
 ### Why
 
-- No NaN: a NaN goes on silently through arithmetic until a comparison much later gives a wrong answer, and makes `==` fail for a value and itself. So it throws before it is used.
-- Checked where used rather than at each operation: arithmetic that goes through locals checks once at its end.
+- No NaN seen: a NaN that a comparison sees gives a wrong answer silently, and makes `==` fail for a value and itself. So it throws before anything observes it.
+- Checked where observed rather than at each operation: arithmetic that goes through variables and fields, as a loop of numeric code does, checks nothing until its result is compared, hashed or given to C, so that it runs as fast as it would with no checks. A NaN that nothing observes, which would change no result, is ignored.
+- A `try` observes what leaves it, so that its `catch` takes a NaN made in its body, as it takes any other error of the body.
 - Infinities kept: an infinity compares and orders, and a computation that overflows may go on with it, as numeric code expects. Checking each result for NaN alone is about half the cost of checking it for an infinity too, as the check needs no magnitude.
 
 ## Float32
 
-- `Float32` is a 32-bit IEEE 754 float, never NaN as `Float` is.
-  - Its operations are in 32 bits; they give an infinity where the result is too large for a `Float32`, and throw where it would be NaN.
+- `Float32` is a 32-bit IEEE 754 float, never seen as NaN, as `Float` is.
+  - Its operations are in 32 bits; they give an infinity where the result is too large for a `Float32`, and a NaN that throws where it is observed.
   - It compares, is a map key and a set item, and is written by an array's `to_string`. `case` cannot branch on it.
 - It does not mix with `Float` in one operation.
 - Where a `Float32` or a `Float32?` is expected, a float or integer literal is a `Float32`. It rounds to the nearest `Float32` at once; one too large to be finite as a `Float32` is an error.

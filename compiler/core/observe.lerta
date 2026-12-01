@@ -1,0 +1,182 @@
+# The observe pass puts Observe nodes, each of which checks a value for NaN where it is (see
+# docs/reference/types.md#where-nan-is-checked): in the body of a `try`, on each float value that
+# goes anywhere but into arithmetic or a variable declared in the body, so that a NaN made there is
+# thrown there; and, in written code, on each value that may hold floats that a comparison or a hash
+# takes, as a map's key, before it compares or hashes it, which panics at a NaN of its own (see
+# looks_for_nan). The other operations that observe a float, its comparisons and the calls of C
+# functions, check it in codegen.
+import ProgramWide from '../checker/shared'
+import looks_for_nan from '../derive/nan'
+import
+  Assign, Block, BuiltinCallee, Call, Closure, Constant, Convert, Discard, Do, Expr, Holds, If,
+  Inlined, Item, Lazy, Let, MakeMap, Nil, Observe, Operate, Present, Read, Statement, Try, Unary,
+  Var
+from './core'
+import is_libm_call from './libm'
+import
+  blocks_of, each_block, each_statement, map_all_in_block, map_children, map_statement_children,
+  statement_blocks
+from './walk'
+import is_float, MapType from '../types'
+
+export observe := (program: ProgramWide, block: Block, written: Bool) ->
+  map_all_in_block block, (expression) ->
+    observe_body program, body if body := (expression as Try?)?.body
+    expression
+  return unless written
+  map_all_in_block block, (expression) -> with_compared(program, expression)
+  each_statement block, (statement) -> observe_assigned_key(program, statement)
+
+# The expression with what it compares or hashes observed: the operands of `equals`, `compare` and
+# `hash`, and a map's or a set's key.
+with_compared := (program: ProgramWide, expression: Expr): Expr ->
+  observed := (value: Expr) -> observed_whole(program, value)
+  case expression
+    when Call
+      callee := expression.callee as BuiltinCallee else return expression
+      member := callee.source.member
+      arguments := expression.arguments
+      compared: Int[] =
+        case member
+          when EQUALS, COMPARE, NUMBER_COMPARE, COMPARE_BY_PARTS then [0, 1]
+          when HASH then [0]
+          when MAP_REMOVE, SET_ADD, SET_CONTAINS then [1]
+          else []
+
+      unless reads_no_float(expression)
+        for i in compared
+          arguments[i] = observed(arguments[i])
+    when Item
+      expression.index = observed(expression.index) if expression.object.type is MapType
+    when MakeMap
+      entries := expression.entries
+      for entry at i in entries
+        entries[i] = { key: observed(entry.key), value: entry.value }
+    else pass
+  expression
+
+# An assignment to a map's value observes its key, which the map hashes.
+observe_assigned_key := (program: ProgramWide, statement: Statement) ->
+  item := (statement as Assign?)?.target as Item else return
+  if item.object.type is MapType
+    item.index = observed_whole(program, item.index)
+
+# The value observed, if it may hold floats that it may be looked at for (see looks_for_nan).
+observed_whole := (program: ProgramWide, value: Expr): Expr ->
+  return value if value is Observe
+  return value if not is_float(value.type) and not looks_for_nan(program, value.type)
+  Observe(value, type: value.type, position: value.position)
+
+# The variables declared in the body, and its statements and value observed as the `try` takes it.
+# A variable that a function literal of the body captures is not one of them, as the literal may
+# take its value out of the body.
+observe_body := (program: ProgramWide, body: Block) ->
+  locals: Set<Var>
+  each_block body, (each) ->
+    for statement in each.statements
+      locals.add declared if declared := (statement as Let?)?.variable
+  map_all_in_block body, (expression) ->
+    for closure in closures_of(expression)
+      locals.remove captured.variable for captured in closure.captures
+    expression
+  visit_block Visit(program, locals), body, true
+
+# The closures that the expression makes: its own, or those of a lazy comprehension.
+closures_of := (expression: Expr): Closure[] ->
+  case expression
+    when Closure then [expression]
+    when Lazy
+      closures: Closure[] = [expression.element]
+      closures.push guard if guard := expression.guard
+      closures
+    else []
+
+class Visit
+  args
+    program: ProgramWide
+    locals: Set<Var>
+
+# The block's statements, and its value, observed where the block's own value is.
+visit_block := (v: Visit, block: Block, observed: Bool): void ->
+  visit_statement v, statement for statement in block.statements
+  if value := block.value
+    block.value = visited(v, value, observed)
+
+visit_statement := (v: Visit, statement: Statement) ->
+  case statement
+    when Let then statement.value = visited(v, statement.value, statement.variable not in v.locals)
+    when Discard then statement.value = visited(v, statement.value, false)
+    when Assign
+      local := (statement.target as Read?)?.variable
+      kept := local != nil and local in v.locals
+      unless kept
+        map_statement_children statement, (child) ->
+          if child == statement.value
+            child
+          else
+            visited(v, child, true)
+      statement.value = visited(v, statement.value, not kept)
+    else map_statement_children(statement, (child) -> visited(v, child, true))
+  for each in statement_blocks(statement)
+    visit_block v, each, false
+
+# The expression, with its parts observed as they go into it, and itself observed if `observed`
+# and it may hold floats, as a float, a union or an optional value that holds one does. The float
+# operands of arithmetic are not observed, as a NaN goes on into its result. The blocks of an `if`,
+# a `do` and a body put in place give their values where the node's own goes. A constant is never
+# NaN. The body of a `try` in the body is left to its own walk (see observe).
+visited := (v: Visit, expression: Expr, observed: Bool): Expr ->
+  case expression
+    when If
+      expression.condition = visited(v, expression.condition, true)
+      visit_block v, expression.then_block, observed
+      visit_block v, expression.else_block, observed
+      return expression
+    when Do
+      visit_block v, expression.block, observed
+      return expression
+    when Inlined
+      visit_block v, expression.arguments, false
+      visit_block v, expression.body, observed
+      if consumer := expression.consumer
+        visit_block v, consumer.body, false
+      return expression
+    # A conversion carries the value on, into an optional, a union or an interface value, which
+    # observes it where it goes.
+    when Convert
+      expression.value = visited(v, expression.value, observed)
+      return expression
+    # Its body observes what leaves it (see observe); what its catches and its finally block write
+    # goes on in this body, and its catches give its value.
+    when Try
+      for each in expression.catches
+        visit_block v, each.body, observed
+      if finally_block := expression.finally_block
+        visit_block v, finally_block, false
+    else
+      parts_observed := not is_arithmetic(expression) and not reads_no_float(expression)
+      map_children expression, (child) -> visited(v, child, parts_observed)
+      for each in blocks_of(expression)
+        visit_block v, each, false
+  return expression if not observed or expression is Constant
+  observed_whole(v.program, expression)
+
+# Whether the expression reads no float of its operands: a test of nil or of a type, and `x == nil`.
+reads_no_float := (expression: Expr) ->
+  case expression
+    when Present, Holds then true
+    when Call
+      member := (expression.callee as BuiltinCallee?)?.source.member
+      member == EQUALS and expression.arguments.any((each) -> each is Nil)
+    else false
+
+# Arithmetic, whose float operands are not observed: a NaN goes on into its result, as it does into
+# the Float32 or the Float that a conversion between the two gives.
+is_arithmetic := (expression: Expr) ->
+  case expression
+    when Operate then expression.operator in ['+', '-', '*', '/']
+    when Unary then expression.operator == '-'
+    when Call
+      member := (expression.callee as BuiltinCallee?)?.source.member
+      is_libm_call(expression) or member == FLOAT_CONVERSION
+    else false

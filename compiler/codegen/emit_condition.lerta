@@ -1,0 +1,65 @@
+# Emits the condition of an `if` or a `while` in Core (see emit) as branches: `and`, `or` and `not`
+# go to one target or the other rather than making a Bool, and a comparison of floats checks them
+# for NaN only on its way to the target where it does not hold, as each of its predicates is
+# ordered, so that where it holds neither is NaN: a loop that goes on while a comparison holds
+# checks nothing on its way round.
+import Block, Constant, Expr, If, Operate, Unary from '../core/core'
+import Emitter, emit from './emit'
+import PREDICATES from './float'
+import located from './generator'
+import throw_nan_if from './runtime_errors'
+import scalar_of from './scalar'
+import is_float, is_kind from '../types'
+
+# Goes to `holds` where the condition holds and to `fails` where it does not.
+export emit_condition := (e: Emitter, condition: Expr, holds: String, fails: String): void ->
+  ir := e.g.ir
+  case condition
+    when Unary
+      if condition.operator == 'not'
+        return emit_condition(e, condition.operand, fails, holds)
+    when If
+      if is_branch_of_conditions(condition)
+        then_label := ir.fresh_label('condition.then')
+        else_label := ir.fresh_label('condition.else')
+        emit_condition e, condition.condition, then_label, else_label
+        ir.start_block then_label
+        emit_condition e, condition.then_block.value!, holds, fails
+        ir.start_block else_label
+        emit_condition e, condition.else_block.value!, holds, fails
+        return
+    when Constant
+      if is_kind(condition.type, 'Bool')
+        ir.branch condition.text == 'true' then holds else fails
+        return
+    when Operate
+      if is_float_comparison(condition) and not e.g.code.eager_nan_checks
+        return emit_float_condition(e, condition, holds, fails)
+    else pass
+  ir.branch_if emit(e, condition), holds, fails
+
+# An `if` whose blocks are each a Bool of no statements, as `and` and `or` are lowered.
+is_branch_of_conditions := (node: If) ->
+  is_kind(node.type, 'Bool') and is_bare(node.then_block) and is_bare(node.else_block)
+
+is_bare := (block: Block) -> block.statements.is_empty() and block.value != nil
+
+is_float_comparison := (operation: Operate) ->
+  operation.operator in PREDICATES and is_float(operation.left.type)
+
+# The comparison's ordered predicate goes to `holds` where it holds; elsewhere one operand that is
+# NaN throws, where the comparison is, before the code goes on to `fails`.
+emit_float_condition := (e: Emitter, comparison: Operate, holds: String, fails: String) ->
+  g := e.g
+  ir := g.ir
+  left := emit(e, comparison.left)
+  right := emit(e, comparison.right)
+  float := scalar_of(comparison.left.type)!.ir_type
+  predicate := PREDICATES[comparison.operator]!
+  held := ir.assign("fcmp #{predicate} #{float} #{left}, #{right}")
+  check_label := ir.fresh_label('condition.nan')
+  ir.branch_if held, holds, check_label
+  ir.start_block check_label
+  located g, comparison.position, ->
+    throw_nan_if g, ir.assign("fcmp uno #{float} #{left}, #{right}")
+  ir.branch fails

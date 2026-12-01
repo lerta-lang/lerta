@@ -1,0 +1,47 @@
+# The values that the observe pass checks for NaN, which dump-core prints (see
+# tests/cli/dump_core_observe.args): in a `try`'s body, each float that leaves it, but not one that
+# goes into arithmetic or into a variable of the body; and in written code, what a comparison by
+# contents or a map's key takes, which may hold floats. The tests below run them.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+NOT_A_NUMBER := ArithmeticError('not a number')
+
+struct Point
+  x: Float
+  y: Float
+
+class Box
+  args
+    var x: Float
+
+# The try's value, a write to a field, and an argument are observed; the local and the arithmetic
+# that makes them are not.
+in_try := (box: Box, big: Float) ->
+  try
+    local := big * big
+    box.x = local - local
+    passed(local / 2.0)
+  catch _: ArithmeticError
+    -1.0
+
+passed := (x: Float) -> x
+
+# Points compared and a point as a map's key are looked at for NaN first.
+same := (a: Point, b: Point) -> a == b
+
+keyed := (points: Map<Point, Int>, point: Point) -> points[point] = 1
+
+describe 'the observe pass', ->
+  test 'has a try catch a NaN that leaves its body', ->
+    box := Box(0.0)
+    assert in_try(box, 1e300) == -1.0
+    assert in_try(box, 1.0) == 0.5
+
+  test 'looks at what a comparison by contents and a map key take', ->
+    big := 1e300
+    nan := big * big - big * big
+    assert_throws NOT_A_NUMBER, -> same({ x: nan, y: 0.0 }, { x: 0.0, y: 0.0 })
+    assert_throws NOT_A_NUMBER, -> keyed(Map(), { x: 0.0, y: nan })
+    assert same({ x: 1.0, y: 2.0 }, { x: 1.0, y: 2.0 })
+
+await run_tests()

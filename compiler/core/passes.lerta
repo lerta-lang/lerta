@@ -8,7 +8,7 @@ import Block, Function, Var from './core'
 import read_fields_once from './fields'
 import generator_kind from './generators'
 import inline from './inline'
-import mark_floats from './floats'
+import observe from './observe'
 import mark_ownership from './ownership'
 import Type from '../types'
 
@@ -29,7 +29,7 @@ export core_function := (
 
 # A function that the compiler makes of a type, at the place (see compiler/derive).
 export core_derived := (program: ProgramWide, facts: NodeFacts, place: Place, function: Function) ->
-  passed(program, facts, place, function)
+  passed(program, facts, place, function, false)
 
 # The kind of Iter of a function that yields, as Core before the passes, which its next goes
 # through (see generator_kind), or nil where codegen's coroutines make it.
@@ -58,15 +58,23 @@ export core_top_level := (
   lowered := lower_top_level(program, facts, statements, module_index)
   passed_block(program, facts, place, lowered, suspends)
 
-passed := (program: ProgramWide, facts: NodeFacts, place: Place, function: Function) ->
+# `written`, as the program's code is, unless the compiler makes it of a type, whose comparisons
+# compare what the code that calls it has looked at for NaN already (see observe).
+passed := (
+  program: ProgramWide
+  facts: NodeFacts
+  place: Place
+  function: Function
+  written = true
+) ->
   { body, this } := function
-  passed_block program, facts, place, body, function.yields or function.settles, this
+  suspends := function.yields or function.settles
+  passed_block program, facts, place, body, suspends, this, written
   function
 
 # Runs the passes, in order, on the block, a function's body, of `this` if it is a method's, or the
 # top-level code, lowered with the facts, at the place, whose code `suspends` where it yields or
-# awaits. No pass after the floats pass adds or takes away statements, which would break its batches
-# (see Assign.batch_length).
+# awaits.
 passed_block := (
   program: ProgramWide
   facts: NodeFacts
@@ -74,10 +82,12 @@ passed_block := (
   block: Block
   suspends: Bool
   this: Var? = nil
+  written = true
 ) ->
   inline program, facts, place, block
   if this
     read_fields_once program, block, this
-  mark_floats program, block, place.eager_nan_checks, suspends
+  unless place.eager_nan_checks
+    observe program, block, written
   mark_ownership program, block, suspends
   block

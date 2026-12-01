@@ -174,7 +174,7 @@ Without `-O`, or with `--memory-checks`, the program checks its memory.
 
 #### `--eager-nan-checks`
 
-- Has each operation of `Float`s and `Float32`s check its result for NaN where it is, so that `not a number` is thrown by the operation that makes the NaN, before anything else runs, rather than where the compiler chooses up to the value's use (see [where NaN is checked](types.md#where-nan-is-checked)). A NaN that is never used throws too.
+- Has each operation of `Float`s and `Float32`s check its result for NaN where it is, so that `not a number` is thrown by the operation that makes the NaN, before anything else runs, rather than where the NaN is observed (see [where NaN is checked](types.md#where-nan-is-checked)). A NaN that is never observed throws too.
 - The program is slower, as it checks more.
 - It is there for finding where a NaN comes from. Without it, a `not a number` that a check throws and nothing catches ends the program with a hint at it after its trace.
 

@@ -6,7 +6,7 @@ import
   Convert, Discard, Do, Expr, Field, For, Function, FunctionValue, Holds, If, InterfaceRead,
   Intrinsic, Unreachable, Item, Lazy, Jump, Let, FilledArray, MakeArray, MakeMap, MakeValues, Nil,
   Operate, Present, Property, Read, Regex, Return, Slice, Statement, Text, Throw, Try, Unary,
-  Unwrap, Var, While, Yield, Inlined, FailedCast
+  Unwrap, Var, While, Yield, Inlined, FailedCast, Observe
 from '../core/core'
 import Position from '../ast'
 import emit_length from './array'
@@ -30,7 +30,7 @@ from './emit_values'
 import held_field, read_any_field from './field'
 import merge from './merge'
 import
-  emit_assume_no_exception, holding, leave_scopes, pop_temporaries, push_temporary
+  emit_assume_no_exception, holding, leave_scopes, pop_temporaries, push_temporary, while_holding
 from './exceptions'
 import emit_intrinsic_value, wrapped_type from './expression'
 import emit_return, emit_settling_closure, weak_box_of from './function'
@@ -55,13 +55,15 @@ import apply_binary, invert, negate from './operator'
 import apply_integer_operator from './checked_int'
 import emit_is_nil, emit_is_present, emit_unwrap, emit_wrap, nil_constant from './optional'
 import function_reference_symbol, referred_local from './references'
-import FAILED_CAST, throw_error, throw_if, UNWRAPPED_NIL from './runtime_errors'
+import FAILED_CAST, throw_error, throw_if, throw_nan_if, UNWRAPPED_NIL from './runtime_errors'
+import emit_has_nan from './equality'
 import release_scope, store_in_slot from './statement'
 import emit_binary_length, emit_extend from './string'
 import scalar_operand from './scalar'
 import emit_nan_check from './float'
 import emit_consumed, emit_inlined from './emit_inlined'
 import emit_batch from './emit_batch'
+import emit_condition from './emit_condition'
 import
   format_type, inner_of, InterfaceType, is_kind, is_one_of_kinds, IterType, ObjectType, PromiseType,
   Type, void_type
@@ -225,7 +227,7 @@ emit_while := (e: Emitter, statement: While) ->
   exit_label := ir.fresh_label('while.exit')
   ir.branch header_label
   ir.start_block header_label
-  ir.branch_if emit(e, statement.condition), body_label, exit_label
+  emit_condition e, statement.condition, body_label, exit_label
   ir.start_block body_label
   scope_depth := g.locals.depth()
   g.loops.push { scope_depth, break_label: exit_label, continue_label: latch_label }
@@ -292,6 +294,11 @@ emit_node := (e: Emitter, expression: Expr): String ->
       throw_error g, FAILED_CAST
       ir.start_unreachable()
       'poison'
+    when Observe
+      { value } := expression
+      operand := emit(e, value)
+      while_holding g, operand, value.type, -> throw_nan_if(g, emit_has_nan(g, operand, value.type))
+      operand
     when Unwrap
       { value } := expression
       operand := emit(e, value)
@@ -407,7 +414,7 @@ emit_if := (e: Emitter, expression: If) ->
     # The `if` of this round, which the closure keeps rather than the var.
     link := node
     at e, link.position, ->
-      ir.branch_if emit(e, link.condition), then_label, else_label
+      emit_condition e, link.condition, then_label, else_label
       ''
     ir.start_block then_label
     arm node.then_block

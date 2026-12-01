@@ -571,94 +571,21 @@ dump_filled_length_check := ->
     reasons
   )
 
-# The float operations that the ranges of Floats show give no NaN check for none, and those that a
-# rule of the ranges almost applies to still check (see tests/float/ranges.lerta).
-dump_float_ranges_check := ->
-  Check(name: 'lerta dump-llvm checks no NaN where the ranges of Floats give none', run: ->
-    dumped := await run_in_new_dir(compiler, ['dump-llvm', "#{root_dir}/tests/float/ranges.lerta"])
-    lines := dumped.result.stdout_text().split("\n")
-    unchecked :=
-      'bounded_loop'
-      'squares'
-      'halved'
-      'by_negative'
-      'mirrored'
-      'bounded_local'
-      'bounded_comparisons'
-      'nonnegative_sum'
-      'negated_squares'
-      'by_integer'
-      'bounded_and'
-      'square_only'
-    checked :=
-      'unbounded'
-      'not_square'
-      'signed_sum'
-      'reassigned'
-      'looped'
-      'after_loop'
-      'captured'
-      'in_catch'
-      'after_if'
-      'divided'
-      'fourth'
-      'by_zero'
-      'by_bounded'
-      'in_for'
-      'in_put_in_place'
-      'in_case'
-      'in_finally'
-      'if_value'
-      'by_equality'
-      'by_or'
-      'below_negative'
-      'narrow32'
-      'from_uint64'
-      'reads_shared'
-      'unbounded_and'
-      'product_only'
+# Arithmetic through fields checks nothing for NaN, and a comparison checks its two operands with
+# one check, as a NaN throws only where it is observed (see tests/float/unobserved.lerta).
+dump_unobserved_check := ->
+  Check(name: 'lerta dump-llvm checks floats for NaN only where they are observed', run: ->
+    source := "#{root_dir}/tests/float/unobserved.lerta"
+    dumped := await run_in_new_dir(compiler, ['dump-llvm', source])
     reasons := expect_status(0, dumped.result.status)
-    for name in unchecked + checked
+    lines := dumped.result.stdout_text().split("\n")
+    for (name, expected) in [('advance', 0), ('closer', 1)]
       body := function_body(lines, name)
       if body == nil
         reasons.push "no function #{name}"
         continue
-      expected := name in checked
-      checks := body.any((line) -> ' = fcmp uno ' in line)
-      if checks != expected
-        reasons.push "#{name} #{expected then 'does not check' else 'checks'} for NaN"
-
-    # An operation of no tree checks alone: the division of calls checks, the subtraction does not.
-    spread := function_body(lines, 'spread') else return [reasons..., 'no function spread']
-    count := spread.filter((line) -> ' = fcmp uno ' in line).count()
-    reasons.push "spread checks for NaN #{count} times, not once" if count != 1
-    reasons
-  )
-
-# The writes of Float fields that follow one another in grow are a batch, which one branch checks
-# for NaN before it stores them, and takes them one by one only where one is NaN.
-dump_batched_writes_check := ->
-  Check(name: 'lerta dump-llvm checks a batch of writes of Float fields at once', run: ->
-    source := "#{root_dir}/tests/float/nan_in_batched_writes_trace.lerta"
-    dumped := await run_in_new_dir(compiler, ['dump-llvm', source])
-    reasons := expect_status(0, dumped.result.status)
-    body := function_body(dumped.result.stdout_text().split("\n"), 'grow')
-    return [reasons..., 'no function grow'] unless body
-    batches := body.filter((line) -> line.starts_with('nan.one.by.one.')).count()
-    reasons.push "grow has #{batches} batches, not one" if batches != 1
-    reasons
-  )
-
-# `x -= e`, where e is a tree, checks for NaN once, at the subtraction, of a local and of a field.
-dump_compound_tree_check := ->
-  Check(name: 'lerta dump-llvm checks a compound assignment of a tree for NaN once', run: ->
-    source := "#{root_dir}/tests/float/nan_in_compound_tree_trace.lerta"
-    dumped := await run_in_new_dir(compiler, ['dump-llvm', source])
-    reasons := expect_status(0, dumped.result.status)
-    body := function_body(dumped.result.stdout_text().split("\n"), 'shrink')
-    return [reasons..., 'no function shrink'] unless body
-    count := body.filter((line) -> ' = fcmp uno ' in line).count()
-    reasons.push "shrink checks for NaN #{count} times, not twice" if count != 2
+      count := body.filter((line) -> ' = fcmp uno ' in line).count()
+      reasons.push "#{name} checks for NaN #{count} times, not #{expected}" if count != expected
     reasons
   )
 
@@ -1083,9 +1010,7 @@ export checks: Check[] = [
   dump_filled_length_check()
   dump_hidden_exception_check()
   dump_start_assumption_check()
-  dump_float_ranges_check()
-  dump_compound_tree_check()
-  dump_batched_writes_check()
+  dump_unobserved_check()
   dump_borrowed_items_check()
   dump_pushed_items_check()
   dump_fixed_captures_check()

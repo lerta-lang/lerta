@@ -1,12 +1,15 @@
 # Floats in the generated code (see docs/internals/representation.md#floats).
 import float_bits from '../scalar_literals'
 import Generator from './generator'
-import IrBuilder from './ir_builder'
+import emit_when, IrBuilder from './ir_builder'
+import string_constant from './lerta_ir'
+import call_void_runtime from './runtime_calls'
 import throw_nan_if from './runtime_errors'
 import scalar_of, widened_to_word from './scalar'
 import Type from '../types'
 
-PREDICATES := { '==': 'oeq', '!=': 'one', '<': 'olt', '<=': 'ole', '>': 'ogt', '>=': 'oge' }
+# The ordered predicates of `fcmp` for the comparisons of floats, which hold for no NaN.
+export PREDICATES := { '==': 'oeq', '!=': 'one', '<': 'olt', '<=': 'ole', '>': 'ogt', '>=': 'oge' }
 
 # The literal's value as the type, a Float or a Float32, written as a double by its bits (see
 # docs/internals/representation.md#floats); the checker has found it finite (see float_literal).
@@ -33,7 +36,7 @@ export apply_float_arithmetic := (
       when '/' then 'fdiv'
       else unreachable()
   result := ir.assign("#{instruction} #{float} #{left}, #{right}")
-  if checks
+  if checks and g.code.eager_nan_checks
     emit_nan_check g, result, type
   result
 
@@ -48,12 +51,28 @@ export emit_float_negation := (ir: IrBuilder, operand: String, type: Type) ->
   ir.assign("fneg #{scalar_of(type)!.ir_type} #{operand}")
 
 # A comparison of two floats of the type; none is NaN, so they are ordered, infinities too.
+# A comparison of two floats of the type, which observes them: one that is NaN throws, so that the
+# two compare as ordered, infinities too.
 export emit_float_comparison := (
-  ir: IrBuilder, operator: String, left: String, right: String, type: Type
-) -> ir.assign("fcmp #{PREDICATES[operator]!} #{scalar_of(type)!.ir_type} #{left}, #{right}")
+  g: Generator, operator: String, left: String, right: String, type: Type
+) ->
+  float := scalar_of(type)!.ir_type
+  throw_nan_if g, g.ir.assign("fcmp uno #{float} #{left}, #{right}")
+  g.ir.assign("fcmp #{PREDICATES[operator]!} #{float} #{left}, #{right}")
+
+# Panics where the float is NaN, in a comparison or a hash of a value that may hold itself, which is
+# not looked at for NaN before (see looks_for_nan), and which cannot throw where it is.
+export emit_nan_panic := (ir: IrBuilder, value: String, type: Type) ->
+  emit_when ir, emit_is_nan(ir, value, type), ->
+    message := string_constant(ir, NAN_PANIC)
+    call_void_runtime ir, 'void @lerta_panic_string(ptr)', "ptr #{message}"
+    ir.emit 'unreachable'
+
+export NAN_PANIC := 'not a number in equals, compare or hash'
 
 # The float's bits as a word, with -0.0 made 0.0, so that equal floats give the same word.
 export emit_float_word := (ir: IrBuilder, value: String, type: Type) ->
+  emit_nan_panic ir, value, type
   scalar := scalar_of(type)!
   positive_zero := ir.assign("fadd #{scalar.ir_type} #{value}, 0.0")
   widened_to_word(ir, positive_zero, scalar)

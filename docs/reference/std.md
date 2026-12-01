@@ -131,7 +131,7 @@ options:
 ## std:math
 
 - Functions of `Float`s, and constants.
-- The functions are libm's, as C functions (see [C functions](functions.md#c-functions)): where one gives NaN, as `sqrt` of a negative number does, `not a number` is thrown, as for `Float`'s operators (see [where NaN is checked](types.md#where-nan-is-checked)).
+- The functions are libm's, as C functions (see [C functions](functions.md#c-functions)): where one gives NaN, as `sqrt` of a negative number does, `not a number` is thrown where it is observed, as for `Float`'s operators (see [where NaN is checked](types.md#where-nan-is-checked)).
 - `min` and `max` are [builtins](builtins.md#functions).
 
 | Name | |

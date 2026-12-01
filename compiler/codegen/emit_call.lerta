@@ -24,9 +24,10 @@ import constructor_symbol, instance_symbol, ir_type from './lerta_ir'
 import emit_as_caller, emit_unwrap, nil_constant from './optional'
 import function_reference_symbol from './references'
 import emit_runtime_call from './runtime_calls'
-import emit_nan_check from './float'
+import emit_is_nan, emit_nan_check from './float'
+import throw_nan_if from './runtime_errors'
 import is_libm_call from '../core/libm'
-import is_kind, ObjectType, OptionalType, Type from '../types'
+import is_float, is_kind, ObjectType, OptionalType, Type from '../types'
 
 # A call typed `never` does not come back to the code after it.
 export emit_call := (e: Emitter, call: Call) ->
@@ -82,8 +83,12 @@ call_callee := (g: Generator, call: Call, callee: ReadingCallee, operands: Strin
       result := call_written(ir, instance_symbol(ir.program, instance), own, arguments, operands)
       emit_as_caller(ir, result, function_type_of(own).result, call.type)
     when ExternCallee
+      unless is_libm_call(call)
+        for (argument, operand) in arguments.zip(operands)
+          if is_float(argument.type)
+            throw_nan_if g, emit_is_nan(ir, operand, argument.type)
       result := emit_runtime_call(ir, callee.symbol, function_type_of(callee.type), operands)
-      if gives_nan(call) and call.checks
+      if gives_nan(call) and g.code.eager_nan_checks
         emit_nan_check g, result, call.type
       result
     when ValueCallee then emit_closure_call(ir, operands[0], callee.type, operands[1..])

@@ -8,8 +8,8 @@ import equals_by_parts, hashes_by_parts, is_identity from '../derive/equality'
 import call_user_function from './call'
 import from_item_word, from_key from './items'
 import emit_own_equals, emit_own_hash, EQUAL, GREATER, LESS from './comparison_methods'
-import equals_symbol, hash_symbol from './derived'
-import emit_float_word from './float'
+import equals_symbol, has_nan_symbol, hash_symbol from './derived'
+import emit_float_word, emit_is_nan, emit_nan_panic from './float'
 import Generator from './generator'
 import emit_branch, IrBuilder, IrModule from './ir_builder'
 import ir_type from './lerta_ir'
@@ -79,6 +79,20 @@ hash_in := (g: Generator, ir: IrBuilder, value: String, type: Type): String ->
       call_runtime(ir, 'i64 @lerta_array_hash(ptr, ptr)', "ptr #{value}, ptr #{items}")
     else value
 
+# An i1: whether the value, which may hold floats, holds a NaN: a float's own, or, of another type,
+# what its function finds (see has_nan_function).
+export emit_has_nan := (g: Generator, value: String, type: Type) ->
+  ir := g.ir
+  if is_float(type)
+    return emit_is_nan(ir, value, type)
+  args := "#{ir_type(ir.program, type)} #{value}"
+  call_user_function(
+    ir
+    has_nan_symbol(g, type)
+    FunctionType(params: [type], result: bool_type)
+    args
+  )
+
 # Two hashes combined into one, whose bits each of theirs changes.
 export emit_hash_combine := (ir: IrBuilder, left: String, right: String) ->
   both := ir.assign("xor i64 #{left}, #{right}")
@@ -120,6 +134,9 @@ word_hash_function := (
 # Whether two values of a type that is neither a reference nor optional are equal: as bits, but a
 # float's -0.0 equals 0.0.
 export emit_value_equals := (ir: IrBuilder, left: String, right: String, type: Type) ->
+  if is_float(type)
+    emit_nan_panic ir, left, type
+    emit_nan_panic ir, right, type
   comparison := is_float(type) then 'fcmp oeq' else 'icmp eq'
   ir.assign("#{comparison} #{ir_type(ir.program, type)} #{left}, #{right}")
 

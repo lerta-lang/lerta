@@ -1,0 +1,344 @@
+# Where a NaN is thrown: arithmetic and the places that hold a value carry it on; a comparison, a
+# hash and a C function observe it, which throws; a comparison by contents, and a map's key, look
+# at the floats of a value first; and the body of a `try` observes what leaves it, so that its catch
+# takes a NaN made there, while one that dies there throws nothing.
+import sqrt from 'std:math'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+NOT_A_NUMBER := ArithmeticError('not a number')
+
+class Box
+  args
+    var x: Float
+
+struct Point
+  x: Float
+  y: Float
+
+# A tree, which holds itself but no float, beside a float: the float is looked at all the same.
+struct Tree
+  kids: Tree[]
+
+struct Rooted
+  x: Float
+  tree: Tree
+
+struct Pair
+  first: Point
+  second: Point
+
+# A key that hashes and compares by its own methods, which read no float: its NaN is not looked at.
+class Tagged
+  args
+    tag: Int
+    weight: Float
+  equals := (other: Tagged) -> @tag == other.tag
+  hash := -> @tag
+
+# A NaN, made by arithmetic of a value that no constant folding sees.
+nan_of := (big: Float) -> big * big - big * big
+
+big := 1e300
+
+pass_on := (x: Float) -> x
+
+describe 'a NaN that is not observed', ->
+  test 'goes on through arithmetic, variables, fields, items, arguments and results', ->
+    nan := nan_of(big)
+    more := nan + 1.0
+    box := Box(1.0)
+    box.x = more * 2.0
+    items := [nan]
+    items[0] -= 1.0
+    passed := pass_on(items[0])
+    narrow := passed.to_float32()
+    half := sqrt(box.x) / 2.0
+    _all := (passed, narrow, half)
+
+  test 'that dies throws nothing', ->
+    _unused := nan_of(big)
+
+describe 'what observes a NaN', ->
+  test 'is a comparison', ->
+    nan := nan_of(big)
+    assert_throws NOT_A_NUMBER, -> nan < 1.0
+    assert_throws NOT_A_NUMBER, -> 1.0 == nan
+    assert_throws NOT_A_NUMBER, -> nan.compare(1.0)
+    assert_throws NOT_A_NUMBER, -> nan.to_float32() > 0.0.to_float32()
+
+  test 'is a hash, as a map key or a set item', ->
+    nan := nan_of(big)
+    counts: Map<Float, Int>
+    assert_throws NOT_A_NUMBER, -> counts[nan] = 1
+    assert_throws NOT_A_NUMBER, -> nan in { 1.0: 1 }
+    assert_throws NOT_A_NUMBER, -> Set([1.0, nan])
+    assert_throws NOT_A_NUMBER, -> nan.hash()
+
+  test 'is a C function, through which conversions and text observe it', ->
+    nan := nan_of(big)
+    assert_throws NOT_A_NUMBER, -> nan.to_int()
+    assert_throws NOT_A_NUMBER, -> "#{nan}"
+
+  test 'is not a function of libm of one argument, which gives a NaN on', ->
+    nan := sqrt(-1.0)
+    assert_throws NOT_A_NUMBER, -> sqrt(nan) < 0.0
+
+describe 'a comparison by contents', ->
+  test 'looks at the floats of a value first, in its parts, items and entries', ->
+    nan := nan_of(big)
+    assert_throws NOT_A_NUMBER, -> Point(x: 1.0, y: nan) == { x: 1.0, y: 2.0 }
+    assert_throws NOT_A_NUMBER, -> [1.0, nan] == [1.0, 2.0]
+    assert_throws NOT_A_NUMBER, -> (nan, 'a') == (0.0, 'a')
+    assert_throws NOT_A_NUMBER, -> { 'a': nan } == { 'a': 1.0 }
+    maybe: Float? = nan
+    assert_throws NOT_A_NUMBER, -> maybe == 1.0
+
+  test 'looks at a float beside a part that holds itself but no float', ->
+    nan := nan_of(big)
+    plain := Tree([])
+    assert_throws NOT_A_NUMBER, -> Rooted(x: nan, tree: plain) == { x: 1.0, tree: plain }
+
+  test 'looks at what the methods of std that compare take', ->
+    odd := Point(x: nan_of(big), y: 0.0)
+    points: Point[] = [{ x: 1.0, y: 0.0 }]
+    assert_throws NOT_A_NUMBER, -> odd in points
+    assert_throws NOT_A_NUMBER, -> points.index_of(odd)
+    holding := [odd]
+    plain := Point(x: 1.0, y: 0.0)
+    assert_throws NOT_A_NUMBER, -> plain in holding
+    assert_throws NOT_A_NUMBER, -> holding.index_of(plain)
+
+  test 'looks at the floats of tuples ordered by their parts', ->
+    nan := nan_of(big)
+    assert_throws NOT_A_NUMBER, -> (nan, 1).compare((1.0, 2))
+    assert_throws NOT_A_NUMBER, -> (nan, 1) < (1.0, 2)
+    assert_throws NOT_A_NUMBER, -> [(1.0, 1), (nan, 2)].sorted()
+
+  test 'looks at each of two parts of one type', ->
+    nan := nan_of(big)
+    zero := Point(x: 0.0, y: 0.0)
+    assert_throws NOT_A_NUMBER, ->
+      Pair(first: zero, second: { x: nan, y: 0.0 }) == { first: zero, second: zero }
+
+  test 'leaves alone a comparison with nil, which reads no float', ->
+    maybe: Float? = nan_of(big)
+    assert maybe != nil
+    var compared = false
+    try
+      held: Float? = maybe
+      compared = held != nil
+    catch _: ArithmeticError
+      compared = false
+    assert compared
+
+  test 'looks at items of unions, optionals and Float32s', ->
+    nan := nan_of(big)
+    mixed: (Float | String)[] = [nan, 'a']
+    assert_throws NOT_A_NUMBER, -> mixed == mixed
+    maybes: Float?[] = [nan, nil]
+    assert_throws NOT_A_NUMBER, -> maybes == maybes
+    narrow := [nan.to_float32()]
+    assert_throws NOT_A_NUMBER, -> narrow == narrow
+
+  test 'is looked at as equals, compare and hash are called', ->
+    nan := nan_of(big)
+    point := Point(x: nan, y: 0.0)
+    assert_throws NOT_A_NUMBER, -> point.equals(point)
+    assert_throws NOT_A_NUMBER, -> point.hash()
+    assert_throws NOT_A_NUMBER, -> [nan].hash()
+
+  test 'leaves alone a value compared and hashed by its own methods', ->
+    tagged := { Tagged(tag: 1, weight: nan_of(big)): 'one' }
+    assert tagged[Tagged(tag: 1, weight: 0.0)] == 'one'
+
+  test 'and a map key look at them in what the map hashes', ->
+    nan := nan_of(big)
+    points: Map<Point, Int>
+    assert_throws NOT_A_NUMBER, -> points[{ x: nan, y: 0.0 }] = 1
+    assert points.is_empty()
+    keys := { [1.0]: 'one' }
+    assert_throws NOT_A_NUMBER, -> keys[[nan]]
+    assert_throws NOT_A_NUMBER, -> [nan] in keys
+    assert_throws NOT_A_NUMBER, -> { [nan]: 'nan' }
+    seen := Set([[1.0]])
+    assert_throws NOT_A_NUMBER, -> seen.add([nan])
+    assert_throws NOT_A_NUMBER, -> seen.contains([nan])
+    assert_throws NOT_A_NUMBER, -> seen.remove([nan])
+    by_point := { Point(x: 0.0, y: 0.0): 'origin' }
+    odd := Point(x: nan, y: 0.0)
+    assert_throws NOT_A_NUMBER, -> by_point.remove(odd)
+    assert_throws NOT_A_NUMBER, -> Set([odd])
+
+describe 'the body of a try', ->
+  test 'observes its value, a write outside of it and an argument, which its catch takes', ->
+    nan := nan_of(big)
+    value :=
+      try
+        nan + 1.0
+      catch _: ArithmeticError
+        -1.0
+    assert value == -1.0
+    box := Box(1.0)
+    try
+      box.x = nan
+    catch _: ArithmeticError
+      box.x = 2.0
+    assert box.x == 2.0
+    var outside = 0.0
+    try
+      outside = nan * 2.0
+    catch _: ArithmeticError
+      outside = 3.0
+    assert outside == 3.0
+    var total = 1.0
+    try
+      total += nan
+    catch _: ArithmeticError
+      total = 4.0
+    assert total == 4.0
+    var passed = false
+    try
+      pass_on nan
+    catch _: ArithmeticError
+      passed = true
+    assert passed
+
+  test 'observes a union, an optional value and a capture that leave it', ->
+    nan := nan_of(big)
+    var either: Float | String = 'none'
+    try
+      either = nan
+    catch _: ArithmeticError
+      either = 'caught'
+    assert either == 'caught'
+    var maybe: Float?
+    try
+      maybe = nan
+    catch _: ArithmeticError
+      maybe = -1.0
+    assert maybe == -1.0
+    gets: (() -> Float)[]
+    var caught = false
+    try
+      held := nan * 1.0
+      gets.push -> held
+    catch _: ArithmeticError
+      caught = true
+    assert caught
+
+  test 'observes a union or an optional value held in a local of it as it leaves', ->
+    nan := nan_of(big)
+    eithers: (Float | String)[]
+    var caught = 0
+    try
+      either: Float | String = nan
+      eithers.push either
+    catch _: ArithmeticError
+      caught += 1
+    maybes: Float?[]
+    try
+      maybe: Float? = nan
+      maybes.push maybe
+    catch _: ArithmeticError
+      caught += 1
+    assert caught == 2 and eithers.is_empty() and maybes.is_empty()
+
+  test 'observes what a catch of a try in it writes outside of it', ->
+    kept: Float[]
+    var caught = false
+    try
+      try
+        throw ValueError('inner')
+      catch _: ValueError
+        kept.push nan_of(big)
+    catch _: ArithmeticError
+      caught = true
+    assert caught and kept.is_empty()
+
+  test 'leaves alone a NaN that a function literal made in it gives after it', ->
+    var make: () -> Float = -> 0.0
+    try
+      make = -> nan_of(big)
+    catch _: ArithmeticError
+      make = -> 1.0
+    _later := make()
+
+  test 'observes what a loop over a function that yields, put in place, writes outside of it', ->
+    nan := nan_of(big)
+    ones := ->
+      yield 1.0
+      yield 2.0
+    kept: Float[]
+    var caught = false
+    try
+      kept.push one * nan for one in ones()
+    catch _: ArithmeticError
+      caught = true
+    assert caught and kept.is_empty()
+
+  test 'observes what the body of a try in it writes outside of both', ->
+    var outside = 0.0
+    var caught = false
+    try
+      try
+        outside = nan_of(big)
+      catch _: ValueError
+        pass
+    catch _: ArithmeticError
+      caught = true
+    assert caught and outside == 0.0
+
+  test 'observes a struct key holding a NaN that a map in it takes', ->
+    points: Map<Point, Int>
+    var caught = 0
+    try
+      points[{ x: nan_of(big), y: 0.0 }] = 1
+    catch _: ArithmeticError
+      caught += 1
+    try
+      _made := { Point(x: nan_of(big), y: 0.0): 1 }
+    catch _: ArithmeticError
+      caught += 1
+    assert caught == 2
+
+  test 'leaves a NaN that dies in it alone', ->
+    var ran = false
+    try
+      inner := nan_of(big)
+      _more := inner / 2.0
+      _narrow := inner.to_float32().to_float()
+      ran = true
+    catch _: ArithmeticError
+      ran = false
+    assert ran
+
+describe 'the condition of an if or a while', ->
+  test 'observes a comparison that does not hold, by not and by !=, as it goes on', ->
+    nan := nan_of(big)
+    assert_throws NOT_A_NUMBER, ->
+      if nan != 1.0
+        pass
+    assert_throws NOT_A_NUMBER, ->
+      unless nan < 1.0
+        pass
+
+  test 'has a try catch a comparison in an and chain that does not hold', ->
+    nan := nan_of(big)
+    var caught = false
+    try
+      if big > 0.0 and nan < 1.0
+        pass
+    catch _: ArithmeticError
+      caught = true
+    assert caught
+
+  test 'observes a comparison of a loop that becomes NaN partway', ->
+    var x = 1.0
+    var turns = 0
+    assert_throws NOT_A_NUMBER, ->
+      while x < 10.0
+        turns += 1
+        x = turns == 3 then nan_of(big) else x + 1.0
+    assert turns == 3
+
+await run_tests()

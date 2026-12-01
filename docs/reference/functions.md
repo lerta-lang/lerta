@@ -400,7 +400,7 @@ Its type gives its parameters and result:
 | Lerta type | C type |
 |---|---|
 | `Int` | `int64_t` |
-| `Float` | `double`; a NaN that the function gives is thrown as arithmetic's is (see [where NaN is checked](types.md#where-nan-is-checked)) |
+| `Float` | `double`; a NaN argument is observed, and a NaN that the function gives goes on as arithmetic's does (see [where NaN is checked](types.md#where-nan-is-checked)) |
 | `Float32` | `float`, likewise |
 | `Byte` | `uint8_t` |
 | `Bool` | `bool` |
