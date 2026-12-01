@@ -1,6 +1,9 @@
 # Times in the calendar of UTC, and back; local time follows TZ, which local_time_tz tests.
 import INFINITY from 'std:math'
-import DateTime, from_local_time, from_utc_time, HOUR, MINUTE, parse_time, utc_time from 'std:time'
+import
+  DateTime, from_local_time, from_utc_time, HOUR, local_time, MINUTE, parse_time, start_of_day,
+  start_of_month, time, utc_time
+from 'std:time'
 import assert_throws, describe, run_tests, test from '../lib/test'
 
 utc := (year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0) ->
@@ -78,6 +81,16 @@ describe 'a DateTime', ->
     assert utc(2026, 1, 15).add_month(-13) == utc(2024, 12, 15)
     assert utc(2024, 3, 31).add_month(-1) == utc(2024, 2, 29)
     assert utc(2026, 3, 31, 0, 5).add_month(1) == utc(2026, 4, 30, 0, 5)
+
+  test 'has the days of its month', ->
+    days := [
+      for month in 1..=12
+        utc(2026, month, 1).days_in_month()
+    ]
+    assert days == [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    assert utc(2024, 2, 1).days_in_month() == 29
+    assert utc(2000, 2, 1).days_in_month() == 29
+    assert utc(1900, 2, 1).days_in_month() == 28
 
   test 'keeps its offset', ->
     last_day := utc(2026, 1, 31)
@@ -180,6 +193,38 @@ describe 'parse_time', ->
       '２０２６-12-01'
     for text in texts
       assert parse_time(text) == nil
+
+describe 'start_of_day and start_of_month', ->
+  # Of now, or of the next day or month if one starts between the two reads.
+  test 'are of now without a time', ->
+    before := time()
+    (day, month) := (start_of_day(), start_of_month())
+    assert day in [start_of_day(0, before), start_of_day(1, before)]
+    assert month in [start_of_month(0, before), start_of_month(1, before)]
+
+  # 2026-01-31T12:00 local, whose next month has no 31st.
+  test 'move by the count from a fixed time', ->
+    at := from_local_time(2026, 1, 31, 12)!
+    assert start_of_day(0, at) == from_local_time(2026, 1, 31)
+    assert start_of_day(1, at) == from_local_time(2026, 2, 1)
+    assert start_of_day(-31, at) == from_local_time(2025, 12, 31)
+    assert start_of_month(0, at) == from_local_time(2026, 1, 1)
+    assert start_of_month(1, at) == from_local_time(2026, 2, 1)
+    assert start_of_month(-1, at) == from_local_time(2025, 12, 1)
+    assert start_of_month(13, at) == from_local_time(2027, 2, 1)
+
+  test 'throw for a time the system cannot convert', ->
+    error := ValueError('no UTC offset for the time 1e+300')
+    assert_throws error, -> start_of_day(0, 1e300)
+    assert_throws error, -> start_of_month(0, 1e300)
+
+  test 'start at 00:00 of local time', ->
+    for days in [-400, -1, 0, 1, 400]
+      t := local_time(start_of_day(days))
+      assert (t.hour, t.minute, t.second) == (0, 0, 0.0)
+    for months in [-13, -1, 0, 1, 13]
+      t := local_time(start_of_month(months))
+      assert (t.day, t.hour, t.minute, t.second) == (1, 0, 0, 0.0)
 
 test 'a minute and an hour are in seconds', ->
   assert MINUTE == 60
