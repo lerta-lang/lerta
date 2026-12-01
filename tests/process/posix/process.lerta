@@ -26,6 +26,17 @@ class Recorded
 
   end := (): Promise -> @ends += 1
 
+# Until the program has written that it is ready, as one does once it has set its trap of SIGTERM:
+# a fixed wait may end before a program started under load has run as far. One that never does
+# fails after 4 seconds.
+ready := (output: Buffer) ->
+  deadline := monotonic() + 4
+  while true
+    written := output.text() else ''
+    return if 'ready' in written
+    assert monotonic() < deadline
+    await sleep(0.01)
+
 describe 'platform', -> test('is linux or macos', -> assert(platform in ['linux', 'macos']))
 
 describe 'a program that a signal ends', ->
@@ -56,15 +67,19 @@ describe 'a cancel of a run', ->
     await assert_rejects(CANCELLED, stopped)
     assert monotonic() - started < 4
 
-  # Once it has had the time to ignore SIGTERM.
+  # Once it ignores SIGTERM.
   test 'kills a program that ignores SIGTERM once kill_after has passed', ->
-    kept := run('sh', '-c', 'trap "" TERM; exec sleep 5', kill_after: 0.2)
-    await sleep(0.3)
+    told := Buffer()
+    kept := run('sh', '-c', 'trap "" TERM; echo ready; exec sleep 5', stdout: told, kill_after: 0.2)
+    await ready(told)
     started := monotonic()
     kept.cancel()
     await assert_rejects(CANCELLED, kept)
     waited := monotonic() - started
-    assert waited >= 0.2
+
+    # The timer of kill_after counts from the event loop's time, in whole milliseconds, which may
+    # be up to one behind.
+    assert waited >= 0.199
     assert waited < 4
 
   test 'with kill_after of 0 kills at once', ->
@@ -89,21 +104,22 @@ describe 'a cancel of a run', ->
   test 'of a program that ends by itself with code 0 as it is stopped is still a cancel', ->
     started := monotonic()
     told := Buffer()
-    script := 'trap "echo term; exit 0" TERM; sleep 5 > /dev/null & wait'
+    script := 'trap "echo term; exit 0" TERM; echo ready; sleep 5 > /dev/null & wait'
     ending := run('sh', '-c', script, stdin: b'input', stdout: told)
-    await sleep(0.3)
+    await ready(told)
     ending.cancel()
     await assert_rejects(CANCELLED, ending)
     assert monotonic() - started < 4
-    assert told.text() == "term\n"
+    assert told.text() == "ready\nterm\n"
 
-  # The program is given time to ignore SIGTERM before the cancel, and the wait ends once it ends
-  # by itself.
+  # The program ignores SIGTERM before the cancel, and the wait ends once it ends by itself.
   test 'with a kill_after longer than an Int of milliseconds holds kills no program', ->
     for kill_after in [INFINITY, 1e300]
       started := monotonic()
-      kept := run('sh', '-c', 'trap "" TERM; sleep 1', kill_after: kill_after)
-      await sleep(0.3)
+      told := Buffer()
+      script := 'trap "" TERM; echo ready; sleep 1'
+      kept := run('sh', '-c', script, stdout: told, kill_after: kill_after)
+      await ready(told)
       kept.cancel()
       await assert_rejects(CANCELLED, kept)
       assert monotonic() - started >= 1.0
