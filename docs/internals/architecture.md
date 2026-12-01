@@ -76,7 +76,7 @@ Compiling the runtime once takes 3.7 s more on the Mac. The benchmarks run as fa
   - **floats** (`compiler/core/floats.lerta`) marks the float operations that need not check their results for NaN, and the writes of float fields that check them at once (see [NaN checks](representation.md#nan-checks));
   - **ownership** (`compiler/core/ownership.lerta`) marks the reads that are borrowed, which emit reads as they are held and does not release, and those moved, which take the variable's own reference (see [borrowing](memory.md#ownership-and-borrowing)); emit retains every other read, and releases each operand that a node only reads after the node.
 - A function literal's code is a function of its own, generated apart from the function that makes its closure.
-- The functions that write and read the values of a type through std:codable's Encoder and Decoder are made of the type rather than lowered, as Core (`compiler/derive/`), which goes through the passes as a function does; codegen defines each at its first use (`compiler/codegen/derived.lerta`). So what a method's exception releases is emit's, as in any function.
+- The functions that write and read the values of a type through std:codable's Encoder and Decoder, and the to_literal and compare that a type gets by its parts, are made of the type rather than lowered, as Core (`compiler/derive/`), which goes through the passes as a function does; codegen defines each at its first use (`compiler/codegen/derived.lerta`). So what a method's exception releases is emit's, as in any function.
 
 
 ## Runtime rules

@@ -15,8 +15,7 @@ import Generator from './generator'
 import emit_member_dispatch from './heap_object'
 import emit_interface_call from './interface'
 import IrBuilder from './ir_builder'
-import emit_literal_by_parts from './literal'
-import emit_compare_by_parts from './tuple_compare'
+import parts_symbol from './derived'
 import
   default_entry_symbol, extension_symbol, instance_symbol, ir_return_type, ir_type, method_symbol,
   returns_nothing
@@ -24,7 +23,7 @@ from './lerta_ir'
 import apply_operator_method from './operator'
 import emit_as_caller from './optional'
 import emit_valueless_call from './runtime_calls'
-import Type from '../types'
+import FunctionType, Type from '../types'
 
 export check_after_method := (g: Generator, source: MethodSource, object_type: Type) ->
   may_throw := source is not BuiltinMethod or may_leave_exception(source.member, object_type)
@@ -81,9 +80,13 @@ export emit_method_call := (
 export emit_by_parts := (
   g: Generator, source: BuiltinMethod, id: Int, object: String, operands: String[]
 ) ->
-  if source.member == LITERAL_BY_PARTS
-    return emit_literal_by_parts(g, id, object)
-  emit_compare_by_parts(g, id, object, operands[0])
+  { program } := g.code
+  plan := program.parts_plans[id]
+  type := ir_type(program, plan.type)
+  args := ["#{type} #{each}" for each in [object, operands...]]
+  function_type :=
+    FunctionType(params: [plan.type for _ in args], result: function_type_of(source.type).result)
+  call_user_function(g.ir, parts_symbol(g, plan), function_type, args.join(', '))
 
 # Calls a method written in Lerta by its symbol, with the object first.
 call_written_method := (

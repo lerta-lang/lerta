@@ -1,0 +1,137 @@
+# The methods that a type gets by its parts (see checker PartsPlan) as Core: the to_literal, and
+# to_string, that joins the literals of the parts with the text around them, and the compare of a
+# tuple, by its first items that differ. Each part's method is called as the plan records it, so
+# that a type that holds itself is reached by a recursive call. What the function holds, and what a
+# part's exception releases, are Core's.
+import BuiltinMethod, ordering_type from '../checker/builtins'
+import Method, Property from '../checker/member_targets'
+import field_names, part_types from '../checker/object_types'
+import PartCall, PartsPlan from '../checker/parts'
+import ProgramWide from '../checker/shared'
+import
+  Block, BuiltinCallee, Call, Callee, Concat, Constant, Expr, Field, Function, If, Let,
+  MethodCallee, Operate, Present, Read, Statement, Text, Unwrap, ValueCallee, Var
+from '../core/core'
+import
+  bool_type, FunctionType, ObjectType, OptionalType, RecordType, string_type, TupleType, Type
+from '../types'
+
+# The function of the plan: `(value) -> String` for a to_literal, `(value, other) -> Ordering` for a
+# compare.
+export parts_function := (program: ProgramWide, plan: PartsPlan) ->
+  value := Var(name: 'value', type: plan.type)
+  other := Var(name: 'other', type: plan.type)
+  compares := plan.method == 'compare'
+  params := compares then [value, other] else [value]
+  result := compares then ordering_type(program) else string_type
+  body :=
+    if compares
+      compare_from(program, plan, value, other, 0)
+    else
+      Block(statements: [], value: literal_of(program, plan, value))
+  Function(
+    params
+    body
+    type: { params: [plan.type for _ in params], result }
+    this: nil
+    captures: []
+    itself: nil
+    settles: false
+    yields: false
+    held_this: nil
+  )
+
+literal_of := (program: ProgramWide, plan: PartsPlan, value: Var): Expr ->
+  type := plan.type
+  read := -> Read(type, variable: value)
+  if type is OptionalType
+    inner := Unwrap(value: read(), type: type.inner)
+    present := Present(value: read(), type: bool_type)
+    chosen := Block(statements: [], value: part_literal(plan.calls[0], inner))
+    absent := Block(statements: [], value: text('nil'))
+    return If(condition: present, then_block: chosen, else_block: absent, type: string_type)
+  names := part_names(program, type)
+  texts := texts_around(program, type)
+  parts: Expr[] = [text(texts[0])]
+  for part at i in part_types(program, type, nil)
+    field := Field(object: read(), name: names[i], declared: part, type: part)
+    parts.push part_literal(plan.calls[i], field)
+    parts.push text(texts[i + 1])
+  Concat(parts, type: string_type)
+
+# The names that read the parts: a tuple's items by their places.
+part_names := (program: ProgramWide, type: Type) ->
+  if type is TupleType
+    return ["#{i}" for _ at i in type.items]
+  field_names(program, type)
+
+# The texts around the parts of a struct, an anonymous struct or a tuple.
+texts_around := (program: ProgramWide, type: Type) ->
+  case type
+    when ObjectType then named_texts("#{type.name}(", field_names(program, type), ')')
+    when RecordType
+      if type.fields.is_empty()
+        ['{}']
+      else
+        named_texts('{ ', field_names(program, type), ' }')
+    when TupleType then ['(', Array(type.items.length - 1, ', ')..., ')']
+    else unreachable()
+
+# The texts around the parts, each named: `Point(x: `, `, y: `, `)`.
+named_texts := (open: String, names: String[], close: String) ->
+  return ["#{open}#{close}"] if names.is_empty()
+  separators := ["#{i == 0 then open else ', '}#{name}: " for name at i in names]
+  [separators..., close]
+
+text := (content: String) -> Text(bytes: content.binary, type: string_type)
+
+# The literal of the part by its to_literal: a method, or a field that holds a function.
+part_literal := (call: PartCall, part: Expr) ->
+  to_literal := FunctionType(params: [], result: string_type)
+  target := call.target
+  case target
+    when Method then call_method(call, target, 'to_literal', to_literal, [part])
+    when Property
+      field := Field(object: part, name: 'to_literal', declared: to_literal, type: to_literal)
+      Call(callee: ValueCallee(to_literal), arguments: [field], type: string_type)
+    else unreachable()
+
+# The Ordering of the items from the index on, which are compared only while those before are
+# EQUAL.
+compare_from := (
+  program: ProgramWide, plan: PartsPlan, value: Var, other: Var, index: Int
+): Block ->
+  type := plan.type as TupleType!
+  item_type := type.items[index]
+  result := ordering_type(program)
+  item := (variable: Var) ->
+    object := Read(variable, type)
+    Field(object, name: "#{index}", declared: item_type, type: item_type)
+  compare := FunctionType(result, params: [item_type])
+  method := plan.calls[index].target as Method!
+  arguments: Expr[] = [item(value), item(other)]
+  ordering := call_method(plan.calls[index], method, 'compare', compare, arguments)
+  if index == plan.calls.length - 1
+    return Block(statements: [], value: ordering)
+  held := Var(name: 'ordering', type: result)
+  read := Read(variable: held, type: result)
+  equal_place := result.members.index_of({ text: 'EQUAL', is_name: true })!
+  equal_constant := Constant(text: "#{equal_place}", type: result)
+  equal := Operate(operator: '==', left: read, right: equal_constant, type: bool_type)
+  rest := compare_from(program, plan, value, other, index + 1)
+  given := Block(statements: [], value: Read(variable: held, type: result))
+  chosen := If(condition: equal, then_block: rest, else_block: given, type: result)
+  statements: Statement[] = [Let(variable: held, value: ordering)]
+  Block(statements, value: chosen)
+
+# A call of the part's method of the name, with the object first in the arguments.
+call_method := (
+  call: PartCall, method: Method, name: String, type: FunctionType, arguments: Expr[]
+) ->
+  { source } := method
+  callee: Callee =
+    if source is BuiltinMethod
+      BuiltinCallee(source, name, type)
+    else
+      MethodCallee(source, name, type, instance: call.instance?.instance)
+  Call(callee, arguments, type: type.result)
