@@ -2,6 +2,7 @@
 
 import floor from 'std:math'
 import held_sleep from './internal/sleeps'
+import Scanner, scan from 'std:scanner'
 
 extern lerta_utc_offset: (Int) -> Int
 
@@ -68,6 +69,20 @@ export struct DateTime
     month := modulo(months, 12) + 1
     DateTime(@..., year, month, day: min(@day, days_in_month(year, month)))
 
+  ## The time as ISO 8601 writes it, `2026-12-01T10:00:00.250+09:00`: the milliseconds only if
+  ## not 0, `Z` for an offset of 0, and a year outside 0 to 9999 in six digits after its sign.
+  to_string := ->
+    # A microsecond up before the cut, as the fraction of a time from the epoch is a little under
+    # its decimal one: .123 is .12299990654 near 2026. Held within the second it is in.
+    whole_second := floor(@second).to_int()!
+    up := floor(@second * 1000.0 + 0.001).to_int()!
+    all_milliseconds := min(up, whole_second * 1000 + 999)
+    milliseconds := all_milliseconds % 1000
+    fraction := milliseconds == 0 then '' else ".#{milliseconds.to_string().pad_start(3, '0')}"
+    date := "#{year_text(@year)}-#{two_digits(@month)}-#{two_digits(@day)}"
+    clock := [two_digits(n) for n in [@hour, @minute, whole_second]].join(':')
+    "#{date}T#{clock}#{fraction}#{offset_text(@offset)}"
+
 ## The time in local time, as utc_offset tells it.
 export local_time := (at: Float = time()) ->
   offset := utc_offset(at)
@@ -97,6 +112,89 @@ export from_local_time := (year: Int, month: Int, day: Int, hour = 0, minute = 0
 
   # Of a skipped time, the offset before reads it as after the change.
   times.min() else as_utc - before.to_float()
+
+## The seconds since the Unix epoch of a time as ISO 8601 writes it, or nil for other text or a
+## time that is none. Without an offset, the time is local, as from_local_time takes it.
+export parse_time := (text: String) ->
+  s := scan(text)
+  year := read_year(s) else return nil
+  return nil unless s.take('-')
+  month := read_digits(s, 2) else return nil
+  return nil unless s.take('-')
+  day := read_digits(s, 2) else return nil
+  unless s.take('T')
+    return s.done() then from_local_time(year, month, day)
+  hour := read_digits(s, 2) else return nil
+  return nil unless s.take(':')
+  minute := read_digits(s, 2) else return nil
+  var second = 0.0
+  if s.take(':')
+    whole := read_digits(s, 2) else return nil
+    second = whole.to_float()
+    if s.take('.')
+      second += read_fraction(s) else return nil
+  if s.done()
+    return from_local_time(year, month, day, hour, minute, second)
+  offset := read_offset(s) else return nil
+  return nil unless s.done()
+  as_utc := from_utc_time(year, month, day, hour, minute, second) else return nil
+  as_utc - offset.to_float()
+
+# A year of four digits, or of six after its sign.
+read_year := (s: Scanner) ->
+  return read_digits(s, 6) if s.take('+')
+  if s.take('-')
+    magnitude := read_digits(s, 6) else return nil
+
+    # ISO 8601 writes the year 0 with `+` only.
+    return magnitude == 0 then nil else -magnitude
+  read_digits(s, 4)
+
+# The fraction of a second after its point, of one digit or more.
+read_fraction := (s: Scanner) ->
+  digits := s.take_while((c) -> c.is_digit())
+  return nil if digits.is_empty()
+  "0.#{digits}".parse_float()
+
+# `Z`, or the sign, hours and minutes, and seconds if any, of an offset, in seconds.
+read_offset := (s: Scanner) ->
+  return 0 if s.take('Z')
+  is_negative := s.take('-')
+  return nil if not is_negative and not s.take('+')
+  hours := read_digits(s, 2) else return nil
+  return nil unless s.take(':')
+  minutes := read_digits(s, 2) else return nil
+  var seconds = 0
+  if s.take(':')
+    seconds = read_digits(s, 2) else return nil
+  return nil if hours >= 24 or minutes >= 60 or seconds >= 60
+  (is_negative then -1 else 1) * (hours * HOUR + minutes * MINUTE + seconds)
+
+# The number of exactly the count of digits.
+read_digits := (s: Scanner, count: Int) ->
+  var n = 0
+  for _ in 0..count
+    c := s.next() else return nil
+    return nil unless c.is_digit()
+    n = n * 10 + c.to_int() - ZERO
+  n
+
+# The code point of `0`.
+ZERO := 48
+
+two_digits := (n: Int) -> n.to_string().pad_start(2, '0')
+
+year_text := (year: Int) ->
+  return year.to_string().pad_start(4, '0') if year in 0..=9999
+  "#{year < 0 then '-' else '+'}#{year.abs().to_string().pad_start(6, '0')}"
+
+offset_text := (offset: Int) ->
+  return 'Z' if offset == 0
+  magnitude := offset.abs()
+  sign := offset < 0 then '-' else '+'
+  seconds := magnitude % MINUTE
+  seconds_text := seconds == 0 then '' else ":#{two_digits(seconds)}"
+  "#{sign}#{two_digits(magnitude / HOUR)}:#{two_digits(magnitude / MINUTE % 60)}#{seconds_text}"
 
 # The calendar time of seconds since the epoch, shifted by the offset already.
 calendar_time := (shifted: Float, offset: Int) ->

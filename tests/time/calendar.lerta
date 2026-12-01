@@ -1,6 +1,6 @@
 # Times in the calendar of UTC, and back; local time follows TZ, which local_time_tz tests.
 import INFINITY from 'std:math'
-import DateTime, from_local_time, from_utc_time, HOUR, MINUTE, utc_time from 'std:time'
+import DateTime, from_local_time, from_utc_time, HOUR, MINUTE, parse_time, utc_time from 'std:time'
 import assert_throws, describe, run_tests, test from '../lib/test'
 
 utc := (year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0) ->
@@ -84,6 +84,102 @@ describe 'a DateTime', ->
     tokyo := DateTime(last_day..., offset: 9 * HOUR)
     assert tokyo.add_day(1).offset == 9 * HOUR
     assert tokyo.add_month(1).offset == 9 * HOUR
+
+describe 'to_string', ->
+  test 'writes ISO 8601, with Z for UTC', ->
+    assert utc(2026, 12, 1, 10, 5, 9.0).to_string() == '2026-12-01T10:05:09Z'
+    assert "#{utc(1970, 1, 1)}" == '1970-01-01T00:00:00Z'
+
+  test 'writes the offset with its sign, and its seconds only if any', ->
+    nine := utc(2026, 12, 1, 10)
+    assert DateTime(nine..., offset: 9 * HOUR).to_string() == '2026-12-01T10:00:00+09:00'
+    west := DateTime(nine..., offset: -(3 * HOUR + 30 * MINUTE))
+    assert west.to_string() == '2026-12-01T10:00:00-03:30'
+    assert DateTime(nine..., offset: 1234).to_string() == '2026-12-01T10:00:00+00:20:34'
+    assert DateTime(nine..., offset: -1234).to_string() == '2026-12-01T10:00:00-00:20:34'
+
+  test 'writes milliseconds, cut, only if not 0', ->
+    assert utc(2026, 1, 1, 0, 0, 1.25).to_string() == '2026-01-01T00:00:01.250Z'
+    assert utc(2026, 1, 1, 0, 0, 1.0009).to_string() == '2026-01-01T00:00:01Z'
+    assert utc(2026, 1, 1, 0, 0, 59.9999).to_string() == '2026-01-01T00:00:59.999Z'
+    assert utc(2026, 1, 1, 0, 0, 59.9999999).to_string() == '2026-01-01T00:00:59.999Z'
+
+  test 'writes the milliseconds of a decimal fraction of a time from the epoch', ->
+    assert utc_time(1796119200.123).to_string() == '2026-12-01T10:00:00.123Z'
+    assert utc_time(1.001).to_string() == '1970-01-01T00:00:01.001Z'
+    assert utc_time(-0.0004).to_string() == '1969-12-31T23:59:59.999Z'
+
+  test 'writes a year outside 0 to 9999 in six digits with its sign', ->
+    assert utc(5, 1, 1).to_string() == '0005-01-01T00:00:00Z'
+    assert utc(-1, 1, 1).to_string() == '-000001-01-01T00:00:00Z'
+    assert utc(10000, 1, 1).to_string() == '+010000-01-01T00:00:00Z'
+
+describe 'parse_time', ->
+  test 'reads what to_string writes', ->
+    for at in [
+      0.0, 784111777.25, -0.5, -62167219201.0, -62198755200.0, -31619087596800.0, 253402300800.0,
+      1796119200.125
+    ]
+      assert parse_time(utc_time(at).to_string()) == at
+    text := '2026-12-01T10:00:00.123Z'
+    assert utc_time(parse_time(text)!).to_string() == text
+    ten := utc(2026, 12, 1, 10)
+    for offset in [9 * HOUR, -1234]
+      t := DateTime(ten..., offset)
+      assert parse_time(t.to_string()) == t.time()
+
+  test 'reads a time without seconds, and a fraction of any length', ->
+    assert parse_time('1970-01-01T01:02Z') == 3720
+    assert parse_time('1970-01-01T00:00:01.5Z') == 1.5
+    assert parse_time('1970-01-01T00:00:00.000001Z') == 0.000001
+    assert parse_time('1970-01-01T09:00+09:00') == 0
+    assert parse_time('1970-01-01T00:00-00:00') == 0
+    assert parse_time('1970-01-01T00:00+00:00') == 0
+    assert parse_time('1970-01-01T00:00-00:20:34') == 1234
+    assert parse_time('1970-01-01T09:00+09:00:00') == 0
+    assert parse_time('+001970-01-01T00:00Z') == 0
+    assert parse_time('-000001-01-01T00:00Z') == utc(-1, 1, 1).time()
+
+  test 'reads a second of 60 as the next minute', ->
+    assert parse_time('2026-12-01T23:59:60Z') == parse_time('2026-12-02T00:00Z')
+    assert parse_time('2026-12-01T08:59:60.5+09:00') == parse_time('2026-12-01T00:00:00.5Z')
+    assert parse_time('2026-12-01T23:59:60') == parse_time('2026-12-02T00:00')
+
+  test 'reads a time without an offset as local', ->
+    assert parse_time('2026-12-01') == from_local_time(2026, 12, 1)
+    assert parse_time('2026-12-01T10:30:15.5') == from_local_time(2026, 12, 1, 10, 30, 15.5)
+
+  test 'is nil for other text, or a time that is none', ->
+    texts :=
+      ''
+      '2026'
+      '2026-1-01'
+      '2026-12-01T'
+      '2026-12-01T10'
+      '2026-12-01T10:00:'
+      '2026-12-01T10:00:00.'
+      '2026-12-01 10:00'
+      '2026-12-01t10:00'
+      '2026-12-01T10:00z'
+      '2026-12-01T10:00+09'
+      '2026-12-01T10:00+0900'
+      '2026-12-01T10:00Z '
+      '+2026-12-01'
+      '-12345-01-01'
+      '-000000-01-01T00:00Z'
+      '2026-12-01Z'
+      '2026-12-01+09:00'
+      '2026-12-01T10:00+09:00:60'
+      '2026-12-01T10:00+09:00:'
+      '2026-02-29'
+      '2026-12-01T24:00'
+      '2026-12-01T10:60'
+      '2026-12-01T10:00:61'
+      '2026-12-01T10:00+24:00'
+      '2026-12-01T10:00+09:60'
+      '２０２６-12-01'
+    for text in texts
+      assert parse_time(text) == nil
 
 test 'a minute and an hour are in seconds', ->
   assert MINUTE == 60

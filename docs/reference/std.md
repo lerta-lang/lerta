@@ -935,6 +935,7 @@ print "#{name}: #{scanner.rest()}"
 | `utc_time(at: Float = time()): DateTime` | The time in the calendar of UTC, with an offset of 0. |
 | `from_local_time(year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0): Float?` | The time, as `time` gives it, of a date and time of day in local time (below). |
 | `from_utc_time(year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0): Float?` | Likewise, of one in UTC. |
+| `parse_time(text: String): Float?` | The time, as `time` gives it, that ISO 8601 text tells (below). |
 | `DateTime` | A time in the Gregorian calendar (below). |
 | `MINUTE`, `HOUR` | `60` and `3600`, the seconds of a minute and an hour. A day has no constant, as a local one may have 23 or 25 hours: `add_day` moves by days. |
 
@@ -957,8 +958,12 @@ A struct of the fields `year`, `month`, from 1 for January to 12, `day`, from 1,
 | `time(): Float` | The time, as `time` gives it, that the fields and the offset tell. |
 | `add_day(count: Int): DateTime` | The date that many days later, or earlier for a negative count. |
 | `add_month(count: Int): DateTime` | The date that many months later, or earlier: on the last day of the month if it has not the day, as 2026-01-31 one month later is 2026-02-28. |
+| `to_string(): String` | The time as ISO 8601 writes it: `2026-12-01T10:00:00.250+09:00`. |
 
 - `add_day` and `add_month` keep the time of day and the offset, which then may not be the local one of the new date, where summer time starts or ends between them. `from_local_time` gives the time of the new date: `from_local_time(d.year, d.month, d.day, d.hour, d.minute, d.second)`.
+- `to_string` writes the milliseconds only if they are not 0. They are cut, but a time less than a microsecond under the next millisecond is written as that one, as a Float's fraction is a little under its decimal one: `utc_time(1796119200.123)` is written with `.123`.
+- It writes the offset as `Z` if it is 0, and with its seconds only if it has any, as `+00:20:34`.
+- It writes a year outside 0 to 9999 in six digits after its sign, as `-000001` and `+010000`, as JavaScript does.
 - `local_time` and `utc_time` throw a `ValueError`, `no date for the time <at>`, for a time that has no `Int` of seconds, and `local_time` that of `utc_offset` for one that it cannot convert.
 
 ### from_local_time and from_utc_time
@@ -967,3 +972,10 @@ A struct of the fields `year`, `month`, from 1 for January to 12, `day`, from 1,
 - Of a local time that the end of summer time makes twice, `from_local_time` gives the first: New York's 2026-11-01 01:30 is that of summer time, `-14400`. Of one that the start of summer time skips, it gives the time as much later as is skipped: New York's 2026-03-08 02:30 is 03:30 of summer time. Both are as in JavaScript.
 - `from_local_time` reads the offsets a day before and after the time, and throws as `utc_offset` does if the system cannot convert one: on Windows, for a time within a day of 1970 or 3000 too.
 - A date so far from 1970 that its seconds pass what an `Int` holds, is an [overflow](types.md#int) for these and for `add_day` and `add_month`, as any arithmetic of `Int`s past that is.
+
+### parse_time
+
+- It reads a date, `2026-12-01`, or a date and time of day after `T`, `2026-12-01T10:00`, with seconds, `10:00:15`, and with a fraction of them of any digits, `10:00:15.5`, and then an offset, `Z` or `+09:00`, with seconds, `+00:20:34`. The year is of four digits, or of six after its sign, which may be within 0 to 9999 too, as `+002026`, but not `-000000`. It reads what `to_string` writes.
+- A second of 60, a leap second, is the first of the next minute, as `from_utc_time` takes it.
+- It is nil for any other text, as `2026-12-01 10:00`, `+0900` or an offset after a date alone, and for a time that `from_utc_time` or `from_local_time` gives nil for, or an offset of 24 hours or more.
+- A time without an offset is local, as `from_local_time` takes it. Unlike JavaScript, a date alone is local too, not UTC.
