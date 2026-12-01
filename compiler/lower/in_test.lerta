@@ -6,7 +6,7 @@ import '../core/core' as core
 import member_callee from './call'
 import lower_expression from './expression'
 import Lowering from './lower'
-import boolean, ending, held, value_block from './nodes'
+import boolean, ending, held, operation, value_block from './nodes'
 import bool_type from '../types'
 
 export lower_in := (l: Lowering, binary: BinaryOperation): core.Expr ->
@@ -22,7 +22,7 @@ lower_in_items := (l: Lowering, binary: BinaryOperation, items: Expression[]) ->
 
   # Each item is compared only where none before it is equal.
   equal_to_any := (rest: Expression[]): core.Expr ->
-    equal := compared('==', item, lower_expression(l, rest[0]))
+    equal := compared(l, '==', item, lower_expression(l, rest[0]))
     return equal if rest.length == 1
     others := value_block(equal_to_any(rest[1..]))
     core.If(
@@ -53,9 +53,9 @@ lower_range_test := (l: Lowering, binary: BinaryOperation, range: Range) ->
   (item, declared_item) := held('(item)', lower_expression(l, binary.left), nil)
   (start, declared_start) := held('(start)', lower_expression(l, range.start!), nil)
   (end, declared_end) := held('(end)', lower_expression(l, range.end!), nil)
-  from_start := compared('<=', start, core.Read(variable: item, type: item.type))
+  from_start := compared(l, '<=', start, core.Read(variable: item, type: item.type))
   to_end :=
-    compared(range.inclusive then '<=' else '<', item, core.Read(variable: end, type: end.type))
+    compared(l, range.inclusive then '<=' else '<', item, core.Read(variable: end, type: end.type))
   test := core.If
     type: bool_type
     condition: from_start
@@ -64,5 +64,5 @@ lower_range_test := (l: Lowering, binary: BinaryOperation, range: Range) ->
   declarations := [declared_item, declared_start, declared_end]
   core.Do(type: bool_type, block: ending(declarations, test), position: binary.position)
 
-compared := (operator: String, left: core.Var, right: core.Expr) ->
-  core.Operate(operator, right, left: core.Read(variable: left, type: left.type), type: bool_type)
+compared := (l: Lowering, operator: String, left: core.Var, right: core.Expr) ->
+  operation(l.program, operator, core.Read(variable: left, type: left.type), right, bool_type, nil)

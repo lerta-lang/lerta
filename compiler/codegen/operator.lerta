@@ -1,18 +1,12 @@
-# Generates operators: arithmetic, comparisons, `and`/`or`, nil tests, `!` and `?`.
-import is_order_operator from '../ast'
-import compares_by_contents, own_equality from '../checker/equality'
+# Generates the builtin operators of numbers, Bools, Chars and enums, and their methods.
 import is_numeric_operator, operator_of_method from '../checker/operator'
 import apply_integer_operator from './checked_int'
 import apply_float_arithmetic, emit_float_comparison, emit_float_negation from './float'
-import ORDERING, scalar_of from './scalar'
-import emit_own_compare, GREATER, LESS from './comparison_methods'
-import emit_equals_by_contents, emit_value_equals from './equality'
+import scalar_of from './scalar'
 import Generator from './generator'
-import emit_branch, IrBuilder from './ir_builder'
-import emit_release, emit_release_value, emit_retain, ir_type, is_reference from './lerta_ir'
-import emit_is_present, emit_unwrap from './optional'
-import emit_concat, emit_equals, emit_string_equals from './string'
-import inner_of, is_float, is_identity_type, is_one_of_kinds, OptionalType, Type from '../types'
+import emit_retain, ir_type from './lerta_ir'
+import emit_concat from './string'
+import is_float, is_one_of_kinds, Type from '../types'
 
 # The predicates of `icmp` for the comparisons of signed integers; unsigned ones, as Byte, are
 # ordered as unsigned.
@@ -44,7 +38,8 @@ export apply_operator_method := (
 
 is_bytes := (type: Type) -> is_one_of_kinds(type, ['String', 'Binary'])
 
-# The operator applied to the values of the operands, of the type, which it takes over.
+# The operator applied to the values of the operands, numbers, Bools, Chars or enums, of the type
+# (see operation in lower/nodes).
 export apply_binary := (
   g: Generator
   operator: String
@@ -53,37 +48,14 @@ export apply_binary := (
   operand_type: Type
   checks = true
 ) ->
-  program := g.code.program
-  inner := inner_of(operand_type)
-  by_contents := compares_by_contents(program, inner)
-
-  # nil is the null pointer, so optional objects compare as pointers too.
-  if is_identity_type(inner) and not by_contents
-    return negate_if_unequal(g, operator, generate_same_object(g, left, right))
-
-  released := (result: String) ->
-    emit_release_value g.ir, left, operand_type
-    emit_release_value g.ir, right, operand_type
-    result
-  if own_equality(program, operand_type) == 'compare' and is_order_operator(operator)
-    ordering := emit_own_compare(g.ir, program, left, right, operand_type)
-    return released(emit_order_test(g.ir, operator, ordering))
-  if by_contents
-    equal := emit_equals_by_contents(g.ir, program, left, right, operand_type)
-    return negate_if_unequal(g, operator, released(equal))
-  if operand_type is OptionalType
-    return negate_if_unequal(g, operator, generate_optional_equals(g, left, right, operand_type))
-  if is_bytes(operand_type)
-    return negate_if_unequal(g, operator, emit_equals(g.ir, left, right))
   if is_numeric_operator(operator)
     return apply_numeric(g, operator, left, right, operand_type, checks)
   if is_float(operand_type)
     return emit_float_comparison(g.ir, operator, left, right, operand_type)
 
   # An enum's place is never negative (see ENUM_BITS).
-  scalar := scalar_of(operand_type)
-  is_unsigned := scalar != nil and not scalar.signed
-  predicate := (is_unsigned then UNSIGNED_PREDICATES else SIGNED_PREDICATES)[operator]!
+  scalar := scalar_of(operand_type)!
+  predicate := (scalar.signed then SIGNED_PREDICATES else UNSIGNED_PREDICATES)[operator]!
   g.ir.assign("icmp #{predicate} #{ir_type(g.code.program, operand_type)} #{left}, #{right}")
 
 # An arithmetic operator applied to two numbers of the type: floats, or integers.
@@ -98,47 +70,3 @@ export apply_numeric := (
   if is_float(type)
     return apply_float_arithmetic(g, operator, left, right, type, checks)
   apply_integer_operator(g, operator, left, right, type)
-
-# Whether the Ordering is one that the operator, `<` or the like, holds for.
-emit_order_test := (ir: IrBuilder, operator: String, ordering: String) ->
-  test :=
-    case operator
-      when '<' then "eq #{ORDERING} #{ordering}, #{LESS}"
-      when '<=' then "ne #{ORDERING} #{ordering}, #{GREATER}"
-      when '>' then "eq #{ORDERING} #{ordering}, #{GREATER}"
-      else "ne #{ORDERING} #{ordering}, #{LESS}"
-  ir.assign("icmp #{test}")
-
-# `!=` is the negation of the equality.
-negate_if_unequal := (g: Generator, operator: String, equal: String) ->
-  operator == '!=' then g.ir.negate(equal) else equal
-
-# Whether two optional values are both nil, or hold equal values; releases them. Strings and
-# Binaries, which are null for nil, are compared only where both are present.
-generate_optional_equals := (g: Generator, left: String, right: String, type: OptionalType) ->
-  ir := g.ir
-  inner := type.inner
-  left_present := emit_is_present(ir, left, type)
-  right_present := emit_is_present(ir, right, type)
-  same_presence := ir.assign("icmp eq i1 #{left_present}, #{right_present}")
-  unless is_reference(ir.program, inner)
-    # A nil's value is unspecified (see docs/internals/memory.md), so the values count
-    # only where present.
-    left_value := emit_unwrap(ir, left, type)
-    right_value := emit_unwrap(ir, right, type)
-    same_value := emit_value_equals(ir, left_value, right_value, inner)
-    values_agree := ir.assign("select i1 #{left_present}, i1 #{same_value}, i1 true")
-    return ir.assign("and i1 #{same_presence}, #{values_agree}")
-  both_present := ir.assign("and i1 #{left_present}, #{right_present}")
-  same_bytes := -> emit_string_equals(ir, left, right)
-  equal := emit_branch(ir, 'i1', both_present, same_bytes, same_presence)
-  emit_release ir, left
-  emit_release ir, right
-  equal
-
-# Whether two references are to one object; releases them.
-generate_same_object := (g: Generator, left: String, right: String) ->
-  same := g.ir.assign("icmp eq ptr #{left}, #{right}")
-  emit_release g.ir, left
-  emit_release g.ir, right
-  same

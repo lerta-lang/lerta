@@ -1,9 +1,13 @@
 # Builds the small Core nodes that the lowering modules share.
 import Position from '../ast'
-import builtin_method from '../checker/builtins'
+import builtin_method, BuiltinMember, BuiltinMethod, ordering_type from '../checker/builtins'
+import own_equality from '../checker/equality'
+import ProgramWide from '../checker/shared'
 import '../core/core' as core
 import Lowering from './lower'
-import bool_type, is_kind, void_type from '../types'
+import
+  bool_type, EnumType, FunctionType, is_kind, is_one_of_kinds, NUMBER_KINDS, Type, void_type
+from '../types'
 
 # A variable of the name, its declaration with the value, which may be nil, and whether its value is
 # not nil.
@@ -55,3 +59,46 @@ export added := (l: Lowering, result: core.Var, name: String, value: core.Expr):
 
 # The variable's value.
 export read := (variable: core.Var) -> core.Read(variable, type: variable.type)
+
+# The operator applied to the operands: a comparison of two values that are not numbers, Bools,
+# Chars or enums, by `==` or `!=`, as the call of their `equals`, which compares them as the same
+# object, by their contents or by their own method; `<` and the like of two values of a class or
+# struct with its own `compare`, as the call of it; and else the builtin operator.
+export operation := (
+  program: ProgramWide, operator: String, left: core.Expr, right: core.Expr, type: Type,
+  position: Position?
+): core.Expr ->
+  operand := left.type
+  if operator in ['==', '!='] and not is_scalar(operand)
+    equal := comparison_call(EQUALS, 'equals', left, right, bool_type, position)
+    return operator == '!=' then negation(equal) else equal
+  if operator in ['<', '<=', '>', '>='] and own_equality(program, operand) == 'compare'
+    result := ordering_type(program)
+    return order_test(comparison_call(COMPARE, 'compare', left, right, result, position), operator)
+  core.Operate(operator, left, right, type, position)
+
+# Whether values of the type are compared by the builtin operators.
+is_scalar := (type: Type) -> is_one_of_kinds(type, [NUMBER_KINDS..., 'Char', 'Bool', ENUM])
+
+# A call of the builtin method that compares the operands, which panics where it throws.
+comparison_call := (
+  member: BuiltinMember, name: String, left: core.Expr, right: core.Expr, result: Type,
+  position: Position?
+) ->
+  method := BuiltinMethod(member, type: FunctionType(result, params: [left.type]), parts: nil)
+  callee := core.BuiltinCallee(name, source: method, type: method.type)
+  core.Call(callee, position, arguments: [left, right], type: result)
+
+# Whether the Ordering that `compare` gave is one that the operator, `<` or the like, holds for.
+export order_test := (ordering: core.Expr, operator: String) ->
+  (equality, member) :=
+    case operator
+      when '<' then ('==', 'LESS')
+      when '<=' then ('!=', 'GREATER')
+      when '>' then ('==', 'GREATER')
+      else ('!=', 'LESS')
+  ordering_type := ordering.type as EnumType!
+  place := ordering_type.members.index_of({ text: member, is_name: true })!
+  { position } := ordering
+  compared := core.Constant(position, type: ordering_type, text: "#{place}")
+  core.Operate(position, operator: equality, left: ordering, right: compared, type: bool_type)

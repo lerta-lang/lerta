@@ -24,11 +24,11 @@ import
   lower_array, lower_index, lower_interpolation, lower_map, lower_record, lower_tuple,
   lower_tuple_item
 from './values'
-import boolean, bound, negation, value_block from './nodes'
+import boolean, bound, negation, operation, order_test, value_block from './nodes'
 import lower_condition, lower_if from './statement'
 import
-  bool_type, EnumType, inner_of, IterType, is_kind, never_type, OptionalType, PromiseType,
-  settles_into, Type, UnionType
+  bool_type, inner_of, IterType, is_kind, never_type, OptionalType, PromiseType, settles_into, Type,
+  UnionType
 from '../types'
 
 # The expression's value, converted where it is used.
@@ -232,7 +232,7 @@ lower_binary := (l: Lowering, binary: BinaryOperation, type: Type): core.Expr ->
     return operator == '!=' then present else negation(present)
   left := lower_expression(l, binary.left)
   right := lower_expression(l, binary.right)
-  core.Operate(operator, left, right, type, position)
+  operation(l.program, operator, left, right, type, position)
 
 # The type that the expression is converted to where it is used, or the union it goes into, which
 # holds it in a box if it is a value (see NodeFacts.boxings); nil if neither.
@@ -246,15 +246,4 @@ export conversion_of := (l: Lowering, expression: Expression): Type? ->
 
 # `<` and the like of two Strings test the Ordering that the call of `compare` gives.
 lower_order := (l: Lowering, binary: BinaryOperation, call: Call): core.Expr ->
-  ordering := lower_expression(l, call)
-  { operator, position } := binary
-  (equality, member) :=
-    case operator
-      when '<' then ('==', 'LESS')
-      when '<=' then ('!=', 'GREATER')
-      when '>' then ('==', 'GREATER')
-      else ('!=', 'LESS')
-  ordering_type := ordering.type as EnumType!
-  place := ordering_type.members.index_of({ text: member, is_name: true })!
-  compared := core.Constant(position, type: ordering_type, text: "#{place}")
-  core.Operate(position, operator: equality, left: ordering, right: compared, type: bool_type)
+  order_test(lower_expression(l, call), binary.operator)
