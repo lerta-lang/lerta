@@ -9,6 +9,11 @@ import generate_computed_value, place_of from './function'
 import Generator from './generator'
 import IrModule from './ir_builder'
 import ObjectType, Type, type_key from '../types'
+import IterKindCode from '../derive/iters'
+import define_kind_by, emit_iter, IterKind, state_slot from './iter_protocol'
+import emit_function_body, Emitter from './emit'
+import function_generator, SlotLocal from './generator'
+import fixed, value_field from './heap_object'
 
 # The function that writes values of the type through an encoder of its type.
 export encode_symbol := (g: Generator, coder: ObjectType, type: Type) ->
@@ -35,3 +40,27 @@ export parts_symbol := (g: Generator, plan: PartsPlan) ->
     function := core_derived(program, g.facts, place_of(g), parts_function(program, plan))
     generate_computed_value g, name, function
   g.ir.module.named("#{plan.method} #{plan.id}", "@lerta.#{plan.method}", define)
+
+# A new Iter of the kind, which takes over the values of its state, in order. Its next is the
+# kind's Core, through the passes, whose variables of the state are the Iter's fields.
+export emit_iter_of := (g: Generator, code: IterKindCode, values: String[]) ->
+  { program } := g.code
+  state := [
+    for each in code.state
+      field := value_field(program, each.variable.type)
+      each.fixed then fixed(field) else field
+  ]
+  generate := (kind: IterKind, _: IrModule, signature: String) ->
+    next := core_derived(program, g.facts, place_of(g), code.next)
+    writer := function_generator(g.code, g.extensions, g.facts, '')
+    writer.iter_kind = kind
+    writer.result_type = code.item
+    bind_state := (e: Emitter) ->
+      for each at i in code.state
+        (pointer, tag) := state_slot(writer.ir, kind, i)
+        { variable } := each
+        e.locals[variable] = SlotLocal(pointer, tag, type: variable.type, is_var: not each.fixed)
+    emit_function_body writer, next, bind_state
+    writer.ir.finish signature
+  kind := define_kind_by(g.ir, code.key, state, code.item, generate)
+  emit_iter(g.ir, kind, values)

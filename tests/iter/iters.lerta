@@ -33,6 +33,31 @@ describe 'a comprehension', ->
     assert [n + 1 for n in tens] == [11, 21, 31]
     assert shown == [5, 7]
 
+  test 'goes up to the largest Int, and then has no next', ->
+    ends := made((n for n in 9223372036854775806..=9223372036854775807))
+    assert ends.to_array() == [9223372036854775806, 9223372036854775807]
+    backward := made((n for n in 3..=1))
+    assert not backward.has_next()
+    assert not backward.has_next()
+    assert_throws ENDED, -> backward.next()
+
+  test 'gives optional items, and items that are references, through another', ->
+    maybe: Int?[] = [1, nil, 3]
+    assert made((o for o in made((o for o in maybe)))).to_array() == [1, nil, 3]
+    words := ["#{i} of a String long enough to be on the heap" for i in 0..3]
+    kept := made((w for w in made((w for w in words)) when not w.starts_with('1')))
+    assert kept.to_array() == [words[0], words[2]]
+
+  test 'passes on what its guard throws, with an index or of references', ->
+    words := ["#{i} of a String long enough to be on the heap" for i in 0..3]
+    bad := (w: String) ->
+      throw Broken('bad') if w.starts_with('1')
+      true
+    assert_throws Broken('bad'), -> made((w for w in words when bad(w))).to_array()
+    placed := made((i for w at i in words when bad(w)))
+    assert placed.next() == 0
+    assert_throws Broken('bad'), -> placed.next()
+
   test 'of comprehensions gives an Iter of each row', ->
     grid := made((
       for x in 1..3

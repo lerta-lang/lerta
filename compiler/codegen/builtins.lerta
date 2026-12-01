@@ -9,7 +9,7 @@ import emit_own_compare from './comparison_methods'
 import IrBuilder from './ir_builder'
 import call_runtime, call_void_runtime from './runtime_calls'
 import call_has_next, call_next from './iter'
-import emit_iter_start, emit_step_into_held, emit_take_held from './iter_protocol'
+import emit_iter_start, emit_next_or_nil, emit_step_into_held, emit_take_held from './iter_protocol'
 import
   emit_map_iter, emit_map_keys, emit_map_remove, emit_set_add, emit_set_contains, emit_set_iter
 from './map'
@@ -17,7 +17,8 @@ import ArrayType, EnumType, is_kind, is_one_of_kinds, iterable_item, MapType, Ty
 
 # Whether the method of the object's type may return with an exception pending, which the caller
 # checks for. A number's operator throws by unwinding at once, as its overflow does, and these
-# others call nothing that throws, or throw by unwinding too; the operator of a String or a Binary
+# others call nothing that throws, throw by unwinding too, or check for an exception themselves, as
+# an Iter's step and next_or_nil do; the operator of a String or a Binary
 # calls the runtime.
 export may_leave_exception := (member: BuiltinMember, type: Type) ->
   case member
@@ -25,7 +26,8 @@ export may_leave_exception := (member: BuiltinMember, type: Type) ->
     when
       INTEGER_CONVERSION, INTEGER_TO_FLOAT, FLOAT_CONVERSION, WRAPPING_ADD, WRAPPING_SUB,
       WRAPPING_MUL, NUMBER_COMPARE, ENUM_TO_STRING, ENUM_TO_LITERAL, BINARY_UINT32_AT, ARRAY_PUSH,
-      OBJECT_ADDRESS, ADD_OR_NIL, SUB_OR_NIL, ITER_TAKE, EQUALS, COMPARE
+      OBJECT_ADDRESS, ADD_OR_NIL, SUB_OR_NIL, ITER_TAKE, EQUALS, COMPARE, ITER_STEP,
+      ITER_NEXT_OR_NIL
     then false
     else true
 
@@ -53,6 +55,7 @@ export call_builtin_method := (
       ''
     when ITER_STEP then emit_step_into_held(ir, object, iterable_item(type)!, check)
     when ITER_TAKE then emit_take_held(ir, object, iterable_item(type)!)
+    when ITER_NEXT_OR_NIL then emit_next_or_nil(ir, object, iterable_item(type)!, check)
     when ENUM_TO_STRING then emit_member_name(ir, object, type as EnumType!)
     when ENUM_TO_LITERAL then emit_member_literal(ir, object, type as EnumType!)
     when WRAPPING_ADD then emit_wrapping(ir, 'add', object, args[0], type)

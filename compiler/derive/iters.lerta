@@ -1,0 +1,230 @@
+# The kinds of Iter that the compiler makes, as Core (see docs/internals/iteration.md#iter): each is
+# the state that its Iters hold and the body of its `next`, which reads and writes the state as
+# variables, and gives an item by `return` of it, or none, at the end, by `return` alone, as an
+# exception does too. Codegen makes the Iters and their code of these (see emit_iter_of).
+import BuiltinMember, BuiltinMethod from '../checker/builtins'
+import
+  Assign, Block, BuiltinCallee, BuiltinProperty, Call, Constant, Discard, Expr, Function, If, Item,
+  Let, Operate, Present, Property, Read, Return, Statement, Unary, Unwrap, ValueCallee, Var, While
+from '../core/core'
+import
+  bool_type, FunctionType, int_type, is_kind, iterable_item, IterType, never_type, optional_type,
+  OptionalType, Type, type_key, void_type
+from '../types'
+
+# A kind of Iter by its key, unique to its code: what each Iter of it holds, in order, and its next.
+export struct IterKindCode
+  key: String
+  state: IterState[]
+  item: Type
+  next: Function
+
+# A variable of an Iter's state; a `fixed` one keeps the value that the Iter is made with.
+export struct IterState
+  variable: Var
+  fixed: Bool
+
+# The Ints from a start up to an end, or to it where `inclusive`: then the state tells whether the
+# end has been given, so that the Int after it, which the largest Int has not, is never made. The
+# Int after one below the end cannot overflow.
+export range_kind := (inclusive: Bool) ->
+  current := var_of('current', int_type)
+  end := Var(name: 'end', type: int_type)
+  item := Var(name: 'item', type: int_type)
+  state: IterState[] = [{ variable: current, fixed: false }, { variable: end, fixed: true }]
+  statements: Statement[]
+  following := counted(read(item))
+  if inclusive
+    ended := var_of('ended', bool_type)
+    state.push { variable: ended, fixed: false }
+    within := compare('<=', read(current), read(end))
+    statements.push
+      return_unless(both(within, Unary(operator: 'not', operand: read(ended), type: bool_type)))
+    statements.push Let(variable: item, value: read(current))
+    statements.push assign(ended, compare('==', read(item), read(end)))
+    statements.push assign(current, choose(read(ended), read(item), following))
+  else
+    statements.push return_unless(compare('<', read(current), read(end)))
+    statements.push Let(variable: item, value: read(current))
+    statements.push assign(current, following)
+  key := inclusive then 'inclusive range' else 'range'
+  IterKindCode(key, state, item: int_type, next: next_of(int_type, statements, read(item)))
+
+# The items of an array or the bytes of a Binary, which the Iter holds, by their places from 0,
+# below the length, which each item reads again.
+export sequence_kind := (type: Type) ->
+  sequence := Var(type, name: 'sequence')
+  place := var_of('place', int_type)
+  item_type := iterable_item(type)!
+  property: BuiltinProperty = is_kind(type, 'Binary') then BINARY_LENGTH else ARRAY_LENGTH
+  length := Property(property, object: borrowed(sequence), type: int_type)
+  item := Item(object: borrowed(sequence), index: read(place), default: nil, type: item_type)
+  item.in_range = true
+  given := Var(name: 'item', type: item_type)
+  statements: Statement[] =
+    return_unless(compare('<', read(place), length))
+    Let(variable: given, value: item)
+    assign(place, counted(read(place)))
+  state: IterState[] = [{ variable: sequence, fixed: true }, { variable: place, fixed: false }]
+  key := "sequence #{type_key(type)}"
+  IterKindCode(key, state, item: item_type, next: next_of(item_type, statements, read(given)))
+
+# The results of a function of one item, a closure, for each item of the source.
+export map_kind := (function_type: FunctionType) ->
+  item_type := function_type.params[0]
+  source := Var(name: 'source', type: IterType(item_type))
+  function := Var(name: 'function', type: function_type)
+  item := Var(name: 'item', type: item_type)
+  statements := taken(source, item)
+  mapped := call(function, [read(item)])
+  state: IterState[] = [{ variable: source, fixed: true }, { variable: function, fixed: true }]
+  result := function_type.result
+  IterKindCode(
+    state
+    key: "map #{type_key(function_type)}"
+    item: result
+    next: next_of(result, statements, mapped)
+  )
+
+# The items of the source for which a function, a closure, gives true.
+export filter_kind := (item_type: Type) ->
+  test_type := FunctionType(params: [item_type], result: bool_type)
+  source := Var(name: 'source', type: IterType(item_type))
+  test := Var(name: 'test', type: test_type)
+  item := Var(name: 'item', type: item_type)
+  kept := given_if(call(test, [read(item)]), read(item))
+  search := While(condition: bool_value(true), body: block([taken(source, item)..., kept]))
+  state: IterState[] = [{ variable: source, fixed: true }, { variable: test, fixed: true }]
+  IterKindCode(
+    state
+    key: "filter #{type_key(item_type)}"
+    item: item_type
+    next: next_with(item_type, [search])
+  )
+
+# The elements of an Iter comprehension that names the index, `for x at i in xs`: the element's
+# function, a closure of the item and its place, from 0, for each item for which the guard's, if
+# any, gives true.
+export indexed_kind := (item_type: Type, guarded: Bool, element_type: FunctionType) ->
+  test_type := FunctionType(params: [item_type, int_type], result: bool_type)
+  source := Var(name: 'source', type: IterType(item_type))
+  guard := Var(name: 'guard', type: test_type)
+  element := Var(name: 'element', type: element_type)
+  place := var_of('place', int_type)
+  item := Var(name: 'item', type: item_type)
+  at := Var(name: 'at', type: int_type)
+  round: Statement[] = [
+    taken(source, item)...
+    Let(variable: at, value: read(place))
+    assign(place, counted(read(at)))
+  ]
+  result := element_type.result
+  mapped := call(element, [read(item), read(at)])
+  kept :=
+    if guarded
+      given_if(call(guard, [read(item), read(at)]), mapped)
+    else
+      give(mapped)
+  search := While(condition: bool_value(true), body: block([round..., kept]))
+  state: IterState[] =
+    { variable: source, fixed: true }
+    { variable: guard, fixed: true }
+    { variable: element, fixed: true }
+    { variable: place, fixed: false }
+  key :=
+    "indexed #{guarded then 'guarded ' else ''}#{type_key(item_type)} #{type_key(element_type)}"
+  IterKindCode(key, state, item: result, next: next_with(result, [search]))
+
+# Gives no item where the source has none, and takes its next item otherwise: as one value, nil at
+# the end, of an item type that is not optional; else through the Iter, which holds the item that
+# its step gives until it is taken.
+taken := (source: Var, item: Var): Statement[] ->
+  item_type := item.type
+  if item_type is OptionalType
+    return
+      return_unless(iter_call(ITER_STEP, 'step', source, bool_type))
+      Let(variable: item, value: iter_call(ITER_TAKE, 'take', source, item_type))
+  next := Var(name: 'next', type: optional_type(item_type))
+  taken_next := read(next)
+  taken_next.moved = true
+  [
+    Let(variable: next, value: iter_call(ITER_NEXT_OR_NIL, 'next_or_nil', source, next.type))
+    return_unless(Present(value: read(next), type: bool_type))
+    Let(variable: item, value: Unwrap(value: taken_next, type: item_type))
+  ]
+
+# The next of an Iter of the item type: the statements, then the item that the value gives.
+next_of := (item: Type, statements: Statement[], value: Expr) ->
+  next_with(item, [statements..., give(value)])
+
+next_with := (item: Type, statements: Statement[]) ->
+  Function(
+    type: { params: [], result: item }
+    this: nil
+    params: []
+    captures: []
+    itself: nil
+    body: block(statements)
+    settles: false
+    yields: false
+    held_this: nil
+  )
+
+give := (value: Expr): Statement -> Discard(Return(value, type: never_type))
+
+given_if := (condition: Expr, value: Expr): Statement ->
+  Discard(If(condition, then_block: block([give(value)]), else_block: block([]), type: void_type))
+
+# Gives no item unless the condition holds.
+return_unless := (condition: Expr): Statement ->
+  ended := block([Discard(Return(value: nil, type: never_type))])
+  negated := Unary(operator: 'not', operand: condition, type: bool_type)
+  Discard(If(condition: negated, then_block: ended, else_block: block([]), type: void_type))
+
+# A call of the builtin method of the Iter of the state (see compiler/core/loops.lerta).
+iter_call := (member: BuiltinMember, name: String, iter: Var, result: Type) ->
+  method_type := FunctionType(result, params: [])
+  source := BuiltinMethod(member, type: method_type, parts: nil)
+  Call(
+    callee: BuiltinCallee(source, name, type: method_type)
+    arguments: [borrowed(iter)]
+    type: result
+  )
+
+# A call of the closure of the state with the arguments.
+call := (function: Var, arguments: Expr[]) ->
+  type := function.type as FunctionType!
+  Call(callee: ValueCallee(type), arguments: [borrowed(function), arguments...], type: type.result)
+
+both := (left: Expr, right: Expr) -> choose(left, right, bool_value(false))
+
+choose := (condition: Expr, chosen: Expr, otherwise: Expr) ->
+  If(condition, then_block: block([], chosen), else_block: block([], otherwise), type: chosen.type)
+
+block := (statements: Statement[], value: Expr? = nil) -> Block(statements, value)
+
+assign := (variable: Var, value: Expr) -> Assign(value, target: read(variable), operator: '=')
+
+var_of := (name: String, type: Type) -> Var(name, type, mutable: true)
+
+read := (variable: Var) -> Read(variable, type: variable.type)
+
+# A read of a fixed variable of the state, which the Iter holds while next runs.
+borrowed := (variable: Var) ->
+  value := read(variable)
+  value.borrowed = true
+  value
+
+# The Int after one below a bound, or after a count of items taken, which never reaches 2^63: so
+# it cannot overflow.
+counted := (value: Expr) ->
+  sum := Operate(left: value, right: int_value(1), operator: '+', type: int_type)
+  sum.cannot_overflow = true
+  sum
+
+int_value := (value: Int) -> Constant(text: "#{value}", type: int_type)
+
+bool_value := (value: Bool) -> Constant(text: "#{value}", type: bool_type)
+
+compare := (operator: String, left: Expr, right: Expr) ->
+  Operate(left, right, operator, type: bool_type)

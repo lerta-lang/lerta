@@ -9,9 +9,15 @@ import
 from '../types'
 
 # An arithmetic operator, `+`, `-`, `*`, `/` or `%`, or a bitwise one, `&`, `|`, `^`, `<<` or `>>`,
-# applied to two values of an integer type, by its bits and its sign.
+# applied to two values of an integer type, by its bits and its sign. `+`, `-` and `*` that
+# `cannot_overflow` tell LLVM so rather than checking (see Operate.cannot_overflow).
 export apply_integer_operator := (
-  g: Generator, operator: String, left: String, right: String, type: Type
+  g: Generator
+  operator: String
+  left: String
+  right: String
+  type: Type
+  cannot_overflow = false
 ) ->
   if operator in BITWISE_INSTRUCTIONS
     return bitwise(g, operator, left, right, type)
@@ -19,6 +25,10 @@ export apply_integer_operator := (
     return shift(g, operator, left, right, type)
   if operator in ['/', '%']
     return division(g, operator, left, right, type)
+  if cannot_overflow
+    flag := is_signed(type) then 'nsw' else 'nuw'
+    instruction := "#{ARITHMETIC_INSTRUCTIONS[operator]!} #{flag}"
+    return g.ir.assign("#{instruction} #{ir_type(g.code.program, type)} #{left}, #{right}")
   checked(g, operator, left, right, type)
 
 ARITHMETIC_INSTRUCTIONS := { '+': 'add', '-': 'sub', '*': 'mul' }

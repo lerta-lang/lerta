@@ -8,7 +8,8 @@ import emit_branch, emit_when, IrBuilder, IrModule from './ir_builder'
 import emit_check_with from './exceptions'
 import ir_type, ownership, suffixed_symbol from './lerta_ir'
 import call_void_runtime from './runtime_calls'
-import Type from '../types'
+import optional_type, Type from '../types'
+import emit_wrap, nil_constant from './optional'
 
 # The fields every Iter starts with: the code of next, which is fixed (see invariant), whether a
 # traversal has started, and the item that the method has_next took from next, if it holds one.
@@ -45,13 +46,23 @@ all_fields := (program: ProgramWide, kind: IterKind) -> protocol(program, kind.i
 export define_kind := (
   ir: IrBuilder, key: String, state: HeapField[], item: Type, next: IterCode
 ) ->
+  generate := (kind: IterKind, module: IrModule, signature: String) ->
+    body := IrBuilder(module)
+    next body, kind
+    body.finish signature
+  define_kind_by(ir, key, state, item, generate)
+
+# As define_kind, of code that `generate` generates and finishes with the signature it is given.
+export define_kind_by := (
+  ir: IrBuilder, key: String, state: HeapField[], item: Type,
+  generate: (IterKind, IrModule, String) -> void
+) ->
   define := (layout: String, module: IrModule) ->
     kind := IterKind(layout, item, state)
     type := symbol_of(kind, 'type')
     define_heap_object module, layout, type, 'private ', all_fields(module.program, kind), 'Iter'
-    body := IrBuilder(module)
-    next body, kind
-    body.finish "private #{step_type(module.program, item)} #{symbol_of(kind, 'next')}(ptr %iter)"
+    signature := "private #{step_type(module.program, item)} #{symbol_of(kind, 'next')}(ptr %iter)"
+    generate kind, module, signature
   IterKind(item, state, layout: ir.module.named("iter #{key}", '%lerta.iter', define))
 
 # Returns the item, owned, from next.
@@ -100,6 +111,11 @@ export emit_iter := (ir: IrBuilder, kind: IterKind, state_values: String[]) ->
 state_pointer := (ir: IrBuilder, kind: IterKind, index: Int) ->
   emit_heap_field_pointer(ir, kind.layout, '%iter', protocol(ir.program, kind.item).length + index)
 
+# The pointer to the variable of the state at the index of next's Iter, and the metadata of its
+# accesses.
+export state_slot := (ir: IrBuilder, kind: IterKind, index: Int) ->
+  (state_pointer(ir, kind, index), access_tag(ir, kind.state[index]))
+
 export load_state := (ir: IrBuilder, kind: IterKind, index: Int) ->
   field := kind.state[index]
   pointer := state_pointer(ir, kind, index)
@@ -136,6 +152,17 @@ export emit_step_into_held := (ir: IrBuilder, iter: String, item: Type, check: (
   emit_when ir, step.more, ->
     ir.store ir_type(ir.program, item), step.item, protocol_field(ir, iter, item, HELD_ITEM_FIELD)
   step.more
+
+# The next item of a borrowed Iter whose traversal has started, of a type that is not optional,
+# made optional, or nil at the end.
+export emit_next_or_nil := (ir: IrBuilder, iter: String, item: Type, check: () -> void) ->
+  step := emit_step(ir, iter, item)
+  check()
+  optional := optional_type(item)
+  wrapped := emit_wrap(ir, step.item, item)
+  absent := nil_constant(ir.program, optional)
+  type := ir_type(ir.program, optional)
+  ir.assign("select i1 #{step.more}, #{type} #{wrapped}, #{type} #{absent}")
 
 # The item that emit_step_into_held left, owned, which the Iter holds no longer.
 export emit_take_held := (ir: IrBuilder, iter: String, item: Type) ->

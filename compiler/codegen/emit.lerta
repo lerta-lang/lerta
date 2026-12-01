@@ -51,6 +51,7 @@ import
 from './local'
 import emit_map_length from './map'
 import apply_binary, invert, negate from './operator'
+import apply_integer_operator from './checked_int'
 import emit_is_nil, emit_is_present, emit_unwrap, emit_wrap, nil_constant from './optional'
 import function_reference_symbol, referred_local from './references'
 import throw_if, UNWRAPPED_NIL from './runtime_errors'
@@ -75,9 +76,13 @@ export class Emitter
 
 # The body of the function, whose parameters, borrowed, are SSA values, held in slots by a
 # coroutine; `@` is `%this`.
-export emit_function_body := (g: Generator, function: Function) ->
+export emit_function_body := (
+  g: Generator
+  function: Function
+  bind_more: ((Emitter) -> void)? = nil
+) ->
   e := Emitter(g)
-  emit_assume_no_exception g.ir
+  emit_assume_no_exception g.ir unless g.iter_kind
   g.locals.push()
 
   # A coroutine's body may run after its call returns, so it holds its parameters, its object and
@@ -91,6 +96,7 @@ export emit_function_body := (g: Generator, function: Function) ->
     define e, variable, store_in_slot(g, operand, variable.type)
   bind this, '%this' if this := function.this
   bind param, "%p#{i}" for param at i in function.params
+  bind_more e if bind_more
   if holds and (function.itself != nil or not function.captures.is_empty())
     emit_retain_value g.ir, '%closure', function.type
     g.locals.define '(closure)', store_in_slot(g, '%closure', function.type)
@@ -379,6 +385,8 @@ emit_operate := (e: Emitter, operate: Operate) ->
   right_operand := holding(g, left_operand, left.type, -> emit(e, right))
   if operator == '+' and is_one_of_kinds(left.type, ['String', 'Binary'])
     return emit_extend(g.ir, left_operand, right_operand, right.type)
+  if operate.cannot_overflow
+    return apply_integer_operator(g, operator, left_operand, right_operand, left.type, true)
   apply_binary(g, operator, left_operand, right_operand, left.type, operate.checks)
 
 emit_if := (e: Emitter, expression: If) ->
