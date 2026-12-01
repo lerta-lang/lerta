@@ -1,0 +1,191 @@
+# Makes a function that yields a kind of Iter of Core (see derive/iters), where its body is a loop
+# that yields only at the end of a round: statements before the loop, which run as the first next
+# starts, then the loop, and nothing after it. Its next goes on from the start of the loop's next
+# round, which needs no other place to resume from (see docs/internals/iteration.md#generators):
+# - The Iter holds `phase`, the first of its state: START before the first next, ROUND within the
+#   loop, RESUMING after a yield, where the loop counts on first, or PHASE_DONE; `running` (see
+#   emit_iter_of); the variables of the statements before the loop and of the loop's own, which the
+#   rewritten `for` declares (see loops), and of the statements of a round before its end; and `@`
+#   and the parameters, last.
+# - A yield at the end of a round sets RESUMING and gives its item; a `return`, before the loop or
+#   in it, and the end of the loop set PHASE_DONE.
+# Another function that yields is left to codegen's coroutines, as are one with captures and
+# one whose variable a closure shares.
+import ProgramWide from '../checker/shared'
+import
+  Assign, Block, Constant, Discard, Do, Expr, For, Function, If, Inlined, Jump, Let, Operate, Read,
+  Return, Statement, Try, Var, While, Yield
+from './core'
+import rewritten_loop from './loops'
+import any_in, any_in_block, map_all_in_block from './walk'
+import IterKindCode, IterState, PHASE_DONE from '../derive/iters'
+import bool_type, int_type, iterable_item, never_type, void_type from '../types'
+
+START := 0
+ROUND := 1
+RESUMING := 2
+
+# The kind of Iter of the function, by the key, or nil where codegen's coroutines make it.
+export generator_kind := (program: ProgramWide, function: Function, key: String): IterKindCode? ->
+  { this, itself, held_this, captures, body } := function
+  return nil if itself or held_this or not captures.is_empty() or body.value
+  return nil if any_in_block(body, (each) -> each is Try | Inlined)
+  statements := body.statements
+  return nil if statements.is_empty()
+  last := statements.last()!
+  before := statements.all_but_last()
+  return nil if before.any(holds_yield)
+  loop := loop_of(program, last) else return nil
+  g := Generating()
+  prepared: Statement[] = [g.declared(each) for each in [before..., loop.prepared...]]
+  map_all_in_block block(prepared), g.ending
+  return nil if g.failed
+  { condition, step } := loop.looping
+  return nil if any_in_block(step else block([]), (each) -> each is Jump)
+  round := g.round(loop.looping.body)
+  map_all_in_block round, g.ending
+  return nil if g.failed
+  phase := g.phase
+  at := (value: Int) -> compare('==', read(phase), int_value(value))
+  counted_on := (step else block([])).statements
+  ends: Statement[] = [assign(phase, int_value(PHASE_DONE)), ended()]
+  next_statements: Statement[] = [
+    when_then(at(PHASE_DONE), [ended()])
+    when_then(at(START), [prepared..., assign(phase, int_value(ROUND))])
+    when_then(at(RESUMING), [counted_on..., assign(phase, int_value(ROUND))])
+    While(condition, step, body: round)
+    ends...
+  ]
+  next := Function
+    type: { params: [], result: iterable_item(function.type.result)! }
+    this: nil
+    params: []
+    captures: []
+    itself: nil
+    body: block(next_statements)
+    settles: false
+    yields: false
+    held_this: nil
+  counters: IterState[] = [{ variable: phase, fixed: false }, { variable: g.running, fixed: false }]
+  locals := [
+    for local in g.locals
+      IterState(variable: local, fixed: false)
+  ]
+  arguments := [
+    for each in [present(this)..., function.params...]
+      IterState(variable: each, fixed: true)
+  ]
+  state := counters + locals + arguments
+  { key, state, next, item: next.type.result, generator: true }
+
+# A loop as a `while`, and the declarations that its rewriting puts before it.
+struct Loop
+  prepared: Statement[]
+  looping: While
+
+loop_of := (program: ProgramWide, statement: Statement): Loop? ->
+  case statement
+    when While then { prepared: [], looping: statement }
+    when For
+      rewritten := rewritten_loop(program, statement) as Discard!
+      block := (rewritten.value as Do?)?.block else return nil
+      looping := block.statements.last() as While else return nil
+      { looping, prepared: block.statements.all_but_last() }
+    else nil
+
+class Generating
+  phase := Var(name: '(phase)', type: int_type, mutable: true)
+  running := Var(name: '(running)', type: bool_type, mutable: true)
+
+  # The variables of the statements before the loop and of the loop's own, which the Iter holds.
+  locals: Var[] = []
+  var failed = false
+
+  # A statement before the loop or of a round: a declaration is an assignment of the Iter's
+  # variable.
+  declared := (statement: Statement): Statement ->
+    { variable, value } := statement as Let else return statement
+    @failed = true if variable.shared or variable.weak
+    owned variable, value if variable.borrowed
+    @locals.push variable
+    Assign(value, target: read(variable), operator: '=')
+
+  # A round of the loop, whose yields are at its end, each of which sets RESUMING and gives its
+  # item. Its declarations, which a yield sees, are of the Iter's variables, so that what they hold
+  # is held while the Iter waits, until the next round assigns them again or the Iter is dropped,
+  # as a coroutine holds what is in scope where it waits.
+  round := (given: Block): Block ->
+    @failed = true if given.value
+    statements := given.statements
+    return block([]) if statements.is_empty()
+    before := statements.all_but_last()
+    @failed = true if before.any(holds_yield)
+    declared := [@declared(each) for each in before]
+    block([declared..., @tail(statements.last()!)])
+
+  # The last statement of a round: a yield, or an `if` whose branches end so.
+  tail := (statement: Statement): Statement ->
+    return statement unless holds_yield(statement)
+    discarded := statement as Discard else return @fail(statement)
+    case discarded.value
+      when Yield
+        value := discarded.value as Yield!
+        @failed = true if holds_yield_in(value.value)
+        given := Discard(Return(value: value.value, type: never_type, position: value.position))
+        Discard(Do(block: block([assign(@phase, int_value(RESUMING)), given]), type: void_type))
+      when If
+        branch := discarded.value as If!
+        @failed = true if holds_yield_in(branch.condition)
+        then_block := @round(branch.then_block)
+        else_block := @round(branch.else_block)
+        Discard(If(then_block, else_block, condition: branch.condition, type: void_type))
+      else @fail(statement)
+
+  fail := (statement: Statement): Statement ->
+    @failed = true
+    statement
+
+  # A `return`, of no value, ends the body for good: the yields it gave became `return`s of their
+  # values, which this leaves. A `break` anywhere in a round leaves the function to coroutines.
+  ending := (expression: Expr): Expr ->
+    case expression
+      when Return
+        return expression if expression.value
+        Do(block: block([assign(@phase, int_value(PHASE_DONE))], expression), type: never_type)
+      when Jump
+        return expression unless expression.kind == BREAK
+        @failed = true
+        expression
+      else expression
+
+# A variable that held its value borrowed, as a String loop's bytes do, made to own it, as the Iter
+# holds it from one next to another: what its value reads is read owned.
+owned := (variable: Var, value: Expr) ->
+  variable.borrowed = false
+  unborrow := (expression: Expr): Expr ->
+    read.borrowed = false if read := expression as Read?
+    expression
+  map_all_in_block block([], value), unborrow
+
+holds_yield := (statement: Statement) -> any_in_block(block([statement]), (each) -> each is Yield)
+
+holds_yield_in := (value: Expr) -> any_in(value, (each) -> each is Yield)
+
+present := (variable: Var?): Var[] -> variable then [variable] else []
+
+ended := (): Statement -> Discard(Return(value: nil, type: never_type))
+
+when_then := (condition: Expr, statements: Statement[]): Statement ->
+  Discard(If(condition, then_block: block(statements), else_block: block([]), type: void_type))
+
+block := (statements: Statement[], value: Expr? = nil) -> Block(statements, value)
+
+assign := (variable: Var, value: Expr): Statement ->
+  Assign(value, target: read(variable), operator: '=')
+
+read := (variable: Var) -> Read(variable, type: variable.type)
+
+int_value := (value: Int) -> Constant(text: "#{value}", type: int_type)
+
+compare := (operator: String, left: Expr, right: Expr) ->
+  Operate(left, right, operator, type: bool_type)

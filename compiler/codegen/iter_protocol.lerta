@@ -4,11 +4,12 @@ import
   access_tag, define_heap_object, emit_heap_allocate, emit_heap_field_pointer, emit_laundered,
   fixed, HeapField, heap_object_type, plain_field, value_field
 from './heap_object'
-import emit_branch, emit_when, IrBuilder, IrModule from './ir_builder'
+import emit_branch, emit_seldom_branch, emit_when, IrBuilder, IrModule from './ir_builder'
 import emit_check_with from './exceptions'
 import ir_type, ownership, suffixed_symbol from './lerta_ir'
 import call_void_runtime from './runtime_calls'
 import optional_type, Type from '../types'
+import PHASE, PHASE_DONE, RUNNING from '../derive/iters'
 import emit_wrap, nil_constant from './optional'
 
 # The fields every Iter starts with: the code of next, which is fixed (see invariant), whether a
@@ -163,6 +164,25 @@ export emit_next_or_nil := (ir: IrBuilder, iter: String, item: Type, check: () -
   absent := nil_constant(ir.program, optional)
   type := ir_type(ir.program, optional)
   ir.assign("select i1 #{step.more}, #{type} #{wrapped}, #{type} #{absent}")
+
+# The start of the next of a function that yields (see IterKindCode.generator): one that runs
+# already throws and gives no item; else it runs from here on.
+export emit_generator_start := (ir: IrBuilder, kind: IterKind) ->
+  running := state_pointer(ir, kind, RUNNING)
+  reject_label := ir.fresh_label('generator.reject')
+  run_label := ir.fresh_label('generator.run')
+  emit_seldom_branch ir, ir.load('i1', running), reject_label, run_label
+  ir.start_block reject_label
+  call_void_runtime ir, 'void @lerta_raise_iter_running()', ''
+  emit_end ir, kind
+  ir.start_block run_label
+  ir.store 'i1', 'true', running
+
+# Where the next of a function that yields leaves: it runs no longer, and is done if it `throws`.
+export emit_generator_leave := (ir: IrBuilder, kind: IterKind, throws: Bool) ->
+  ir.store 'i1', 'false', state_pointer(ir, kind, RUNNING)
+  if throws
+    ir.store 'i64', "#{PHASE_DONE}", state_pointer(ir, kind, PHASE)
 
 # The item that emit_step_into_held left, owned, which the Iter holds no longer.
 export emit_take_held := (ir: IrBuilder, iter: String, item: Type) ->

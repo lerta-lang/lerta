@@ -1,0 +1,196 @@
+# Functions that yield only at the end of a round of their one loop, which are kinds of Iter of
+# Core: the statements before the loop run as the first item is asked for; a round resumes after
+# counting on; `continue` and `return` work as elsewhere; an exception ends the Iter; reading the
+# Iter while its function runs throws; and one dropped early releases what it holds.
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+struct Odd: Error
+  message: String
+
+calls: String[]
+
+# A var of the statements before the loop, which each round changes.
+randoms := (seed: Int, count: Int) ->
+  calls.push 'start'
+  var state = seed
+  for _ in 0..count
+    state = state * 48271 % 2147483647
+    yield state
+
+# A `while`, `continue` and `return` in a round, and a yield in each branch of an `if` at its end.
+picked := (limit: Int) ->
+  var n = 0
+  while true
+    n += 1
+    continue if n % 3 == 0
+    return if n > limit
+    if n % 2 == 0
+      yield "#{n} even"
+    else
+      yield "#{n} odd"
+
+class Counter
+  args
+    step: Int
+
+  # A method, whose `@` the Iter holds.
+  multiples := (count: Int) -> yield i * @step for i in 0..count
+
+# Throws in its second round.
+failing := ->
+  for n in 1..4
+    throw Odd("#{n} is odd") if n == 3
+    yield n
+
+var me: Iter<Int>?
+
+# Reads its own Iter in its second round.
+reading_itself := ->
+  for i in 0..3
+    yield i == 0 then 0 else me!.next()
+
+class Noisy
+  args
+    name: String
+  deinit := -> calls.push "drop #{@name}"
+
+holding := (outer: Noisy) ->
+  inner := Noisy('inner')
+  yield "#{outer.name} #{inner.name} #{i}" for i in 0..3
+
+# Returns, or throws, before its loop.
+prepared := (n: Int) ->
+  calls.push 'prepare'
+  return if n < 0
+  check n
+  yield i for i in 0..n
+
+check := (n: Int) -> throw Odd('1 is odd') if n == 1
+
+# A var of the statements before the loop that holds an object, assigned again in each round.
+renamed := (count: Int) ->
+  var held = Noisy('first')
+  for i in 0..count
+    held = Noisy("#{i}")
+    yield held.name
+
+# Generic, and over the Chars of a String.
+repeated := <T>(item: T, times: Int) -> yield item for _ in 0..times
+
+chars := (text: String) -> yield c for c in text
+
+# A `break`, and a yield before the end of a round, which are coroutines: the same items.
+broken := (n: Int) ->
+  for i in 0..10
+    break if i == n
+    yield i
+
+yielded_twice := (n: Int) ->
+  for i in 0..n
+    yield i
+    yield -i
+
+# A local of a round, which the Iter holds while it waits, until the next round or its drop.
+named := (n: Int) ->
+  var i = 0
+  while i < n
+    k := Noisy("#{i}")
+    i += 1
+    yield k.name
+
+# An `if` at the end of a round without an `else`, and a loop of no rounds; its inner loop breaks,
+# which leaves the function to coroutines, with the same items.
+odd_sums := (rows: Int[][]) ->
+  for row in rows
+    var sum = 0
+    for x in row
+      break if x < 0
+      sum += x
+    yield sum if sum % 2 == 1
+
+first_of := (items: Iter<String>) -> items.next()
+
+describe 'a function that yields at the end of its loop', ->
+  test 'runs the statements before its loop as its first item is asked for', ->
+    items := randoms(1, 3)
+    assert calls.is_empty()
+    assert items.to_array() == [48271, 182605794, 1291394886]
+    assert calls == ['start']
+    calls.clear()
+
+  test 'goes on by continue, ends by return, and yields in either branch', ->
+    assert picked(5).to_array() == ['1 odd', '2 even', '4 even', '5 odd']
+
+  test 'of a method holds @', -> assert Counter(3).multiples(3).to_array() == [0, 3, 6]
+
+  test 'passes on what it throws, and then ends', ->
+    items := failing()
+    assert items.next() == 1
+    assert items.next() == 2
+    assert_throws Odd('3 is odd'), -> items.next()
+    assert not items.has_next()
+
+  test 'throws where its Iter is read while it runs', ->
+    it := reading_itself()
+    me = it
+    assert it.next() == 0
+    assert_throws IterError('an Iter cannot be read while its function runs'), -> it.next()
+    me = nil
+
+  test 'dropped before its end releases what it holds', ->
+    assert first_of(holding(Noisy('outer'))) == 'outer inner 0'
+    assert calls.length == 2 and 'drop inner' in calls and 'drop outer' in calls
+    calls.clear()
+
+  test 'ends where it returns or throws before its loop', ->
+    returned := prepared(-1)
+    assert not returned.has_next()
+    assert not returned.has_next()
+    assert calls == ['prepare']
+    calls.clear()
+    thrown := prepared(1)
+    assert_throws Odd('1 is odd'), -> thrown.has_next()
+    assert not thrown.has_next()
+    assert calls == ['prepare']
+    calls.clear()
+
+  test 'releases what a var before its loop held, as it is assigned again and as it is dropped', ->
+    assert renamed(2).to_array() == ['0', '1']
+    assert calls == ['drop first', 'drop 0', 'drop 1']
+    calls.clear()
+    _never_started := renamed(2)
+
+  test 'is generic, and goes over the Chars of a String', ->
+    assert repeated('a', 2).to_array() == ['a', 'a']
+    assert chars('aé€').to_array() == ['a', 'é', '€']
+
+  test 'gives the same items where it breaks or yields before the end of a round', ->
+    assert broken(3).to_array() == [0, 1, 2]
+    assert yielded_twice(2).to_array() == [0, 0, 1, -1]
+
+  test 'holds a local of a round while it waits, until the next round or its drop', ->
+    items := named(3)
+    assert items.next() == '0'
+    assert calls.is_empty()
+    assert items.next() == '1'
+    assert calls == ['drop 0']
+    calls.clear()
+
+  test 'yields in an if without an else, past an inner loop that breaks, or never', ->
+    assert odd_sums([[1, 2], [3, -1, 5], [1, 1]]).to_array() == [3, 3]
+    empty := odd_sums([])
+    assert not empty.has_next()
+    assert not empty.has_next()
+
+  test 'of take and zip passes on what is thrown, and then ends', ->
+    pairs := [1, 2].zip(['a'])
+    assert pairs.next() == (1, 'a')
+    assert_throws ValueError('zip of Iterables of different lengths'), -> pairs.next()
+    assert not pairs.has_next()
+    taken := failing().take(5)
+    assert taken.next() == 1
+    assert taken.next() == 2
+    assert_throws Odd('3 is odd'), -> taken.next()
+    assert not taken.has_next()
+
+await run_tests()

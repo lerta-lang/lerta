@@ -58,6 +58,15 @@ No intermediate data structures are made, but each item goes through calls of co
   - A `finally` would not run on that way out, which is why `yield` cannot be in a `try` that has one (see [the reference](../reference/functions.md)).
 - Why LLVM's coroutines rather than a state machine of the compiler's own: the frame, which values live across a suspension (phis and temporaries included), and the splitting are what CoroSplit does. The compiler says only where the body suspends and what it releases when destroyed, which the code for `return` and for exceptions already generates.
 
+### Generators
+
+A function that yields only at the end of a round of its one loop, with statements before the loop and nothing after it, is a kind of Iter of Core instead (`compiler/core/generators.lerta`), as the kinds of comprehensions are (see [kinds as Core](#iter)), as long as it captures nothing and no closure shares its variables. So its next is code that LLVM inlines, and an Iter of it that is made and read item by item takes about two thirds of the instructions of a coroutine's.
+
+- **Resuming.** Its next goes on from the start of the loop's next round, the only place to resume from, which needs no frame: the statements before the loop run as the first next starts, and a round that yields gives its item and leaves the loop counting on (a `for`'s step) for the next.
+- **State.** `phase` (before the first next, within the loop, after a yield, or done), `running`, the variables of the statements before the loop and of the loop's own, then `@` and the parameters, retained by the call that makes the Iter, as a coroutine's body retains them. A variable that held its value borrowed, as a String loop's bytes, owns it.
+- **Ending.** The end of the loop, `return` and an exception end the Iter; one read while its next runs throws, as the generator kind's does.
+- std's `take`, `zip` and `String.iter` are such functions, rather than values with `has_next` and `next`, whose calls went through an interface value.
+
 ## Fused loops
 
 The inline pass of Core (`compiler/core/inline.lerta`) puts the body of a function that yields in place of a `for` over a call of it, so that no `Iter` or coroutine is made and LLVM sees one loop:
