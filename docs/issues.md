@@ -19,9 +19,3 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - Where: `slug` in `site/markdown.lerta` keeps the letters and numbers of a heading, and `_`, but not its combining marks (general category M) nor its connector punctuation (Pc) but `_`, which GitHub keeps too, as std tells no class of them.
 - How to see it: `# Cafe\u{301}`, with U+0301 after the `e`, gets the anchor `cafe`, where GitHub gives `cafe\u{301}`, so that a link written for GitHub does not reach the heading on the site.
 - How to fix it: keep the marks and the connector punctuation, once std tells them.
-
-## The check that dump-llvm reads platform passes on std's reads alone
-
-- Where: `platform_dump_check` in `test/cli/build.lerta` looks for any call of `lerta_platform_member` in the dump, which std makes on its own, in `std/io.lerta`, `std/process.lerta` and `std/path.lerta`.
-- How to see it: a program that imports `std:process` but never reads `platform` dumps such calls too, so the check would pass if a read of `platform` in the program were compiled to a constant.
-- How to fix it: look for the call in the function of the program's top level, or compare the count with that of a program that does not read `platform`.

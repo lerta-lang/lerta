@@ -825,11 +825,20 @@ platform_check := ->
 
 # dump-llvm builds for no target, as the seed is built on every system, so its code reads the system
 # where it runs.
+# std calls lerta_platform_member itself, so the check compares how many calls the program makes
+# with how many the same program makes without reading platform.
 platform_dump_check := ->
   Check(name: 'lerta dump-llvm reads platform where the code runs', run: ->
-    ran := await run_command(compiler, ['dump-llvm', '-'], cli_work_dir, PLATFORM_CODE.binary)
-    reads := '@lerta_platform_member(' in ran.stdout_text()
-    [expect_status(0, ran.status)..., (reads then [] else ['no call of lerta_platform_member'])...]
+    dump := (code: String) -> run_command(compiler, ['dump-llvm', '-'], cli_work_dir, code.binary)
+    reading := await dump(PLATFORM_CODE)
+    without := await dump("import platform from 'std:process'; print 'x'")
+    calls := (dumped: String) -> dumped.split('@lerta_platform_member(').length - 1
+    more := calls(reading.stdout_text()) > calls(without.stdout_text())
+    [
+      expect_status(0, reading.status)...
+      expect_status(0, without.status)...
+      (more then [] else ['no more calls of lerta_platform_member than without a read'])...
+    ]
   )
 
 dump_symbols_check := ->
