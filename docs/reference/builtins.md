@@ -208,7 +208,7 @@ The signatures of the methods of the builtin types, by type. What each does is i
 - `add(count: Int): Char`, `sub(count: Int): Char`
 - `to_string(): String`, `to_literal(): String`
 - `to_int(): Int`
-- `is_digit(): Bool`, `is_letter(): Bool`, `is_numeric(): Bool`, `is_alphanumeric(): Bool`, `is_space(): Bool`, `is_lower(): Bool`, `is_upper(): Bool`, `is_ascii(): Bool`
+- `is_digit(): Bool`, `is_letter(): Bool`, `is_numeric(): Bool`, `is_alphanumeric(): Bool`, `is_space(): Bool`, `is_lower(): Bool`, `is_upper(): Bool`, `is_ascii(): Bool`, `category(): String`
 - `to_upper(): Char`, `to_lower(): Char`, `hex_value(): Int?`
 
 ### Float and Float32

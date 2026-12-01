@@ -181,6 +181,7 @@ print [kana(c) for c in 'ひらがな'].join()
 - `n.to_char()`, of any integer type, gives the `Char` of a number as a `Char?`, nil for a number that is none; of a `Byte`, which always is one, a `Char`.
 - `c.is_space()` tells a character of Unicode's White_Space: those of `b.is_space()`, and NEL (U+0085), NBSP (U+00A0), U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000.
 - `c.is_letter()` tells a letter of Unicode's general category L, as `'é'` and `'ア'`; `c.is_numeric()` a number of N, as `'٣'`, `'Ⅻ'` and `'½'`; `c.is_alphanumeric()` either. `c.is_lower()` and `c.is_upper()` tell Unicode's properties Lowercase and Uppercase: `'ª'` is lower case, `'Ⅰ'` upper case, and `'ǅ'`, of title case, neither.
+- `c.category()` gives its Unicode general category, of two letters, as `'Lu'` for `'A'` and `'Mn'` for U+0301; `'Cn'` for a code point that has none.
 - `c.is_digit()` tells `0` to `9` alone, whose value is `c.to_int() - '0'.to_int()`.
 - Below 0x80, every class of a `Char` is that of the `Byte` of the same number (see [Byte](#byte-methods)), and `c.is_numeric()` is `c.is_digit()`.
 - `c.is_ascii()` tells a character below 0x80, for the code that takes ASCII alone, as a format or a protocol does: `c.is_ascii() and c.is_letter()`.
