@@ -155,11 +155,13 @@ The runtime panics:
 | `out of memory` | memory runs out |
 | `stack overflow` | recursion is too deep |
 | `deinit kept a reference to its object` | a `deinit` keeps its object (see [deinit](objects.md#deinit)) |
+| `a map changed while its keys or values were compared` | `hash` or `equals` places or removes a key of the map comparing by it (see [custom equality and order](objects.md#custom-equality-and-order)) |
 | (various) | an internal invariant is violated, or a system call it cannot do without fails, as `cannot start the thread that reads stdin` |
 | `deinit threw an exception: <message>` | `deinit` throws (see [deinit](objects.md#deinit)) |
 | `init threw an exception after its object escaped: <message>` | `init` throws after its object escaped (see [a construction that throws](objects.md#a-construction-that-throws)) |
+| `equals, compare or hash threw an exception: <message>` | a class's or struct's own `equals`, `compare` or `hash` throws (see [custom equality and order](objects.md#custom-equality-and-order)) |
 
-The last two print the exception's trace after the message, as an uncaught exception does.
+The last three print the exception's trace after the message, as an uncaught exception does.
 
 ## Discarded values
 
