@@ -1,6 +1,6 @@
-# The defaults of parameters and the initial values of fields, each a function of its own in Core,
-# which the entries of the defaults and the constructors call, and the top-level code, which sets
-# the top-level values as it declares them.
+# The defaults of parameters, each computed by the entry that leaves it out first, which calls the
+# next; the initial values of fields, each a function of its own in Core, which the constructors
+# call; and the top-level code, which sets the top-level values as it declares them.
 import assert_throws, describe, run_tests, test from '../lib/test'
 
 overflow := ArithmeticError('integer overflow')
@@ -31,6 +31,14 @@ struct Point
 # The second default throws after the first has made an object, which the entry releases.
 noted := (first: Noisy = Noisy('first'), second: Int = boom(1)) -> "#{first.name} #{second}"
 
+# Defaults of objects, each made by its own entry, which the function borrows: they are released as
+# the entries return, the last made first.
+named := (first: Noisy = Noisy('a'), second: Noisy = Noisy('b')) -> "#{first.name}#{second.name}"
+
+# A function that gives nothing, whose entry calls it for its effect.
+logged: String[]
+log := (text: String, suffix = '!') -> logged.push text + suffix
+
 class Built
   args
     start: Int
@@ -47,11 +55,26 @@ class Wallet
     cents: Int
   spent := (amount: Int = @cents / 2) -> @cents - amount
 
+  # Two defaults, the second reading `@` and the first, through the middle link of the entries.
+  split := (first: Int = @cents / 4, second: Int = @cents - first) -> "#{first} #{second}"
+
 # Instances of generic code, each with defaults and initial values of its own.
 class Box<T>
   args
     item: T
   pair := (@item, @item)
+
+  # A method of a generic class, whose default reads `@`.
+  items := (times: Int = 2) -> [@item for _ in 0..times]
+
+# A default that captures the parameter before it and `@`.
+class Adder
+  args
+    base: Int
+  added := (x: Int, get: () -> Int = -> x + @base) -> get()
+
+# A function that yields, whose entry gives the Iter that the function makes.
+counted := (from: Int, to: Int = from + 3) -> yield i for i in from..to
 
 repeated := <T>(item: T, times: Int = 2, items: T[] = [item for _ in 0..times]) -> items
 
@@ -70,11 +93,29 @@ describe 'defaults', ->
     assert noted(Noisy('given'), 2) == 'given 2'
     assert taken_drops() == ['given']
 
+  test 'release what they made once the function returns', ->
+    assert named() == 'ab'
+    assert taken_drops() == ['b', 'a']
+
+  test 'of a function that gives nothing', ->
+    log 'x'
+    log 'y', '?'
+    assert logged == ['x!', 'y?']
+
   test 'read `@` of a class', -> assert Wallet(10).spent() == 5
+
+  test 'read `@` and the defaults before them in each entry of a method', ->
+    assert Wallet(8).split() == '2 6'
+    assert Wallet(8).split(3) == '3 5'
 
   test 'are computed for each instance of generic code', ->
     assert repeated(1) == [1, 1]
     assert repeated('a', 3) == ['a', 'a', 'a']
+    assert Box('b').items() == ['b', 'b']
+
+  test 'capture the parameters before them and `@`', -> assert Adder(10).added(1) == 11
+
+  test 'of a function that yields', -> assert counted(2).to_array() == [2, 3, 4]
 
 describe 'initial values of fields', ->
   test 'read the fields before them, and are captured with `@`', ->

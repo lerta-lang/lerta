@@ -15,12 +15,12 @@ import access_tag, emit_weak_box_of, emit_weak_object, fixed, value_field from '
 import IrBuilder, IrModule from './ir_builder'
 import
   default_entry_symbol, emit_release, emit_retain, ir_type, param_ir_type, result_ir_type,
-  returns_nothing, suffixed_symbol, typed_params
+  returns_nothing, typed_params
 from './lerta_ir'
 import call_void_runtime from './runtime_calls'
 import emit_release_globals from './top_level'
 import generate_yielding_function from './yielding'
-import core_computed_value, core_function, core_top_level, Place from '../core/passes'
+import core_default_entry, core_function, core_top_level, Place from '../core/passes'
 import '../core/core' as core
 import FunctionType, is_kind, iterable_item, PromiseType, Type, void_type from '../types'
 import store_in_slot from './statement'
@@ -180,29 +180,16 @@ export generate_function := (
   fewest := with_defaults then required_params(literal) else literal.params.length
   program := g.code.program
 
-  # The default of the parameter at each place that an entry leaves out first, and the entry.
-  for i in fewest..literal.params.length
-    default := literal.params[i].default!
-    lowered := core_computed_value
-      program
-      g.facts
-      place_of(g)
-      default
-      type.params[i]
-      this_type
-      literal.params[..i]
-      type.params[..i]
-    generate_computed_value g, default_symbol(symbol, i), lowered
+  # The entry that takes the arguments before each place that a call may leave out from.
+  for given in fewest..literal.params.length
+    entry := core_default_entry(program, g.facts, place_of(g), literal, this_type, given)
     entry_generator := function_generator(g.code, g.extensions, g.facts, g.function_name)
-    generate_default_entry entry_generator, linkage, symbol, literal, this_type, i
+    entry_generator.entry_target = symbol
+    generate_default_entry entry_generator, linkage, symbol, entry
 
-# The function that computes the default of the function's parameter at the index.
-default_symbol := (symbol: String, index: Int) -> suffixed_symbol(symbol, "default#{index}")
-
-# The private function `symbol` that computes a default or a field's initial value (see
-# lower_computed_value), which takes `@` first, if any, and what the value sees, borrowed, and
-# returns the value owned. It is a function of its own, rather than emitted in place, so that each
-# entry of the defaults, and the constructor, which codegen generates around Core, call one body.
+# The private function `symbol` that computes a field's initial value (see lower_computed_value),
+# which takes `@` first, if any, borrowed, and returns the value owned, for the constructor, which
+# codegen generates around Core.
 export generate_computed_value := (g: Generator, symbol: String, function: core.Function) ->
   inner := function_generator(g.code, g.extensions, g.facts, g.function_name)
   program := g.code.program
@@ -224,36 +211,18 @@ export emit_computed_value := (g: Generator, symbol: String, type: FunctionType,
 # Whether the function returns a Promise that its body settles (see settles_promise).
 export is_awaiting := (g: Generator, literal: FunctionLiteral) -> settles_promise(g.facts, literal)
 
-# The entry that takes the first `given` arguments, borrowed, and the object of a method; computes
-# the defaults of the others in order, each seeing `@` and the parameters before it; and calls the
-# function with them all.
-generate_default_entry := (
-  g: Generator, linkage: String, symbol: String, literal: FunctionLiteral, this_type: Type?,
-  given: Int
-) ->
-  type := function_type_of(type_of(g, literal))
+# The entry that takes the arguments of its Core's params, borrowed, and the object of a method
+# (see lower_default_entry).
+generate_default_entry := (g: Generator, linkage: String, symbol: String, entry: core.Function) ->
   program := g.code.program
-  g.result_type = type.result
-  scope := g.locals.push()
-  args: String[]
-  args.push "#{ir_type(program, this_type)} %this" if this_type
-  for param_type at i in type.params
-    if i < given
-      args.push "#{ir_type(program, param_type)} %p#{i}"
-      continue
-    default_type := FunctionType(params: type.params[..i], result: param_type)
-    value := emit_computed_value(g, default_symbol(symbol, i), default_type, args)
-    scope["(default#{i})"] = store_in_slot(g, value, param_type)
-    args.push "#{ir_type(program, param_type)} #{value}"
-  result := call_user_function(g.ir, symbol, type, args.join(', '))
-  emit_exception_check g
-  emit_return g, result, type.result
-  g.locals.pop()
+  { result } := entry.type
+  g.result_type = result
+  emit_function_body g, entry
   params: String[]
-  params.push "#{param_ir_type(program, this_type)} %this" if this_type
-  params.append typed_params(program, type.params[..given])
-  entry := default_entry_symbol(symbol, given)
-  finish g, "#{linkage}#{result_ir_type(program, type.result)} #{entry}(#{params.join(', ')})"
+  params.push "#{param_ir_type(program, this.type)} %this" if this := entry.this
+  params.append typed_params(program, entry.type.params)
+  name := default_entry_symbol(symbol, entry.type.params.length)
+  finish g, "#{linkage}#{result_ir_type(program, result)} #{name}(#{params.join(', ')})"
 
 # The `return` of the body of another function stores its value, owned, and goes to the end of the
 # body, leaving its scopes alone.

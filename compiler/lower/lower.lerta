@@ -1,13 +1,14 @@
 # Lowers a function of the syntax tree, with what the checker found of its nodes, to Core (see
 # compiler/core/core.lerta): every decision that reads the checker's facts is made here, in this
 # module and in statement, expression, call and case, with the builders of nodes.
-import Expression, FunctionLiteral, Identifier, Parameter from '../ast'
+import Expression, FunctionLiteral, Identifier from '../ast'
 import info_of from '../checker/object_types'
 import TopLevelValue from '../checker/references'
 import NodeFacts, ProgramWide, settles_promise from '../checker/shared'
 import '../core/core' as core
 import lower_body from './statement'
 import lower_expression from './expression'
+import ending, read from './nodes'
 import FunctionType, ObjectType, Type from '../types'
 
 # What a function is lowered with: the program, the facts of its nodes, its `@`, its variables, by
@@ -64,33 +65,60 @@ export lower_function := (
   ]
   core.Function(type, this, params, captures, itself, body, settles, yields, held_this, defaults)
 
-# A value of the type that a function or a constructor computes where a call leaves it out, as a
-# function of its own: a parameter's default, which sees `@` and the parameters before it, or a
-# field's initial value, which sees `@`.
+# A field's initial value, which sees `@`, as a function of its own that the constructor calls.
 export lower_computed_value := (
-  program: ProgramWide, facts: NodeFacts, value: Expression, type: Type, this_type: Type?,
-  params: Parameter[], param_types: Type[]
+  program: ProgramWide, facts: NodeFacts, value: Expression, type: Type, this_type: Type?
 ) ->
   this := this_type then core.Var(name: '@', type: this_type)
   l := Lowering(program, facts, this)
-  variables := [
-    for (param, param_type) in params.zip(param_types)
-      variable := core.Var(name: param.name.name, type: param_type)
-      l.variables[param.name] = variable
-      variable
-  ]
   body := core.Block(statements: [], value: lower_expression(l, value))
   core.Function(
     this
     body
-    type: { params: param_types, result: type }
-    params: variables
+    type: { params: [], result: type }
+    params: []
     captures: []
     itself: nil
     settles: false
     yields: false
     held_this: nil
   )
+
+# The entry of the function that takes its first `given` arguments, and the object of a method,
+# computes the default of the next parameter, which sees `@` and the parameters before it, and calls
+# the entry that takes one more argument, or the function itself for the last: so each default is
+# lowered once.
+export lower_default_entry := (
+  program: ProgramWide, facts: NodeFacts, literal: FunctionLiteral, this_type: Type?, given: Int
+) ->
+  type := facts.types[literal] as FunctionType!
+  this := this_type then core.Var(name: '@', type: this_type)
+  l := Lowering(program, facts, this)
+  params := [
+    for param at i in literal.params[..given]
+      variable := core.Var(name: param.name.name, type: type.params[i])
+      l.variables[param.name] = variable
+      variable
+  ]
+  next := core.Var(name: literal.params[given].name.name, type: type.params[given])
+  default := core.Let(variable: next, value: lower_expression(l, literal.params[given].default!))
+  passed: core.Expr[] = [read(each) for each in [params..., next]]
+  arguments := present_read(this) + passed
+  callee := core.EntryCallee(type, has_object: this != nil)
+  call := core.Call(callee, arguments, type: type.result)
+  core.Function(
+    this
+    params
+    type: { params: type.params[..given], result: type.result }
+    captures: []
+    itself: nil
+    body: ending([default], call)
+    settles: false
+    yields: false
+    held_this: nil
+  )
+
+present_read := (variable: core.Var?): core.Expr[] -> variable then [read(variable)] else []
 
 # The closure of a local function that sees itself by the name that declares it, as its return type
 # is written.

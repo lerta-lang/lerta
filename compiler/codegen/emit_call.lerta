@@ -1,7 +1,7 @@
 # Emits calls and constructions in Core (see emit).
 import
-  Argument, BuiltinCallee, Call, CodableCallee, Construct, ExternCallee, Expr, FunctionCallee,
-  gives_nan, InstanceCallee, MethodCallee, ParseCallee, ValueCallee
+  Argument, BuiltinCallee, Call, CodableCallee, Construct, EntryCallee, ExternCallee, Expr,
+  FunctionCallee, gives_nan, InstanceCallee, MethodCallee, ParseCallee, ValueCallee
 from '../core/core'
 import decode_symbol, encode_symbol from './derived'
 import emit_parse from './enum'
@@ -38,7 +38,8 @@ export emit_call := (e: Emitter, call: Call) ->
   result
 
 # What a call calls that only reads its arguments.
-type ReadingCallee = FunctionCallee | InstanceCallee | ExternCallee | ValueCallee | CodableCallee
+type ReadingCallee =
+  FunctionCallee | InstanceCallee | ExternCallee | ValueCallee | CodableCallee | EntryCallee
 
 # Every callee reads its arguments, which are released after the call, but a builtin method that
 # takes its object over (see takes_object); the call is checked for an exception where it may leave
@@ -55,7 +56,7 @@ emit_callee := (e: Emitter, call: Call): String ->
         return emit_taking_builtin(e, call, source)
       return emit_push_call(e, call) if source.member == ARRAY_PUSH
       emit_method(e, call, source, callee.name, callee.type, nil)
-    when FunctionCallee, InstanceCallee, ExternCallee, ValueCallee, CodableCallee
+    when FunctionCallee, InstanceCallee, ExternCallee, ValueCallee, CodableCallee, EntryCallee
       reading_all(e, call.arguments, (operands) ->
         result := call_callee(g, call, callee, operands)
         emit_exception_check g unless is_libm_call(call)
@@ -86,6 +87,14 @@ call_callee := (g: Generator, call: Call, callee: ReadingCallee, operands: Strin
         emit_nan_check g, result, call.type
       result
     when ValueCallee then emit_closure_call(ir, operands[0], callee.type, operands[1..])
+    when EntryCallee
+      skipped := callee.has_object then 1 else 0
+      typed_args := typed(ir, callee.type, arguments[skipped..], operands[skipped..])
+      all_args: String[]
+      all_args.push "#{ir_type(ir.program, arguments[0].type)} #{operands[0]}" if callee.has_object
+      all_args.append typed_args
+      target := entry_symbol(g.entry_target!, callee.type, typed_args.length)
+      call_user_function(ir, target, callee.type, all_args.join(', '))
     when CodableCallee
       coder_type := arguments[0].type as ObjectType!
       { program } := g.code
