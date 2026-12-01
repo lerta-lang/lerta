@@ -1,0 +1,58 @@
+# Lowers casts, `value as T` and `value as! T`, to a test of the type that the value holds and its
+# value read as that type.
+import Position from '../ast'
+import ProgramWide from '../checker/shared'
+import is_boxed_member from '../checker/value_layout'
+import '../core/core' as core
+import held from './nodes'
+import
+  bool_type, inner_of, InterfaceType, is_assignable, never_type, OptionalType, Type, UnionType
+from '../types'
+
+# The value as one of the member type, `type` where the cast `throws`, else the inner type of
+# `type`, if it holds one; otherwise nil, or a throw where it `throws`. A value of a union or an
+# interface type is tested; one narrowed to a member of its union is known to be of it, or not, but
+# for nil, and is put in a box of the union where the member type is a union itself.
+export lower_cast := (
+  program: ProgramWide, value: core.Expr, throws: Bool, type: Type, position: Position?
+): core.Expr ->
+  member := throws then type else inner_of(type)
+  held_type := inner_of(value.type)
+  is_tested := held_type is UnionType | InterfaceType
+  failed: core.Expr =
+    if throws
+      core.FailedCast(position, type: never_type)
+    else
+      core.Nil(type, position)
+  if not is_tested and not is_assignable(held_type, member)
+    return
+      core.Do(type, position, block: core.Block(statements: [core.Discard(value)], value: failed))
+  wrapped := (value: core.Expr) ->
+    if throws
+      value
+    else
+      core.Convert(type, position, value, kind: WRAP, itab: nil)
+  if not is_tested and value.type is not OptionalType
+    return wrapped(as_type(program, value, member))
+  (variable, declaration) := held('(cast)', value, position)
+  read_type := is_tested then member else held_type
+  read := core.Read(variable, position, type: read_type)
+  chosen := wrapped(as_type(program, read, member))
+  holds := core.Holds
+    position
+    tested: member
+    type: bool_type
+    value: core.Read(variable, type: variable.type)
+  cast := core.If
+    type
+    position
+    condition: holds
+    then_block: core.Block(statements: [], value: chosen)
+    else_block: core.Block(statements: [], value: failed)
+  core.Do(type, position, block: core.Block(statements: [declaration], value: cast))
+
+# The value, of a member of a union, as one of the union, in a box where it holds the member in one.
+as_type := (program: ProgramWide, value: core.Expr, type: Type): core.Expr ->
+  return value if value.type == type or inner_of(type) is not UnionType
+  kind: core.ConvertKind = is_boxed_member(program, value.type) then BOX else WRAP
+  core.Convert(type, kind, value, position: value.position, itab: nil)

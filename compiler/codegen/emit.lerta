@@ -2,16 +2,16 @@
 # written: every node gives its value owned, and every operand that a node only reads is held while
 # the later ones are evaluated and released after the node.
 import
-  Assign, Await, Block, body_result, BuiltinProperty, Call, Cast, Closure, Concat, Constant,
-  Construct, Convert, Discard, Do, Expr, Field, For, Function, FunctionValue, Holds, If,
-  InterfaceRead, Intrinsic, Unreachable, Item, Lazy, Jump, Let, FilledArray, MakeArray, MakeMap,
-  MakeValues, Nil, Operate, Present, Property, Read, Regex, Return, Slice, Statement, Text, Throw,
-  Try, Unary, Unwrap, Var, While, Yield, Inlined
+  Assign, Await, Block, body_result, BuiltinProperty, Call, Closure, Concat, Constant, Construct,
+  Convert, Discard, Do, Expr, Field, For, Function, FunctionValue, Holds, If, InterfaceRead,
+  Intrinsic, Unreachable, Item, Lazy, Jump, Let, FilledArray, MakeArray, MakeMap, MakeValues, Nil,
+  Operate, Present, Property, Read, Regex, Return, Slice, Statement, Text, Throw, Try, Unary,
+  Unwrap, Var, While, Yield, Inlined, FailedCast
 from '../core/core'
 import Position from '../ast'
 import emit_length from './array'
 import emit_await_owned from './awaiting'
-import emit_cast, emit_member_test from './cast'
+import emit_member_test from './cast'
 import emit_suspend from './coroutine'
 import emit_regex from './regex'
 import emit_yield from './yielding'
@@ -55,7 +55,7 @@ import apply_binary, invert, negate from './operator'
 import apply_integer_operator from './checked_int'
 import emit_is_nil, emit_is_present, emit_unwrap, emit_wrap, nil_constant from './optional'
 import function_reference_symbol, referred_local from './references'
-import throw_if, UNWRAPPED_NIL from './runtime_errors'
+import FAILED_CAST, throw_error, throw_if, UNWRAPPED_NIL from './runtime_errors'
 import release_scope, store_in_slot from './statement'
 import emit_binary_length, emit_extend from './string'
 import scalar_operand from './scalar'
@@ -290,10 +290,10 @@ emit_node := (e: Emitter, expression: Expr): String ->
     when Holds
       { value, tested } := expression
       reading_all(e, [value], (operands) -> emit_member_test(g, operands[0], value.type, tested))
-    when Cast
-      { value, type, throws } := expression
-      target := throws then type else inner_of(type)
-      emit_cast(g, emit(e, value), value.type, target, throws)
+    when FailedCast
+      throw_error g, FAILED_CAST
+      ir.start_unreachable()
+      'poison'
     when Unwrap
       { value } := expression
       operand := emit(e, value)

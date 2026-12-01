@@ -73,9 +73,16 @@ emit_raise_if := (g: Generator, condition: String, error: CheckedError, raise: S
   continue_label := ir.fresh_label('continue')
   emit_seldom_branch ir, condition, raise_label, continue_label
   ir.start_block raise_label
+  emit_raise g, error, raise
+  ir.start_block continue_label
+
+# Throws the error, and unwinds from there.
+export throw_error := (g: Generator, error: CheckedError) -> emit_raise(g, error, '@lerta_raise')
+
+emit_raise := (g: Generator, error: CheckedError, raise: String) ->
+  ir := g.ir
   message := string_constant(ir, error.message)
   errors := ir.program.runtime_errors
   kind := errors.find_index((itab) -> type_name(itab) == error.type_name)!
   call_void_runtime ir, "void #{raise}(i32, ptr)", "i32 #{kind}, ptr #{message}"
   emit_traced_unwind g, TRACE_START
-  ir.start_block continue_label
