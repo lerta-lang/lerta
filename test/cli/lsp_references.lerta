@@ -170,6 +170,66 @@ indirect_references_check := ->
         )...
       ]
 
+failed_entry_check := ->
+  Check(
+    name: 'lerta lsp finds references in the files of an entry whose program does not load'
+    run: ->
+      dir := new_cli_dir('lsp-references-failed-entry')
+      lib := "#{dir}/lib.lerta"
+      mid := "#{dir}/mid.lerta"
+      lib_text := "export helper := (n: Int) -> n\n"
+      await write_file(lib, lib_text)
+      await write_file(
+        mid
+        "import helper from './lib'\nexport twice := (n: Int) -> helper(n) * 2\n"
+      )
+      await write_file(
+        "#{dir}/main.lerta"
+        "import './missing'\nimport twice from './mid'\nprint twice(1)\n"
+      )
+      lib_uri := uri_of(lib)
+      mid_uri := uri_of(mid)
+      messages := [did_open(lib_uri, lib_text), references_request(lib_uri, 0, 7, 1)].join()
+      ran := await workspace_session(dir, messages)
+      expected := [(lib_uri, 0, 7, 13), (mid_uri, 0, 7, 13), (mid_uri, 1, 28, 34)]
+      [
+        expect_status(0, ran.status)...
+        exact_responses(ran.stdout_text(), [locations_fragment(1, expected)])...
+      ]
+  )
+
+failed_entries_check := ->
+  Check(
+    name: 'lerta lsp tries entries until one loads, and leaves out the files of none that does'
+    run: ->
+      dir := new_cli_dir('lsp-references-failed-entries')
+      lib := "#{dir}/lib.lerta"
+      mid := "#{dir}/mid.lerta"
+      lib_text := "export helper := (n: Int) -> n\n"
+      await write_file(lib, lib_text)
+      await write_file(
+        mid
+        "import helper from './lib'\nexport twice := (n: Int) -> helper(n) * 2\n"
+      )
+      await write_file("#{dir}/a_upper.lerta", "import './gone'\nexport twice from './mid'\n")
+      top_text := '''
+        import './missing'
+        import helper from './lib'
+        import twice from './a_upper'
+        print helper(twice(1))
+        '''
+      await write_file("#{dir}/top.lerta", top_text)
+      lib_uri := uri_of(lib)
+      mid_uri := uri_of(mid)
+      messages := [did_open(lib_uri, lib_text), references_request(lib_uri, 0, 7, 1)].join()
+      ran := await workspace_session(dir, messages)
+      expected := [(lib_uri, 0, 7, 13), (mid_uri, 0, 7, 13), (mid_uri, 1, 28, 34)]
+      [
+        expect_status(0, ran.status)...
+        exact_responses(ran.stdout_text(), [locations_fragment(1, expected)])...
+      ]
+  )
+
 imported_names_check := ->
   Check
     name: 'lerta lsp leads an imported enum and the names of an aliased import to the declarations'
@@ -343,6 +403,8 @@ export checks :=
   program_references_check()
   workspace_references_check()
   indirect_references_check()
+  failed_entry_check()
+  failed_entries_check()
   imported_names_check()
   imported_types_check()
   limit_check()

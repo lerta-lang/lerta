@@ -15,37 +15,50 @@ struct ImportGraph
   sources: Map<String, String>
   imports: Map<String, String[]>
 
-# The entry modules whose programs hold, between them, each file of the workspace that may refer to
-# the declaration of the name in the file of the key and that `covered` leaves out: the file itself
-# and those that import it, directly or not, that write the name. Each entry holds the most of
-# those that the entries before it leave, so that the first ones find the most.
-export entries_for := (
-  roots: String[], declared_in: String, name: String, covered: Set<String>
-): Promise<String[]> ->
-  graph := await import_graph(roots)
-  return [] unless declared_in in graph.sources
-  users := reached(declared_in, importers_of(graph)).to_array().sorted()
-  may_refer := (file: String) -> file not in covered and graph.sources[file]!.contains(name)
-  wanted := Set(users.filter(may_refer))
+# The files of the workspace that may refer to the declaration of the name in the file of the key:
+# the file itself and those that import it, directly or not, the users, with their texts and the
+# files that each reaches through its imports.
+export struct Users
+  name: String
+  files: String[]
+  sources: Map<String, String>
+  reaches: Map<String, Set<String>>
 
-  # How many of the wanted files each user reaches, and the users that reach each file.
+export users_of := (roots: String[], declared_in: String, name: String): Promise<Users?> ->
+  graph := await import_graph(roots)
+  return nil unless declared_in in graph.sources
+  files := reached(declared_in, importers_of(graph)).to_array().sorted()
+  reaches: Map<String, Set<String>>
+  for file in files
+    reaches[file] = reached(file, graph.imports)
+  { name, files, reaches, sources: graph.sources }
+
+# The entry modules whose programs hold, between them, each of the users that write the name and
+# that `covered` leaves out. Each entry holds the most of those that the entries before it leave,
+# so that the first ones find the most. None is one of `failed`, entries whose programs did not
+# load, which hold none then.
+export entries_for := (users: Users, covered: Set<String>, failed: Set<String>) ->
+  candidates := [file for file in users.files when file not in failed]
+  may_refer := (file: String) -> file not in covered and users.sources[file]!.contains(users.name)
+  wanted := Set(candidates.filter(may_refer))
+
+  # How many of the wanted files each candidate reaches, and the candidates that reach each file.
   gains: Map<String, Int>
   reached_by: Map<String, String[]>
-  reaches: Map<String, Set<String>>
-  for user in users
-    reaches[user] = reached(user, graph.imports)
-    gains[user] = reaches[user]!.filter((file) -> file in wanted).count()
-    for file in reaches[user]!
-      reached_by[file, default: []].push(user)
+  for candidate in candidates
+    reaches := users.reaches[candidate]!
+    gains[candidate] = reaches.filter((file) -> file in wanted).count()
+    for file in reaches
+      reached_by[file, default: []].push(candidate)
   entries: String[]
   until wanted.is_empty()
     # A wanted file reaches itself, so that each entry holds one at least.
-    entry := users.max_by((user) -> gains[user]!)!
+    entry := candidates.max_by((candidate) -> gains[candidate]!)!
     entries.push entry
-    for file in reaches[entry]!
+    for file in users.reaches[entry]!
       continue unless wanted.remove(file)
-      for user in reached_by[file]!
-        gains[user] = gains[user]! - 1
+      for candidate in reached_by[file]!
+        gains[candidate] = gains[candidate]! - 1
   entries
 
 # The files under the roots, but in directories whose names start with `.`, as `.git`, and those

@@ -17,7 +17,7 @@ import
   references_in, target_at, Written
 from './locate'
 import path_of_uri from './uri'
-import entries_for from './workspace'
+import entries_for, users_of from './workspace'
 
 export struct TextDocument
   uri: String
@@ -123,10 +123,26 @@ export references := (documents: Documents, params: ReferenceParams): Promise<Lo
     for index in 0..searched.modules.length
       covered.add text_key(location_of(searched, index))
   await search(each) for each in documents.programs.values()
-  if is_shared(program, target)
-    for entry in await entries_for(documents.roots, target.key, target.name.name, covered)
+
+  # The files of an entry whose program does not load are searched in another round, through the
+  # other entries that reach them, or as entries themselves; the entry's own file is left out then,
+  # as no program that loads holds it.
+  users :=
+    if is_shared(program, target)
+      await users_of(documents.roots, target.key, target.name.name)
+    else
+      nil
+  failed: Set<String>
+  var failing = users != nil
+  while failing and found.length < REFERENCE_LIMIT
+    failing = false
+    for entry in entries_for(users!, covered, failed)
       break if found.length >= REFERENCE_LIMIT
-      await search(checked) if checked := (await check_file(entry, documents.encoding)).program
+      if checked := (await check_file(entry, documents.encoding)).program
+        await search(checked)
+      else
+        failed.add entry
+        failing = true
   return [] if found.is_empty()
   if params.context.include_declaration
     found[place(target)] = target

@@ -8,12 +8,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: references in a file whose real path is on a share, as one of a mapped drive may be, give `file:////server/share/a.lerta`, where `file://server/share/a.lerta` is meant.
 - How to fix it: write a share as the URI's host, and read a host as a share on Windows.
 
-## Finding references skips the files of an entry module whose program does not load
-
-- Where: `references` in `compiler/lsp/requests.lerta` checks each entry that `entries_for` picks once, and takes nothing from one whose modules cannot be loaded, as one that imports a missing file.
-- How to see it: in a workspace where `main.lerta` imports `./missing` and `./mid`, and `mid.lerta` imports and uses `helper` of the open `lib.lerta`, references of `helper` leave out `mid.lerta`, which would check alone.
-- How to fix it: give the wanted files of a failed entry back to `entries_for`, to be held by other entries or checked as entries themselves.
-
 ## A heading's anchor drops the combining marks
 
 - Where: `slug` in `site/markdown.lerta` keeps the letters and numbers of a heading, and `_`, but not its combining marks (general category M) nor its connector punctuation (Pc) but `_`, which GitHub keeps too, as std tells no class of them.
