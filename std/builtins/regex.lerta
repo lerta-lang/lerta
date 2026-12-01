@@ -2,7 +2,7 @@
 # docs/reference/types.md#regex).
 import compile_pattern, Program from '../internal/regex_compile'
 import flags_error, PatternError from '../internal/regex_syntax'
-import Searcher from '../internal/regex_vm'
+import Finder from '../internal/regex_dfa'
 import lerta_string_slice, sequence_length from '../internal/utf8'
 
 ## A regular expression of RE2's syntax, matched in time linear in the text; throws a ValueError
@@ -16,17 +16,17 @@ export class Regex
     # regex_of_literal).
     private program: Program = compiled(@pattern, @flags)
 
-  # The searches share it, which reuses its threads from one to the next: each is done before
-  # another can start, as none awaits or yields while it searches; `find_all` yields only between
-  # its searches.
-  private searcher := Searcher(@program)
+  # The searches share it, which reuses its threads and states from one to the next: each is done
+  # before another can start, as none awaits or yields while it searches; `find_all` yields only
+  # between its searches.
+  private finder := Finder(program: @program, reversed: compiled(@pattern, @flags, true))
 
   ## Whether it matches anywhere.
-  test := (text: String) -> @searcher.find(text.binary, 0) != nil
+  test := (text: String) -> @finder.find(text.binary, 0) != nil
 
   ## The leftmost match, or nil.
   find := (text: String) ->
-    slots := @searcher.find(text.binary, 0) else return nil
+    slots := @finder.find(text.binary, 0) else return nil
     @match_of(text, slots)
 
   ## The matches that do not overlap, from the start.
@@ -41,7 +41,7 @@ export class Regex
       bytes := text.binary
       var from = 0
       while from <= bytes.length
-        slots := @searcher.find(bytes, from) else return
+        slots := @finder.find(bytes, from) else return
         yield slots
         (start, end) := (slots[0], slots[1])
         from = end
@@ -101,10 +101,10 @@ export regex_of_literal := (pattern: String, flags: String, code: Binary, names:
 
 # The program of the pattern under the flags, or a ValueError that says why they are invalid and
 # where.
-compiled := (pattern: String, flags: String) ->
+compiled := (pattern: String, flags: String, reversed = false) ->
   if error := flags_error(flags)
     throw ValueError("invalid regular expression flags: #{error.message}")
-  program := compile_pattern(pattern, flags)
+  program := compile_pattern(pattern, flags, reversed)
   if program is PatternError
     at := "at column #{program.column}"
     throw ValueError("invalid regular expression #{at}: #{program.message}: #{pattern}")

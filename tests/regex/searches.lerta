@@ -1,6 +1,7 @@
-# How a Regex searches: it passes over the bytes that no match may start with; it searches a long
-# text with the Pike VM and a short one by backtracking, which find the same; and it searches again
-# and again with the same threads, finding what a Regex of its own would.
+# How a Regex searches: it passes over the bytes that no match may start with; it searches ASCII
+# by DFAs, which find what the threads find; it searches a long text with the Pike VM and a short
+# one by backtracking, which find the same; and it searches again and again with the same threads,
+# finding what a Regex of its own would.
 import describe, run_tests, test from '../lib/test'
 
 # Each pattern, a text, and what it finds there, after how many code points, or `-`: a start beyond
@@ -84,6 +85,59 @@ describe 'a search', ->
     assert texts(/x*/, 'ab') == ['', '', '']
     assert texts(/a|/, 'ba') == ['', 'a', '']
 
+describe 'a search of ASCII', ->
+  test 'finds the leftmost first match', ->
+    assert texts(/a|ab/, 'ab') == ['a']
+    assert texts(/ab|a/, 'ab') == ['ab']
+    assert texts(/a+?/, 'aa') == ['a', 'a']
+    assert texts(/a*?b/, 'aab') == ['aab']
+    assert texts(/a*b/, 'xaaab b') == ['aaab', 'b']
+    assert texts(/a+$/, 'aa aaa') == ['aaa']
+    assert texts(/(a|ab)(c|bcd)/, 'abcd') == ['abcd']
+
+  test 'under flags', ->
+    assert texts(/(?i)ab+$/, 'AB xaBb') == ['aBb']
+    assert texts(/(?s)a.b/, "a\nb") == ["a\nb"]
+    assert texts(/(?m)^$/, "a\n\nb") == ['']
+
+  test 'fills the groups of a match after others', ->
+    assert /(\d+)ms/.find('a 12 345ms')!.group(1) == '345'
+    assert [m.group(1) for m in /(\w)=/.find_all('a= bc=')] == ['a', 'c']
+    assert /(a+?)(a*)b/.find('xaaab')!.groups() == ['aaab', 'a', 'aa']
+
+  test 'finds empty matches at the end', ->
+    assert texts(/$/, "a\n") == ['']
+    assert texts(/(?m)^/, "a\n") == ['', '']
+    assert texts(/(?m)$/, "a\n") == ['', '']
+
+  # From the start of the text, from after a match, and before and after a byte beyond ASCII, which
+  # is no `\w`.
+  test 'holds assertions where the text has them', ->
+    assert texts(/\b\w/, 'ab cd') == ['a', 'c']
+    assert texts(/\B\w/, 'ab cd') == ['b', 'd']
+    assert texts(/\w\b/, 'ab') == ['b']
+    assert texts(/(?m)^\w/, "ab\ncd") == ['a', 'c']
+    assert texts(/(?m)\w$/, "ab\ncd") == ['b', 'd']
+    assert texts(/\A\w/, 'ab') == ['a']
+    assert texts(/\w\z/, 'ab') == ['b']
+    assert texts(/\b\w/, 'éa b') == ['a', 'b']
+    assert texts(/\w\b/, 'aé b') == ['a', 'b']
+    assert texts(/é|\b\w/, 'éa') == ['é', 'a']
+    assert texts(/\Aa/, 'aa') == ['a']
+    assert texts(/(?m)^a/, 'aa') == ['a']
+    assert texts(/\Ba/, 'éaa') == ['a']
+    assert texts(/\Aa|a/, 'ŀa') == ['a']
+
+  # The DFA of `(a|b)*a(a|b){11}` has a state for each of the last 12 bytes it read, past what it
+  # keeps.
+  test 'of a pattern with more states than are kept, finds what the threads find', ->
+    text := 'ab'.repeat(2000) + 'a' + 'b'.repeat(11)
+    many := /(a|b)*a(a|b){11}/
+    assert [m.text().count() for m in many.find_all(text)] == [text.count()]
+    assert [m.text().count() for m in many.find_all(text)] == [text.count()]
+    assert not many.test('b'.repeat(100))
+    assert many.find(text)!.group(1) == 'b'
+
 describe 'a long text', ->
   # Past what backtracking searches.
   test 'is searched by the Pike VM, which finds what backtracking finds in a short one', ->
@@ -94,6 +148,14 @@ describe 'a long text', ->
       short_texts := texts(re, short)
       long_texts := texts(re, long)
       assert short_texts == long_texts[(long_texts.length - short_texts.length)..]
+
+  # Whose first byte, beyond ASCII, a DFA reads, as a match of these may start there, and so leaves
+  # the search to the threads.
+  test 'beyond ASCII is searched by the Pike VM too', ->
+    text := 'é' + '.'.repeat(padding - 1) + short
+    for re in [/[a-zé]+=(\d+)/, /(?:[^.]|(a)b)+c/]
+      assert "#{re.pattern}: #{shown(re, text)}" == "#{re.pattern}: #{shown(re, short)}"
+    assert texts(/[^.\s]+/, text) == ['é', texts(/[^.\s]+/, short)...]
 
   # The program of `(a|b)+c` has 6 joins, so a text of 43689 bytes is the longest that backtracking
   # searches, and that of `c`, a literal, has the start alone, so one of 262143.

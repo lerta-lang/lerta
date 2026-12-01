@@ -2,8 +2,8 @@
 # little-endian in a Binary, so that the compiler can embed that of a literal as it is. Each
 # instruction is its opcode, then its operands; a jump's operand is the place of a UInt32.
 import
-  Alternate, Assertion, Capture, CharClass, Concat, Empty, Literal, Node, parse, PatternError,
-  Repeat
+  Alternate, Assertion, Capture, CharClass, Concat, Empty, LINE_END, LINE_START, Literal, Node,
+  parse, PatternError, Repeat, TEXT_END, TEXT_START
 from './regex_syntax'
 
 export CHAR := 0  # c: the code point c
@@ -23,11 +23,12 @@ export struct Program
 # The UInt32s that a program may take: patterns such as `(a{1000}){1000}` would take more.
 MAX_LENGTH := 1 << 20
 
-# The program of the pattern under the flags (see parse).
-export compile_pattern := (pattern: String, flags = ''): Program | PatternError ->
+# The program of the pattern under the flags (see parse); `reversed`, that of the pattern read from
+# its end, which matches the same texts read backwards, and saves no group.
+export compile_pattern := (pattern: String, flags = '', reversed = false): Program | PatternError ->
   syntax := parse(pattern, flags)
   return syntax if syntax is PatternError
-  emitter := Emitter()
+  emitter := Emitter(reversed)
   try
     emitter.emit_all [SAVE, 0]
     emitter.emit syntax.node
@@ -40,6 +41,8 @@ struct TooLarge: Error
   message := 'pattern too large'
 
 class Emitter
+  args
+    reversed: Bool
   code: Int[] = []
 
   emit_all := (words: Int[]) ->
@@ -57,12 +60,17 @@ class Emitter
     case node
       when Literal then @emit_all([CHAR, node.char.to_int()])
       when CharClass then @emit_class(node.ranges)
-      when Assertion then @emit_all([ASSERT, node.kind])
+      when Assertion then @emit_all([ASSERT, @reversed then mirrored(node.kind) else node.kind])
       when Capture
-        @emit_all [SAVE, 2 * node.index]
-        @emit node.node
-        @emit_all [SAVE, 2 * node.index + 1]
-      when Concat then @emit(item) for item in node.nodes
+        if @reversed
+          @emit node.node
+        else
+          @emit_all [SAVE, 2 * node.index]
+          @emit node.node
+          @emit_all [SAVE, 2 * node.index + 1]
+      when Concat
+        items := @reversed then node.nodes.reversed() else node.nodes
+        @emit item for item in items
       when Alternate then @emit_alternate(node.nodes)
       when Repeat then @emit_repeat(node)
       when Empty then pass
@@ -127,6 +135,15 @@ class Emitter
       hole := @emit_hole()
       @emit_all [after]
       hole
+
+# The assertion of the kind as it reads from the other side: a boundary of a word holds either way.
+mirrored := (kind: Int) ->
+  case kind
+    when TEXT_START then TEXT_END
+    when TEXT_END then TEXT_START
+    when LINE_START then LINE_END
+    when LINE_END then LINE_START
+    else kind
 
 binary_of := (words: Int[]) ->
   var bytes = b''

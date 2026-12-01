@@ -59,7 +59,7 @@ More of [Regex](../reference/types.md#regex), and faster.
 
 ### Order
 
-1. Speed, measured in `bench/`: a literal's groups' names as a constant, where they are now joined by `,` in a `String` that `regex_of_literal` splits; a lazy DFA; and `memchr` for a literal prefix.
+1. Speed, measured in `bench/`: a literal's groups' names, and its reversed program, as constants, where the names are now joined by `,` in a `String` that `regex_of_literal` splits, and the reversed program is compiled from the pattern as the `Regex` is made; the DFAs reading UTF-8, where they now leave a text to the threads once they read a byte beyond ASCII; and `memchr` for a literal prefix.
 2. Scripts, as `\p{Greek}`, from Scripts.txt.
 
 ## What the compiler needs

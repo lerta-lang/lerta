@@ -1,0 +1,296 @@
+# Finds the matches of a program of std/internal/regex_compile.lerta by lazy DFAs over ASCII
+# text, as RE2 does: one reads forwards to where the match ends, one of the reversed program
+# backwards from there to where it starts, and the threads of the Pike VM or of backtracking
+# (std/internal/regex_vm.lerta) are run only to fill the groups, from that start. A text whose
+# bytes beyond ASCII a DFA would read is searched by those threads alone, and so is every text
+# once a DFA's states outgrow its cache.
+import ASSERT, CHAR, CLASS, JUMP, MATCH, Program, SAVE, SPLIT from './regex_compile'
+import
+  LINE_END, LINE_START, NOT_WORD_BOUNDARY, TEXT_END, TEXT_START, WORD_BOUNDARY
+from './regex_syntax'
+import
+  ascii_classes_of, first_bytes_of, is_word, next_start, Searcher, word_at, word_count
+from './regex_vm'
+
+# Searches texts for the program's matches, as Searcher does, which `reversed` is the reversed
+# program of.
+export class Finder
+  args
+    program: Program
+    reversed: Program
+  private
+    searcher := Searcher(@program)
+    forward := Dfa(program: @program, forward: true)
+    backward := Dfa(program: @reversed, forward: false)
+    has_groups := @program.group_count > 0
+
+  # As Searcher's find.
+  find := (text: Binary, from: Int) ->
+    end := @forward.end_of(text, from)
+    return nil if end == NONE
+    return @searcher.find(text, from) if end == GAVE_UP
+    start := @backward.start_of(text, end, from)
+    return @searcher.find(text, from) if start == GAVE_UP
+
+    # The leftmost first match starts there, which no thread before it gets to.
+    return @searcher.find(text, start) if @has_groups
+    [start, end]
+
+# What a search gives for no match, and for none it could make.
+NONE := -1
+GAVE_UP := -2
+
+# The symbols that a state goes on by: an ASCII byte, the edge of the text, and a byte beyond
+# ASCII, read only for the assertions before it.
+END := 128
+BEYOND := 129
+SYMBOLS := 130
+
+# What a state was entered by, which the assertions read: the edge of the text, a `\n`, a byte of
+# `\w`, or another.
+EDGE := 0
+NEWLINE := 1
+WORD := 2
+OTHER := 3
+CONTEXTS := 4
+
+# The state that no match follows, from which no thread goes on.
+DEAD := 0
+
+# The most states a cache keeps, each a row of SYMBOLS words: 1 MiB.
+MAX_STATES := 1000
+
+# A DFA of the program: `forward`, it reads on from a place to find where the leftmost first match
+# from there ends, starting threads at each byte until one matches; otherwise it reads back from a
+# place, the end of a match, to find where the longest match of the program ends, the program
+# reversed, so where that match starts. Each state is the threads waiting for a byte, as the places
+# they go on at, in their order of priority, with its context and, forward, whether a match was
+# found; its transitions are made as they are first taken.
+class Dfa
+  args
+    program: Program
+    forward: Bool
+  private
+    code := @program.code
+    ascii_classes := ascii_classes_of(@code)
+    first_bytes := first_bytes_of(@code)
+
+    # Of each state s, by its number: its threads, as `places[firsts[s]..firsts[s + 1]]`, its
+    # context, and whether a match was found; and the states by their key. The threads lie in one
+    # Int[] rather than in an Int[][], whose items taken out here would keep every program from
+    # borrowing those of its own.
+    places: Int[] = []
+    firsts := [0]
+    contexts: Int[] = []
+    found: Bool[] = []
+    var numbers = Map<String, Int>()
+
+    # For each state and symbol, its entry: the state it goes on to, twice, plus 1 if a match ends
+    # before the symbol, or -1 for one not made yet.
+    table: Int[] = []
+
+    # The start of each context. Forward, they are the states with no thread, made first, from 1.
+    starts: Int[] = []
+
+    # Of a transition being made: the generation in which each place was followed, and in which
+    # each place was added to the next threads, so that each is once; and the places to follow.
+    var generation = 0
+    followed := Array(word_count(@code), -1)
+    added := Array(word_count(@code), -1)
+    pending: Int[] = []
+
+    # Whether the states outgrew the cache, which then holds none, for good: a pattern of so many
+    # states is rare, and making them again and again, search after search, would cost more than
+    # the threads. RE2 empties a full cache and gives up only once that happens too often.
+    var full = false
+
+  init := -> @clear()
+
+  # Forward, the end of the leftmost first match from the place on, NONE, or GAVE_UP.
+  end_of := (text: Binary, from: Int) ->
+    return GAVE_UP if @full
+    var at = from
+    var state = @starts[context_before(text, at)]
+    var end = NONE
+    while true
+      if @is_start(state)
+        moved := next_start(text, at, @first_bytes) else break
+        if moved != at
+          at = moved
+          state = @starts[context_before(text, at)]
+      symbol := at < text.length then symbol_of(text[at]) else END
+      return GAVE_UP if symbol == BEYOND
+      var entry = @table[state * SYMBOLS + symbol]
+      if entry < 0
+        entry = @made(state, symbol)
+        return GAVE_UP if entry < 0
+      end = at if entry & 1 != 0
+      state = entry >> 1
+      break if state == DEAD or at == text.length
+      at += 1
+    end
+
+  # Backward, the start of the longest match that ends at `end` and starts at `from` or after it,
+  # NONE, or GAVE_UP.
+  start_of := (text: Binary, end: Int, from: Int) ->
+    return GAVE_UP if @full
+    var at = end
+    var state = @starts[context_after(text, end)]
+    var start = NONE
+    while true
+      symbol := symbol_before(text, at)
+      return GAVE_UP if symbol == BEYOND and at > from
+      var entry = @table[state * SYMBOLS + symbol]
+      if entry < 0
+        entry = @made(state, symbol)
+        return GAVE_UP if entry < 0
+      start = at if entry & 1 != 0
+      state = entry >> 1
+      break if state == DEAD or at == from
+      at -= 1
+    start
+
+  private
+    # Forward, a state with no thread, where the search passes over the bytes no match starts with.
+    is_start := (state: Int) -> state <= CONTEXTS
+
+    # The transition of the state by the symbol, which was not made, now made, or -1 if the cache
+    # is full, which is then emptied for good. The searches read the table in place, which is the
+    # hot path.
+    made := (state: Int, symbol: Int) ->
+      entry := @transition(state, symbol)
+      if entry < 0
+        @clear()
+        @full = true
+        return -1
+      @table[state * SYMBOLS + symbol] = entry
+      entry
+
+    # Empties the cache, but for the dead state and the starts.
+    clear := ->
+      @places.clear()
+      @firsts.clear()
+      @firsts.push 0
+      @contexts.clear()
+      @found.clear()
+      @numbers = Map()
+      @table.clear()
+      @starts.clear()
+      @add_state [], OTHER, true
+      for context in 0..CONTEXTS
+        @starts.push @state_of(@forward then [] else [0], context, not @forward)!
+
+    # The threads of the state, followed through the places that read nothing, the assertions as
+    # they hold between its context and the symbol, each in their order; forward, after them a
+    # thread from the start, until a match is found, and none after a MATCH, as those have less
+    # priority. Those that read the symbol go on to the next state.
+    transition := (state: Int, symbol: Int) ->
+      @generation += 1
+      context := @contexts[state]
+      was_found := @found[state]
+      roots := [@places[k] for k in @firsts[state]..@firsts[state + 1]]
+      roots.push 0 if @forward and not was_found
+      next: Int[]
+      var matched = false
+      for root in roots
+        @pending.push root
+        until @pending.is_empty()
+          place := @pending.pop()
+          continue if @followed[place] == @generation
+          @followed[place] = @generation
+          case word_at(@code, place)
+            when JUMP then @pending.push(word_at(@code, place + 1))
+            when SPLIT
+              @pending.push word_at(@code, place + 2)
+              @pending.push word_at(@code, place + 1)
+            when SAVE then @pending.push(place + 2)
+            when ASSERT
+              @pending.push place + 2 if holds(word_at(@code, place + 1), context, symbol)
+            when MATCH
+              matched = true
+              if @forward
+                @pending.clear()
+                break
+            when CHAR
+              if symbol < END and symbol == word_at(@code, place + 1)
+                @add next, place + 2
+            when CLASS
+              if symbol < END and @in_ascii_class(place, symbol)
+                @add next, place + 2 + 2 * word_at(@code, place + 1)
+            else pass
+        break if matched and @forward
+      now_found := was_found or matched
+      next_state :=
+        if next.is_empty() and now_found
+          DEAD
+        else
+          @state_of(next, context_of(symbol), now_found) else return -1
+      2 * next_state + (matched then 1 else 0)
+
+    add := (next: Int[], place: Int) ->
+      return if @added[place] == @generation
+      @added[place] = @generation
+      next.push place
+
+    # The number of the state, made if it was not, or nil if the cache is full.
+    state_of := (threads: Int[], context: Int, found: Bool) ->
+      key := "#{context} #{found} #{["#{place}" for place in threads].join(',')}"
+      return number if number := @numbers[key]
+      return nil if @contexts.length == MAX_STATES
+      number := @add_state(threads, context, found)
+      @numbers[key] = number
+      number
+
+    add_state := (threads: Int[], context: Int, found: Bool) ->
+      @places.append threads
+      @firsts.push @places.length
+      @contexts.push context
+      @found.push found
+      @table.push -1 for _ in 0..SYMBOLS
+      @contexts.length - 1
+
+    in_ascii_class := (place: Int, code: Int) ->
+      bit: UInt64 = 1 << (code % 64).to_uint64()!
+      @ascii_classes[2 * place + code / 64] & bit != 0
+
+# Whether the assertion of the kind holds between what the context says came before and the
+# symbol after.
+holds := (kind: Int, context: Int, symbol: Int) ->
+  case kind
+    when TEXT_START then context == EDGE
+    when TEXT_END then symbol == END
+    when LINE_START then context in [EDGE, NEWLINE]
+    when LINE_END then symbol in [END, NEWLINE_BYTE]
+    when WORD_BOUNDARY then (context == WORD) != is_word_symbol(symbol)
+    when NOT_WORD_BOUNDARY then (context == WORD) == is_word_symbol(symbol)
+    else false
+
+NEWLINE_BYTE := 0x0A
+
+context_of := (symbol: Int) ->
+  if symbol == END
+    EDGE
+  else if symbol == NEWLINE_BYTE
+    NEWLINE
+  else
+    is_word_symbol(symbol) then WORD else OTHER
+
+# The context of the place, from the byte before it.
+context_before := (text: Binary, at: Int) -> context_of(symbol_before(text, at))
+
+symbol_before := (text: Binary, at: Int) ->
+  if at > 0
+    symbol_of(text[at - 1])
+  else
+    END
+
+# The context of the place read backwards, from the byte after it.
+context_after := (text: Binary, at: Int) ->
+  if at < text.length
+    context_of(symbol_of(text[at]))
+  else
+    EDGE
+
+symbol_of := (byte: Byte) -> byte < 0x80 then byte.to_int() else BEYOND
+
+is_word_symbol := (symbol: Int) -> symbol < END and is_word(symbol.to_byte()!)
