@@ -28,7 +28,7 @@ import
   emit_slice
 from './emit_values'
 import held_field, read_any_field from './field'
-import branch_values, merge from './case'
+import merge from './merge'
 import
   emit_assume_no_exception, holding, leave_scopes, pop_temporaries, push_temporary
 from './exceptions'
@@ -38,7 +38,7 @@ import
   CellSlot, CodegenLocal, Generator, located_value, SlotLocal, TopLevelGlobal, ValueLocal
 from './generator'
 import emit_interface_read, emit_interface_value from './interface'
-import emit_if_else, IrBuilder from './ir_builder'
+import IrBuilder, phi_incoming from './ir_builder'
 import emit_iter_of from './derived'
 import adapter_kind from '../derive/iters'
 import
@@ -63,8 +63,8 @@ import emit_nan_check from './float'
 import emit_consumed, emit_inlined from './emit_inlined'
 import emit_batch from './emit_batch'
 import
-  inner_of, InterfaceType, is_kind, is_one_of_kinds, IterType, ObjectType, PromiseType, Type,
-  void_type
+  format_type, inner_of, InterfaceType, is_kind, is_one_of_kinds, IterType, ObjectType, PromiseType,
+  Type, void_type
 from '../types'
 
 # The emission of one function: where its variables are, which the generator's scopes hold too, so
@@ -390,16 +390,45 @@ emit_operate := (e: Emitter, operate: Operate) ->
     return apply_integer_operator(g, operator, left_operand, right_operand, left.type, true)
   apply_binary(g, operator, left_operand, right_operand, left.type, operate.checks)
 
+# An `if` whose else is only another `if` of the same type, as a `case` of many arms is lowered to,
+# goes on to that one's test, at its place; the whole chain shares one end block.
 emit_if := (e: Emitter, expression: If) ->
   g := e.g
-  test := emit(e, expression.condition)
-  then_value := -> emit_block(e, expression.then_block)
-  else_value := -> emit_block(e, expression.else_block)
-  { type } := expression
-  if is_kind(type, 'void')
-    emit_if_else g.ir, test, -> then_value(), -> else_value()
-    return ''
-  merge(g, type, branch_values(g, test, then_value, else_value))
+  ir := g.ir
+  end_label := ir.fresh_label('branch.end')
+  incoming: String[]
+  arm := (block: Block) ->
+    value := emit_block(e, block)
+    incoming.push phi_incoming(value, ir.current_block)
+    ir.branch end_label
+  var node = expression
+  while true
+    then_label := ir.fresh_label('branch.then')
+    else_label := ir.fresh_label('branch.else')
+
+    # The `if` of this round, which the closure keeps rather than the var.
+    link := node
+    at e, link.position, ->
+      ir.branch_if emit(e, link.condition), then_label, else_label
+      ''
+    ir.start_block then_label
+    arm node.then_block
+    ir.start_block else_label
+    if next := chained(node)
+      node = next
+    else
+      arm node.else_block
+      break
+  ir.start_block end_label
+  merge(g, expression.type, incoming)
+
+# The `if` that is all of the else of the `if`, of its type, if any.
+chained := (node: If): If? ->
+  { else_block } := node
+  return nil unless else_block.statements.is_empty()
+  next := else_block.value as If?
+  return nil if next == nil or format_type(next.type) != format_type(node.type)
+  next
 
 # The operands, each held while the later ones are evaluated, which `use` reads; they are released
 # after it.

@@ -1,6 +1,6 @@
 # The patterns of a case: values of each kind, several in an arm, nil of an optional subject, types
 # of a union, which narrow the subject in their arms, and values on a subject that is narrowed.
-import describe, run_tests, test from '../lib/test'
+import assert_throws, describe, run_tests, test from '../lib/test'
 
 enum Kind
   A
@@ -56,6 +56,47 @@ describe 'a case with no subject', ->
         when false then false
         else true
     assert flag
+
+  test 'of many arms gives each, past arms that throw, and arms of statements', ->
+    sized := (n: Int) ->
+      case
+        when n < 0 then throw ValueError('negative')
+        when n == 0 then nil
+        when n < 10
+          small := 'small'
+          small
+        when n < 100 then 'medium'
+        else 'large'
+    sizes := [
+      for n in [0, 5, 50, 500]
+        sized(n) else 'none'
+    ]
+    assert sizes == ['none', 'small', 'medium', 'large']
+    assert_throws ValueError('negative'), -> sized(-1)
+
+  test 'of many arms of statements runs the one that holds', ->
+    log: String[]
+    note := (n: Int) ->
+      case
+        when n < 0 then log.push('negative')
+        when n == 0 then log.push('zero')
+        when n < 10 then log.push('small')
+        else log.push('large')
+    note n for n in [-1, 0, 5, 50]
+    assert log == ['negative', 'zero', 'small', 'large']
+
+  test 'of an arm of another type converts its value', ->
+    named := (n: Int): String? ->
+      case
+        when n == 0 then nil
+        when n == 1 then 'one'
+        else
+          n == 2 then 'two' else 'other'
+    names := [
+      for n in [0, 1, 2, 3]
+        named(n) else '-'
+    ]
+    assert names == ['-', 'one', 'two', 'other']
 
 describe 'the values of a case', ->
   test 'are Bytes, Ints and Strings, several in an arm', ->
