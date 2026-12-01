@@ -2,11 +2,10 @@
 # `Sun, 06 Nov 1994 08:49:37 GMT`.
 
 import floor from 'std:math'
-import time from 'std:time'
+import from_utc_time, time, utc_time from 'std:time'
 
-DAYS := ['Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue', 'Wed']
+DAYS := ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 MONTHS := ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-SECONDS_PER_DAY := 86400
 
 # The date of the second that the last response was given in, which the next ones of that second
 # give again: a server writes it in every response, and making it is a fair part of a small one.
@@ -21,27 +20,20 @@ export date_now := ->
     last_date = date_of(second)
   last_date
 
-# The date of the Unix time, in whole seconds, whose day 0 was a Thursday; the date of a year
-# before 0 or after 9999, which has no four digits, is none that time_of reads.
+# The date of the Unix time, in whole seconds; the date of a year before 0 or after 9999, which has
+# no four digits, is none that time_of reads.
 export date_of := (seconds: Int) ->
-  day := floor_div(seconds, SECONDS_PER_DAY)
-  of_day := modulo(seconds, SECONDS_PER_DAY)
-  { year, month, month_day } := civil_date(day)
-  clock := [two_digits(n) for n in [of_day / 3600, of_day / 60 % 60, of_day % 60]].join(':')
-  date := "#{two_digits(month_day)} #{MONTHS[month - 1]} #{year.to_string().pad_start(4, '0')}"
-  "#{DAYS[modulo(day, 7)]}, #{date} #{clock} GMT"
-
-# The quotient rounded down and the remainder that is not negative, as `/` and `%` round toward
-# zero instead, for a time before 1970.
-floor_div := (n: Int, divisor: Int) -> (n - modulo(n, divisor)) / divisor
-modulo := (n: Int, divisor: Int) -> (n % divisor + divisor) % divisor
+  utc := utc_time(seconds.to_float())
+  clock := [two_digits(n) for n in [utc.hour, utc.minute, utc.second.to_int()!]].join(':')
+  date :=
+    "#{two_digits(utc.day)} #{MONTHS[utc.month - 1]} #{utc.year.to_string().pad_start(4, '0')}"
+  "#{DAYS[utc.weekday()]}, #{date} #{clock} GMT"
 
 two_digits := (n: Int) -> n.to_string().pad_start(2, '0')
 
 # The Unix time, in whole seconds, of a date as date_of writes it, or nil for any other text, as the
-# obsolete forms that RFC 9110 also reads, which no client sends now. Neither the day of the week
-# nor the day of the month is checked against the date: 31 Feb is taken as 3 Mar, or 2 Mar in a
-# leap year.
+# obsolete forms that RFC 9110 also reads, which no client sends now, or a day that its month has
+# not. The day of the week is not checked against the date.
 export time_of := (date: String) ->
   parts := date.split(' ')
   return nil if parts.length != 6 or not parts[0].ends_with(',') or parts[5] != 'GMT'
@@ -54,34 +46,6 @@ export time_of := (date: String) ->
   for number at i in numbers
     return nil if number.byte_count() != widths[i] or not number.is_digits()
   values := [number.parse_int()! for number in numbers]
-  month_day := values[0]
-  (hour, minute, second) := (values[2], values[3], values[4])
-  return nil if month_day not in 1..=31 or hour >= 24 or minute >= 60 or second >= 61
-  days := days_since_epoch(values[1], month + 1, month_day)
-  days * SECONDS_PER_DAY + hour * 3600 + minute * 60 + second
-
-# The year, month (1 to 12) and day of the month of the days since 1970-01-01, in the Gregorian
-# calendar (Howard Hinnant's civil_from_days): counted in eras of 400 years from a year that starts
-# in March, so that the leap day ends it.
-civil_date := (days: Int) ->
-  shifted := days + 719468
-  era := floor_div(shifted, 146097)
-  day_of_era := shifted - era * 146097
-  year_of_era := (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365
-  day_of_year := day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
-  shifted_month := (5 * day_of_year + 2) / 153
-  month_day := day_of_year - (153 * shifted_month + 2) / 5 + 1
-  month := shifted_month < 10 then shifted_month + 3 else shifted_month - 9
-  year := year_of_era + era * 400 + (month <= 2 then 1 else 0)
-  { year, month, month_day }
-
-# The days since 1970-01-01 of a date in the Gregorian calendar, the inverse of civil_date
-# (Howard Hinnant's days_from_civil).
-days_since_epoch := (year: Int, month: Int, month_day: Int) ->
-  shifted_year := month <= 2 then year - 1 else year
-  era := floor_div(shifted_year, 400)
-  year_of_era := shifted_year - era * 400
-  shifted_month := month > 2 then month - 3 else month + 9
-  day_of_year := (153 * shifted_month + 2) / 5 + month_day - 1
-  day_of_era := year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year
-  era * 146097 + day_of_era - 719468
+  (day, year, hour, minute, second) := (values[0], values[1], values[2], values[3], values[4])
+  seconds := from_utc_time(year, month + 1, day, hour, minute, second.to_float()) else return nil
+  seconds.to_int()!

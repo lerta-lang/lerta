@@ -48,7 +48,7 @@ A module exports what it marks `export`, and keeps the rest to itself.
 | `std:json` | JSON, encoded from and decoded into typed values |
 | `std:http` | an HTTP server and client |
 | `std:net` | TCP and UDP |
-| `std:time` | clocks and sleeping |
+| `std:time` | clocks, sleeping and the calendar |
 | `std:async` | waiting on several promises |
 | `std:math` | mathematical functions |
 | `std:args` | command-line options, parsed into a struct |

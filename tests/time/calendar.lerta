@@ -1,0 +1,92 @@
+# Times in the calendar of UTC, and back; local time follows TZ, which local_time_tz tests.
+import INFINITY from 'std:math'
+import DateTime, from_local_time, from_utc_time, HOUR, MINUTE, utc_time from 'std:time'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+utc := (year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0) ->
+  DateTime(year, month, day, hour, minute, second, offset: 0)
+
+describe 'utc_time', ->
+  test 'gives the date and time of day', ->
+    assert utc_time(0) == utc(1970, 1, 1)
+    assert utc_time(1767225600.25) == utc(2026, 1, 1, 0, 0, 0.25)
+    assert utc_time(784111777) == utc(1994, 11, 6, 8, 49, 37.0)
+
+  test 'goes down before the epoch', ->
+    assert utc_time(-0.5) == utc(1969, 12, 31, 23, 59, 59.5)
+    assert utc_time(-62167219200) == utc(0, 1, 1)
+
+  test 'gives the next second for a time that rounds up to it', ->
+    assert utc_time(-1.0e-17) == utc(1970, 1, 1)
+    assert utc_time(-86400.25) == utc(1969, 12, 30, 23, 59, 59.75)
+
+  test 'throws for a time that has no Int of seconds', ->
+    for at in [INFINITY, -INFINITY, 1e300]
+      assert_throws ValueError("no date for the time #{at}"), -> utc_time(at)
+
+  test 'gives leap days', ->
+    assert utc_time(951782400) == utc(2000, 2, 29)
+    assert utc_time(1709164800) == utc(2024, 2, 29)
+    assert utc_time(-2203891200) == utc(1900, 3, 1)
+
+describe 'from_utc_time', ->
+  test 'is the inverse of utc_time', ->
+    for at in [0.0, -0.5, 784111777.0, 951782400.0, -62167219200.0, 253402300799.0]
+      t := utc_time(at)
+      assert from_utc_time(t.year, t.month, t.day, t.hour, t.minute, t.second) == at
+
+  test 'takes a leap second as the next minute', ->
+    assert from_utc_time(2016, 12, 31, 23, 59, 60.0) == from_utc_time(2017, 1, 1)
+
+  test 'is nil for a date or time of day that is none', ->
+    assert from_utc_time(2026, 2, 29) == nil
+    assert from_utc_time(1900, 2, 29) == nil
+    assert from_utc_time(2026, 4, 31) == nil
+    assert from_utc_time(2026, 13, 1) == nil
+    assert from_utc_time(2026, 0, 1) == nil
+    assert from_utc_time(2026, 1, 0) == nil
+    assert from_utc_time(2026, 1, 1, 24) == nil
+    assert from_utc_time(2026, 1, 1, 0, 60) == nil
+    assert from_utc_time(2026, 1, 1, 0, 0, 61.0) == nil
+    assert from_utc_time(2026, 1, 1, 0, 0, -0.5) == nil
+    assert from_local_time(2026, 2, 29) == nil
+
+describe 'a DateTime', ->
+  test 'has its weekday from Sunday', ->
+    assert utc(1970, 1, 1).weekday() == 4
+    assert utc(2026, 11, 29).weekday() == 0
+    assert utc(1969, 12, 27).weekday() == 6
+    assert utc(-1, 12, 31).weekday() == 5
+
+  test 'gives its time by its offset', ->
+    assert utc(1970, 1, 1, 9).time() == 9.0 * HOUR.to_float()
+    nine := utc(1970, 1, 1, 9)
+    assert DateTime(nine..., offset: 9 * HOUR).time() == 0
+    assert utc(1969, 12, 31, 23, 59, 59.5).time() == -0.5
+    assert DateTime(nine..., offset: -5 * HOUR).time() == 14.0 * HOUR.to_float()
+
+  test 'adds days across months and years', ->
+    assert utc(2026, 12, 31, 10, 30).add_day(1) == utc(2027, 1, 1, 10, 30)
+    assert utc(2024, 2, 28).add_day(1) == utc(2024, 2, 29)
+    assert utc(2026, 3, 1).add_day(-1) == utc(2026, 2, 28)
+    assert utc(1970, 1, 1).add_day(-366) == utc(1968, 12, 31)
+
+  test 'adds months, to the last day of a shorter one', ->
+    assert utc(2026, 1, 31).add_month(1) == utc(2026, 2, 28)
+    assert utc(2024, 1, 31).add_month(1) == utc(2024, 2, 29)
+    assert utc(2026, 11, 15).add_month(2) == utc(2027, 1, 15)
+    assert utc(2026, 1, 15).add_month(-13) == utc(2024, 12, 15)
+    assert utc(2024, 3, 31).add_month(-1) == utc(2024, 2, 29)
+    assert utc(2026, 3, 31, 0, 5).add_month(1) == utc(2026, 4, 30, 0, 5)
+
+  test 'keeps its offset', ->
+    last_day := utc(2026, 1, 31)
+    tokyo := DateTime(last_day..., offset: 9 * HOUR)
+    assert tokyo.add_day(1).offset == 9 * HOUR
+    assert tokyo.add_month(1).offset == 9 * HOUR
+
+test 'a minute and an hour are in seconds', ->
+  assert MINUTE == 60
+  assert HOUR == 3600
+
+await run_tests()

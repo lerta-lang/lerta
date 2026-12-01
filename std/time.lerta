@@ -26,3 +26,132 @@ export utc_offset := (at: Float = time()) ->
   offset := lerta_utc_offset(seconds)
   throw out_of_range if offset == INT_MIN
   offset
+
+## The seconds of a minute and of an hour, for times that pass. A day is not one: local days of
+## summer time's changes are shorter or longer, which add_day keeps to.
+export MINUTE := 60
+export HOUR := 3600
+
+SECONDS_PER_DAY := 86400
+
+## A time in the calendar: its date, its time of day, and the seconds that the time of day is ahead
+## of UTC, as local_time and utc_time give them.
+export struct DateTime
+  year: Int
+  month: Int
+  day: Int
+  hour: Int
+  minute: Int
+  second: Float
+  offset: Int
+
+  ## The day of the week, 0 for Sunday to 6 for Saturday.
+  # 1970-01-01 was a Thursday.
+  weekday := -> modulo(days_since_epoch(@year, @month, @day) + 4, 7)
+
+  ## The seconds since the Unix epoch, as `time` gives them.
+  time := ->
+    seconds_of_date(@year, @month, @day) +
+      (@hour * HOUR + @minute * MINUTE - @offset).to_float() +
+      @second
+
+  ## The date some days later, or earlier for a negative count, at the same time of day and offset.
+  add_day := (count: Int) ->
+    { year, month, month_day } := civil_date(days_since_epoch(@year, @month, @day) + count)
+    DateTime(@..., year, month, day: month_day)
+
+  ## The date some months later, or earlier, at the same time of day and offset: on the last day of
+  ## the month if it has not the day, as 2026-01-31 one month later is 2026-02-28.
+  add_month := (count: Int) ->
+    months := @year * 12 + @month - 1 + count
+    year := floor_div(months, 12)
+    month := modulo(months, 12) + 1
+    DateTime(@..., year, month, day: min(@day, days_in_month(year, month)))
+
+## The time in local time, as utc_offset tells it.
+export local_time := (at: Float = time()) ->
+  offset := utc_offset(at)
+  calendar_time(at + offset.to_float(), offset)
+
+## The time in UTC.
+export utc_time := (at: Float = time()) -> calendar_time(at, 0)
+
+## The seconds since the Unix epoch of a time in UTC, or nil for a date or a time of day that is
+## none. A second of 60, a leap second, is taken as the first of the next minute.
+export from_utc_time := (year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0) ->
+  return nil if month not in 1..=12 or day not in 1..=days_in_month(year, month)
+  return nil if hour not in 0..24 or minute not in 0..60 or second not in 0.0..61.0
+  seconds_of_date(year, month, day) + (hour * HOUR + minute * MINUTE).to_float() + second
+
+## The seconds since the Unix epoch of a time in local time, or nil as from_utc_time gives it. Of a
+## time that summer time's end makes twice, the first; of one that its start skips, the time as
+## many seconds later as it skips.
+# The offsets a day before and after hold on either side of a change, as zones change at most once
+# within a day but in rare history, as Samoa's skipped day.
+export from_local_time := (year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0) ->
+  as_utc := from_utc_time(year, month, day, hour, minute, second) else return nil
+  before := utc_offset(as_utc - SECONDS_PER_DAY.to_float())
+  after := utc_offset(as_utc + SECONDS_PER_DAY.to_float())
+  holds := (offset: Int) -> utc_offset(as_utc - offset.to_float()) == offset
+  times := [as_utc - offset.to_float() for offset in [before, after] when holds(offset)]
+
+  # Of a skipped time, the offset before reads it as after the change.
+  times.min() else as_utc - before.to_float()
+
+# The calendar time of seconds since the epoch, shifted by the offset already.
+calendar_time := (shifted: Float, offset: Int) ->
+  floored := floor(shifted)
+  whole :=
+    floored.to_int() else throw ValueError("no date for the time #{shifted - offset.to_float()}")
+
+  # The fraction of a time just below a whole second rounds to 1, which is the next second's 0.
+  rounds_up := shifted - floored == 1.0
+  seconds := rounds_up then whole + 1 else whole
+  fraction := rounds_up then 0.0 else shifted - floored
+  of_day := modulo(seconds, SECONDS_PER_DAY)
+  { year, month, month_day } := civil_date(floor_div(seconds, SECONDS_PER_DAY))
+  hour := of_day / HOUR
+  minute := of_day / MINUTE % 60
+  second := (of_day % MINUTE).to_float() + fraction
+  DateTime(year, month, hour, minute, second, offset, day: month_day)
+
+seconds_of_date := (year: Int, month: Int, day: Int) ->
+  (days_since_epoch(year, month, day) * SECONDS_PER_DAY).to_float()
+
+days_in_month := (year: Int, month: Int) ->
+  if month == 2
+    is_leap(year) then 29 else 28
+  else
+    31 - (month - 1) % 7 % 2
+is_leap := (year: Int) -> year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+
+# The quotient rounded down and the remainder that is not negative, as `/` and `%` round toward
+# zero instead, for a time before 1970.
+floor_div := (n: Int, divisor: Int) -> (n - modulo(n, divisor)) / divisor
+modulo := (n: Int, divisor: Int) -> (n % divisor + divisor) % divisor
+
+# The year, month (1 to 12) and day of the month of the days since 1970-01-01, in the Gregorian
+# calendar (Howard Hinnant's civil_from_days): counted in eras of 400 years from a year that starts
+# in March, so that the leap day ends it.
+civil_date := (days: Int) ->
+  shifted := days + 719468
+  era := floor_div(shifted, 146097)
+  day_of_era := shifted - era * 146097
+  year_of_era := (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365
+  day_of_year := day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
+  shifted_month := (5 * day_of_year + 2) / 153
+  month_day := day_of_year - (153 * shifted_month + 2) / 5 + 1
+  month := shifted_month < 10 then shifted_month + 3 else shifted_month - 9
+  year := year_of_era + era * 400 + (month <= 2 then 1 else 0)
+  { year, month, month_day }
+
+# The days since 1970-01-01 of a date in the Gregorian calendar, the inverse of civil_date
+# (Howard Hinnant's days_from_civil).
+days_since_epoch := (year: Int, month: Int, month_day: Int) ->
+  shifted_year := month <= 2 then year - 1 else year
+  era := floor_div(shifted_year, 400)
+  year_of_era := shifted_year - era * 400
+  shifted_month := month > 2 then month - 3 else month + 9
+  day_of_year := (153 * shifted_month + 2) / 5 + month_day - 1
+  day_of_era := year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year
+  era * 146097 + day_of_era - 719468

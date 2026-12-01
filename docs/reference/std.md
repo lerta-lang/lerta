@@ -931,6 +931,12 @@ print "#{name}: #{scanner.rest()}"
 | `time(): Float` | The seconds since the Unix epoch, 1970-01-01T00:00:00Z, with their fraction, as the system's clock tells them. It may go back if the clock is set back. |
 | `monotonic(): Float` | The seconds, with their fraction, since a time that is not specified, as a clock that only goes forward tells them, which a setting of the system's clock does not move: what a time that has passed is measured by. |
 | `utc_offset(at: Float = time()): Int` | The seconds that local time is ahead of UTC at a time, given as `time` gives it (below). |
+| `local_time(at: Float = time()): DateTime` | The time in the calendar of local time, with its offset, as `utc_offset` gives it (below). |
+| `utc_time(at: Float = time()): DateTime` | The time in the calendar of UTC, with an offset of 0. |
+| `from_local_time(year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0): Float?` | The time, as `time` gives it, of a date and time of day in local time (below). |
+| `from_utc_time(year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0): Float?` | Likewise, of one in UTC. |
+| `DateTime` | A time in the Gregorian calendar (below). |
+| `MINUTE`, `HOUR` | `60` and `3600`, the seconds of a minute and an hour. A day has no constant, as a local one may have 23 or 25 hours: `add_day` moves by days. |
 
 ### utc_offset
 
@@ -940,3 +946,24 @@ print "#{name}: #{scanner.rest()}"
 - The offset is that of the time: one of summer time where it is in use, as New York's `-14400` in July and `-18000` in January.
 - The time is taken to the whole second that holds it, rounded down.
 - Throws a `ValueError`, `no UTC offset for the time <at>`, for a time that the system cannot convert: an infinity, or one too far from the epoch. On Windows, that is any time before 1970 or after 3000.
+
+### DateTime
+
+A struct of the fields `year`, `month`, from 1 for January to 12, `day`, from 1, `hour`, `minute`, `second: Float`, with its fraction, and `offset`, the seconds that its time of day is ahead of UTC.
+
+| Method | |
+|---|---|
+| `weekday(): Int` | The day of the week, from 0 for Sunday to 6 for Saturday. |
+| `time(): Float` | The time, as `time` gives it, that the fields and the offset tell. |
+| `add_day(count: Int): DateTime` | The date that many days later, or earlier for a negative count. |
+| `add_month(count: Int): DateTime` | The date that many months later, or earlier: on the last day of the month if it has not the day, as 2026-01-31 one month later is 2026-02-28. |
+
+- `add_day` and `add_month` keep the time of day and the offset, which then may not be the local one of the new date, where summer time starts or ends between them. `from_local_time` gives the time of the new date: `from_local_time(d.year, d.month, d.day, d.hour, d.minute, d.second)`.
+- `local_time` and `utc_time` throw a `ValueError`, `no date for the time <at>`, for a time that has no `Int` of seconds, and `local_time` that of `utc_offset` for one that it cannot convert.
+
+### from_local_time and from_utc_time
+
+- Each is nil for a date that is none, as 2026-02-29, or a time of day out of range: an hour from 0 to 23, a minute from 0 to 59 and a second from 0 to below 61 are taken. A second of 60, a leap second, is the first of the next minute.
+- Of a local time that the end of summer time makes twice, `from_local_time` gives the first: New York's 2026-11-01 01:30 is that of summer time, `-14400`. Of one that the start of summer time skips, it gives the time as much later as is skipped: New York's 2026-03-08 02:30 is 03:30 of summer time. Both are as in JavaScript.
+- `from_local_time` reads the offsets a day before and after the time, and throws as `utc_offset` does if the system cannot convert one: on Windows, for a time within a day of 1970 or 3000 too.
+- A date so far from 1970 that its seconds pass what an `Int` holds, is an [overflow](types.md#int) for these and for `add_day` and `add_month`, as any arithmetic of `Int`s past that is.
