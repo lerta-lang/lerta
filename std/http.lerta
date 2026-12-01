@@ -3,7 +3,7 @@
 
 import Signal, spawn from 'std:async'
 import Reader from 'std:io'
-import Listener, listen_tcp, Socket from 'std:net'
+import Listener, listen_tcp, listen_tls, Socket from 'std:net'
 import address_text from './internal/handle'
 import CHUNK_SIZE from './internal/http_chunks'
 import Connection from './internal/http_connection'
@@ -70,11 +70,20 @@ export class Server
 export serve := (handler: (Request) -> Promise<Response>, options: ServerOptions) ->
   check_options options
   { host } := options
-  listener := listen_tcp(host, options.port)
+  listener := listener_of(options)
   address := address_text(host, listener.port)
   server := Server(listener, handler, options, address)
   spawn accept_all(server)
   server
+
+# TLS's with both the certificates and the key, TCP's with neither.
+listener_of := (options: ServerOptions) ->
+  { host, port } := options
+  if certificates := options.certificates
+    key := options.key else throw ValueError('certificates without a key')
+    return listen_tls(host, certificates: certificates, key: key, port: port)
+  throw ValueError('a key without certificates') if options.key
+  listen_tcp(host, port)
 
 check_options := (options: ServerOptions) ->
   limits :=

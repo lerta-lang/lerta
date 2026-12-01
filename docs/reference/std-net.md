@@ -26,7 +26,7 @@ print (await response.text())!
 | `Headers` | A class of `fields: (String, String)[]`, each name in lower case with its value, and the methods below. |
 
 - **Request.**
-  - Its `url` is the target in absolute form as it is, or else `http://` with the `Host` field and the target.
+  - Its `url` is the target in absolute form as it is, or else `http://`, or `https://` for a server over TLS, with the `Host` field and the target.
   - In place of a `Host` that an HTTP/1.0 request leaves out, it takes the host that `serve` was given and the port, an IPv6 address in brackets: `http://0.0.0.0:8080/` for a server that listens at every address.
   - Its `body` is a `Reader` in a request that the server gives the handler.
 - **Response.** Its `body` is a `Reader` in a response that `fetch` gives.
@@ -56,7 +56,7 @@ print (await response.text())!
 
 | Name | |
 |---|---|
-| `serve(handler: (Request) -> Promise<Response>, options: ServerOptions): Server` | Listens at once, as `listen_tcp` does, and serves each connection until the server is closed. The options are named arguments: `serve(handle, port: 8080)`. |
+| `serve(handler: (Request) -> Promise<Response>, options: ServerOptions): Server` | Listens at once, as `listen_tcp` does, or `listen_tls` with `certificates` and `key`, and serves each connection until the server is closed. The options are named arguments: `serve(handle, port: 8080)`. |
 | `ServerOptions` | A struct of the options below. |
 | `Server` | A class of `port: Int`, the port it listens at, and `close(): Promise` (below). |
 
@@ -72,11 +72,12 @@ print (await response.text())!
 | `head_timeout = 30.0` | Seconds until the rest of its head has come. After them it answers 408. |
 | `body_timeout = 30.0` | Seconds for each chunk of its body, which for a body in chunks includes the lines read before it, as the trailer. After them the handler's read fails with an `IOError`, `a body timed out`. |
 | `write_timeout = 30.0` | Seconds until the client takes each part of a response, of at most 128 KiB, or a `100 Continue`. After them the connection ends, as after a response (see [closing](#connections)); a `100 Continue` sent as the handler reads the body fails that read, with an `IOError`, `a write timed out`. |
+| `certificates: String?`, `key: String?` | The chain of certificates and the private key in PEM, as `listen_tls` of [std:net](#tls) takes them, with which the server serves over TLS; without them, over TCP. A connection's handshake goes on as it waits for its first request line, within `idle_timeout`, and one that fails ends the connection, as a client that has gone does. |
 | `max_connections = 100` | The connections served at once. Past them, the next one waits, accepted, for one to end, and those after it wait in the system, as do those that come faster than they are accepted. A connection keeps its place while it waits for its next request, for up to `idle_timeout`, and while it lingers after its last, for up to 2 seconds. |
 
 - A body beyond `max_body` is answered 413 before the body is read.
 - For a body in chunks, the handler's read fails with an `IOError`, `a body too large`, once its data goes beyond `max_body`, or once its lines go beyond it and 64 KiB more together: the sizes, the line end after each chunk and the trailer, each counted with CR LF.
-- A negative option throws a `ValueError`, `a negative <name>: <value>`, as `serve` starts, and a `max_connections` below 1 one of `max_connections below 1: <value>`.
+- A negative option throws a `ValueError`, `a negative <name>: <value>`, as `serve` starts, and a `max_connections` below 1 one of `max_connections below 1: <value>`. So do `certificates` without `key`, `certificates without a key`, `key` without `certificates`, `a key without certificates`, and certificates or a key that `listen_tls` refuses.
 - `max_connections` keeps the server within the system's limit of open files only if the files of a connection, times `max_connections`, plus those of the rest of the program, stay below it. A connection holds its socket and the files that the handler opens, as the one that `serve_files` sends or the connections of `fetch`.
   - Why 100: a connection of `serve_files` holds two files, and a process may open 256 by default on macOS.
 - `write_timeout` bounds each part, not the whole response: a client that takes each part within it keeps its connection, however long the whole takes, and `max_connections` bounds such connections.
@@ -308,7 +309,7 @@ print await socket.reader.read_line() else 'end'
   - It throws an `IOError`, `no trusted certificates on the system`, where none of those files is there.
 - **The server's handshake** starts as `accept` gives the socket, without holding up the next accept, and its reads and writes wait for it. A failed one, as with a client that does not trust the certificate, fails each read and write with what Mbed TLS tells.
 - **Certificates and keys** that do not parse throw a `ValueError`: `no certificate in the trusted certificates`, `not a certificate chain in PEM`, `not a private key in PEM, or not one of the certificate`, or `a NUL byte in the certificates` or `the key`.
-- **The end.** `end()` tells the peer that nothing more is sent before it ends the writing side, and a read gives nil once the peer has told so. The end of the TCP connection without it is an end too: a protocol over it that knows its lengths, as HTTP does, tells one cut short.
+- **The end.** `end()` tells the peer that nothing more is sent before it ends the writing side, and a read gives nil once the peer has told so. Before the handshake is done, `end()` ends the writing side alone, without waiting for it, which fails the handshake, and the writes that wait for it. The end of the TCP connection without it is an end too: a protocol over it that knows its lengths, as HTTP does, tells one cut short.
 - **Failures** of reads and writes are those of TCP, or what Mbed TLS tells of what the peer sent, as of a TLS 1.3 key update, which Mbed TLS does not take; a close, cancels and the lifetime are as of a TCP `Socket`.
 
 ### UDP

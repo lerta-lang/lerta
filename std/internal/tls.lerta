@@ -188,21 +188,15 @@ export write_tls := (session: TlsSession, data: Binary) ->
   lerta_tls_write session.pointer, data
   await session.send()
 
-# Tells the peer that nothing more is sent, once the handshake is done, and ends the stream's
-# writing side; after a failed handshake, only ends it.
+# Tells the peer that nothing more is sent, after the handshake, and ends the stream's writing side.
+# Before the handshake is done, it ends the stream alone, which fails the handshake: waiting for it
+# would wait for as long as a peer that sends nothing, as a server's end of a connection that has
+# timed out.
 export end_tls := (session: TlsSession) ->
-  if await shook_hands(session)
+  if session.handshaken
     lerta_tls_close_notify session.pointer
     await session.send()
   end_handle session.handle
-
-# Whether the handshake, awaited, has been done rather than failed.
-shook_hands := (session: TlsSession) ->
-  try
-    await session.handshake()
-    true
-  catch _: IOError
-    false
 
 export close_tls := (session: TlsSession) -> close_handle session.handle
 

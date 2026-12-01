@@ -13,7 +13,8 @@ import ascii_lower, Headers, is_token, keeps_alive, Request, without_ows from '.
 ## a request: the bytes of its request line or of a field, its fields, and the bytes of its body;
 ## the seconds before the request line of a request comes, before the rest of its head does, and
 ## before each chunk of its body does; the seconds before the client takes each part of a
-## response; and the connections it serves at once, past which it waits to accept another.
+## response; and the connections it serves at once, past which it waits to accept another. With
+## `certificates` and `key`, in PEM, as `listen_tls` of std:net takes them, it serves over TLS.
 export struct ServerOptions
   host := '127.0.0.1'
   port := 0
@@ -25,6 +26,8 @@ export struct ServerOptions
   body_timeout := 30.0
   write_timeout := 30.0
   max_connections := 100
+  certificates: String?
+  key: String?
 
 export struct Incoming
   request: Request
@@ -78,7 +81,8 @@ export read_rest_of_request := (
   expects := ascii_lower(headers.get('expect') else '') == '100-continue'
   body.continue_on = connection if expects and version == 'HTTP/1.1' and (chunked or length > 0)
 
-  url := url_of(host, target) else throw bad_request()
+  scheme := options.certificates then 'https' else 'http'
+  url := url_of(scheme, host, target) else throw bad_request()
   request := Request(method, url, headers, body: Reader(-> await body.next()))
   Incoming(request, body, keep_alive: keeps_alive(version, headers), chunked: version == 'HTTP/1.1')
 
@@ -165,12 +169,12 @@ is_visible := (text: String) ->
 
 NOT_IN_HOST := '/\?#@'
 
-# A target in absolute form is the URL itself, and one in origin form a path on the host; nil for
-# another, as `*`.
-url_of := (host: String, target: String) ->
+# A target in absolute form is the URL itself, and one in origin form a path on the host, of the
+# scheme that the server serves; nil for another, as `*`.
+url_of := (scheme: String, host: String, target: String) ->
   lower := ascii_lower(target)
   return target if lower.starts_with('http://') or lower.starts_with('https://')
-  target.starts_with('/') then "http://#{host}#{target}"
+  target.starts_with('/') then "#{scheme}://#{host}#{target}"
 
 # The chunks of a body, each read within `seconds`, which for a chunked body bounds the lines read
 # before a chunk too, as the trailer. A read that fails leaves the place in the body unknown, so the

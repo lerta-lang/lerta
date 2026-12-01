@@ -20,7 +20,7 @@ import './data/rsa.key' as RSA_KEY: String
 import './data/rsa.pem' as RSA: String
 import spawn from 'std:async'
 import sleep from 'std:time'
-import Client from 'std:http'
+import Client, Request, Response, serve from 'std:http'
 import connect_tcp, connect_tls, listen_tcp, listen_tls, Socket from 'std:net'
 import assert_rejects, assert_throws, describe, run_tests, test from '../lib/test'
 
@@ -204,15 +204,18 @@ describe 'a server', ->
     await client.write("after\n")
     assert await next.reader.read_line() else 'end' == 'after'
 
-  # Its end waits for the handshake, after which the client reads it as the end.
-  test 'ends a connection whose handshake has not been done', ->
+  # Its end does not wait for the handshake, which the client then fails, and so does the write that
+  # waits for it.
+  test 'ends a connection whose handshake has not been done, which fails it', ->
     listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
     connecting := connect_tls('127.0.0.1', listener.port, trusted: LOCALHOST)
     server := await listener.accept()
-    ending := server.end()
-    client := await connecting
-    await ending
-    assert await client.reader.read_line() else 'end' == 'end'
+    writing := server.write('lost')
+    await server.end()
+    assert await failure(-> await writing, listener.port) != 'no failure'
+    assert
+      await failure(-> await connecting, listener.port) ==
+        'cannot connect to 127.0.0.1:PORT by TLS: the connection ended during the TLS handshake'
 
   test 'reads and writes at once while its handshake is under way', ->
     listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
@@ -312,5 +315,62 @@ describe 'fetch', ->
     accepting := listener.accept()
     assert await failure(-> await fetching, port) == UNTRUSTED
     await accepting
+
+# Answers with the URL of the request.
+answer_url := (request: Request) -> Response(body: request.url)
+
+describe 'serve', ->
+  # The second fetch goes on the connection that the first left kept.
+  test 'serves over TLS, its URLs https ones, on connections kept alive', ->
+    server := serve(answer_url, certificates: LOCALHOST, key: LOCALHOST_KEY)
+    client := Client(trusted: LOCALHOST)
+    origin := "https://localhost:#{server.port}"
+    for path in ['/first', '/second']
+      response := await client.fetch("#{origin}#{path}")
+      assert await response.text() else '' == "#{origin}#{path}"
+    assert client.idle[origin]!.length == 1
+    client.close()
+    await server.close()
+
+  test 'serves the next connection after a handshake that fails', ->
+    server := serve(answer_url, certificates: LOCALHOST, key: LOCALHOST_KEY)
+    url := "https://127.0.0.1:#{server.port}/"
+    untrusting := Client(trusted: OTHER)
+    assert await failure(-> await untrusting.fetch(url), server.port) == UNTRUSTED
+    client := Client(trusted: LOCALHOST)
+    assert await (await client.fetch(url)).text() else '' == url
+    client.close()
+    await server.close()
+
+  # Of a request without Host, of HTTP/1.0, the server's address; one in absolute form, as it is.
+  test 'gives the URL of a request without Host, or in absolute form', ->
+    server := serve(answer_url, certificates: LOCALHOST, key: LOCALHOST_KEY)
+    { port } := server
+    for (request_line, url) in [
+      ('GET /old HTTP/1.0', "https://127.0.0.1:#{port}/old")
+      ('GET http://example.com/as-is HTTP/1.0', 'http://example.com/as-is')
+    ]
+      socket := await connect_tls('127.0.0.1', port, trusted: LOCALHOST)
+      await socket.write("#{request_line}\r\n\r\n")
+      var response = ''
+      response += chunk.text()! while chunk := await socket.reader.read(65536)
+      assert response.ends_with("\r\n\r\n#{url}")
+    await server.close()
+
+  # Its first read, which waits for the handshake, waits for the request line within idle_timeout.
+  test 'closes a connection that does not send its handshake in idle_timeout', ->
+    server := serve(answer_url, certificates: LOCALHOST, key: LOCALHOST_KEY, idle_timeout: 0.1)
+    silent := await connect_tcp('127.0.0.1', server.port)
+    assert await silent.reader.read(65536) == nil
+    await server.close()
+
+  test 'throws a ValueError for certificates or a key alone, or ones that do not parse', ->
+    assert_throws ValueError('certificates without a key'), ->
+      serve(answer_url, certificates: LOCALHOST)
+    assert_throws ValueError('a key without certificates'), -> serve(answer_url, key: LOCALHOST_KEY)
+    assert_throws ValueError('not a private key in PEM, or not one of the certificate'), ->
+      serve(answer_url, certificates: LOCALHOST, key: OTHER_KEY)
+    assert_throws ValueError('not a certificate chain in PEM'), ->
+      serve(answer_url, certificates: 'not PEM', key: LOCALHOST_KEY)
 
 await run_tests()
