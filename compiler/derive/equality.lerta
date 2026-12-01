@@ -1,0 +1,169 @@
+# `==` of the values of a struct, a tuple, an anonymous struct, an optional type or a union that
+# compares by its contents, and their hashes as map keys, as Core: a function of each type, which
+# compares or hashes each part by its `equals` or `hash`, so that a part of the type itself is
+# reached by a recursive call.
+import BuiltinMember, BuiltinMethod from '../checker/builtins'
+import compares_by_contents, has_own_hash, own_equality from '../checker/equality'
+import part_types from '../checker/object_types'
+import ProgramWide from '../checker/shared'
+import is_value_type, without_nil from '../checker/value_layout'
+import
+  Block, BuiltinCallee, Call, Constant, Expr, Field, Function, Holds, If, Operate, Present, Read,
+  Unary, Var
+from '../core/core'
+import part_names from './parts'
+import
+  bool_type, FunctionType, int_type, is_composite, is_identity_type, is_reference_type, ObjectType,
+  OptionalType, Type, UnionType
+from '../types'
+
+# Whether values of the type compare by a function of this module, rather than by their own method,
+# as the same object, or as builtin types do.
+export equals_by_parts := (program: ProgramWide, type: Type) ->
+  return false if own_equality(program, type) != nil or is_identity(program, type)
+  has_parts(type)
+
+# Whether values of the type hash by a function of this module, rather than by their own hash, as
+# the same object, or as builtin types do.
+export hashes_by_parts := (program: ProgramWide, type: Type) ->
+  return false if type is ObjectType and has_own_hash(program, type)
+  not is_identity(program, type) and has_parts(type)
+
+has_parts := (type: Type) -> is_composite(type) or type is OptionalType | UnionType
+
+# Whether values of the type compare as the same object: a class, or a union of classes, none of
+# which compares by its contents.
+export is_identity := (program: ProgramWide, type: Type) ->
+  is_identity_type(type) and not compares_by_contents(program, type)
+
+# `(value, other) -> Bool`. The same object is equal to itself at once, which also ends `s == s` for
+# a value that holds itself through an array (see docs/reference/objects.md#equality-and-order).
+export equals_function := (program: ProgramWide, type: Type) ->
+  value := Var(type, name: 'value')
+  other := Var(type, name: 'other')
+  compared := equality(program, type, value, other)
+  result :=
+    if is_reference(program, type)
+      same := compare('==', address(value), address(other))
+      choose(same, boolean(true), compared)
+    else
+      compared
+  function_of([value, other], bool_type, result)
+
+# `(value) -> Int`.
+export hash_function := (program: ProgramWide, type: Type) ->
+  value := Var(type, name: 'value')
+  function_of([value], int_type, hashing(program, type, value))
+
+# Both nil, or both present and equal; members of the same type, compared as that member compares;
+# or every part equal: each part is compared, without a branch between them, which would cost more
+# than a comparison.
+equality := (program: ProgramWide, type: Type, value: Var, other: Var): Expr ->
+  case type
+    when OptionalType
+      (value_present, other_present) := (present(value), present(other))
+      inner := type.inner
+      both_equal := equals(read_as(value, inner), read_as(other, inner))
+      choose(
+        value_present
+        choose(other_present, both_equal, boolean(false))
+        negation(other_present)
+      )
+    when UnionType
+      of_member := (member: Type) ->
+        tested := Holds(value: read(other), tested: member, type: bool_type)
+        choose(tested, equals(read_as(value, member), read_as(other, member)), boolean(false))
+      dispatch(value, type.members, of_member)
+    else
+      names := part_names(program, type)
+      part_equals := [
+        for part at i in part_types(program, type, nil)
+          equals(field(value, names[i], part), field(other, names[i], part))
+      ]
+      part_equals.fold(boolean(true), (all, each) -> operate('&', all, each, bool_type))
+
+# The hash of nil is 0; a member's is that member's; the parts' are combined in order from 17.
+hashing := (program: ProgramWide, type: Type, value: Var): Expr ->
+  case type
+    when OptionalType then choose(present(value), hash(read_as(value, type.inner)), integer(0))
+    when UnionType then dispatch(value, type.members, (member) -> hash(read_as(value, member)))
+    else
+      names := part_names(program, type)
+      parts := [
+        for part at i in part_types(program, type, nil)
+          hash(field(value, names[i], part))
+      ]
+      parts.fold(integer(17), (all, each) -> call(HASH_COMBINE, 'combine', [all, each], int_type))
+
+# What `of_member` gives for the member of the union that the value is: each member but the last is
+# tested in turn.
+dispatch := (value: Var, members: Type[], of_member: (Type) -> Expr): Expr ->
+  last := members.last()!
+  members
+    .all_but_last()
+    .reversed()
+    .fold(of_member(last), (otherwise, member) ->
+      choose(
+        Holds(value: read(value), tested: member, type: bool_type)
+        of_member(member)
+        otherwise
+      )
+    )
+
+# Whether values of the type are references to objects, which may be the same one.
+is_reference := (program: ProgramWide, type: Type) ->
+  is_reference_type(type) and not is_value_type(program, without_nil(type))
+
+function_of := (params: Var[], result: Type, value: Expr) ->
+  Function(
+    params
+    type: { result, params: [param.type for param in params] }
+    this: nil
+    captures: []
+    itself: nil
+    body: Block(value, statements: [])
+    settles: false
+    yields: false
+    held_this: nil
+  )
+
+equals := (left: Expr, right: Expr) -> call(EQUALS, 'equals', [left, right], bool_type)
+
+hash := (value: Expr) -> call(HASH, 'hash', [value], int_type)
+
+address := (value: Var) -> call(OBJECT_ADDRESS, 'address', [read(value)], int_type)
+
+# A call of the builtin method, whose object is the first argument.
+call := (member: BuiltinMember, name: String, arguments: Expr[], result: Type): Expr ->
+  type := FunctionType(result, params: [argument.type for argument in arguments[1..]])
+  method := BuiltinMethod(member, type, parts: nil)
+  Call(arguments, callee: BuiltinCallee(name, type, source: method), type: result)
+
+field := (value: Var, name: String, type: Type) ->
+  Field(name, type, object: read(value), declared: type)
+
+present := (value: Var) -> Present(value: read(value), type: bool_type)
+
+choose := (condition: Expr, chosen: Expr, otherwise: Expr): Expr ->
+  If(
+    condition
+    then_block: Block(statements: [], value: chosen)
+    else_block: Block(statements: [], value: otherwise)
+    type: chosen.type
+  )
+
+negation := (value: Expr) -> Unary(operator: 'not', operand: value, type: bool_type)
+
+compare := (operator: String, left: Expr, right: Expr) -> operate(operator, left, right, bool_type)
+
+operate := (operator: String, left: Expr, right: Expr, type: Type): Expr ->
+  Operate(operator, left, right, type)
+
+read := (variable: Var): Expr -> Read(variable, type: variable.type)
+
+# The variable's value, narrowed to the type: without nil, or as a member of its union.
+read_as := (variable: Var, type: Type): Expr -> Read(variable, type)
+
+boolean := (value: Bool): Expr -> Constant(text: "#{value}", type: bool_type)
+
+integer := (value: Int): Expr -> Constant(text: "#{value}", type: int_type)

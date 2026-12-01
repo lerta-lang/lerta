@@ -1,214 +1,121 @@
 # `==` of values that compare by their contents (see checker/equality), and their hashes as map
-# keys: a function for each type, defined at its first use, which borrows its operands. A part of
-# such a value compares as `==` compares it: by value, by its bytes, or as the same object.
-# Numbers compare here too, giving an Ordering, as their builtin compare.
-import compares_by_contents, has_own_hash, own_equality from '../checker/equality'
-import part_types from '../checker/object_types'
-import ProgramWide from '../checker/shared'
+# keys. A value compares by value, by its bytes, as the same object, by its own method, by the
+# runtime for an array or a map, or by a function of its type, defined at its first use, made as
+# Core of its parts (see derive/equality), which borrows its operands. Numbers compare here too,
+# giving an Ordering, as their builtin compare.
+import has_own_hash, own_equality from '../checker/equality'
+import equals_by_parts, hashes_by_parts, is_identity from '../derive/equality'
+import call_user_function from './call'
 import from_item_word, from_key from './items'
-import emit_member_value from './boxes'
 import emit_own_equals, emit_own_hash, EQUAL, GREATER, LESS from './comparison_methods'
+import equals_symbol, hash_symbol from './derived'
 import emit_float_word from './float'
-import emit_borrowed_part, emit_member_dispatch, emit_object_type from './heap_object'
-import all_of, emit_branch, IrBuilder, IrModule from './ir_builder'
+import Generator from './generator'
+import emit_branch, IrBuilder, IrModule from './ir_builder'
 import ir_type from './lerta_ir'
-import emit_is_present, emit_unwrap from './optional'
 import call_runtime from './runtime_calls'
 import ORDERING, scalar_of, widened_to_word from './scalar'
 import emit_string_equals from './string'
 import
-  ArrayType, is_composite, is_float, is_identity_type, is_one_of_kinds, is_set, is_signed, MapType,
-  ObjectType, OptionalType, Type, type_key, UnionType
+  ArrayType, bool_type, FunctionType, int_type, is_float, is_one_of_kinds, is_set, is_signed,
+  MapType, ObjectType, Type, type_key
 from '../types'
 
-# An i1: whether the two values of the type are equal. A part that holds parts of its own is
-# compared by its function, so that a type that holds itself is compared by a recursive call.
-export emit_equals_by_contents := (
-  ir: IrBuilder, program: ProgramWide, left: String, right: String, type: Type
-) ->
-  if is_whole(program, type)
-    return emit_equals(ir, program, left, right, type)
-  symbol := equals_function(ir.module, program, type)
-  ir.assign(
-    "call i1 #{symbol}(#{ir_type(program, type)} #{left}, #{ir_type(program, type)} #{right})"
-  )
+# An i1: whether the two values of the type, borrowed, are equal.
+export emit_equals_by_contents := (g: Generator, left: String, right: String, type: Type) ->
+  equals_in(g, g.ir, left, right, type)
 
-export emit_hash_by_contents := (ir: IrBuilder, program: ProgramWide, value: String, type: Type) ->
-  if is_whole(program, type)
-    return emit_hash(ir, program, value, type)
-  ir.assign(
-    "call i64 #{hash_function(ir.module, program, type)}(#{ir_type(program, type)} #{value})"
-  )
+# The i64 hash of the value of the type, borrowed.
+export emit_hash_by_contents := (g: Generator, value: String, type: Type) ->
+  hash_in(g, g.ir, value, type)
 
-# A type whose values have no parts that compare on their own: a value, an object that compares as
-# itself, or one that compares by its own method.
-is_whole := (program: ProgramWide, type: Type) ->
-  return true if is_value_type(type) or own_equality(program, type) != nil
-  is_identity(program, type)
-
-# Whether values of the type compare as the same object: a class, or a union of classes, none of
-# which has its own equality.
-is_identity := (program: ProgramWide, type: Type) ->
-  is_identity_type(type) and not compares_by_contents(program, type)
-
-# The functions that compare and hash items of the type, as a map with keys of it takes them.
-export item_functions := (module: IrModule, program: ProgramWide, type: Type) ->
-  equals := key_equals_function(module, program, type)
-  { equals, hash: key_hash_function(module, program, type) }
-
-# The same object is equal to itself at once, which also ends `s == s` for a value that holds
-# itself through an array (see docs/reference/objects.md#equality-and-order).
-equals_function := (module: IrModule, program: ProgramWide, type: Type) ->
-  define := (name: String, defined: IrModule) ->
-    ir := IrBuilder(defined)
-    compare := -> emit_equals(ir, program, '%a', '%b', type)
-    result :=
-      if ir_type(program, type) == 'ptr'
-        differ := ir.assign('icmp ne ptr %a, %b')
-        emit_branch(ir, 'i1', differ, compare, 'true')
-      else
-        compare()
-    ir.emit "ret i1 #{result}"
-    ir.finish "private i1 #{name}(#{ir_type(program, type)} %a, #{ir_type(program, type)} %b)"
-  module.named("equals #{type_key(type)}", '@lerta.equals', define)
-
-hash_function := (module: IrModule, program: ProgramWide, type: Type) ->
-  define := (name: String, defined: IrModule) ->
-    ir := IrBuilder(defined)
-    ir.emit "ret i64 #{emit_hash(ir, program, '%a', type)}"
-    ir.finish "private i64 #{name}(#{ir_type(program, type)} %a)"
-  module.named("hash #{type_key(type)}", '@lerta.hash', define)
-
-# The functions that compare and hash the words that the runtime gives of items, or of keys, which
-# differ for a value: the address of an item held in place, or a key's box.
-item_equals_function := (module: IrModule, program: ProgramWide, type: Type) ->
-  word_equals_function(module, program, type, 'item', from_item_word)
-
-key_equals_function := (module: IrModule, program: ProgramWide, type: Type) ->
-  word_equals_function(module, program, type, 'key', from_key)
-
-item_hash_function := (module: IrModule, program: ProgramWide, type: Type) ->
-  word_hash_function(module, program, type, 'item', from_item_word)
-
-key_hash_function := (module: IrModule, program: ProgramWide, type: Type) ->
-  word_hash_function(module, program, type, 'key', from_key)
-
-word_equals_function := (
-  module: IrModule, program: ProgramWide, type: Type, word: String,
-  from_word: (IrBuilder, String, Type) -> String
-) ->
-  define := (name: String, defined: IrModule) ->
-    ir := IrBuilder(defined)
-    left := from_word(ir, '%a', type)
-    right := from_word(ir, '%b', type)
-    ir.emit "ret i1 #{emit_equals(ir, program, left, right, type)}"
-    ir.finish "private zeroext i1 #{name}(i64 %a, i64 %b)"
-  module.named("#{word} equals #{type_key(type)}", "@lerta.#{word}_equals", define)
-
-word_hash_function := (
-  module: IrModule, program: ProgramWide, type: Type, word: String,
-  from_word: (IrBuilder, String, Type) -> String
-) ->
-  define := (name: String, defined: IrModule) ->
-    ir := IrBuilder(defined)
-    ir.emit "ret i64 #{emit_hash(ir, program, from_word(ir, '%a', type), type)}"
-    ir.finish "private i64 #{name}(i64 %a)"
-  module.named("#{word} hash #{type_key(type)}", "@lerta.#{word}_hash", define)
-
-emit_equals := (
-  ir: IrBuilder, program: ProgramWide, left: String, right: String, type: Type
-): String ->
-  nested := (part: Type, a: String, b: String) -> emit_equals_by_contents(ir, program, a, b, part)
+# As emit_equals_by_contents, emitted by the builder, which may be another function's than the
+# generator's, whose module defines what the comparison calls.
+equals_in := (g: Generator, ir: IrBuilder, left: String, right: String, type: Type): String ->
+  program := ir.program
+  if equals_by_parts(program, type)
+    function_type := FunctionType(params: [type, type], result: bool_type)
+    args := "#{ir_type(program, type)} #{left}, #{ir_type(program, type)} #{right}"
+    return call_user_function(ir, equals_symbol(g, type), function_type, args)
   case
     when own_equality(program, type) then emit_own_equals(ir, program, left, right, type)
     when is_one_of_kinds(type, ['String', 'Binary']) then emit_string_equals(ir, left, right)
     when is_identity(program, type) then ir.assign("icmp eq ptr #{left}, #{right}")
-    when type is OptionalType then emit_optional_equals(ir, program, left, right, type)
-    when is_composite(type)
-      part_equals := (part: Type, index: Int) ->
-        load := (object: String) -> emit_borrowed_part(ir, object, type, index)
-        nested(part, load(left), load(right))
-      equals := [
-        for part at i in part_types(program, type, nil)
-          part_equals(part, i)
-      ]
-      all_of(ir, equals)
-    when type is ArrayType
-      items := item_equals_function(ir.module, program, type.element)
-      args := "ptr #{left}, ptr #{right}, ptr #{items}"
-      call_runtime(ir, 'zeroext i1 @lerta_array_equals(ptr, ptr, ptr)', args)
-    when type is MapType
-      values :=
-        if is_set(type)
-          'null'
-        else
-          item_equals_function(ir.module, program, type.value)
-      args := "ptr #{left}, ptr #{right}, ptr #{values}"
-      call_runtime(ir, 'zeroext i1 @lerta_map_equals(ptr, ptr, ptr)', args)
-    when type is UnionType then emit_union_equals(ir, program, left, right, type)
+    when type is ArrayType | MapType
+      differ := ir.assign("icmp ne ptr #{left}, #{right}")
+      emit_branch(ir, 'i1', differ, -> emit_collection_equals(g, ir, left, right, type), 'true')
     else emit_value_equals(ir, left, right, type)
 
-# Both nil, or both present and equal; a nil's value is unspecified (see
-# docs/internals/memory.md).
-emit_optional_equals := (
-  ir: IrBuilder, program: ProgramWide, left: String, right: String, type: OptionalType
+# Whether two arrays or maps, of the type, have equal items, by the runtime. The same one is equal
+# to itself at once (see equals_in), which also ends `s == s` for a value that holds itself through
+# one (see docs/reference/objects.md#equality-and-order).
+emit_collection_equals := (
+  g: Generator, ir: IrBuilder, left: String, right: String, type: ArrayType | MapType
 ) ->
-  left_present := emit_is_present(ir, left, type)
-  right_present := emit_is_present(ir, right, type)
-  both := ir.assign("and i1 #{left_present}, #{right_present}")
-  neither := ir.assign("icmp eq i1 #{left_present}, #{right_present}")
-  compare_values := ->
-    left_value := emit_unwrap(ir, left, type)
-    right_value := emit_unwrap(ir, right, type)
-    emit_equals_by_contents(ir, program, left_value, right_value, type.inner)
-  emit_branch(ir, 'i1', both, compare_values, neither)
+  case type
+    when ArrayType
+      items := item_equals_function(g, type.element)
+      args := "ptr #{left}, ptr #{right}, ptr #{items}"
+      call_runtime(ir, 'zeroext i1 @lerta_array_equals(ptr, ptr, ptr)', args)
+    when MapType
+      values := is_set(type) then 'null' else item_equals_function(g, type.value)
+      args := "ptr #{left}, ptr #{right}, ptr #{values}"
+      call_runtime(ir, 'zeroext i1 @lerta_map_equals(ptr, ptr, ptr)', args)
 
-# Members of the same type, compared as that member compares.
-emit_union_equals := (
-  ir: IrBuilder, program: ProgramWide, left: String, right: String, type: UnionType
-) ->
-  left_type := emit_object_type(ir, left)
-  same_type := ir.assign("icmp eq ptr #{left_type}, #{emit_object_type(ir, right)}")
-  compare_members := ->
-    of_member := (member: Type) ->
-      left_value := emit_member_value(ir, left, member)
-      right_value := emit_member_value(ir, right, member)
-      emit_equals_by_contents(ir, program, left_value, right_value, member)
-    emit_member_dispatch(ir, left, type.members, 'i1', of_member)
-  emit_branch(ir, 'i1', same_type, compare_members, 'false')
-
-emit_hash := (ir: IrBuilder, program: ProgramWide, value: String, type: Type): String ->
+# As emit_hash_by_contents, emitted by the builder (see equals_in).
+hash_in := (g: Generator, ir: IrBuilder, value: String, type: Type): String ->
+  program := ir.program
+  if hashes_by_parts(program, type)
+    function_type := FunctionType(params: [type], result: int_type)
+    args := "#{ir_type(program, type)} #{value}"
+    return call_user_function(ir, hash_symbol(g, type), function_type, args)
   case
     when type is ObjectType and has_own_hash(program, type)
       emit_own_hash(ir, program, value, type)
     when is_value_type(type) then emit_value_hash(ir, value, type)
     when is_identity(program, type) then ir.assign("ptrtoint ptr #{value} to i64")
-    when type is OptionalType
-      # A nil holds no value to hash, as a null pointer.
-      hash_inner := -> emit_hash_by_contents(ir, program, emit_unwrap(ir, value, type), type.inner)
-      emit_branch(ir, 'i64', emit_is_present(ir, value, type), hash_inner, '0')
-    when is_composite(type)
-      part_hash := (part: Type, index: Int) ->
-        emit_hash_by_contents(ir, program, emit_borrowed_part(ir, value, type, index), part)
-      hashes := [
-        for part at i in part_types(program, type, nil)
-          part_hash(part, i)
-      ]
-      combine(ir, hashes)
     when type is ArrayType
-      items := item_hash_function(ir.module, program, type.element)
+      items := item_hash_function(g, type.element)
       call_runtime(ir, 'i64 @lerta_array_hash(ptr, ptr)', "ptr #{value}, ptr #{items}")
-    when type is UnionType
-      of_member := (member: Type) ->
-        emit_hash_by_contents(ir, program, emit_member_value(ir, value, member), member)
-      emit_member_dispatch(ir, value, type.members, 'i64', of_member)
     else value
 
-combine := (ir: IrBuilder, hashes: String[]) ->
-  add := (result: String, hash: String) ->
-    both := ir.assign("xor i64 #{result}, #{hash}")
-    call_runtime(ir, 'i64 @lerta_hash_word(i64)', "i64 #{both}")
-  hashes.fold('17', add)
+# Two hashes combined into one, whose bits each of theirs changes.
+export emit_hash_combine := (ir: IrBuilder, left: String, right: String) ->
+  both := ir.assign("xor i64 #{left}, #{right}")
+  call_runtime(ir, 'i64 @lerta_hash_word(i64)', "i64 #{both}")
+
+# The functions that compare and hash items of the type, as a map with keys of it takes them.
+export item_functions := (g: Generator, type: Type) ->
+  equals := word_equals_function(g, type, 'key', from_key)
+  { equals, hash: word_hash_function(g, type, 'key', from_key) }
+
+# The functions that compare and hash the words that the runtime gives of items, or of keys, which
+# differ for a value: the address of an item held in place, or a key's box.
+item_equals_function := (g: Generator, type: Type) ->
+  word_equals_function(g, type, 'item', from_item_word)
+
+item_hash_function := (g: Generator, type: Type) ->
+  word_hash_function(g, type, 'item', from_item_word)
+
+word_equals_function := (
+  g: Generator, type: Type, word: String, from_word: (IrBuilder, String, Type) -> String
+) ->
+  define := (name: String, defined: IrModule) ->
+    ir := IrBuilder(defined)
+    left := from_word(ir, '%a', type)
+    right := from_word(ir, '%b', type)
+    ir.emit "ret i1 #{equals_in(g, ir, left, right, type)}"
+    ir.finish "private zeroext i1 #{name}(i64 %a, i64 %b)"
+  g.ir.module.named("#{word} equals #{type_key(type)}", "@lerta.#{word}_equals", define)
+
+word_hash_function := (
+  g: Generator, type: Type, word: String, from_word: (IrBuilder, String, Type) -> String
+) ->
+  define := (name: String, defined: IrModule) ->
+    ir := IrBuilder(defined)
+    ir.emit "ret i64 #{hash_in(g, ir, from_word(ir, '%a', type), type)}"
+    ir.finish "private i64 #{name}(i64 %a)"
+  g.ir.module.named("#{word} hash #{type_key(type)}", "@lerta.#{word}_hash", define)
 
 # Whether two values of a type that is neither a reference nor optional are equal: as bits, but a
 # float's -0.0 equals 0.0.

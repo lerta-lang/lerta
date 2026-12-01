@@ -84,6 +84,17 @@ class C
   equals := (other: C) -> @n == other.n
   hash := -> @n
 
+struct Other
+  x: Int
+
+struct Chain
+  n: Int
+  next: Chain?
+
+struct Labeled
+  label: String?
+  at: Point
+
 struct V
   n: Int
   compare := (other: V): Ordering ->
@@ -252,6 +263,48 @@ describe 'a union', ->
     counts: Map<A | C, Int> = { A(1): 1, C(1): 2 }
     assert counts[C(1)] == 2
     assert counts[A(1)] == 1
+
+# A struct, a tuple, an optional value and a union compare, and hash as map keys, by their parts.
+describe 'values by their parts', ->
+  test 'differ by a part nil on one side, and by the member of a union', ->
+    assert Labeled(label: 'a', at: Point(1)) != { label: nil, at: Point(1) }
+    assert Labeled(label: nil, at: Point(1)) == { label: nil, at: Point(1) }
+    members: (Point | Other)[] = [Point(1), Other(1)]
+    assert members[0] != members[1] and members[1] != members[0]
+    assert members[0] == Point(1)
+
+  test 'are equal to themselves, nil too', ->
+    held: Labeled? = { label: 'a', at: Point(2) }
+    assert held == held
+    none: Labeled? = nil
+    assert none == none
+    assert held != none
+    either: (Point | Other)? = Other(2)
+    assert either == Other(2) and either != Point(2)
+
+  test 'hash as their parts compare, -0.0 as 0.0, and a class by its identity', ->
+    floats := { (-0.0, 1): 'negative' }
+    assert floats[(0.0, 1)]! == 'negative'
+    plain := Plain('a')
+    owners: Map<Point | Plain, Int> = { (plain): 1, Point(1): 2 }
+    assert owners[plain]! == 1 and owners[Plain('a')] == nil
+
+  test 'key a map as tuples, structs of optional parts and unions', ->
+    tuples := { (1, 'a'): 1, (1, 'b'): 2 }
+    assert tuples[(1, 'b')]! == 2
+    labeled := { Labeled(label: nil, at: Point(1)): 0, Labeled(label: 'a', at: Point(1)): 1 }
+    assert labeled[{ label: nil, at: Point(1) }]! == 0 and labeled.length == 2
+    unions: Map<Point | Other, String> = { Point(1): 'point', Other(1): 'other' }
+    assert unions[Other(1)]! == 'other' and unions.length == 2
+
+  test 'compare every part, of a struct that holds itself too', ->
+    assert (1, 'a', 2.5) != (1, 'a', 3.5)
+    link := (n: Int, next: Chain?) -> Chain(n, next)
+    deep := link(1, link(2, link(3, nil)))
+    assert deep == link(1, link(2, link(3, nil)))
+    assert deep != link(1, link(2, link(4, nil)))
+    chains := { (deep): 'deep' }
+    assert chains[link(1, link(2, link(3, nil)))]! == 'deep'
 
 describe 'the types of another module', ->
   test 'compare by their own compare, of an instance of a generic one too', ->

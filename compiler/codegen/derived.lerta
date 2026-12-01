@@ -5,8 +5,11 @@ import decode_function from '../derive/decode'
 import encode_function from '../derive/encode'
 import parts_function from '../derive/parts'
 import reader_function from '../derive/readers'
+import equals_function, hash_function from '../derive/equality'
 import ItabEntry from '../checker/interface_values'
 import PartsPlan from '../checker/parts'
+import ProgramWide from '../checker/shared'
+import Function from '../core/core'
 import generate_computed_value, place_of from './function'
 import Generator from './generator'
 import IrModule from './ir_builder'
@@ -42,6 +45,23 @@ export parts_symbol := (g: Generator, plan: PartsPlan) ->
     function := core_derived(program, g.facts, place_of(g), parts_function(program, plan))
     generate_computed_value g, name, function
   g.ir.module.named("#{plan.method} #{plan.id}", "@lerta.#{plan.method}", define)
+
+# The functions that compare and hash values of the type by their parts (see equals_by_parts).
+export equals_symbol := (g: Generator, type: Type) ->
+  by_parts_symbol(g, 'equals', type, equals_function)
+
+export hash_symbol := (g: Generator, type: Type) -> by_parts_symbol(g, 'hash', type, hash_function)
+
+by_parts_symbol := (
+  g: Generator, method: String, type: Type, make: (ProgramWide, Type) -> Function
+) ->
+  define := (name: String, _: IrModule) ->
+    { program } := g.code
+    generate_computed_value
+      g
+      name
+      core_derived(program, g.facts, place_of(g), make(program, type))
+  g.ir.module.named("#{method} #{type_key(type)}", "@lerta.#{method}", define)
 
 # The function that gives the entry's member of a value of the type (see reader_function).
 export reader_symbol := (g: Generator, type: Type, entry: ItabEntry) ->
