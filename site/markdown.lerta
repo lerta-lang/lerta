@@ -281,7 +281,10 @@ class Renderer
     delimiter := bytes.occurs_at(at, b'**') then b'**' else b'*'
     tag := delimiter.length == 2 then 'strong' else 'em'
     start := at + delimiter.length
-    return nil if start >= bytes.length or bytes[start] == b' '
+
+    # Not a run between spaces, which is text, whatever its length.
+    run_end := at + run_length(bytes, at, b'*')
+    return nil if run_end >= bytes.length or is_space(bytes[run_end])
     end := closing_emphasis(bytes, start, delimiter) else return nil
     ("<#{tag}>#{@inline(bytes.text(start, end)!)}</#{tag}>", end + delimiter.length)
 
@@ -548,6 +551,7 @@ run_length := (bytes: Binary, at: Int, byte: Byte) ->
 # Where the emphasis that `delimiter` opens before `start` closes, past code spans and escapes; or
 # nil.
 closing_emphasis := (bytes: Binary, start: Int, delimiter: Binary) ->
+  inner: Int[]
   var next = start
   while next < bytes.length
     if bytes[next] == b'`'
@@ -560,12 +564,39 @@ closing_emphasis := (bytes: Binary, start: Int, delimiter: Binary) ->
       next += 1
       continue
 
-    # Only a run of as many asterisks closes it, so that `*` does not close at half of a `**`.
+    # Only a run of as many asterisks closes it, so that `*` does not close at half of a `**`. A
+    # run that opens emphasis inside it (see flanks) is closed by the next run that closes, which
+    # must be as long; a run between spaces is text, and one inside a word, which both opens and
+    # closes, is passed. Another closing run, of another length than the open one or than the
+    # delimiter, fails: GitHub would match it in part and keep the rest, which this renderer does
+    # not do, as by the nesting it leaves, `*a **b c*`, `**a b* c**` or `*a **b*** c`.
     run := run_length(bytes, next, b'*')
-    return next if run == delimiter.length and bytes[next - 1] != b' '
-
+    before := bytes[next - 1]
+    after := bytes.get(next + run) else b' '
+    opens := flanks(after, before)
+    closes := flanks(before, after)
+    another_length := InlineError('emphasis closed by a run of * of another length')
+    if opens and not closes
+      inner.push run
+    else if closes and not inner.is_empty()
+      throw another_length if inner.last() != run
+      inner.pop()
+    else if closes and run == delimiter.length
+      return next
+    else if closes and not opens
+      throw another_length
     next += run
   nil
+
+is_space := (byte: Byte) -> byte in [b' ', b"\t", b"\n"]
+
+# Whether a run of `*` flanks the byte on its side, `inside`, as CommonMark has it: that byte is no
+# space, and if it is a punctuation, the byte on the other side, `outside`, is a space or one too.
+# So a run opens emphasis where it flanks the byte after it, and closes it where it flanks the one
+# before it.
+flanks := (inside: Byte, outside: Byte) ->
+  plain := not is_ascii_punctuation(inside) or is_space(outside) or is_ascii_punctuation(outside)
+  not is_space(inside) and plain
 
 # The index of the `]` that closes a `[` before `start`, past code spans, escapes and nested
 # brackets; or nil.

@@ -20,12 +20,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: `# Cafe\u{301}`, with U+0301 after the `e`, gets the anchor `cafe`, where GitHub gives `cafe\u{301}`, so that a link written for GitHub does not reach the heading on the site.
 - How to fix it: keep the marks and the connector punctuation, once std tells them.
 
-## The site renders emphasis closed by a longer run of `*` as its text
-
-- Where: `closing_emphasis` in `site/markdown.lerta` closes emphasis only at a run of as many `*` as open it.
-- How to see it: `**x***` and `a *b***` come out as their text, without an error, where GitHub renders `<strong>x</strong>*` and `a <em>b</em>**`.
-- How to fix it: close at the first `*`s of a longer run, as GitHub does, or fail on such a run.
-
 ## The check that dump-llvm reads platform passes on std's reads alone
 
 - Where: `platform_dump_check` in `test/cli/build.lerta` looks for any call of `lerta_platform_member` in the dump, which std makes on its own, in `std/io.lerta`, `std/process.lerta` and `std/path.lerta`.
