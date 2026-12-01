@@ -13,13 +13,13 @@
   - the integers of a range;
   - the entries of a map, which a cursor of the runtime (`LertaMapCursor`) reads by their positions, so that the map does not compact them while it is alive;
   - `map` and `filter`, which own their source `Iter` and closure;
-  - an Iter written in Lerta, which holds its value as an interface value (see [Iters written in Lerta](../reference/types.md#iter));
+  - an Iter written in Lerta, which holds its value as an interface value (see [Iters written in Lerta](../reference/collections.md#iter));
   - the generator kind: see [functions that yield](#functions-that-yield).
 - **Kinds as Core.** The kinds of the items of an array or a `Binary`, of a range, of `map` and `filter`, and of a comprehension that names the index are Core (`compiler/derive/iters.lerta`): the variables of the state, and the body of `next`, whose `return` of a value gives it and `return` alone, or an exception, gives none. Codegen makes their Iters and defines their `next` through the passes, with the state as the Iter's fields (`emit_iter_of`), fixed ones invariant as the others' are.
   - Such a `next` takes the next item of its source as one value, nil at the end (`ITER_NEXT_OR_NIL`), which no field holds on its way, where the item type is not optional; else through the held item.
   - The counting that it knows cannot overflow is integer arithmetic that `checks` nothing, which is generated with `nsw`, so that LLVM, once it inlines the chain, finds the place in range.
 - A lazy comprehension is a `map` of its element's closure over its source, through a `filter` of its guard's closure if it has one. One that names the index is an `Iter` of its own kind, which counts the source's items and gives each function the item and its place. The methods `map` and `filter` are such comprehensions (see [builtins](representation.md#builtins)).
-- The started flag makes a second traversal throw (see [the reference](../reference/types.md#iter)).
+- The started flag makes a second traversal throw (see [the reference](../reference/collections.md#iter)).
 - **Over a `String`.** A `for` or a comprehension over a `String`, or over its `iter()`, makes no `Iter`: it reads the UTF-8 in the loop, as one over a `Binary` reads its bytes (see [loops](#loops)). An ASCII byte is its `Char`; another lead byte is decoded by std's `char_at`, and the length of its sequence is std's `sequence_length` of it. The place of the next `Char` is worked out before the body runs, so that a `continue` goes on from it. A `for c in s` then takes about 10 instructions for each ASCII character, against 5 for `for b in s.binary`.
 
 ### Loops

@@ -82,7 +82,7 @@
   - One sleep watches each, until the deadline set; a deadline sooner than its wake cancels it to wake then. Over a connection kept alive, it sleeps a few times for each idle timeout, however many requests come meanwhile.
   - The watch ends once it wakes with no deadline set, and the next wait starts another, so that a deadline left unused, as that of a response whose body is dropped unread, holds nothing for long. A connection closed stops its watches at once, rather than leave them to the last wake set, which under load would keep a sleep for each connection of the last timeout's seconds.
   - Its sleep does not hold the program (`lerta_sleep_unheld_milliseconds` of `runtime/time.c`, a timer that libuv's loop does not count), as the waits that it bounds, of reads, writes and connections, hold it themselves. Once nothing holds the program, its end cancels those sleeps, once, so that their watches end rather than stay, as leaks (`lerta_end_unheld_sleeps`).
-- **SIGPIPE.** On POSIX, SIGPIPE is ignored, as libuv's writes to a socket would raise it on Linux. `lerta_os_write`, which writes stdout and stderr, raises it itself on `EPIPE`, with its default action, so that those still end the program as the signal did (see [std:io](../reference/std.md#stdio)). libuv gives the programs that `run` starts the default disposition of each signal.
+- **SIGPIPE.** On POSIX, SIGPIPE is ignored, as libuv's writes to a socket would raise it on Linux. `lerta_os_write`, which writes stdout and stderr, raises it itself on `EPIPE`, with its default action, so that those still end the program as the signal did (see [std:io](../reference/std-io.md#stdio)). libuv gives the programs that `run` starts the default disposition of each signal.
 
 
 ## Platforms

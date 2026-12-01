@@ -65,6 +65,6 @@ await remove_tree(dir)
 hello
 ```
 
-Input and output give promises too, as do `run` of [std:process](../reference/std.md#stdprocess) and the servers and clients of [std:http](../reference/std.md#stdhttp). A file read as text gives nil if it is not UTF-8.
+Input and output give promises too, as do `run` of [std:process](../reference/std-io.md#stdprocess) and the servers and clients of [std:http](../reference/std-net.md#stdhttp). A file read as text gives nil if it is not UTF-8.
 
 For the rules, see [functions that await](../reference/functions.md#functions-that-await) and [std:async](../reference/std.md#stdasync).

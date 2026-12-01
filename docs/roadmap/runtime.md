@@ -106,7 +106,7 @@ The size classes of the allocator ([internals](../internals/memory.md#allocation
 ## Concurrency
 
 - **async/await and an event loop are core features** (Node-like); what is implemented is in [the reference](../reference/functions.md#functions-that-await).
-  - The event loop runs on libuv so far for: sleeps, the programs that `run` starts, the writes of `stdout` and `stderr`, reading `stdin`, reading, writing and removing files, and the network ([std:net](../reference/std.md#stdnet)).
+  - The event loop runs on libuv so far for: sleeps, the programs that `run` starts, the writes of `stdout` and `stderr`, reading `stdin`, reading, writing and removing files, and the network ([std:net](../reference/std-net.md#stdnet)).
 - **What awaits.** An operation whose wait has no bound, set by the outside world or by the amount of data, gives a `Promise`: processes, timers, the network, standard input, reading, writing and copying a file's contents, and removing a tree.
   - One that is a single small system call stays synchronous: `is_file`, `stat`, `real_path`, `make_dir`, `make_temp_dir`, `make_link` and `rename`.
   - Why: it is over in microseconds on a local disk, less than handing it to libuv's thread pool takes, and an `await` would spread to every caller, as it cannot be written in a lazy comprehension.

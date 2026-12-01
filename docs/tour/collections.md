@@ -81,4 +81,4 @@ print lines
 
 A comprehension builds an array from a `for`, with `when` to filter. With the `for` first, its block computes each item.
 
-For the rules, see [Array](../reference/types.md#array), [Map](../reference/types.md#map), [Set](../reference/types.md#set) and [for](../reference/control-flow.md#for-and-ranges).
+For the rules, see [Array](../reference/collections.md#array), [Map](../reference/collections.md#map), [Set](../reference/collections.md#set) and [for](../reference/control-flow.md#for-and-ranges).

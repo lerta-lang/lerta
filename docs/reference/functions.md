@@ -49,7 +49,7 @@ A parameter of a top-level function or a method may have a default, `name: Type 
 
 The last parameter of a top-level function or a method may be variadic, `rest: Type...`, or the one before a [last struct parameter](#a-last-struct-parameter). It takes the arguments after the others, none or more, as a `Type[]`: `sum(1, 2, 3)` calls `sum := (first: Int, rest: Int...) -> ...` with `[2, 3]` as `rest`.
 
-- Among those arguments, a spread `xs...` gives the items of `xs`, anything a `for` goes through, as in an [array literal](types.md#array), which they make.
+- Among those arguments, a spread `xs...` gives the items of `xs`, anything a `for` goes through, as in an [array literal](collections.md#array), which they make.
 - The array is new, so the function changing it changes nothing of the caller's.
 - Its type must be written.
 - A variadic function has no defaults.
@@ -189,7 +189,7 @@ countdown := (n: Int) ->
 print x for x in countdown(3)
 ```
 
-- A function whose body has a `yield <value>` of its own, outside the function literals in it, returns an [`Iter`](types.md#iter) of the values it yields.
+- A function whose body has a `yield <value>` of its own, outside the function literals in it, returns an [`Iter`](collections.md#iter) of the values it yields.
   - Why no keyword marks such a function, as `function*` does in JS: the `yield` and the return type already tell (the CoffeeScript approach).
 - Calling it runs none of the body. Asking the `Iter` for an item runs the body from where it stopped to its next `yield`, which gives the item, or to its end, which ends the `Iter`.
 - Its return type is an `Iter`, as in `(): Iter<Int> ->`, whose item type the yielded values must fit. Left out, it is an `Iter` of the yielded values' type, worked out as a return type is from returned values; `nil` alone does not give one.
@@ -261,7 +261,7 @@ A function that does not await, but whose return type is a `Promise`, written or
   | a sleep | stops |
   | a read or a write of a file | goes on to its end, unseen |
   | the read of stdin under way | gives its chunk to the next read |
-  | a program that `run` started | is stopped, its `Promise` rejected once it has ended (see [std:process](std.md#stdprocess)) |
+  | a program that `run` started | is stopped, its `Promise` rejected once it has ended (see [std:process](std-io.md#stdprocess)) |
 
 - A body whose promise has been settled but which has not resumed yet throws on resuming, and that promise's value or error is dropped for it. An error so dropped does not end the program when the promise is released, though another `await` of the promise still takes it.
 - A promise already settled is not changed.
@@ -322,7 +322,7 @@ Type arguments are inferred from the arguments, matched against the parameters' 
 - `nil`, a `throw` and similar values give no type, but a value that never returns, as a `throw` or a call of a function of `never` result, gives `never` to a type argument that nothing else gives and that has no bound (`assert_throws error, -> exit(256)`). A type argument that nothing gives must be written.
 - Written type arguments come right after the name: `empty<String>()`, or for a [generic method](objects.md#generic-methods) its own, `xs.map<String>(...)`. A call with arguments may then go without parentheses where any call may (see [calls without parentheses](syntax.md#calls-without-parentheses)), as `decode<Config> reader`.
   - The first ones may be written alone, and the others are inferred: `decode<Config>(reader)` of `decode<T, D>(decoder: D)` takes `D` from `reader`.
-- The types that the type arguments make in the parameters and the result must be valid where the call is. `Set<T>` with `T = Int?`, a set that cannot hold its items, or `Map<K, V>` with a key type that a [map](types.md#map) cannot have, is an error at the call.
+- The types that the type arguments make in the parameters and the result must be valid where the call is. `Set<T>` with `T = Int?`, a set that cannot hold its items, or `Map<K, V>` with a key type that a [map](collections.md#map) cannot have, is an error at the call.
 - A type parameter cannot stand for a union member so far.
 
 ### Optional type arguments

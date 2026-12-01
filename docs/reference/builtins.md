@@ -23,8 +23,8 @@
 ### print and print_error
 
 - Each writes at once, unbuffered, so that what it prints is out even if a long computation follows.
-- It writes after what the buffer of `stdout` and `stderr` of [std:io](std.md#stdio) holds, once a write out of it in flight is done, so that the output keeps its order.
-- A failed write to stdout is reported by the exit code, as [std:io](std.md#stdio) states.
+- It writes after what the buffer of `stdout` and `stderr` of [std:io](std-io.md#stdio) holds, once a write out of it in flight is done, so that the output keeps its order.
+- A failed write to stdout is reported by the exit code, as [std:io](std-io.md#stdio) states.
 
 ### print_trace
 
@@ -107,7 +107,7 @@ The classes of regular expressions and their matches (see [Regex](types.md#regex
 
 - `Iterable<T>` is an [interface](objects.md#interfaces) with one member, `iter: () -> Iter<T>`. `for` and comprehensions go through it (see [control flow](control-flow.md#for-and-ranges)).
 - Arrays, `String`s, `Binary` values, sets and `Iter`s satisfy it; an `Iter`'s `iter()` gives itself. So does any type that has such an `iter`.
-- Extends of it give every Iterable the methods below, which work as those of [Iter](types.md#iter) do.
+- Extends of it give every Iterable the methods below, which work as those of [Iter](collections.md#iter) do.
 - So a type that satisfies it cannot have a member of one of these names, nor an extend give it one, as `count` (see [extend](objects.md#extend)).
 
 | Method | For |
@@ -149,7 +149,7 @@ The classes of regular expressions and their matches (see [Regex](types.md#regex
 
 - The enum `Ordering`, a builtin too, has the members `LESS`, `EQUAL` and `GREATER`.
 - Every type that `==` compares has `equals`, which compares as `==` does. So it satisfies `Equatable`.
-- Every type that can be a [map key](types.md#map) has `hash`, which equal values share. So it satisfies `Hashable`.
+- Every type that can be a [map key](collections.md#map) has `hash`, which equal values share. So it satisfies `Hashable`.
 - These are builtin, unless a class or struct declares [its own](objects.md#equality-and-order). One that declares `compare` has a builtin `equals` by it.
 - The builtin `hash` of a `String` or a `Binary`, or of a value that holds one, or of a tuple, a struct or an array that holds anything, differs from one run of the program to the next.
 - The numbers, `Char`, `String` and enums, by the order of their members, have a `compare`, and so satisfy `Comparable`, as does a class or struct that declares its own, and a tuple whose items all satisfy it, by its first items that differ. `<` and the like order by it.
@@ -180,7 +180,7 @@ The classes of regular expressions and their matches (see [Regex](types.md#regex
 
 ## Methods of the builtin types
 
-The signatures of the methods of the builtin types, by type. What each does is in the type's section of [types](types.md); how each is written is in [internals](../internals/representation.md#builtins).
+The signatures of the methods of the builtin types, by type. What each does is in the type's section of [types](types.md) or [collections](collections.md); how each is written is in [internals](../internals/representation.md#builtins).
 
 - Every type here that `==` compares has `equals(other: Self): Bool`, and every one that can be a map key `hash(): Int` (see [Equatable and Hashable](#equatable-comparable-and-hashable)); the lists leave them out.
 - Any [Iterable](#iterable) also has the methods that Iterable gives.
@@ -269,7 +269,7 @@ The signatures of the methods of the builtin types, by type. What each does is i
 
 ### Arrays
 
-[Array](types.md#array). `xs.length: Int` is a property.
+[Array](collections.md#array). `xs.length: Int` is a property.
 
 - `push(item: T)`, `pop(): T`
 - `iter(): Iter<T>`
@@ -294,7 +294,7 @@ The signatures of the methods of the builtin types, by type. What each does is i
 
 ### Map
 
-[Map](types.md#map). `m.length: Int` is a property.
+[Map](collections.md#map). `m.length: Int` is a property.
 
 - `is_empty(): Bool`
 - `contains(key: K): Bool`
@@ -306,7 +306,7 @@ The signatures of the methods of the builtin types, by type. What each does is i
 
 ### Set
 
-[Set](types.md#set). `s.length: Int` is a property.
+[Set](collections.md#set). `s.length: Int` is a property.
 
 - `is_empty(): Bool`
 - `contains(item: T): Bool`, `add(item: T): Bool`, `remove(item: T): Bool`
@@ -317,17 +317,17 @@ The signatures of the methods of the builtin types, by type. What each does is i
 
 ### Iter
 
-[Iter](types.md#iter).
+[Iter](collections.md#iter).
 
 - `has_next(): Bool`, `next(): T`
 - `iter(): Iter<T>`
-- `skip(n: Int): Iter<T>`, `skip_while(skipped: (T) -> Bool): Iter<T>`: the items after those that `take(n)` and `take_while` give, read but not given. An array is cut by a [slice](types.md#slices) instead, and a `String` by its own (see [String](types.md#string)).
+- `skip(n: Int): Iter<T>`, `skip_while(skipped: (T) -> Bool): Iter<T>`: the items after those that `take(n)` and `take_while` give, read but not given. An array is cut by a [slice](collections.md#slices) instead, and a `String` by its own (see [String](types.md#string)).
 - Of an `Iter<String>` or an `Iter<Char>`: `join(separator = ''): String`, as an array's
   - Why of arrays and `Iter`s rather than of an Iterable: an extend of `Iterable<String>` and one of `Iterable<Char>` would clash, as a type may satisfy both, and one of an interface takes its object as an interface value, which an array's loop would then go through an item at a time. Another Iterable joins by its `iter()`: `names.iter().join(', ')` of a set.
 
 ### Promise
 
-[Promise](types.md#promise) and [functions that await](functions.md#functions-that-await).
+[Promise](collections.md#promise) and [functions that await](functions.md#functions-that-await).
 
 - `is_settled(): Bool`
 - `cancel()`
@@ -338,4 +338,4 @@ The signatures of the methods of the builtin types, by type. What each does is i
 
 - `to_string(): String`, `to_literal(): String`
 - `compare(other): Ordering`, by the order of the members
-- The member of a text, and the members in order: `parse` and `members` of [std:enums](std.md#stdenums).
+- The member of a text, and the members in order: `parse` and `members` of [std:enums](std-data.md#stdenums).

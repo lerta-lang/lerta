@@ -64,7 +64,7 @@ export class Counter
   - Why the module, not the type: a module's functions and helper types work with its types' state, as a constructing function or a type's `equals` with another object's.
 - A struct's members are public: `a struct's members are public: they cannot be private`. A struct is its fields, which its constructor takes.
 - A private field in `args` is an argument that any module gives, as `args` says what the class takes; it is private only to read, assign and call.
-- It satisfies no member of an interface (see [satisfying an interface](#satisfying-an-interface)), and an interface member cannot be private; nor can a method of an extend, whose module is not its type's. A type with a private field is not [Codable](std.md#codable).
+- It satisfies no member of an interface (see [satisfying an interface](#satisfying-an-interface)), and an interface member cannot be private; nor can a method of an extend, whose module is not its type's. A type with a private field is not [Codable](std-data.md#codable).
 
 #### Methods
 
@@ -164,12 +164,12 @@ The interface that a class or struct declares counts as such a written type, whe
 - Objects of a class compare by identity, unless the class declares `equals` or `compare` (see [custom equality and order](#custom-equality-and-order)): `a == b` tells whether they are the same object, whatever their fields hold, and `!=` the opposite.
 - The two sides may have different types, such as a class and a union, or two unions, as long as both can hold objects of some class.
 - Either side may be optional, compared as other [optional values](types.md#optional-values) are.
-- Classes, and unions of classes, can be [`Map`](types.md#map) keys, by identity.
+- Classes, and unions of classes, can be [`Map`](collections.md#map) keys, by identity.
 
 #### Structs
 
 - Structs compare by content: two are equal when they are of the same type and each field is equal by `==`. A field of a class compares by identity.
-- Anonymous structs, arrays, [maps and sets](types.md#equality) compare so too, as do unions that hold them: equal when of the same member type and equal as it.
+- Anonymous structs, arrays, [maps and sets](collections.md#equality) compare so too, as do unions that hold them: equal when of the same member type and equal as it.
 - A type with a part that `==` does not compare, such as a function, cannot be compared.
 - Such values can be `Map` keys, hashed by content. A key's arrays must not change while it is in a map, or the key is no longer found.
 - A value that holds itself through an array is equal to itself at once, but it cannot be hashed or compared with another such value: neither ends, and the program stops with a stack overflow.
@@ -316,7 +316,7 @@ print shape.area() for shape in shapes
 ```
 
 - `interface Name` at the top level, followed by an indented block of members, `name: Type`, one per line, declares what a type must have to satisfy it.
-- It has at least one member; only std:codable's [Codable](std.md#codable) has none.
+- It has at least one member; only std:codable's [Codable](std-data.md#codable) has none.
 - Its name shares the namespace of types and values, and may shadow a builtin, as a class's.
 
 ### Interface members

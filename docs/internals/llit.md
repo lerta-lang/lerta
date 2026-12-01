@@ -1,6 +1,6 @@
 # llit
 
-llit (Lerta literals) is a text of data written as Lerta's literals, as a file of settings, whose name ends with `.llit`. `decode_llit` of `compiler/llit.lerta`, for the tools of the repository, reads it as std:json's `decode_json` reads JSON (see [std:codable](../reference/std.md#stdcodable)).
+llit (Lerta literals) is a text of data written as Lerta's literals, as a file of settings, whose name ends with `.llit`. `decode_llit` of `compiler/llit.lerta`, for the tools of the repository, reads it as std:json's `decode_json` reads JSON (see [std:codable](../reference/std-data.md#stdcodable)).
 
 ```lerta
 # The hosts by their names.
@@ -36,7 +36,7 @@ The value is read as the type that the code gives, which takes the literal of it
 | tuples | A tuple of as many items. |
 | `Map<K, V>` | A map literal, its keys of `K`, no two the same: strings for `String`s. |
 | classes, structs, anonymous structs | An anonymous struct, of a field for each one that the constructor takes, but those with a default or of an optional type, which may be left out. A field that the type has not is an error, as in Lerta, and so is a field written twice. |
-| unions | The member that the kind of the literal tells, as std:json's [unions](../reference/std.md#types). |
+| unions | The member that the kind of the literal tells, as std:json's [unions](../reference/std-data.md#types). |
 
 - Errors name where in the text the value is that they are about: `settings.llit:3:9: expected an Int8, found 300`, `settings.llit:1:1: missing the field name`.
 - A `Float` of a hexadecimal integer beyond `Int` cannot be written.

@@ -229,7 +229,7 @@ A callee followed by an indented block gives the block as the call's arguments, 
 
 - `+=` `-=` `*=` `/=` `%=` `&=` `|=` `^=` `<<=` `>>=` `**=` combine a target with a value as their binary operator does, for the types it takes (`Int`, `Byte` and `Float`; see [types](types.md)).
 - `+=` also appends a `String` to a `String`.
-- A map's value takes them only through a default, `m[k, default: 0] += 1` (see [Map](types.md#map)).
+- A map's value takes them only through a default, `m[k, default: 0] += 1` (see [Map](collections.md#map)).
 - The target, as an object and an index, is evaluated first, then the value, and then the target is read and combined with it. So `x += f()` adds to what `x` holds once `f` has run, if `f` assigns `x` too.
 
 ## Statements

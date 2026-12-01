@@ -1,0 +1,126 @@
+# Standard modules for data
+
+JSON, the encoding and decoding that it is built on, and the members of enums. The other standard modules, and what they all share, are in [Standard modules](std.md).
+
+## std:codable
+
+| Name | |
+|---|---|
+| `Codable` | The interface of the types that the compiler writes and reads by their parts (below). |
+| `Encoder`, `Decoder` | The interfaces of what a format writes and reads a value through (below). |
+| `encode<E: Encoder, T: Codable>(encoder: E, value: T)` | Writes the value through the encoder. |
+| `decode<T: Codable, D: Decoder>(decoder: D): T` | The value of type `T` that the decoder reads, `T` written, as `decode<Config>(reader)`. |
+| `KIND_BOOL`, `KIND_NUMBER`, `KIND_TEXT`, `KIND_RECORD`, `KIND_OTHER` | The kinds that a `Decoder`'s `peek_kind` gives (below). |
+
+- A format is a class or struct with the members of `Encoder` or `Decoder`, as std:json's own `JsonWriter` and `JsonReader`; a union of such types is not one. The code that the compiler generates for each type calls its methods directly, with no interface value between.
+
+### Codable
+
+- It only bounds type parameters, as `<T: Codable>` of a function that passes its type on to `encode` and `decode`, or to std:json's `encode_json` and `decode_json`.
+  - Why: a type of values would not tell which type to convert by.
+- It has no members: the types that satisfy it are those of data, which the compiler tells by their parts, and it generates the code that converts each, so no type declares anything for it. It is the only interface without members.
+- A type with a part that is not data does not satisfy it: a function, a `Promise`, an `Iter`, an interface or a `weak` field.
+- Nor does a class or struct with a [private](objects.md#private-members) field: it is the state of the type's methods, not data, which decoding would set as it is written. As with an interface, this holds in the type's own module too, since the code that converts it, as std:json's, is in another.
+- That is an error at the call, which names the path of the part, as JsonError's messages write it, with `$[]` for an item of an array or a set, `$.*` for a value of a map of `String` keys, and `$[][0]` and `$[][1]` for a key and a value of another map: `Request does not satisfy Codable: $.handler is of type (Int) -> Int, which is not data`.
+- So far, neither does a union that std:json's [unions](#types) leave out.
+
+### Encoder
+
+- A scalar is written by the method of its type: `write_nil`, `write_bool`, `write_int` (an integer of another type than `UInt64`, as an `Int`), `write_uint64`, `write_float`, `write_float32`, `write_string`, `write_binary` and `write_char`; an enum's member by `write_member(enum_name, member)`.
+- The others are written between a `begin_` and an `end_`:
+  - an array: `begin_array`, `next_item` before each item, the first too, `end_array`;
+  - a tuple: `begin_tuple(count)`, `next_item` before each item, the first too, `end_tuple`;
+  - a set: `begin_set`, `next_item` before each item, the first too, `end_set`;
+  - a map of `String` keys: `begin_map`, `write_key(key)` before each value, `end_map`;
+  - another map: `begin_entries`, then for each entry `next_entry`, its key, `entry_value`, its value and `end_entry`, then `end_entries`;
+  - a class, a struct or an anonymous struct: `begin_record`, `write_field(name)` before each field's value, `end_record`.
+- A class or struct whose type can hold itself is written between `enter(address)` and `leave`, around its record, so that a format that cannot hold a cycle can throw.
+
+### Decoder
+
+- Each method reads what its `Encoder` counterpart writes, and throws where it finds something else: `read_nil(): Bool`, which reads a nil if there is one, `read_bool`, `read_integer(expected, least, most)` (an integer of another type than `UInt64`, in its range, with `expected` naming it, as `an Int8`), `read_uint64`, `read_float`, `read_float32`, `read_string`, `read_binary`, `read_char` and `read_member(enum_name): String`.
+- An array: `begin_array`, then `next_item(): Bool` before each item, false at the end.
+- A tuple: `begin_tuple(count)`, `next_tuple_item(count)` before each item and `end_tuple(count)`, which throw if there are fewer or more.
+- A set: `begin_set`, then `next_item(): Bool` before each item, as an array.
+- A map of `String` keys: `begin_map`, then `read_key(): String?` before each value, nil at the end.
+- Another map: `begin_entries`, then `next_entry(): Bool` before each entry, false at the end, its key, `entry_value`, its value and `end_entry`.
+- `fail_duplicate()` throws for an item of a set, or a key of an entry, that came before, as a key of a map of `String` keys read twice throws.
+- A record: `begin_record`, then `read_field(): String?`, as `read_key`. `is_field(key, name)` tells the field whose key it is, `skip_value` skips the value of a key that is none, and `fail_missing_field(name)` throws for a field that needs a key.
+  - For each key, `is_field` is asked of the fields in their order until one has it, all of them for a key that none has; the value of a key read twice is that of the last. After the last key, `fail_missing_field` is called for each field in turn that has no default, is not optional and was not given, of which the first throws. [std:args](std.md#stdargs) finds the fields of a struct by these.
+- A union: `peek_kind(): Int` gives the kind of the value, without reading it: `KIND_BOOL`, `KIND_NUMBER`, `KIND_TEXT` (a `String`, a `Binary`, a `Char` or an enum's member), `KIND_RECORD` (a class or struct) or `KIND_OTHER`, and the member of that kind is read; `fail_expected(expected)` throws for one of no member's kind.
+- `fail_member(enum_name, name)` throws for a name read that names no member.
+
+## std:enums
+
+| Name | |
+|---|---|
+| `Enum` | The interface of the [enums](types.md#enums), which only bounds type parameters, as `<E: Enum>`. |
+| `parse<E: Enum>(text: String): E?` | The member of `E` whose text is the `String`, or `nil`: `parse<TokenKind>('(')`. |
+| `members<E: Enum>(): E[]` | The members of `E`, in the order declared. |
+
+- The type argument is written, as no argument tells it.
+- `Enum` is satisfied by the enums only, which the compiler tells, as it does for [Codable](#codable). Its members, `to_string: () -> String` and `equals: (Self) -> Bool`, let an `E` give its text and be compared, as an enum is: `a == b`, `members<E>().index_of(e)`.
+
+## std:json
+
+```lerta
+import decode_json, encode_json from 'std:json'
+
+text := encode_json([1, 2])  # '[1,2]'
+xs := decode_json<Int[]>(text)
+```
+
+| Name | |
+|---|---|
+| `encode_json<T: Codable>(value: T, keys: JsonKeys = JsonKeys.AS_WRITTEN): String` | The value as JSON, with no whitespace, a value of any [Codable](#codable) type. |
+| `decode_json<T: Codable>(text: String, keys: JsonKeys = JsonKeys.AS_WRITTEN): T` | The value of type `T` that the text holds, with whitespace around its parts and nothing but whitespace after it. Throws a `JsonError` for text that is not JSON, does not fit `T` or nests arrays and objects more than 128 deep. |
+| `JsonKeys` | How the keys of the fields of objects are written (below). |
+| `JsonError` | The error of `decode_json`, and of `encode_json` for a value that holds itself or that camel case cannot write (below), a struct of a `message`. |
+
+### JsonKeys
+
+- `AS_WRITTEN`: the fields' names.
+- `CAMEL_CASE`: each `_` between another character and a lowercase ASCII letter left out, and the letter in uppercase, as `textDocument` for `text_document`, for formats such as the LSP's.
+  - A leading `_`, one after another, and one before anything else, stay.
+- The `String` keys of maps, which are data, stay as they are; keys of other types are written as any other value.
+- `encode_json` throws a `JsonError` for an object with two fields that camel case writes as one key, as `ab_c` and `abC`, which would give it two values of the key: `$.pair: two fields of the key "abC"`. `decode_json` reads the key into the first of them.
+
+### Types
+
+| Lerta | JSON |
+|---|---|
+| `Int` and the other integer types | A number written as an integer, without a fraction or an exponent, in the range of the type: `$.size: expected a Byte, found 256`. |
+| `Float`, `Float32` | A number, written as the type's `to_string` writes it. One that is not finite as one of the type, as `1e400`, is none, and an infinity cannot be written: `$.x: inf, which JSON cannot hold`. |
+| `Bool` | `true` or `false`. |
+| `String` | A string. `encode_json` escapes `"`, `\` and the control characters. `decode_json` reads every escape of JSON, a surrogate pair as one code point, but no lone surrogate. |
+| `Binary` | A string of its bytes in base64 (RFC 4648), with its `=` padding. `decode_json` takes only that, with the bits that the padding leaves over zero, so that each `Binary` has one text. |
+| `T?` | `null` for nil, otherwise as `T`. |
+| `T[]` | An array. |
+| tuples | An array of as many items. |
+| `Char` | A string of it alone. |
+| `Set<T>` | An array of its items, in their order; `decode_json` takes no item twice: `$[2]: the same as one before`. |
+| `Map<String, V>` | An object, of the entries in their order. |
+| `Map<K, V>` of other keys | An array of the entries in their order, each an array of its key and its value: `[[1,"one"]]`; `decode_json` takes no key twice. |
+| classes, structs, anonymous structs | An object, of a key for each field, as `JsonKeys` writes its name, in the order of the fields (below). |
+| enums | The member's text, as `to_string` gives it, as a string. |
+| unions | The member, as it is written alone (below). |
+
+- **Objects.** `decode_json` reads the fields that the constructor takes, and constructs the object as a call does, running its `init`.
+  - A field with a default, or of an optional type, may be left out, and is then its default, or nil.
+  - A key that is no such field, as one of a field given by an initializer alone, is skipped.
+  - A key may not be given twice.
+- **Unions.** `decode_json` takes the member that the kind of the JSON value tells: a number, `true` or `false`, a string or an object.
+  - So the members must be of different kinds. A union of two number types, as `Int` and `Float`, of two that are strings, as `String` and `Binary`, a `Char` or an enum, or of two classes or structs, does not satisfy `Codable`.
+  - Nor does a union with an array, a set, a map, a tuple or an anonymous struct as a member, so far.
+  - A value of no member's kind is an error: `$.id: expected Int | String, found an array`.
+
+### JsonError
+
+- Its message gives the path to the value it is about: `$` for the whole value, `[i]` for an item of an array and `.name` for the value of a key.
+- Then what was expected and found: `$.items[1]: expected an Int, found 2.5`.
+- For an object: `$.position: missing the key "line"` and `$.kind: the key "kind" twice`. For an enum: `$.color: expected a member of Color, found "BLUE"`.
+- What is found is written as one of: a number as it is written, `null`, `true`, `false`, `a string`, `an array`, `an object`, `a number that is not JSON`, a character in quotes, or `the end of the text`.
+- A string that does not end, an escape that is not JSON, a lone surrogate and a control character in a string give messages of their own.
+- **Cycles.** `encode_json` throws a `JsonError` for a value that holds itself, through any of its parts, naming the path to where it does and the path it comes back to: `$.children[0].parent: a cycle back to $`.
+  - An object reached twice otherwise is written twice.
+  - Only the classes and structs whose types can hold themselves are looked for.

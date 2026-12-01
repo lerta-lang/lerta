@@ -31,11 +31,11 @@ The planned design of modules, FFI, the standard library and tools.
   - A `from_json` that throws gives a `JsonError` with the path, `$.at: <message>`.
 - Unions of objects told apart by a field, as `kind`, and a dynamic JSON value type, once a program needs them. Meanwhile, a message whose fields depend on another field is decoded twice: first as a type with only that field, then as the type it names.
 
-See [the reference](../reference/std.md#stdjson).
+See [the reference](../reference/std-data.md#stdjson).
 
 ### std:io
 
-See [the reference](../reference/std.md#stdio).
+See [the reference](../reference/std-io.md#stdio).
 
 - The other modes of `open`: `READ`, whose `File` has a `reader`, a `Reader`; and `APPEND`, whose writes go after what the file holds.
 - Later: the position of a stream, and a mode that reads and writes at given places, as a database does, through methods of the `File` of their own.
@@ -43,7 +43,7 @@ See [the reference](../reference/std.md#stdio).
 
 ### std:process
 
-See [the reference](../reference/std.md#stdprocess).
+See [the reference](../reference/std-io.md#stdprocess).
 
 - The `Exit` of a Windows program that an exception or `TerminateProcess` ended, tested.
 - **Signals taken by the program.** `signals(names: String...)`, an async iterator of the signals named, as `for await signal in signals('SIGHUP')`; one so taken no longer cancels the top-level code (see [signals](../reference/functions.md#signals)), so that a program may go on after it, as to read its settings again, or tell one signal from another.
@@ -54,10 +54,10 @@ See [the reference](../reference/std.md#stdprocess).
 
 ### std:net and std:http
 
-- In [std:net](../reference/std.md#stdnet): Unix domain sockets.
+- In [std:net](../reference/std-net.md#stdnet): Unix domain sockets.
   - Each protocol has functions named by it, as TCP's `listen_tcp` and UDP's `bind_udp`.
   - Types are named by the shape of what they carry. A Unix domain socket, a stream, is a `Socket` of `connect_unix(path)` and a `Listener` of `listen_unix(path)`, as TCP's are.
-- In [std:http](../reference/std.md#stdhttp), later:
+- In [std:http](../reference/std-net.md#stdhttp), later:
   - TLS for the server, through `listen_tls` of std:net;
   - a URL module for the parts of `request.url`, with which `fetch` would parse its URLs;
   - a cookie jar that a `Client` may be given, which stores the cookies of `Set-Cookie` and sends them with the requests they match;

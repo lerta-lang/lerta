@@ -178,7 +178,7 @@ for i in 0..3
 |---|---|
 | an array | each item, in order. The length is read before each round, so items pushed during the loop are visited too. |
 | a [`Binary`](types.md#binary) | each byte, a `Byte`, in order |
-| an [`Iter`](types.md#iter) | each item; it starts the Iter's one traversal |
+| an [`Iter`](collections.md#iter) | each item; it starts the Iter's one traversal |
 | any other [`Iterable<T>`](builtins.md#iterable) | each item of the `Iter` that `value.iter()` gives, as Python's `for` goes through `__iter__` |
 | `<start>..<end>` | each integer from `<start>` up to, but not including, `<end>`; none if `<end>` is not greater than `<start>` |
 | `<start>..=<end>` | the same, including `<end>` |
@@ -188,7 +188,7 @@ for i in 0..3
 ### Ranges
 
 - `1..3` is `1` and `2`, as in Rust and as SQL's `>= 1 AND < 3`. `1..=3` is `1`, `2` and `3`, as SQL's `BETWEEN 1 AND 3`.
-- `...` is no range; `a...b` is an error that says so. `...` spreads (see [array literals](types.md#array-literals)).
+- `...` is no range; `a...b` is an error that says so. `...` spreads (see [array literals](collections.md#array-literals)).
 - Why Rust's `..` and `..=`, not CoffeeScript's and Ruby's `..` and `...`:
   - their `..` includes its end, which those used to Rust read as excluding it, and a range one item too long gives no error;
   - `..=` says that it includes its end;
@@ -196,7 +196,7 @@ for i in 0..3
 - Both ends are `Int`s, evaluated once before the loop. The loop variable is a `const` `Int`.
 - A range can only appear, so far:
   - after `in`, of a `for`, a comprehension or a test (see [in](syntax.md#in));
-  - as the index of an array or a `Binary` (see [Array](types.md#array)). Only an index takes one without a start or an end.
+  - as the index of an array or a `Binary` (see [Array](collections.md#array)). Only an index takes one without a start or an end.
 - Ranges do not chain: `a..b..c` and `a..=b..c` are errors.
 - `a..=` without an end is an error, as including no end means nothing.
 
@@ -238,11 +238,11 @@ labels := [
 - In the block, `continue` goes on to the next item without an element, and `break` ends the array with the elements so far. A `return` returns from the function, as from a `for`, where the comprehension is the value of a statement (see [break, continue and return](#break-continue-and-return)); `yield` cannot be there.
 - A block that ends with a `for` statement takes that loop's elements as its own, one array of them, as more `for`s on a line do: its block is one in turn, which `continue` and `break` leave. It takes no `when`; `continue unless` writes one.
 - A block that ends with no value, as an assignment or an `if` without `else`, is an error.
-- In parentheses, `(` and a line end, it is an [`Iter`](types.md#iter) of the same values, as a [function that yields](functions.md#functions-that-yield) them, called where the comprehension is. As in a [lazy comprehension](#lazy-comprehensions), the iterable is evaluated there, and the block for each item as it is consumed. It cannot `return`, `yield` or `await`.
+- In parentheses, `(` and a line end, it is an [`Iter`](collections.md#iter) of the same values, as a [function that yields](functions.md#functions-that-yield) them, called where the comprehension is. As in a [lazy comprehension](#lazy-comprehensions), the iterable is evaluated there, and the block for each item as it is consumed. It cannot `return`, `yield` or `await`.
 
 ### Lazy comprehensions
 
-- `(<element> for <name> in <iterable> when <condition>)`, in parentheses, is an [`Iter`](types.md#iter) of the same values, which evaluates nothing until it is consumed. It takes one `for` so far.
+- `(<element> for <name> in <iterable> when <condition>)`, in parentheses, is an [`Iter`](collections.md#iter) of the same values, which evaluates nothing until it is consumed. It takes one `for` so far.
 - Each time it gives an item, it evaluates the condition for the iterable's next items until one holds, then the element for that item.
 - The iterable itself is evaluated where the comprehension is. An `Iter` iterable starts its traversal there.
 - The element and the condition see the names around them as a [function literal](functions.md#function-literals) does: a `const`'s value then, and a `var` itself.
