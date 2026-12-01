@@ -19,7 +19,8 @@ import emit_call, emit_construct from './emit_call'
 import emit_captures, emit_closure_node from './emit_closure'
 import emit_assign from './emit_assign'
 import emit_throw_node, emit_try_node from './emit_try'
-import emit_for, emit_lazy from './emit_loop'
+import emit_lazy from './emit_loop'
+import rewritten_loop from '../core/loops'
 import emit_function_closure from './closure'
 import emit_cell, emit_cell_pointer from './heap_object'
 import
@@ -149,7 +150,7 @@ emit_statement_node := (e: Emitter, statement: Statement): void ->
       { value } := statement
       emit_release_value g.ir, emit(e, value), value.type
     when While then emit_while(e, statement)
-    when For then emit_for(e, statement)
+    when For then emit_statement(e, rewritten_loop(g.code.program, statement))
 
 # Generates `body` at the position, if any, after which the place is where it was.
 at := (e: Emitter, position: Position?, body: () -> String) ->
@@ -212,6 +213,7 @@ emit_while := (e: Emitter, statement: While) ->
   ir := g.ir
   header_label := ir.fresh_label('while.header')
   body_label := ir.fresh_label('while.body')
+
   # A `continue` goes through the latch too, so that the loop has one back edge, which LLVM's loop
   # passes expect: with one per `continue`, it splits the loop into nested ones.
   latch_label := ir.fresh_label('while.latch')
@@ -223,9 +225,10 @@ emit_while := (e: Emitter, statement: While) ->
   scope_depth := g.locals.depth()
   g.loops.push { scope_depth, break_label: exit_label, continue_label: latch_label }
   emit_block e, statement.body
-  g.loops.pop()
   ir.branch latch_label
   ir.start_block latch_label
+  emit_block e, step if step := statement.step
+  g.loops.pop()
   ir.branch header_label
   ir.start_block exit_label
 

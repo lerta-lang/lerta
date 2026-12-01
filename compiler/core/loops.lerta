@@ -1,0 +1,310 @@
+# Rewrites a `for` loop as a `while` loop of plain nodes, which emit generates in its place:
+# after the passes, which read what a `for` means, so that no pass sees what is made here. Each
+# round takes its item first; the counting on is the step of the `while`, which a `continue` runs
+# too and which leaves where the items end. The loop is one statement, a block that holds what it
+# evaluates first.
+import builtin_method, BuiltinMember, BuiltinMethod from '../checker/builtins'
+import ProgramWide from '../checker/shared'
+import
+  Argument, Assign, Block, CharsSource, FunctionCallee, IterSource, BuiltinCallee, BuiltinProperty,
+  Call, Constant, Construct, Convert, Discard, Do, Expr, For, If, Item, Let, Operate, Property,
+  RangeSource, Read, SequenceSource, Jump, Present, Statement, Text, Throw, Unary, Unwrap, Var,
+  While
+from './core'
+import
+  binary_type, bool_type, byte_type, char_type, FunctionType, int_type, is_kind, iterable_item,
+  ObjectType, optional_type, string_type, Type, void_type
+from '../types'
+
+# The loop as plain nodes.
+export rewritten_loop := (program: ProgramWide, loop: For): Statement ->
+  { source } := loop
+  case source
+    when RangeSource
+      return counted_range(loop, source) if source.step == nil and not source.reversed
+      stride(program, loop, source)
+    when SequenceSource then sequence_loop(loop, source)
+    when CharsSource then chars_loop(program, loop, source)
+    when IterSource then iter_loop(loop, source)
+
+# What a rewritten loop is made of: the statements before the `while`, and those that take the item
+# and the index at the start of each round.
+class Rewriting
+  args
+    loop: For
+  statements: Statement[] = []
+  firsts: Statement[] = []
+
+  # Where the loop runs only if it holds, as a reversed range whose first item holds only then.
+  var guard: Expr?
+
+  # A const of the value, evaluated before the loop.
+  const := (name: String, value: Expr) ->
+    variable := Var(name, type: value.type)
+    @statements.push Let(variable, value)
+    variable
+
+  # A var of the value, evaluated before the loop.
+  var_of := (name: String, value: Expr) ->
+    variable := Var(name, type: value.type, mutable: true)
+    @statements.push Let(variable, value)
+    variable
+
+  take_item := (value: Expr) -> @firsts.push Let(value, variable: @loop.variable)
+
+  # The index, if the loop names one, counted from 0 in a var of its own.
+  count_index := (step: Statement[]) ->
+    index := @loop.index else return
+    place := @var_of('(place)', int_value(0))
+    @firsts.push Let(variable: index, value: read(place))
+    step.push Assign(target: read(place), operator: '=', value: plus(read(place), int_value(1)))
+
+  # The statements, then the `while` of the condition, which runs the step after each round.
+  done := (condition: Expr, step: Statement[]): Statement ->
+    body := block([@firsts..., @loop.body.statements...])
+    var looping: Statement = While(condition, body, position: @loop.position, step: block(step))
+    if guard := @guard
+      looping = Discard
+        If(condition: guard, then_block: block([looping]), else_block: block([]), type: void_type)
+    Discard(Do(block: block([@statements..., looping]), type: void_type))
+
+# `for x in a..b`, or `a..=b`: the counter from a while it is below b, or up to it. An inclusive
+# loop leaves at b before counting on, so that a b of the largest Int is counted to.
+counted_range := (loop: For, source: RangeSource): Statement ->
+  r := Rewriting(loop)
+  start := r.const('(start)', source.start)
+  end := r.const('(end)', source.end)
+  counter := r.var_of('(counter)', read(start))
+  r.take_item read(counter)
+  if index := loop.index
+    r.firsts.push Let(variable: index, value: minus(read(counter), read(start)))
+  step: Statement[]
+  if source.inclusive
+    step.push break_if(compare('==', read(counter), read(end)))
+  step.push assign(counter, plus(read(counter), int_value(1)))
+  r.done(compare(source.inclusive then '<=' else '<', read(counter), read(end)), step)
+
+# `for x in a..b by step`, or `reversed`: the items from the first, each the one before plus the
+# step, or minus it reversed, while it is in the range and the step has not overflowed, which would
+# put the next item beyond every Int. A step below 1 throws.
+stride := (program: ProgramWide, loop: For, source: RangeSource): Statement ->
+  r := Rewriting(loop)
+  start := r.const('(start)', source.start)
+  end := r.const('(end)', source.end)
+  step_value := r.const('(step)', source.step else int_value(1))
+  if source.step
+    r.statements.push throw_unless_positive(program, step_value, loop)
+  { inclusive } := source
+  step: Statement[]
+  if source.reversed
+    r.guard = compare(inclusive then '>=' else '>', read(end), read(start))
+    current := r.var_of('(current)', last_item(start, end, step_value, inclusive))
+    r.take_item read(current)
+    r.count_index step
+    step_on step, current, or_nil(SUB_OR_NIL, 'sub_or_nil', read(current), read(step_value))
+    return r.done(compare('>=', read(current), read(start)), step)
+  current := r.var_of('(current)', read(start))
+  r.take_item read(current)
+  r.count_index step
+  step_on step, current, or_nil(ADD_OR_NIL, 'add_or_nil', read(current), read(step_value))
+  r.done(compare(inclusive then '<=' else '<', read(current), read(end)), step)
+
+# The last item of `a..b by step` going forward, where the range holds one: from b', b or the Int
+# below it, back by b' mod step, then on by a mod step, less a step if that passes b'. Each part is
+# in range where `b' - a` may not be.
+last_item := (start: Var, end: Var, step: Var, inclusive: Bool): Expr ->
+  last_in :=
+    if inclusive
+      read(end)
+    else
+      minus(read(end), int_value(1))
+  bound := Var(name: '(bound)', type: int_type)
+  end_rest := Var(name: '(end rest)', type: int_type)
+  start_rest := Var(name: '(start rest)', type: int_type)
+  statements: Statement[] =
+    Let(variable: bound, value: last_in)
+    Let(variable: end_rest, value: modulo(read(bound), step))
+    Let(variable: start_rest, value: modulo(read(start), step))
+  back := minus(read(end_rest), read(start_rest))
+  passes := compare('<', read(end_rest), read(start_rest))
+  extra := choose(passes, read(step), int_value(0))
+  value := minus(minus(read(bound), back), extra)
+  Do(block: block(statements, value), type: int_type)
+
+# The remainder of the Int by the step, from 0 up to the step, which is positive.
+modulo := (value: Expr, step: Var) ->
+  rest := Var(name: '(rest)', type: int_type)
+  statements: Statement[] = [
+    Let(
+      variable: rest
+      value: Operate(left: value, right: read(step), operator: '%', type: int_type)
+    )
+  ]
+  negative := compare('<', read(rest), int_value(0))
+  adjusted := choose(negative, plus(read(rest), read(step)), read(rest))
+  Do(block: block(statements, adjusted), type: int_type)
+
+# Leaves the loop where the condition holds.
+break_if := (condition: Expr): Statement ->
+  leave := Jump(kind: BREAK, type: void_type)
+  Discard(
+    If(condition, then_block: block([Discard(leave)]), else_block: block([]), type: void_type)
+  )
+
+# A ValueError where the step is below 1, as `a..b by 0` throws.
+throw_unless_positive := (program: ProgramWide, step: Var, loop: For): Statement ->
+  itab := program.runtime_errors.find((each) -> (each.type as ObjectType?)?.name == 'ValueError')!
+  message :=
+    Argument(name: 'message', value: Text(bytes: b'a step must be positive', type: string_type))
+  error := Construct(type: itab.type, arguments: [message], position: loop.position)
+  value := Convert(itab, kind: INTERFACE, value: error, type: itab.target, position: loop.position)
+  thrown := Throw(value, type: void_type, position: loop.position)
+  below := compare('<', read(step), int_value(1))
+  Discard(
+    If(
+      condition: below
+      then_block: block([Discard(thrown)])
+      else_block: block([])
+      type: void_type
+    )
+  )
+
+# `for x in sequence`: the items at the places below its length, which each round reads again, as
+# the body may change it. The loop holds the sequence; an item is borrowed where the ownership pass
+# found it can be, and is in range, as the length is checked first.
+sequence_loop := (loop: For, source: SequenceSource): Statement ->
+  r := Rewriting(loop)
+  { type } := source.sequence
+  held := r.const('(sequence)', source.sequence)
+  counter := r.var_of('(counter)', int_value(0))
+  item :=
+    Item(object: borrowed(held), index: read(counter), default: nil, type: iterable_item(type)!)
+  item.borrowed = loop.variable.borrowed
+  item.in_range = true
+  r.take_item item
+  if index := loop.index
+    r.firsts.push Let(variable: index, value: read(counter))
+  step: Statement[] = [assign(counter, plus(read(counter), int_value(1)))]
+  r.done(compare('<', read(counter), length_of(held)), step)
+
+# The step to the next item, which leaves the loop where it overflows, as it would be beyond every
+# Int.
+step_on := (step: Statement[], current: Var, next: Expr) ->
+  held := Var(name: '(next)', type: next.type)
+  step.push Let(variable: held, value: next)
+  step.push
+    break_if(
+      Unary(operator: 'not', operand: Present(value: read(held), type: bool_type), type: bool_type)
+    )
+  step.push assign(current, Unwrap(value: read(held), type: int_type))
+
+# `for c in text`: the Chars of its UTF-8, read in place, from the place of each lead byte, which is
+# a Char where it is ASCII and is decoded by std's own `char_at` otherwise. The next Char's place is
+# worked out before the body runs. The loop holds the String; its bytes are the String itself.
+chars_loop := (program: ProgramWide, loop: For, source: CharsSource): Statement ->
+  r := Rewriting(loop)
+  text := r.const('(text)', source.text)
+  bytes := Var(name: '(bytes)', type: binary_type)
+  bytes.borrowed = true
+  r.statements.push
+    Let(
+      variable: bytes
+      value: Property(property: STRING_BINARY, object: borrowed(text), type: binary_type)
+    )
+  at := r.var_of('(at)', int_value(0))
+  lead := Var(name: '(lead)', type: byte_type)
+  read_lead := Item(object: borrowed(bytes), index: read(at), default: nil, type: byte_type)
+  read_lead.in_range = true
+  r.firsts.push Let(variable: lead, value: read_lead)
+  ascii := Var(name: '(ascii)', type: bool_type)
+  r.firsts.push
+    Let(variable: ascii, value: compare('<', read(lead), Constant(text: '128', type: byte_type)))
+  utf8 := utf8_module(program)
+  to_char := builtin_method(program, byte_type, 'to_char')!
+  as_char := Call
+    callee: BuiltinCallee(source: to_char, name: 'to_char', type: to_char.type)
+    arguments: [read(lead)]
+    type: char_type
+  char_at := utf8_call(utf8, 'char_at', [borrowed(bytes), read(at)], char_type)
+  r.take_item choose(read(ascii), as_char, char_at)
+  length :=
+    choose(read(ascii), int_value(1), utf8_call(utf8, 'sequence_length', [read(lead)], int_type))
+  r.firsts.push assign(at, plus(read(at), length))
+  step: Statement[]
+  r.count_index step
+  r.done(compare('<', read(at), length_of(bytes)), step)
+
+# `for x in iter`: the items that the Iter gives, each owned by the loop's variable, which takes it
+# from the Iter as the round starts. The loop holds the Iter, whose traversal starts first.
+iter_loop := (loop: For, source: IterSource): Statement ->
+  r := Rewriting(loop)
+  iter := r.const('(iter)', source.iter)
+  item_type := iterable_item(iter.type)!
+  r.statements.push Discard(iter_call(ITER_START, 'start', iter, void_type))
+  r.take_item iter_call(ITER_TAKE, 'take', iter, item_type)
+  step: Statement[]
+  r.count_index step
+  r.done(iter_call(ITER_STEP, 'step', iter, bool_type), step)
+
+# A call of the builtin method of the Iter that the loop holds.
+iter_call := (member: BuiltinMember, name: String, iter: Var, result: Type) ->
+  method_type := FunctionType(result, params: [])
+  source := BuiltinMethod(member, type: method_type, parts: nil)
+  Call(
+    callee: BuiltinCallee(source, name, type: method_type)
+    arguments: [borrowed(iter)]
+    type: result
+  )
+
+# The index of std:internal/utf8, which every program loads, as std:builtins imports it.
+utf8_module := (program: ProgramWide) ->
+  program.modules.find((each) -> each.key == 'std:internal/utf8')!.index
+
+# A call of the function of std:internal/utf8 with the arguments.
+utf8_call := (module_index: Int, name: String, arguments: Expr[], result: Type) ->
+  type := FunctionType(result, params: [argument.type for argument in arguments])
+  callee := FunctionCallee(type, reference: { module_index, name })
+  Call(callee, arguments, type: result)
+
+length_of := (sequence: Var) ->
+  property: BuiltinProperty = is_kind(sequence.type, 'Binary') then BINARY_LENGTH else ARRAY_LENGTH
+  Property(property, object: borrowed(sequence), type: int_type)
+
+read := (variable: Var) -> Read(variable, type: variable.type)
+
+borrowed := (variable: Var) ->
+  value := read(variable)
+  value.borrowed = true
+  value
+
+assign := (variable: Var, value: Expr) -> Assign(value, target: read(variable), operator: '=')
+
+block := (statements: Statement[], value: Expr? = nil) -> Block(statements, value)
+
+# The value of the one that the condition chooses.
+choose := (condition: Expr, chosen: Expr, otherwise: Expr) ->
+  then_block := block([], chosen)
+  If(condition, then_block, else_block: block([], otherwise), type: chosen.type)
+
+int_value := (value: Int) -> Constant(text: "#{value}", type: int_type)
+
+compare := (operator: String, left: Expr, right: Expr) ->
+  Operate(left, right, operator, type: bool_type)
+
+# The Ints' sum or difference, which wraps around, where the loop knows that it does not or tests
+# whether it did.
+plus := (left: Expr, right: Expr) -> wrapping(WRAPPING_ADD, 'wrapping_add', left, right)
+
+minus := (left: Expr, right: Expr) -> wrapping(WRAPPING_SUB, 'wrapping_sub', left, right)
+
+or_nil := (member: BuiltinMember, name: String, left: Expr, right: Expr) ->
+  method_type := FunctionType(params: [int_type], result: optional_type(int_type))
+  source := BuiltinMethod(member, type: method_type, parts: nil)
+  callee := BuiltinCallee(source, name, type: method_type)
+  Call(callee, arguments: [left, right], type: method_type.result)
+
+wrapping := (member: BuiltinMember, name: String, left: Expr, right: Expr) ->
+  method_type := FunctionType(params: [int_type], result: int_type)
+  source := BuiltinMethod(member, type: method_type, parts: nil)
+  callee := BuiltinCallee(source, name, type: method_type)
+  Call(callee, arguments: [left, right], type: int_type)

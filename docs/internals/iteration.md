@@ -5,7 +5,7 @@
 - A `for` is desugared into the source iterator and a closure for the body. No coroutines are needed.
 - **Layout.** An `Iter` is a heap object: the header, the pointer to its `next` code, which takes the `Iter` itself, a started flag, a held flag with an item, then the state of its kind (`compiler/codegen/iter_protocol.lerta`).
 - **One call per item.** `next` returns `{ i1, T }`: whether it gives an item, and the item. Past the end it gives none, again each time. The flag is outside `T`, so an `Iter<T?>` tells a nil item from the end.
-  - `for` and the other consumers call `next` alone.
+  - `for` and the other consumers call `next` alone; a `for` takes the item that it gives through the held item at once (see [loops](#loops)).
   - The methods `has_next` and `next` go through the held item: `has_next` calls `next` unless one is held and holds what it gives, and the method `next` takes the held item, or calls `next` and throws past the end.
   - Why one call rather than `has_next` and `next`: an item takes one indirect call, and a kind that must look ahead to tell whether there is an item, as `filter` and the generator kind do, needs no item of its own held between the two.
 - **Kinds.** Each is generated once per type it depends on:
@@ -17,7 +17,15 @@
   - the generator kind: see [functions that yield](#functions-that-yield).
 - A lazy comprehension is a `map` of its element's closure over its source, through a `filter` of its guard's closure if it has one. One that names the index is an `Iter` of its own kind (`emit_indexed_comprehension_iter`), which counts the source's items and gives each function the item and its place. The methods `map` and `filter` are such comprehensions (see [builtins](representation.md#builtins)).
 - The started flag makes a second traversal throw (see [the reference](../reference/types.md#iter)).
-- **Over a `String`.** A `for` or a comprehension over a `String`, or over its `iter()`, makes no `Iter`: it reads the UTF-8 in the loop, as one over a `Binary` reads its bytes (`compiler/codegen/string_loop.lerta`). An ASCII byte is its `Char`; another lead byte is decoded by std's `char_at`, and the length of its sequence is told from the byte in the loop. The place of the next `Char` is stored before the body runs, so that a `continue` goes on from it. A `for c in s` then takes about 11 instructions for each ASCII character, against 10 for `for b in s.binary`.
+- **Over a `String`.** A `for` or a comprehension over a `String`, or over its `iter()`, makes no `Iter`: it reads the UTF-8 in the loop, as one over a `Binary` reads its bytes (see [loops](#loops)). An ASCII byte is its `Char`; another lead byte is decoded by std's `char_at`, and the length of its sequence is std's `sequence_length` of it. The place of the next `Char` is worked out before the body runs, so that a `continue` goes on from it. A `for c in s` then takes about 10 instructions for each ASCII character, against 5 for `for b in s.binary`.
+
+### Loops
+
+- Emit generates a `for` as the `while` that `compiler/core/loops.lerta` rewrites it as, of plain nodes, after the passes, which read what a `for` means.
+- Each round takes its item, and its index, first. Counting on is the step of the `while`, which runs at its latch, which a `continue` goes through too, so that the loop has one back edge, as LLVM's loop passes expect. The step leaves the loop where the items end.
+- **Ranges.** A counted range compares its counter with its end in the condition; an inclusive one leaves at the end before counting on, so that an end of the largest Int is counted to. A range by a step, or reversed, steps by an addition that is nil where it overflows (`llvm.sadd.with.overflow`), which leaves the loop, and from which LLVM works out how many rounds it makes. A reversed range starts from its last item going forward, worked out from the remainders of its bounds by the step, as their difference may not fit in an Int.
+- **Arrays and Binaries.** The length is read in the condition of each round, as the body may change it; an item at an index below it is read unchecked (`Item.in_range`).
+- **Iters.** The loop calls `next` alone (`ITER_STEP`), which leaves the item held, and takes it as the round starts (`ITER_TAKE`).
 
 ### Devirtualizing the chain
 

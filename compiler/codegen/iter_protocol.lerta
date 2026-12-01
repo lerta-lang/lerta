@@ -128,29 +128,27 @@ export emit_step := (ir: IrBuilder, iter: String, item: Type) ->
     item: ir.assign("extractvalue #{step_type(ir.program, item)} #{step}, 1")
   )
 
+# Whether a borrowed Iter whose traversal has started gives another item, which it then holds for
+# emit_take_held to take at once.
+export emit_step_into_held := (ir: IrBuilder, iter: String, item: Type, check: () -> void) ->
+  step := emit_step(ir, iter, item)
+  check()
+  emit_when ir, step.more, ->
+    ir.store ir_type(ir.program, item), step.item, protocol_field(ir, iter, item, HELD_ITEM_FIELD)
+  step.more
+
+# The item that emit_step_into_held left, owned, which the Iter holds no longer.
+export emit_take_held := (ir: IrBuilder, iter: String, item: Type) ->
+  held_item := protocol_field(ir, iter, item, HELD_ITEM_FIELD)
+  value := ir.load(ir_type(ir.program, item), held_item)
+  if ownership(ir.program, item) != NONE
+    ir.store ir_type(ir.program, item), 'zeroinitializer', held_item
+  value
+
 # Starts a traversal, which throws if the Iter has started one.
 export emit_iter_start := (ir: IrBuilder, iter: String, item: Type) ->
   started := protocol_field(ir, iter, item, STARTED_FIELD)
   call_void_runtime ir, 'void @lerta_start_traversal(ptr)', "ptr #{started}"
-
-# Runs `body` for each item, owned, of a borrowed Iter whose traversal has started. `body` gets the
-# item and the labels that leave the loop and go on to the next item.
-# `check` runs after each call, which may throw.
-export emit_iter_loop := (
-  ir: IrBuilder, iter: String, item: Type, body: (String, String, String) -> void, check: () -> void
-) ->
-  header_label := ir.fresh_label('iter.header')
-  body_label := ir.fresh_label('iter.body')
-  exit_label := ir.fresh_label('iter.exit')
-  ir.branch header_label
-  ir.start_block header_label
-  step := emit_step(ir, iter, item)
-  check()
-  ir.branch_if step.more, body_label, exit_label
-  ir.start_block body_label
-  body step.item, exit_label, header_label
-  ir.branch header_label
-  ir.start_block exit_label
 
 # The methods of a borrowed Iter, which go on with one traversal, so that it cannot be started
 # again. has_next holds the item it takes from next, until the method next gives it.
