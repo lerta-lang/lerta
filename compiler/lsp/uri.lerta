@@ -1,16 +1,24 @@
 # The `file:` URIs of the LSP and the paths they name, `file:///a%20b/c.lerta` and `/a b/c.lerta`,
-# or on Windows `file:///C:/a.lerta` and `C:/a.lerta`.
+# or on Windows `file:///C:/a.lerta` and `C:/a.lerta`, and of a network share there,
+# `file://server/share/a.lerta` and `//server/share/a.lerta`.
 import normalize from 'std:path'
+import platform from 'std:process'
 
 FILE_PREFIX := 'file://'
 
 # The path of the URI, or nil for one that names no file. A host may come before the path, as in
-# `file://localhost/a.lerta`, which names a file only when it is this machine.
+# `file://localhost/a.lerta`, which names a file when it is this machine. On Windows, any other
+# host, and `localhost` before a name other than a drive, as `\\localhost\c$`, is the server of a
+# share.
 export path_of_uri := (uri: String) ->
   after_prefix := uri.without_prefix(FILE_PREFIX) else return nil
   (host, rest) := after_prefix.split_once('/') else return nil
-  return nil if not host.is_empty() and host.to_lower() != 'localhost'
-  path := percent_decoded("/#{rest}") else return nil
+  local_path := percent_decoded("/#{rest}") else return nil
+  is_this_machine := host.is_empty() or host.to_lower() == 'localhost'
+  is_local_drive := is_this_machine and is_windows_drive(local_path)
+  is_share := platform == 'windows' and not host.is_empty() and not is_local_drive
+  return nil if not is_this_machine and not is_share
+  path := is_share then "//#{host}#{local_path}" else local_path
 
   # The path as std:path writes the locations of a program's modules, which the server compares
   # it with, while a client may write it otherwise, as VS Code writes a drive in lower case.
@@ -20,8 +28,16 @@ export path_of_uri := (uri: String) ->
 export uri_of_path := (path: String) ->
   # A real path on Windows separates names with `\`, which normalize writes as `/`.
   normalized := normalize(path)
-  absolute := normalized.starts_with('/') then normalized else "/#{normalized}"
-  "#{FILE_PREFIX}#{percent_encoded(absolute)}"
+
+  # A share, `//server/share/a.lerta`, takes its server as the host, and a drive a slash before it.
+  after_prefix :=
+    if share := normalized.without_prefix('//')
+      share
+    else if normalized.starts_with('/')
+      normalized
+    else
+      "/#{normalized}"
+  "#{FILE_PREFIX}#{percent_encoded(after_prefix)}"
 
 # `/C:/`: a drive after the slash that a URI's path starts with.
 is_windows_drive := (path: String) ->
