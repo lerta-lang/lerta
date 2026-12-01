@@ -3,9 +3,11 @@
 # variables, and gives an item by `return` of it, or none, at the end, by `return` alone, as an
 # exception does too. Codegen makes the Iters and their code of these (see emit_iter_of).
 import BuiltinMember, BuiltinMethod from '../checker/builtins'
+import InterfaceMethod from '../checker/methods'
 import
   Assign, Block, BuiltinCallee, BuiltinProperty, Call, Constant, Discard, Expr, Function, If, Item,
-  Let, Operate, Present, Property, Read, Return, Statement, Unary, Unwrap, ValueCallee, Var, While
+  Let, MethodCallee, Operate, Present, Property, Read, Return, Statement, Unary, Unwrap,
+  ValueCallee, Var, While
 from '../core/core'
 import
   bool_type, FunctionType, int_type, is_kind, iterable_item, IterType, never_type, optional_type,
@@ -146,6 +148,19 @@ export indexed_kind := (item_type: Type, guarded: Bool, element_type: FunctionTy
     "indexed #{guarded then 'guarded ' else ''}#{type_key(item_type)} #{type_key(element_type)}"
   IterKindCode(key, state, item: result, next: next_with(result, [search]))
 
+# The items that a value with has_next and next gives, which the Iter holds as an interface value
+# of the type (see iter_source_type), and calls through its itab.
+export adapter_kind := (source_type: Type, item_type: Type) ->
+  source := Var(name: 'source', type: source_type)
+  more := interface_call(source, 0, 'has_next', bool_type)
+  state: IterState[] = [{ variable: source, fixed: true }]
+  IterKindCode(
+    state
+    key: "adapter #{type_key(source_type)}"
+    item: item_type
+    next: next_of(item_type, [return_unless(more)], interface_call(source, 1, 'next', item_type))
+  )
+
 # Gives no item where the source has none, and takes its next item otherwise: as one value, nil at
 # the end, of an item type that is not optional; else through the Iter, which holds the item that
 # its step gives until it is taken.
@@ -201,6 +216,12 @@ iter_call := (member: BuiltinMember, name: String, iter: Var, result: Type) ->
     arguments: [borrowed(iter)]
     type: result
   )
+
+# A call of the method at the index of the interface value of the state, of no arguments.
+interface_call := (value: Var, index: Int, name: String, result: Type) ->
+  type := FunctionType(result, params: [])
+  callee := MethodCallee(name, type, source: InterfaceMethod(type, index), instance: nil)
+  Call(callee, arguments: [borrowed(value)], type: result)
 
 # A call of the closure of the state with the arguments.
 call := (function: Var, arguments: Expr[]) ->

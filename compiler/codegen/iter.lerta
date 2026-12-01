@@ -1,17 +1,11 @@
-# The adapter kind of Iter, the methods of Iters, and the items of arrays and Binary values read by
-# index, in the generated code (see docs/internals/iteration.md#iter); the other kinds are Core (see
-# compiler/derive/iters.lerta).
+# The methods of Iters, and the items of arrays and Binary values read by index, in the generated
+# code (see docs/internals/iteration.md#iter).
 import emit_borrowed_item, emit_checked_items, emit_get_from from './array'
-import fixed, value_field from './heap_object'
-import emit_interface_call from './interface'
 import IrBuilder from './ir_builder'
-import
-  define_kind, emit_check_or_end, emit_end_unless, emit_give, emit_has_next_method, emit_iter,
-  emit_next_method, IterKind, load_state
-from './iter_protocol'
+import emit_has_next_method, emit_next_method from './iter_protocol'
 import emit_release from './lerta_ir'
 import emit_binary_get from './string'
-import bool_type, FunctionType, is_kind, iterable_item, Type, type_key from '../types'
+import is_kind, iterable_item, Type from '../types'
 
 # The item, owned where it is a reference and `owned`, and otherwise borrowed from the sequence:
 # then the loop's array keeps its length, as no code of the program pops an item from an array of
@@ -28,23 +22,6 @@ export emit_sequence_get := (
     when is_kind(type, 'Binary') then emit_binary_get(ir, sequence, index)
     when not owned then emit_borrowed_item(ir, sequence, index, element)
     else emit_get_from(ir, emit_checked_items(ir, sequence, index), index, element)
-
-# The items that a value with has_next and next gives, which the Iter holds as an interface value
-# of the type `source_type` (see iter_source_type), and calls through its itab.
-export emit_adapter_iter := (ir: IrBuilder, source: String, source_type: Type, item: Type) ->
-  next := (body: IrBuilder, kind: IterKind) ->
-    source := load_state(body, kind, 0)
-    has_next_type := FunctionType(params: [], result: bool_type)
-    more := emit_interface_call(body, source, 0, has_next_type, [])
-    emit_check_or_end body, kind
-    emit_end_unless body, kind, more
-    next_type := FunctionType(params: [], result: item)
-    value := emit_interface_call(body, source, 1, next_type, [])
-    emit_check_or_end body, kind
-    emit_give body, kind, value
-  state := [fixed(value_field(ir.program, source_type))]
-  kind := define_kind(ir, "adapter #{type_key(source_type)}", state, item, next)
-  emit_iter(ir, kind, [source])
 
 # The methods of an Iter, has_next and next (see codegen builtins), which take over the object.
 export call_has_next := (ir: IrBuilder, object: String, type: Type, check: () -> void) ->
