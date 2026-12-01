@@ -216,9 +216,7 @@ class Renderer
         Line(text: dedent(line.text, width), number: line.number)
     ]
     first := marked.text.skip(width)
-    boxes := ['[ ] ', '[x] ', '[X] ', "[ ]\t", "[x]\t", "[X]\t"]
-    is_task := boxes.any((box) -> first.starts_with(box))
-    fail marked, 'a task list item' if is_task
+    fail marked, 'a task list item' if /^\[[ xX]\][ \t]/.test(first)
     content: Line[] = [{ text: first, number: marked.number }, rest...]
     "<li>#{@blocks(content, tight)}</li>\n"
 
@@ -341,12 +339,10 @@ dedent := (text: String, width: Int) ->
     text.skip(min(width, indentation(text)))
 
 list_marker := (text: String): Marker? ->
-  if text.starts_with('- ')
-    return { ordered: false, number: 0, width: 2 }
-  bytes := text.binary
-  digits := bytes.take_while(Byte.is_digit).count()
-  return nil if digits == 0 or not bytes.occurs_at(digits, b'. ')
-  { ordered: true, number: bytes.text(0, digits)!.parse_int()!, width: digits + 2 }
+  found := /^(?:- |(\d+)\. )/.find(text) else return nil
+  width := found.text().byte_count()
+  digits := found.group(1) else return { ordered: false, number: 0, width }
+  { ordered: true, number: digits.parse_int()!, width }
 
 # The index of the first line after the item that starts at `start`: those after its first are
 # blank or indented by its marker's width, and it ends before the blank lines that end it.
@@ -390,10 +386,7 @@ unsupported_block := (text: String) ->
 
 # A line of three or more of `-`, `*`, `_` or `=` alone, which GitHub takes as a thematic break or
 # the underline of a heading.
-is_rule := (text: String) ->
-  bytes := text.trim().binary
-  first := bytes.first() else return false
-  first in [b'-', b'*', b'_', b'='] and bytes.length >= 3 and bytes.all((byte) -> byte == first)
+is_rule := (text: String) -> /^\s*(?:-{3,}|\*{3,}|_{3,}|={3,})\s*$/.test(text)
 
 # Why the text at `at` is Markdown that is not rendered, or nil.
 unsupported_inline := (bytes: Binary, at: Int, autolinks: Bool) ->
@@ -409,12 +402,12 @@ unsupported_inline := (bytes: Binary, at: Int, autolinks: Bool) ->
     when b'<'
       if bytes.occurs_at(at, b'<!--')
         'an HTML comment'
-      else if is_tag(bytes, at + 1)
+      else if is_tag(bytes.text(at)!)
         'HTML'
       else
         nil
     when b'&'
-      is_entity(bytes, at + 1) then 'an HTML entity'
+      is_entity(bytes.text(at)!) then 'an HTML entity'
     when b'_'
       starts_word(bytes, at) and is_word_byte(next) then 'emphasis by _'
     when b'h', b'w'
@@ -443,11 +436,7 @@ is_struck := (bytes: Binary, at: Int) ->
 # the start, with a letter or a digit after its scheme or `www.`.
 is_bare_url := (bytes: Binary, at: Int) ->
   return false if at > 0 and bytes[at - 1] not in [b' ', b"\t", b"\n", b'*', b'_', b'~', b'(']
-  for prefix in [b'https://', b'http://', b'www.']
-    if bytes.occurs_at(at, prefix)
-      after := bytes.get(at + prefix.length) else return false
-      return is_word_byte(after)
-  false
+  /^(?:https?:\/\/|www\.)[0-9A-Za-z]/.test(bytes.text(at)!)
 
 # Whether the `@` at `at` is that of an email address that GitHub links. Its name, before it, is
 # of letters, digits, `.`, `+`, `-` and `_`, and does not follow a `/`, as in a path. Its domain,
@@ -455,37 +444,18 @@ is_bare_url := (bytes: Binary, at: Int) ->
 # `.`s that end the domain, which end the sentence instead, a `.` that a letter or a digit follows
 # is left in it.
 is_email := (bytes: Binary, at: Int) ->
-  is_domain_byte := (byte: Byte) -> is_word_byte(byte) or byte in [b'.', b'-', b'_']
-  is_name_byte := (byte: Byte) -> is_domain_byte(byte) or byte == b'+'
-  var start = at
-  start -= 1 while start > 0 and is_name_byte(bytes[start - 1])
-  return false if start == at or (start > 0 and bytes[start - 1] == b'/')
-  var end = at + 1
-  end += 1 while end < bytes.length and is_domain_byte(bytes[end])
-  return false if end == at + 1 or not (bytes[end - 1].is_letter() or bytes[end - 1] == b'.')
-  end -= 1 while end > at + 1 and bytes[end - 1] == b'.'
-  for i in (at + 1)..(end - 1)
-    return true if bytes[i] == b'.' and is_word_byte(bytes[i + 1])
-  false
+  name := /(?:^|[^\/\w.+-])[\w.+-]+$/
+  domain := /^[\w.-]*\.(?:[A-Za-z]|[0-9A-Za-z][\w.-]*[A-Za-z.])(?:[^\w.-]|$)/
+  name.test(bytes.text(0, at)!) and domain.test(bytes.text(at + 1)!)
 
-# Whether an `&` before `start` starts an entity, as `&copy;` or `&#169;`, which GitHub shows as
-# its character.
-is_entity := (bytes: Binary, start: Int) ->
-  var end = start
-  end += 1 while end < bytes.length and (is_word_byte(bytes[end]) or bytes[end] == b'#')
-  end > start and bytes.get(end) == b';'
+# Whether the text starts with an entity, as `&copy;` or `&#169;`, which GitHub shows as its
+# character.
+is_entity := (text: String) -> /^&[0-9A-Za-z#]+;/.test(text)
 
-# Whether a `<` before `start` opens an HTML tag, as GitHub reads one: an optional `/`, a name,
-# then a space, `>` or `/`. So `Iter<T>` outside code is text, and `<name>` is a tag.
-is_tag := (bytes: Binary, start: Int) ->
-  name_start := bytes.get(start) == b'/' then start + 1 else start
-  return false unless bytes.get(name_start)?.is_letter() == true
-  var end = name_start
-  end += 1 while end < bytes.length and (is_word_byte(bytes[end]) or bytes[end] == b'-')
-  after := bytes.get(end) else return false
-
-  # `:` makes it an autolink, as `<https://lerta.org>`, which is not rendered either.
-  after in [b' ', b'>', b'/', b':', b"\n"]
+# Whether the text starts with an HTML tag, as GitHub reads one: `<`, an optional `/`, a name,
+# then a space, `>` or `/`. So `Iter<T>` outside code is text, and `<name>` is a tag. `:` after the
+# name makes it an autolink, as `<https://lerta.org>`, which is not rendered either.
+is_tag := (text: String) -> /^<\/?[A-Za-z][0-9A-Za-z-]*[ >\/:\n]/.test(text)
 
 is_word_byte := (byte: Byte) -> byte.is_alphanumeric()
 
@@ -518,7 +488,7 @@ table_cells := (line: Line) ->
   cells
 
 is_delimiter_row := (cells: String[]) ->
-  cells.all((cell) -> not cell.is_empty() and cell.all((c) -> c == '-'))
+  cells.all((cell) -> /^-+$/.test(cell))
 
 # The text of a code span at `at`, without the spaces that pad it, and the offset after it; or nil
 # if no run of as many backticks closes it.
