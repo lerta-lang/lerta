@@ -212,15 +212,20 @@ emit_while := (e: Emitter, statement: While) ->
   ir := g.ir
   header_label := ir.fresh_label('while.header')
   body_label := ir.fresh_label('while.body')
+  # A `continue` goes through the latch too, so that the loop has one back edge, which LLVM's loop
+  # passes expect: with one per `continue`, it splits the loop into nested ones.
+  latch_label := ir.fresh_label('while.latch')
   exit_label := ir.fresh_label('while.exit')
   ir.branch header_label
   ir.start_block header_label
   ir.branch_if emit(e, statement.condition), body_label, exit_label
   ir.start_block body_label
   scope_depth := g.locals.depth()
-  g.loops.push { scope_depth, break_label: exit_label, continue_label: header_label }
+  g.loops.push { scope_depth, break_label: exit_label, continue_label: latch_label }
   emit_block e, statement.body
   g.loops.pop()
+  ir.branch latch_label
+  ir.start_block latch_label
   ir.branch header_label
   ir.start_block exit_label
 
