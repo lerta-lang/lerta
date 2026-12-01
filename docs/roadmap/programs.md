@@ -68,7 +68,7 @@ See [the reference](../reference/std.md#stdprocess).
 
 ### Other
 
-- Random numbers, and formatting dates and times.
+- Formatting dates and times.
 - Text helpers:
   - `skip(count)` of a [Scanner](../reference/std.md#stdscanner);
   - `s.index_of(part)`: the byte offset of the first occurrence of `part`, or nil.

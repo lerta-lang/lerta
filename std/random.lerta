@@ -1,0 +1,104 @@
+# Random numbers (see docs/reference/std.md#stdrandom): those of a Random, by xoshiro256**
+# (https://prng.di.unimi.it), and the system's randomness, for secrets.
+
+extern lerta_random_bytes: (Int) -> Binary?
+
+## Random numbers from a seed, the same numbers for the same seed on every system; the system's
+## randomness gives the seed if none is given. Not for secrets: its numbers tell those to come, as
+## those of `secure_random_bytes` do not.
+export class Random
+  args
+    seed := system_seed()
+  private
+    var a = split_mix(@seed, 1)
+    var b = split_mix(@seed, 2)
+    var c = split_mix(@seed, 3)
+    var d = split_mix(@seed, 4)
+
+  ## An Int from 0 up to, but not including, `below`, each as likely; a ValueError unless `below`
+  ## is positive.
+  # Takes x % bound of the x at or above 2^64 % bound, so that each remainder has as many x.
+  int := (below: Int) ->
+    throw ValueError("no random Int below #{below}") unless below > 0
+    bound := below.to_uint64()!
+    least := (~bound + 1) % bound
+    while true
+      x := @next()
+      return (x % bound).to_int()! if x >= least
+    0
+
+  ## A Float from 0.0 up to, but not including, 1.0, of the 2^53 multiples of 2^-53 there, each as
+  ## likely.
+  float := -> (@next() >> 11).to_float() / 9007199254740992.0
+
+  ## `true` or `false`, each as likely.
+  bool := -> @next() >> 63 == 1
+
+  ## An item of the array, each as likely, or nil if it is empty.
+  item := <T>(items: T[]): T? -> not items.is_empty() then items[@int(items.length)]
+
+  ## Puts the array's items in an order of those possible, each as likely, in place.
+  # Fisher-Yates: each item swaps with one of those before it or itself.
+  shuffle := <T>(items: T[]) ->
+    for i in 1..items.length
+      j := @int(i + 1)
+      item := items[i]
+      items[i] = items[j]
+      items[j] = item
+
+  # The next of xoshiro256**'s numbers, as its reference code computes it.
+  private next := ->
+    result := rotate_left(@b.wrapping_mul(5), 7).wrapping_mul(9)
+    t := @b << 17
+    @c ^= @a
+    @d ^= @b
+    @b ^= @c
+    @a ^= @d
+    @c ^= t
+    @d = rotate_left(@d, 45)
+    result
+
+# The `n`th number of SplitMix64 from the seed, which xoshiro's authors suggest to fill its state.
+split_mix := (seed: Int, n: Int): UInt64 ->
+  golden: UInt64 = 0x9e3779b97f4a7c15
+  var z = seed.to_bits().wrapping_add(golden.wrapping_mul(n.to_uint64()!))
+  z = (z ^ z >> 30).wrapping_mul(0xbf58476d1ce4e5b9)
+  z = (z ^ z >> 27).wrapping_mul(0x94d049bb133111eb)
+  z ^ z >> 31
+
+rotate_left := (x: UInt64, k: UInt64) -> x << k | x >> (64 - k)
+
+# 63 bits of the system's randomness, which an Int holds whatever the sign; too many to guess.
+system_seed := ->
+  var bits: UInt64 = 0
+  for byte in secure_random_bytes(8)
+    bits = bits << 8 | byte.to_uint64()
+  (bits >> 1).to_int()!
+
+# Made at its first use, so that a program of seeded Randoms alone never reads the system's
+# randomness.
+var shared: Random?
+
+shared_random := ->
+  return random if random := shared
+  random := Random()
+  shared = random
+  random
+
+## The system's randomness, for secrets such as keys: `count` bytes, which nothing tells ahead; an
+## IOError if the system gives none, and a ValueError for a negative count.
+export secure_random_bytes := (count: Int) ->
+  throw ValueError("no #{count} random bytes") if count < 0
+  lerta_random_bytes(count) else throw IOError('the system gives no random bytes')
+
+## The numbers of one Random that the program shares, which the system's randomness seeds at its
+## first use, as its methods of the same names give them.
+export random_int := (below: Int) -> shared_random().int(below)
+
+export random_float := -> shared_random().float()
+
+export random_bool := -> shared_random().bool()
+
+export random_item := <T>(items: T[]): T? -> shared_random().item(items)
+
+export shuffle := <T>(items: T[]) -> shared_random().shuffle(items)

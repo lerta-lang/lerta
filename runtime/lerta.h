@@ -205,6 +205,8 @@ LertaString *lerta_binary_slice(const LertaString *binary, int64_t start, int64_
 LertaString *lerta_string_slice(const LertaString *s, int64_t start, int64_t end);
 // The same object as a String (retained) if its bytes are valid UTF-8, else NULL.
 LertaString *lerta_binary_text(LertaString *binary);
+// `count` bytes of the system's randomness (std:random), or NULL if the system gives none.
+LertaString *lerta_random_bytes(int64_t count);
 // Arrays (array.c). Items are passed through pointers to them. Items in are borrowed.
 // The type of every array, whatever its items, which a union tests (see
 // docs/internals/representation.md#objects).

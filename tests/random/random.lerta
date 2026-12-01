@@ -1,0 +1,110 @@
+# std:random: a seeded Random's numbers, against those of xoshiro256**'s reference code under a
+# state that SplitMix64 fills from the seed, and the shared Random and the system's randomness.
+import
+  Random, random_bool, random_float, random_int, random_item, secure_random_bytes, shuffle
+from 'std:random'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+describe 'a seeded Random', ->
+  test 'gives the reference numbers', ->
+    r := Random(seed: 42)
+
+    # 2^64 % INT_MAX is 2, below each, so they are the reference numbers % INT_MAX.
+    assert r.int(INT_MAX) == 1546998764402558742
+    assert r.int(INT_MAX) == 6990951692964543102
+    assert r.int(INT_MAX) == 3321214725393783202
+
+  test 'takes a negative seed', ->
+    r := Random(seed: -1)
+    assert r.float() == 0.5598927040505212
+    assert r.float() == 0.7674350796247662
+
+  test 'gives the reference Bools, by the top bit', ->
+    r := Random(seed: 42)
+    assert (r.bool() for _ in 0..6).to_array() == [false, false, true, true, true, true]
+
+  test 'gives the same numbers for the same seed', ->
+    a := Random(seed: 7)
+    b := Random(seed: 7)
+    assert (a.int(100) for _ in 0..20).to_array() == (b.int(100) for _ in 0..20).to_array()
+
+describe 'a Random without a seed', ->
+  test 'takes one from the system', ->
+    assert
+      (Random().int(INT_MAX) for _ in 0..2).to_array() !=
+        (Random().int(INT_MAX) for _ in 0..2).to_array()
+
+describe 'int', ->
+  test 'stays below its bound, reaching each value', ->
+    r := Random(seed: 1)
+    seen := Array(6, false)
+    for _ in 0..1000
+      seen[r.int(6)] = true
+    assert seen.all((x) -> x)
+
+  test 'passes over a number below 2^64 % the bound', ->
+    # Below 3 * 2^61, 2^64 % the bound is 2^62, above the first reference number of the seed 2,
+    # so the second is taken.
+    assert Random(seed: 2).int(3 << 61) == 6465902714649695626
+
+  test 'gives 0 below 1', -> assert Random().int(1) == 0
+
+  test 'throws unless the bound is positive', ->
+    assert_throws ValueError('no random Int below 0'), -> random_int(0)
+    assert_throws ValueError('no random Int below -3'), -> random_int(-3)
+
+describe 'float and bool', ->
+  test 'give a Float in [0, 1) and both Bools', ->
+    r := Random(seed: 2)
+    floats := (r.float() for _ in 0..1000).to_array()
+    assert floats.all((x) -> x in 0.0..1.0)
+    bools := (r.bool() for _ in 0..100).to_array()
+    assert true in bools and false in bools
+    assert random_float() in 0.0..1.0
+    assert true in (random_bool() for _ in 0..100).to_array()
+
+describe 'item', ->
+  test 'gives nil of an empty array', ->
+    empty: Int[]
+    assert Random().item(empty) == nil
+    assert random_item(empty) == nil
+
+  test 'gives an item of the array', ->
+    items := ['a', 'b', 'c']
+    assert items.contains(random_item(items)!)
+    assert Random(seed: 3).item([5])! == 5
+
+describe 'shuffle', ->
+  test 'keeps the items, in a new order for some seed', ->
+    items := (i for i in 0..10).to_array()
+    var moved = false
+    for seed in 0..5
+      shuffled := items.sorted()
+      Random(seed).shuffle(shuffled)
+      assert shuffled.sorted() == items
+      moved = true if shuffled != items
+    assert moved
+
+  test 'gives the reference order', ->
+    items := (i for i in 0..10).to_array()
+    Random(seed: 5).shuffle(items)
+    assert items == [2, 8, 3, 9, 0, 1, 6, 7, 5, 4]
+
+  test 'leaves an empty array and one of one item', ->
+    empty: Int[]
+    shuffle empty
+    assert empty.is_empty()
+    one := [1]
+    shuffle one
+    assert one == [1]
+
+describe 'secure_random_bytes', ->
+  test 'gives as many bytes as asked', ->
+    assert secure_random_bytes(0).is_empty()
+    assert secure_random_bytes(1000).length == 1000
+    assert secure_random_bytes(16) != secure_random_bytes(16)
+
+  test 'throws for a negative count', ->
+    assert_throws ValueError('no -1 random bytes'), -> secure_random_bytes(-1)
+
+await run_tests()

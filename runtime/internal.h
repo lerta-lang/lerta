@@ -268,6 +268,8 @@ bool lerta_os_write(int fd, const uint8_t *bytes, int64_t length);
 // default on POSIX, whatever the parent left it as (see docs/reference/std.md#stdio), while one to
 // a socket fails; Windows has no such signal. A closed stdin reads as empty.
 void lerta_os_stdio_init(void);
+// Fills the bytes from the system's randomness; false if the system gives none.
+bool lerta_os_random(void *bytes, size_t length);
 // Seconds since the Unix epoch, 1970-01-01T00:00:00Z.
 double lerta_os_unix_time(void);
 // The seconds that local time, as TZ or else the system sets it, is ahead of UTC at the seconds

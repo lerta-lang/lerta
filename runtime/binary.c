@@ -96,3 +96,10 @@ LertaString *lerta_binary_text(LertaString *binary) {
   lerta_retain(binary);
   return binary;
 }
+
+LertaString *lerta_random_bytes(int64_t count) {
+  LertaString *bytes = lerta_string_new(count);
+  if (lerta_os_random(bytes->bytes, (size_t)count)) return bytes;
+  lerta_release(bytes);
+  return NULL;
+}

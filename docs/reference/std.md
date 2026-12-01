@@ -1,7 +1,7 @@
 # Standard modules
 
 - `'std:<name>'` is the Lerta file `std/<name>.lerta` of the repository. The compiler carries it, and a program [imports](modules.md) it as any module.
-- The standard modules so far: `'std:args'`, `'std:async'`, `'std:codable'`, `'std:enums'`, `'std:http'`, `'std:io'`, `'std:json'`, `'std:math'`, `'std:net'`, `'std:path'`, `'std:process'`, `'std:scanner'` and `'std:time'` (below), and `'std:builtins'`, the module of the [builtins](builtins.md).
+- The standard modules so far: `'std:args'`, `'std:async'`, `'std:codable'`, `'std:enums'`, `'std:http'`, `'std:io'`, `'std:json'`, `'std:math'`, `'std:net'`, `'std:path'`, `'std:process'`, `'std:random'`, `'std:scanner'` and `'std:time'` (below), and `'std:builtins'`, the module of the [builtins](builtins.md).
 - A standard module may import the files of `std/`'s directories, as `std/internal/`, by relative paths, as a file imports another: `import JsonWriter from './internal/json_writer'`.
   - Those files are not standard modules: a program cannot import them as `std:...`.
   - Their warnings show only when a standard module that imports them is built on its own.
@@ -894,6 +894,33 @@ print relative(dir, source)
 | `is_absolute(path: String): Bool` | Whether the path starts at a root. On Windows, one that starts at `\` alone names a file on the current drive, and is absolute too. |
 | `absolute(path: String, base: String = cwd()): String` | The path as it is if absolute, else from `base`, normalized. |
 | `relative(from: String, to: String, base: String = cwd()): String` | The path from the directory `from` to `to`, each from `base` unless absolute: `.` for the same one, and `to`, absolute, where they start at different roots. |
+
+## std:random
+
+```lerta
+import random_int, shuffle, Random from 'std:random'
+
+die := random_int(6) + 1
+cards := ['A', 'K', 'Q', 'J']
+shuffle cards
+dice := Random(seed: 42)
+print "#{die} #{cards} #{dice.int(6) + 1}"
+```
+
+- A `Random` gives numbers by [xoshiro256**](https://prng.di.unimi.it), from a state that SplitMix64 fills from its seed, so a seed gives the same numbers on every system, as a test or a simulation that is run again needs.
+- Its numbers tell those to come, so they are not for secrets, such as keys or tokens, which `secure_random_bytes` gives.
+- Each value it gives is as likely as any other.
+
+| Name | |
+|---|---|
+| `Random(seed: Int = <the system's randomness>)` | A Random from the seed, or from 63 random bits of the system without one. |
+| `r.int(below: Int): Int` | An Int from 0 up to, but not including, `below`. Throws a `ValueError`, `no random Int below <below>`, unless `below` is positive. |
+| `r.float(): Float` | A Float from 0.0 up to, but not including, 1.0: one of the 2^53 multiples of 2^-53 there. |
+| `r.bool(): Bool` | `true` or `false`. |
+| `r.item<T>(items: T[]): T?` | An item of the array, or nil if it is empty. |
+| `r.shuffle<T>(items: T[])` | Puts the array's items in a random order, in place. |
+| `random_int`, `random_float`, `random_bool`, `random_item`, `shuffle` | The methods above of one Random that the program shares, made from the system's randomness at the first call of one of them. |
+| `secure_random_bytes(count: Int): Binary` | `count` bytes of the system's randomness, for secrets. Throws a `ValueError`, `no <count> random bytes`, for a negative count, and an `IOError`, `the system gives no random bytes`, if the system gives none. |
 
 ## std:scanner
 

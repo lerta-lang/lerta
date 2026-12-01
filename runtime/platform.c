@@ -368,8 +368,18 @@ double lerta_os_unix_time(void) {
 
 char *lerta_os_env(const char *name) { return sized_text(get_env, name); }
 
+// In parts, as uv_random takes at most 2^31 - 1 bytes at a time.
+bool lerta_os_random(void *bytes, size_t length) {
+  enum { PART = 1 << 30 };
+  for (size_t at = 0; at < length; at += PART) {
+    size_t part = length - at < PART ? length - at : PART;
+    if (uv_random(NULL, NULL, (char *)bytes + at, part, 0, NULL) != 0) return false;
+  }
+  return true;
+}
+
 void lerta_hash_init(void) {
-  if (uv_random(NULL, NULL, &lerta_hash_seed, sizeof lerta_hash_seed, 0, NULL) != 0) {
+  if (!lerta_os_random(&lerta_hash_seed, sizeof lerta_hash_seed)) {
     // Without the system's randomness, the time and an address that ASLR moves still differ by run.
     lerta_hash_seed = uv_hrtime() ^ (uint64_t)(uintptr_t)&lerta_hash_seed;
   }
