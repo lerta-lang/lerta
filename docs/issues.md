@@ -26,12 +26,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 - How to see it: `**x***` and `a *b***` come out as their text, without an error, where GitHub renders `<strong>x</strong>*` and `a <em>b</em>**`.
 - How to fix it: close at the first `*`s of a longer run, as GitHub does, or fail on such a run.
 
-## The site renders an email address as its text, where GitHub links it
-
-- Where: `unsupported_inline` in `site/markdown.lerta` fails on a bare URL, but not on an email address, which GitHub links as well.
-- How to see it: `mail me@lerta.org` comes out as its text, without an error, where GitHub links the address. None is in `docs/` so far.
-- How to fix it: fail on a word with an `@` between a name and a domain, as on a bare URL.
-
 ## The check that dump-llvm reads platform passes on std's reads alone
 
 - Where: `platform_dump_check` in `test/cli/build.lerta` looks for any call of `lerta_platform_member` in the dump, which std makes on its own, in `std/io.lerta`, `std/process.lerta` and `std/path.lerta`.

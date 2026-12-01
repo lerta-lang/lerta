@@ -416,6 +416,8 @@ unsupported_inline := (bytes: Binary, at: Int, autolinks: Bool) ->
       starts_word(bytes, at) and is_word_byte(next) then 'emphasis by _'
     when b'h', b'w'
       autolinks and is_bare_url(bytes, at) then 'a bare URL, which GitHub links'
+    when b'@'
+      autolinks and is_email(bytes, at) then 'an email address, which GitHub links'
     else nil
 
 starts_word := (bytes: Binary, at: Int) -> at == 0 or not is_word_byte(bytes[at - 1])
@@ -442,6 +444,25 @@ is_bare_url := (bytes: Binary, at: Int) ->
     if bytes.occurs_at(at, prefix)
       after := bytes.get(at + prefix.length) else return false
       return is_word_byte(after)
+  false
+
+# Whether the `@` at `at` is that of an email address that GitHub links. Its name, before it, is
+# of letters, digits, `.`, `+`, `-` and `_`, and does not follow a `/`, as in a path. Its domain,
+# after it, is of letters, digits, `.`, `-` and `_`, and ends with a letter or a `.`. Without the
+# `.`s that end the domain, which end the sentence instead, a `.` that a letter or a digit follows
+# is left in it.
+is_email := (bytes: Binary, at: Int) ->
+  is_domain_byte := (byte: Byte) -> is_word_byte(byte) or byte in [b'.', b'-', b'_']
+  is_name_byte := (byte: Byte) -> is_domain_byte(byte) or byte == b'+'
+  var start = at
+  start -= 1 while start > 0 and is_name_byte(bytes[start - 1])
+  return false if start == at or (start > 0 and bytes[start - 1] == b'/')
+  var end = at + 1
+  end += 1 while end < bytes.length and is_domain_byte(bytes[end])
+  return false if end == at + 1 or not (bytes[end - 1].is_letter() or bytes[end - 1] == b'.')
+  end -= 1 while end > at + 1 and bytes[end - 1] == b'.'
+  for i in (at + 1)..(end - 1)
+    return true if bytes[i] == b'.' and is_word_byte(bytes[i + 1])
   false
 
 # Whether an `&` before `start` starts an entity, as `&copy;` or `&#169;`, which GitHub shows as
