@@ -15,7 +15,7 @@
 - It holds its references in its fields: a retain or a release of it is one of each reference it holds (`emit_each_reference` in `compiler/codegen/lerta_ir.lerta`), of the ownership `VALUE`. A heap object's field of it is visited and dropped so.
 - Its optional type is nil by the null at its nil_path, a reference that is not optional or an interface value's data, in a field or that of a value inside, in the size of the value (see [nil](memory.md#nil)). One without a nil_path is `{ i1, T }`, of whatever size, which holds its references only where the flag is set.
 - A struct's constructor builds its value in a stack slot, which the defaults read as `@` as it is so far, and returns it; its methods and its `init` take it as a value.
-- It is held in a box, as a union's member is (see [unions](#unions)), where a word must hold it: as a union's member, an interface value's data, or a map's key. A key that the runtime only looks up is boxed on the stack, immortal, so that looking it up allocates nothing (`emit_stack_box`). An itab's entry of a method written in Lerta takes it out of its box for the method (`define_unboxing_entry`), and so does a cast or a catch that narrows the interface value to the struct.
+- It is held in a box, as a union's member is (see [unions](#unions)), where a word must hold it: as a union's member, an interface value's data, or a map's key. A key that the runtime only looks up is boxed on the stack, immortal, so that looking it up allocates nothing (`emit_stack_box`). An itab's entry of a method written in Lerta, or of a reader, takes it out of its box for the function (`define_unboxing_entry`), and so does a cast or a catch that narrows the interface value to the struct.
 - The checker records where one goes into a union apart from the conversions (`NodeFacts.boxings`), as whether it is a value is known only once the fields of the structs are typed, and fmt reads the conversions as they do not depend on it.
 - std:json finds a cycle through a struct's value at the array or the map on its way back to itself, which it enters in its place, as the value has no address of its own (`leads_to_value_cycle`).
 
@@ -75,7 +75,7 @@
   - Each module defines the itabs it converts with as private constants.
 - **The itab** is an array of function pointers, one for each member in order, which take the data, borrowed, and the member's arguments.
   - A method written in Lerta is its own entry.
-  - A member given otherwise, by a field, a property, a field that holds a function or a builtin method, has a reader function that reads it, or reads and calls it.
+  - A member given otherwise, by a field, a property, a field that holds a function or a builtin method, has a reader function that reads it, or reads and calls it, made of the type as Core (`compiler/derive/readers.lerta`).
   - Why readers rather than field offsets: a member may be a property of a builtin type, such as `length`, which has no offset, and a single kind of entry keeps the call through an interface one indirect call.
 - **A union's itab** is one for the union, whose data is the union's pointer. Each entry is a reader that calls or reads the member of whichever member the value is, as a call on the union does.
 - Constrained generics (`T: I`) become direct calls through monomorphization and do not use itabs.

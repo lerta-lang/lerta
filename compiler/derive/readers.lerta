@@ -1,0 +1,71 @@
+# The functions that give the members of an interface value whose type gives them by no method
+# written in Lerta (see entry_function and method_of in codegen/interface), as Core: each reads a
+# field or a property of `@`, calls a field that holds a function, or calls a builtin method or a
+# union's. What the function holds, and what a call's exception releases, are Core's.
+import BuiltinMethod from '../checker/builtins'
+import ItabEntry from '../checker/interface_values'
+import Method, Property from '../checker/member_targets'
+import UnionMethod from '../checker/methods'
+import ProgramWide from '../checker/shared'
+import
+  Block, BuiltinCallee, Call, Callee, Expr, Function, MethodCallee, Read, ValueCallee, Var
+from '../core/core'
+import member_read from '../core/members'
+import FunctionType, Type from '../types'
+
+# The type of the function that gives the entry's member: its method's, or a getter's of no
+# parameters for a member that is no function.
+export entry_type := (entry: ItabEntry) ->
+  { type } := entry.member
+  if type is FunctionType
+    type
+  else
+    FunctionType(params: [], result: type)
+
+# The function that gives the entry's member of a value of the type, its `@`.
+export reader_function := (program: ProgramWide, type: Type, entry: ItabEntry) ->
+  this := Var(type, name: '@')
+  function_type := entry_type(entry)
+  params := [
+    for param at i in function_type.params
+      Var(name: "p#{i}", type: param)
+  ]
+  arguments: Expr[] = [read(this)] + [read(param) for param in params]
+  Function(
+    params
+    this
+    type: function_type
+    captures: []
+    itself: nil
+    body: Block(statements: [], value: reading(program, entry, function_type, arguments))
+    settles: false
+    yields: false
+    held_this: nil
+  )
+
+# The member of the first of the arguments, called with the others where it is a function.
+reading := (
+  program: ProgramWide, entry: ItabEntry, function_type: FunctionType, arguments: Expr[]
+): Expr ->
+  { name, type } := entry.member
+  { result } := function_type
+  target := entry.target
+  case target
+    when Property
+      value := member_read(program, target.kind, arguments[0], name, type, nil)
+      return value unless type is FunctionType
+      Call(callee: ValueCallee(type), arguments: [value, arguments[1..]...], type: result)
+
+    # The other methods are written in Lerta, which the itab calls without a reader (see method_of
+    # in codegen/interface).
+    when Method
+      source := target.source
+      callee: Callee =
+        case source
+          when BuiltinMethod then BuiltinCallee(source, name, type: source.type)
+          when UnionMethod then MethodCallee(source, name, type: source.type, instance: nil)
+          else unreachable()
+      Call(callee, arguments, type: result)
+    else unreachable()
+
+read := (variable: Var): Expr -> Read(variable, type: variable.type)

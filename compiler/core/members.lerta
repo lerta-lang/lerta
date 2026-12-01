@@ -1,0 +1,36 @@
+# Builds the read of a member of a value as Core, which lowering and derive share.
+import Position from '../ast'
+import PropertyKind from '../checker/member_targets'
+import info_of from '../checker/object_types'
+import ProgramWide from '../checker/shared'
+import BuiltinProperty, Expr, Field, Property from './core'
+import ObjectType, RecordType, Type from '../types'
+
+# The member of the name, of the kind, of the object, read as the type: a field, narrowed where it
+# is read, or a property of a builtin type.
+export member_read := (
+  program: ProgramWide, kind: PropertyKind, object: Expr, name: String, type: Type,
+  position: Position?
+): Expr ->
+  if property := builtin_property(kind)
+    return Property(type, position, object, property)
+  declared := declared_field_type(program, object.type, name) else type
+  Field(type, position, object, name, declared)
+
+# The builtin property of the kind, or nil for a field.
+builtin_property := (kind: PropertyKind): BuiltinProperty? ->
+  case kind
+    when FIELD then nil
+    when ARRAY_LENGTH then ARRAY_LENGTH
+    when MAP_LENGTH then MAP_LENGTH
+    when BINARY_LENGTH then BINARY_LENGTH
+    when STRING_BINARY then STRING_BINARY
+
+# The type of the field of the class, struct or anonymous struct; nil for a union, whose members'
+# fields are of the type read.
+declared_field_type := (program: ProgramWide, object_type: Type, name: String): Type? ->
+  case object_type
+    when RecordType then object_type.fields.find((field) -> field.name == name)!.type
+    when ObjectType
+      info_of(program, object_type).fields.find((field) -> field.name.name == name)!.type
+    else nil

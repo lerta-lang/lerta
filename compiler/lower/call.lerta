@@ -1,7 +1,7 @@
 # Lowers calls, constructions and the reads of members.
 import Call, construction_arguments, Identifier, Member from '../ast'
 import BuiltinMethod from '../checker/builtins'
-import EnumValue, InterfaceProperty, Method, Property, PropertyKind from '../checker/member_targets'
+import EnumValue, InterfaceProperty, Method, Property from '../checker/member_targets'
 import
   CodableConversion, CollectionMaker, Constructor, EnumQuery, ExternReference, FunctionReference,
   LocalFunction
@@ -12,8 +12,9 @@ import lower_expression from './expression'
 import lower_local_function from './closure'
 import lower_collection from './collection'
 import lower_statements from './statement'
-import field_of, Lowering, type_of from './lower'
-import EnumType, ObjectType, RecordType, Type from '../types'
+import Lowering, type_of from './lower'
+import member_read from '../core/members'
+import EnumType, ObjectType, Type from '../types'
 
 # A call: of a method, of the instance of a generic function, of a function written in Lerta or in
 # C by its name, a construction, or a call of a function value, which is evaluated before the
@@ -101,30 +102,8 @@ export lower_member := (l: Lowering, member: Member, type: Type): core.Expr ->
       object := lower_expression(l, member.object)
       core.InterfaceRead(type, position, object, index: target.index)
     else
-      kind := (target as Property!).kind
       object := lower_expression(l, member.object)
-      name := member.name.name
-      if property := builtin_property(kind)
-        return core.Property(type, position, object, property)
-      declared := declared_field_type(l, object.type, name) else type
-      core.Field(type, position, object, name, declared)
-
-# The builtin property of the kind, or nil for a field.
-builtin_property := (kind: PropertyKind): core.BuiltinProperty? ->
-  case kind
-    when FIELD then nil
-    when ARRAY_LENGTH then ARRAY_LENGTH
-    when MAP_LENGTH then MAP_LENGTH
-    when BINARY_LENGTH then BINARY_LENGTH
-    when STRING_BINARY then STRING_BINARY
-
-# The type of the field of the class, struct or anonymous struct; nil for a union, whose members'
-# fields are of the type read.
-declared_field_type := (l: Lowering, object_type: Type, name: String): Type? ->
-  case object_type
-    when RecordType then object_type.fields.find((field) -> field.name == name)!.type
-    when ObjectType then field_of(l, object_type, name).type
-    else nil
+      member_read(l.program, (target as Property!).kind, object, member.name.name, type, position)
 
 # `parse<E>(text)`, a call of the code that codegen makes for E, or `members<E>()`, E's members by
 # their places, in order.
