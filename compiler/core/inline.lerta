@@ -21,7 +21,7 @@ import trace_name from '../module_functions'
 import
   Alias, Block, Call, Closure, Constant, Discard, Expr, Field, For, ForSource, FunctionCallee, If,
   Inlined, IterSource, Jump, Lazy, Let, MethodCallee, ValueCallee, Property, RangeSource, Read,
-  SequenceSource, Statement, Text, Unary, Var, Do
+  SequenceSource, Statement, Text, Unary, Var
 from './core'
 import
   any_in_block, blocks_of, children_of, map_all_in_block, map_children, map_statement_children,
@@ -31,8 +31,8 @@ import
   once_blocks, once_children, reads_in_statement, replace_read, yields_alone, yields_in
 from './reads'
 import
-  ArrayType, bool_type, format_type, int_type, is_float, is_kind, iterable_item, IterType,
-  never_type, ObjectType, Type, void_type
+  ArrayType, bool_type, format_type, int_type, is_kind, iterable_item, IterType, never_type,
+  ObjectType, Type, void_type
 from '../types'
 
 export inline := (program: ProgramWide, facts: NodeFacts, place: Place, block: Block) ->
@@ -188,11 +188,7 @@ class Inliner
       value = @literal_in_place(element, [read_item], position) else return nil
     declared := Let(value, position, variable: loop.variable)
     statements := [checks..., declared, loop.body.statements...]
-    through := For(source, position, variable: item, index: nil, body: core_block(statements))
-    literals := [guard, element].filter((each) -> each != nil).map((each) -> each as Closure!)
-    reads := captured_reads(literals.to_array())
-    return through if reads.is_empty()
-    Discard(position, value: Do(position, block: core_block([reads..., through]), type: void_type))
+    For(source, position, variable: item, index: nil, body: core_block(statements))
 
   # The body of the function literal, in place, called with the arguments, if it can be: one that is
   # not weak, captures nothing weakly, sees not itself and neither yields nor awaits, whose
@@ -306,11 +302,6 @@ class Inliner
       for each in given_params when (each as Let!).variable not in called
         each
     ]
-    literals := [
-      for (param, value) in params[..given].zip(call.arguments[1..]) when param in called
-        value as Closure!
-    ]
-    kept_params.append captured_reads(literals)
     arguments := in_place then kept_params else [core_let(this, receiver), kept_params...]
     Inlined(
       name: trace_name(instance.entry.name.name, this_type)
@@ -389,9 +380,9 @@ is_source_in_place := (program: ProgramWide, expression: Expr, reads_fields: Boo
 
 # A literal, or a value that no code changes and whose read cannot throw: a variable that is not a
 # var, which the arguments could assign, nor a top-level value whose read checks that it is
-# initialized, of a type that is not a float, which a read checks for NaN, nor an Iter, which the
-# arguments could traverse; and, if `reads_fields`, where no argument can assign a field, a field of
-# a class or a struct of such a value, or the Binary of such a String.
+# initialized, of a type that is not an Iter, which the arguments could traverse; and, if
+# `reads_fields`, where no argument can assign a field, a field of a class or a struct of such a
+# value, or the Binary of such a String.
 is_stable := (program: ProgramWide, expression: Expr, reads_fields: Bool): Bool ->
   return false unless is_unchanging(expression.type)
   case expression
@@ -425,7 +416,7 @@ is_constant := (program: ProgramWide, global: TopLevelValue) ->
     return facts.constants[value] != nil or value is BooleanLiteral | IntegerLiteral
   false
 
-is_unchanging := (type: Type) -> not is_float(type) and type is not IterType
+is_unchanging := (type: Type) -> type is not IterType
 
 makes_closure := (expression: Expr) -> expression is Closure | Lazy
 
@@ -486,14 +477,3 @@ count_in_block := (block: Block, f: (Expr) -> Bool) ->
 is_call_of := (expression: Expr, variable: Var) ->
   call := expression as Call else return false
   call.callee is ValueCallee and (call.arguments[0] as Read?)?.variable == variable
-
-# The reads of the Floats that the function literals capture as they are made, where they are put
-# in place: their closures are not made, but a float const whose check is deferred is checked there,
-# as a capture of it would be (see the floats pass).
-captured_reads := (literals: Closure[]): Statement[] ->
-  reads: Statement[]
-  for literal in literals
-    for captured in literal.captures
-      continue if captured.variable.shared or not is_float(captured.type)
-      reads.push Discard(Read(variable: captured.variable, type: captured.type))
-  reads

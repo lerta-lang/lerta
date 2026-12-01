@@ -104,8 +104,8 @@ The inline pass of Core (`compiler/core/inline.lerta`) puts the body of a method
 
 - **The receiver in place** (`receiver_in_place`). Where the receiver is a source that a loop goes through in place, a comprehension or a call of a function that yields, the method's loop goes through it rather than `@`, so that no `Iter` is made: it is evaluated where the loop starts, after the method's arguments, rather than before them. So the parts of it that are evaluated before its loop, the arguments of a function that yields, a range's bounds and a comprehension's source, must be values that can neither throw nor change (`is_stable`):
   - literals;
-  - variables that are not vars, which the arguments could assign, nor top-level values whose reads check that they are initialized (a const read as its value is none), of types that are not floats, whose reads check for NaN, nor `Iter`s, which the arguments could traverse;
-  - fields of fields, and so on, of such values, which are not `Iter`s or floats either, and the `Binary` of one that is a `String`, where the method is given only such values and function literals, which assign none.
+  - variables that are not vars, which the arguments could assign, nor top-level values whose reads check that they are initialized (a const read as its value is none), of types that are not `Iter`s, which the arguments could traverse;
+  - fields of fields, and so on, of such values, which are not `Iter`s either, and the `Binary` of one that is a `String`, where the method is given only such values and function literals, which assign none.
 
 ## Functions that await
 
