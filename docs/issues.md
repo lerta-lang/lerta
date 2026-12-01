@@ -1,3 +1,12 @@
 # Issues
 
 Known defects. Each says where it is, how to see it and how to fix it. An issue marked *unverified* was found by reading the code and has not been reproduced.
+
+## TLS on Windows trusts only the roots it has
+
+`lerta_os_root_certificates` of `runtime/platform_windows.c` gives the certificates of the store of trusted roots as they are. Windows keeps few there and fetches the others as a chain is checked through `CertGetCertificateChain`, so a server whose root Windows has not fetched yet, as on a fresh install, fails with `the certificate is not signed by a trusted authority`, where Edge and Go connect. *Unverified.* Fix: on Windows, check a chain that Mbed TLS does not trust through `CertGetCertificateChain`, in a verify callback of Mbed TLS.
+
+## TLS sends an IP address as the server's name
+
+`lerta_tls_session` of `runtime/tls.c` gives Mbed TLS the host as it is, which it sends as SNI even for an IP address, which RFC 6066 forbids; a strict server may refuse it. *Unverified.* Fix: leave SNI out for an IP address, as Go and curl do, which Mbed TLS 4.1 cannot without the host it verifies the certificate against: a change to its `ssl_write_hostname_ext`, or a newer version that leaves it out.
+

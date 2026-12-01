@@ -1,7 +1,8 @@
 # What runtime/<system>.mk describes: which of the runtime's platform_*.c files, and which of
-# libuv's sources, with which flags and libraries, the system builds the runtime with. Apart from
-# compiler/libuv.lerta, which reads the descriptions from the files that the compiler carries, so
-# that tools/build.lerta, which writes those, reads them too.
+# libuv's sources, with which flags and libraries, the system builds the runtime with; and what
+# runtime/mbedtls.mk describes, how every system builds Mbed TLS. Apart from compiler/libuv.lerta,
+# which reads the descriptions from the files that the compiler carries, so that tools/build.lerta,
+# which writes those, reads them too.
 import platform from 'std:process'
 import is_mingw from './clang'
 import CompileError from './errors'
@@ -13,7 +14,7 @@ export description_path := (system: String) -> "runtime/#{system}.mk"
 
 # What one system builds the runtime with: its platform_*.c files, relative to runtime/, libuv's
 # source files, relative to libuv's root, the flags of the compiler for those, and the libraries to
-# link with.
+# link with, libuv's and the runtime's own.
 export struct PlatformBuild
   system: String
   platform_sources: String[]
@@ -25,8 +26,7 @@ export struct PlatformBuild
 # platform_*.c files in PLATFORM_SOURCES, which the runtime's other files are compiled besides.
 export described_build := (description: String, system: String) ->
   path := description_path(system)
-  values := variables_of(description, path)
-  value := (variable: String) -> values[variable] else throw CompileError("#{path}: no #{variable}")
+  value := variables_of(description, path, PLATFORM_VARIABLES)
   platform_sources := value('PLATFORM_SOURCES')
   is_platform_file := (source: String) -> source.starts_with('platform_') and source.ends_with('.c')
   if stray := platform_sources.find((source) -> not is_platform_file(source))
@@ -36,7 +36,7 @@ export described_build := (description: String, system: String) ->
     platform_sources
     libuv_sources: value('LIBUV_SOURCES')
     libuv_flags: value('LIBUV_FLAGS')
-    libraries: value('LIBUV_LIBRARIES')
+    libraries: value('LIBRARIES')
   )
 
 # The runtime's C files that the build compiles, of the names of the runtime's files: those that
@@ -45,13 +45,34 @@ export runtime_c_names := (names: String[], build: PlatformBuild) ->
   is_shared := (name: String) -> name.ends_with('.c') and not name.starts_with('platform_')
   [name for name in names when is_shared(name)] + build.platform_sources
 
-VARIABLES := ['PLATFORM_SOURCES', 'LIBUV_SOURCES', 'LIBUV_FLAGS', 'LIBUV_LIBRARIES']
+PLATFORM_VARIABLES := ['PLATFORM_SOURCES', 'LIBUV_SOURCES', 'LIBUV_FLAGS', 'LIBRARIES']
 
-# The words of the variables, each set once by `:=` on a line of its own, which a `\` at the end of
-# a line goes on past, their names and words apart by spaces or tabs, or none, as make reads them.
-# What make reads otherwise, a comment after a value, a reference in it, which make expands, or a
-# variable set again, is refused, so that the two cannot differ.
-variables_of := (description: String, path: String) ->
+export MBEDTLS_DESCRIPTION_PATH := 'runtime/mbedtls.mk'
+
+# What every system builds Mbed TLS with: its source files, and the directories of its headers
+# that the runtime includes and of those that only its own sources do, relative to its root.
+export struct MbedtlsBuild
+  sources: String[]
+  public_includes: String[]
+  private_includes: String[]
+
+# What the description of Mbed TLS, its text, gives. Each variable must be set.
+export described_mbedtls := (description: String) ->
+  value := variables_of(description, MBEDTLS_DESCRIPTION_PATH, MBEDTLS_VARIABLES)
+  MbedtlsBuild(
+    sources: value('MBEDTLS_SOURCES')
+    public_includes: value('MBEDTLS_PUBLIC_INCLUDES')
+    private_includes: value('MBEDTLS_PRIVATE_INCLUDES')
+  )
+
+MBEDTLS_VARIABLES := ['MBEDTLS_SOURCES', 'MBEDTLS_PUBLIC_INCLUDES', 'MBEDTLS_PRIVATE_INCLUDES']
+
+# The words of each of the variables, which the description sets once by `:=` on a line of its
+# own, which a `\` at the end of a line goes on past, their names and words apart by spaces or tabs,
+# or none, as make reads them; it sets no others. What make reads otherwise, a comment after a
+# value, a reference in it, which make expands, or a variable set again, is refused, so that the two
+# cannot differ.
+variables_of := (description: String, path: String, variables: String[]) ->
   values: Map<String, String[]>
   for line in description.replace("\\\n", ' ').replace("\t", ' ').lines()
     trimmed := line.trim()
@@ -60,12 +81,12 @@ variables_of := (description: String, path: String) ->
     throw CompileError("#{path}: not a variable: #{line}") if parts.length != 2
     variable := parts[0].trim()
     throw CompileError("#{path}: not a variable: #{line}") if ' ' in variable or ':' in variable
-    throw CompileError("#{path}: not a variable of it: #{variable}") unless variable in VARIABLES
+    throw CompileError("#{path}: not a variable of it: #{variable}") unless variable in variables
     throw CompileError("#{path}: set again: #{variable}") if values[variable] != nil
     throw CompileError("#{path}: a comment in #{variable}") if '#' in parts[1]
     throw CompileError("#{path}: a reference in #{variable}") if '$' in parts[1]
     values[variable] = [word for word in parts[1].split(' ') when not word.is_empty()]
-  values
+  (variable: String) -> values[variable] else throw CompileError("#{path}: no #{variable}")
 
 # The system of a target triple, as `platform` names the host's: one of SYSTEMS.
 export target_system := (target: String?) ->

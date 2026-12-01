@@ -1,5 +1,5 @@
-# Compiles the runtime, with libuv, once for each kind of build, and keeps its object files in a
-# cache directory, so that a build only links them (see docs/reference/compiler.md).
+# Compiles the runtime, with libuv and Mbed TLS, once for each kind of build, and keeps its object
+# files in a cache directory, so that a build only links them (see docs/reference/compiler.md).
 import
   Buffer, copy_file, is_dir, is_file, list_dir, make_dir, read_text, real_path, remove_tree, rename,
   write_file
@@ -8,8 +8,10 @@ import env, is_running, platform, process_id, run from 'std:process'
 import embedded_source, EMBEDDED_PATHS from '../build/embedded'
 import build_flags, BuildKind, run_clang_jobs from './clang'
 import CompileError from './errors'
-import LIBUV_PATHS, platform_build, write_libuv_sources from './libuv'
 import PlatformBuild, runtime_c_names from './platform_description'
+import
+  mbedtls_build, platform_build, THIRD_PARTY_PATHS, write_third_party_sources
+from './third_party'
 import base_name, join from 'std:path'
 
 RUNTIME_PATHS := [path for path in EMBEDDED_PATHS when path.starts_with('runtime/')]
@@ -20,7 +22,8 @@ CORO_END_FILE := 'coro_end_signature.txt'
 
 # The runtime's object files, and the attributes that clang gives its functions, as the target's
 # CPU, which the program's functions must have too for LLVM to inline the runtime's into them; and
-# the libraries that libuv is linked with; and the signature that clang's LLVM gives llvm.coro.end.
+# the libraries that the runtime is linked with; and the signature that clang's LLVM gives
+# llvm.coro.end.
 # Its directory keeps the objects of standard modules too (see cached_module_object).
 export struct CachedRuntime
   dir: String
@@ -227,7 +230,7 @@ FNV_OFFSET_BASIS: UInt64 = 0xCBF29CE484222325
 FNV_PRIME: UInt64 = 0x100000001B3
 
 runtime_hash := (texts_besides_sources: String[]) ->
-  paths := RUNTIME_PATHS + LIBUV_PATHS
+  paths := RUNTIME_PATHS + THIRD_PARTY_PATHS
   sources := [embedded_source(path)! for path in paths]
   texts_hash(texts_besides_sources + paths + sources)
 
@@ -248,40 +251,59 @@ c_paths := (build: PlatformBuild) ->
 
 object_name := (c_path: String) -> "#{base_name(c_path).without_suffix('.c')!}.o"
 
-# libuv's object files are named by their sources' paths, as its directories for different systems
-# hold files of the same names, as `src/unix/async.c` and `src/win/async.c`.
-libuv_object_name := (source: String) -> "libuv-#{source.without_suffix('.c')!.replace('/', '-')}.o"
+# The object files of libuv and of Mbed TLS are named by their sources' paths, as libuv's
+# directories for different systems hold files of the same names, as `src/unix/async.c` and
+# `src/win/async.c`.
+library_object_name := (library: String, source: String) ->
+  "#{library}-#{source.without_suffix('.c')!.replace('/', '-')}.o"
+
+library_object_names := (library: String, sources: String[]) ->
+  [
+    for source in sources
+      library_object_name(library, source)
+  ]
 
 object_names := (build: PlatformBuild) ->
   runtime := [object_name(path) for path in c_paths(build)]
-  runtime + [libuv_object_name(path) for path in build.libuv_sources]
+  libuv := library_object_names('libuv', build.libuv_sources)
+  runtime + libuv + library_object_names('mbedtls', mbedtls_build().sources)
 
 cached_file_names := (build: PlatformBuild) ->
   [object_names(build)..., ATTRIBUTES_FILE, CORO_END_FILE]
 
-# Writes the runtime's sources and libuv's to `temp_dir`, compiles each C file into `staging_dir`
-# and writes what it reads from clang's IR there; false if clang fails.
+# Writes the runtime's sources, libuv's and Mbed TLS's to `temp_dir`, compiles each C file into
+# `staging_dir` and writes what it reads from clang's IR there; false if clang fails.
 compile_runtime := (kind: BuildKind, build: PlatformBuild, staging_dir: String, temp_dir: String) ->
   source_dir := join(temp_dir, 'runtime')
   make_dir source_dir
   for path in RUNTIME_PATHS
     await write_file(join(source_dir, base_name(path)), embedded_source(path)!)
-  libuv_dir := join(temp_dir, 'libuv')
-  libuv_includes := await write_libuv_sources(libuv_dir)
+  third_party_dir := join(temp_dir, 'third_party')
+  await write_third_party_sources(third_party_dir)
+  libuv_dir := join(third_party_dir, 'libuv')
+  mbedtls_dir := join(third_party_dir, 'mbedtls')
+  mbedtls := mbedtls_build()
+  includes := (dir: String, includes: String[]) ->
+    ["-I#{join(dir, include)}" for include in includes]
 
-  # uv.h, which the runtime includes, asks nothing of its users but where it is; libuv's own flags
-  # are for its sources, whose warnings are not the program's, which a build prints.
-  flags := build_flags(kind) + libuv_includes
+  # uv.h and Mbed TLS's public headers, which the runtime includes, ask nothing of their users but
+  # where they are; libuv's own flags, and the directories of Mbed TLS's other headers, are for
+  # their sources, whose warnings are not the program's, which a build prints.
+  libuv_includes := includes(libuv_dir, ['include', 'src'])
+  flags := build_flags(kind) + libuv_includes + includes(mbedtls_dir, mbedtls.public_includes)
   runtime_job := (path: String) ->
     ['-c', flags..., join(source_dir, base_name(path)), '-o', join(staging_dir, object_name(path))]
-  libuv_flags := [flags..., build.libuv_flags..., '-w']
-  libuv_job := (path: String) ->
-    object := join(staging_dir, libuv_object_name(path))
-    ['-c', libuv_flags..., join(libuv_dir, path), '-o', object]
+  library_job := (library: String, dir: String, library_flags: String[]) ->
+    (path: String) ->
+      object := join(staging_dir, library_object_name(library, path))
+      ['-c', flags..., library_flags..., '-w', join(dir, path), '-o', object]
+  libuv_job := library_job('libuv', libuv_dir, build.libuv_flags)
+  mbedtls_job :=
+    library_job('mbedtls', mbedtls_dir, includes(mbedtls_dir, mbedtls.private_includes))
 
   runtime_jobs := [runtime_job(path) for path in c_paths(build)]
   libuv_jobs := [libuv_job(path) for path in build.libuv_sources]
-  jobs := runtime_jobs + libuv_jobs
+  jobs := runtime_jobs + libuv_jobs + [mbedtls_job(path) for path in mbedtls.sources]
   return false unless await run_clang_jobs(jobs)
   ir := await clang_probe_ir(flags, temp_dir) else return false
   await write_file(join(staging_dir, ATTRIBUTES_FILE), function_attributes(ir))

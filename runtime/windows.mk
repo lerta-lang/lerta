@@ -1,7 +1,8 @@
 # How Windows builds the runtime, which make includes and compiler/platform_description.lerta
 # reads: the runtime's platform_*.c files, relative to runtime/, and libuv's (third_party/libuv,
 # v1.53.0) source files, relative to its root, the flags of the compiler for those and the
-# libraries to link with, from its CMakeLists.txt, a word on each line.
+# libraries to link with: libuv's, from its CMakeLists.txt, and those of Mbed TLS (see
+# runtime/mbedtls.mk) and of the runtime's own platform functions; a word on each line.
 
 PLATFORM_SOURCES := \
   platform_windows.c
@@ -51,7 +52,7 @@ LIBUV_FLAGS := \
   -D_WIN32_WINNT=0x0A00 \
   -D_CRT_DECLARE_NONSTDC_NAMES=0
 
-LIBUV_LIBRARIES := \
+LIBRARIES := \
   psapi \
   user32 \
   advapi32 \
@@ -61,4 +62,6 @@ LIBUV_LIBRARIES := \
   dbghelp \
   ole32 \
   shell32 \
-  synchronization
+  synchronization \
+  bcrypt \
+  crypt32

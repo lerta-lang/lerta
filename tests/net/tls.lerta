@@ -1,0 +1,316 @@
+# TLS: a server and a client on the loopback, over IPv4 and IPv6, with keys of ECDSA and of RSA;
+# the verification of the server's certificate; a server's failed handshake, which its first read
+# gives; certificates and keys that do not parse.
+#
+# The certificates of data/ are self-signed, of localhost, 127.0.0.1 and ::1 until 2125 but
+# other.pem, of other.test, expired.pem, of 2000, and future.pem, of 2100, made by
+# `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256` (rsa.pem by `-newkey rsa:2048`)
+# `-nodes -days 36500 -addext subjectAltName=...`, expired.pem with `-not_before 20000101000000Z
+# -not_after 20010101000000Z` and future.pem with `-not_before 21000101000000Z -not_after
+# 21010101000000Z`.
+import './data/expired.key' as EXPIRED_KEY: String
+import './data/expired.pem' as EXPIRED: String
+import './data/future.key' as FUTURE_KEY: String
+import './data/future.pem' as FUTURE: String
+import './data/localhost.key' as LOCALHOST_KEY: String
+import './data/localhost.pem' as LOCALHOST: String
+import './data/other.key' as OTHER_KEY: String
+import './data/other.pem' as OTHER: String
+import './data/rsa.key' as RSA_KEY: String
+import './data/rsa.pem' as RSA: String
+import spawn from 'std:async'
+import sleep from 'std:time'
+import Client from 'std:http'
+import connect_tcp, connect_tls, listen_tcp, listen_tls, Socket from 'std:net'
+import assert_rejects, assert_throws, describe, run_tests, test from '../lib/test'
+
+# A listener of the certificate and key, a client that trusts `trusted` connected through it, and
+# the server's socket.
+connected := (
+  host: String
+  certificates: String = LOCALHOST
+  key: String = LOCALHOST_KEY
+  trusted: String = LOCALHOST
+) ->
+  listener := listen_tls(host, certificates: certificates, key: key)
+  accepting := listener.accept()
+  client := await connect_tls(host, listener.port, trusted: trusted)
+  (listener, client, await accepting)
+
+# The message of the failure, with the port that the system chose written as PORT.
+failure := <T>(attempt: () -> Promise<T>, port: Int) ->
+  try
+    await attempt()
+    'no failure'
+  catch error: IOError
+    error.message.replace(":#{port}", ':PORT')
+
+# What a client that trusts `trusted` fails with as it connects to a server of the certificate and
+# key, and what the server's first read fails with then.
+rejected := (certificates: String, key: String, trusted: String?) ->
+  listener := listen_tls('127.0.0.1', certificates: certificates, key: key)
+  accepting := listener.accept()
+  { port } := listener
+  client_failure := await failure(-> await connect_tls('127.0.0.1', port, trusted: trusted), port)
+  server := await accepting
+  server_failure := await failure(-> await server.reader.read_line(), port)
+  (client_failure, server_failure)
+
+# What a client fails with for a server whose certificate it does not trust.
+UNTRUSTED := 'cannot connect to 127.0.0.1:PORT by TLS: ' +
+  'the certificate is not signed by a trusted authority'
+
+# Echoes each line, in capitals, until the client ends, then ends too.
+serve_capitals := (socket: Socket) ->
+  await socket.write("#{line.to_upper()}\n") while line := await socket.reader.read_line()
+  await socket.end()
+
+describe 'a server and a client', ->
+  test 'send lines both ways, as a String or a Binary, over IPv4 and IPv6', ->
+    for host in ['127.0.0.1', '::1']
+      (_listener, client, server) := await connected(host)
+      served := serve_capitals(server)
+      await client.write('hello')
+      await client.write(b" world\nbytes\n")
+      assert await client.reader.read_line() else 'end' == 'HELLO WORLD'
+      assert await client.reader.read_line() else 'end' == 'BYTES'
+      await client.end()
+      assert await client.reader.read_line() else 'end' == 'end'
+      await served
+
+  test 'connect by the name of the host that the certificate names', ->
+    (_listener, client, server) := await connected('localhost')
+    await server.write("by name\n")
+    assert await client.reader.read_line() else 'end' == 'by name'
+
+  test 'connect with a key of RSA', ->
+    (_listener, client, server) := await connected('127.0.0.1', RSA, RSA_KEY, RSA)
+    await client.write("rsa\n")
+    assert await server.reader.read_line() else 'end' == 'rsa'
+
+  # Larger than the 16 KiB of a TLS record, which they go over in several.
+  test 'send data larger than a record both ways', ->
+    (_listener, client, server) := await connected('127.0.0.1')
+    data := 'abcdefgh'.repeat(10000)
+    writing := client.write("#{data}\n")
+    assert await server.reader.read_line() else 'end' == data
+    await writing
+    await server.write("#{data}\n")
+    assert await client.reader.read_line() else 'end' == data
+
+  # The server's read does the handshake, which the next connection then does not wait for.
+  test 'serve the next connection while one has not sent its handshake', ->
+    listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
+    silent := await connect_tcp('127.0.0.1', listener.port)
+    _silent_server := await listener.accept()
+    connecting := connect_tls('127.0.0.1', listener.port, trusted: LOCALHOST)
+    server := await listener.accept()
+    spawn serve_capitals(server)
+    client := await connecting
+    await client.write("next\n")
+    assert await client.reader.read_line() else 'end' == 'NEXT'
+    silent.close()
+
+describe 'a client', ->
+  test "fails at the connect for a server's certificate that it does not trust", ->
+    (client_failure, _) := await rejected(LOCALHOST, LOCALHOST_KEY, OTHER)
+    assert client_failure == UNTRUSTED
+
+  # Of the system, which has not signed the certificate of the tests.
+  test 'trusts the certificates of the system without its own', ->
+    (client_failure, _) := await rejected(LOCALHOST, LOCALHOST_KEY, nil)
+    assert client_failure == UNTRUSTED
+
+  test 'fails at the connect for a certificate of another host', ->
+    (client_failure, _) := await rejected(OTHER, OTHER_KEY, OTHER)
+    assert
+      client_failure ==
+        'cannot connect to 127.0.0.1:PORT by TLS: the certificate is not of the host'
+
+  test 'fails at the connect for a certificate that has expired', ->
+    (client_failure, _) := await rejected(EXPIRED, EXPIRED_KEY, EXPIRED)
+    assert client_failure == 'cannot connect to 127.0.0.1:PORT by TLS: the certificate has expired'
+
+  test 'fails at the connect for a certificate that is not valid yet', ->
+    (client_failure, _) := await rejected(FUTURE, FUTURE_KEY, FUTURE)
+    assert
+      client_failure == 'cannot connect to 127.0.0.1:PORT by TLS: the certificate is not valid yet'
+
+  # The server reads the end of the connection given up.
+  test 'closes the connection of a connect cancelled in the handshake', ->
+    listener := listen_tcp('127.0.0.1')
+    connecting := connect_tls('127.0.0.1', listener.port, trusted: LOCALHOST)
+    server := await listener.accept()
+    _hello := await server.reader.read(65536)
+    connecting.cancel()
+    var cancelled = false
+    try
+      await connecting
+    catch _: CancelledError
+      cancelled = true
+    assert cancelled
+    assert await server.reader.read(65536) == nil
+
+  # By its end, or by a close with the client's hello unread, which resets the connection.
+  test 'fails at the connect for a server that ends the connection in the handshake', ->
+    listener := listen_tcp('127.0.0.1')
+    for ends in [(socket: Socket) -> socket.end(), (socket: Socket): Promise -> socket.close()]
+      connecting := connect_tls('127.0.0.1', listener.port, trusted: LOCALHOST)
+      server := await listener.accept()
+      await ends(server)
+      assert
+        await failure(-> await connecting, listener.port) ==
+          'cannot connect to 127.0.0.1:PORT by TLS: the connection ended during the TLS handshake'
+      server.close()
+
+  test 'throws a ValueError for trusted certificates that do not parse', ->
+    for trusted in ['', 'not PEM']
+      await assert_rejects(
+        ValueError('no certificate in the trusted certificates')
+        connect_tls('127.0.0.1', 1, trusted: trusted)
+      )
+    await assert_rejects(
+      ValueError('a NUL byte in the certificates')
+      connect_tls('127.0.0.1', 1, trusted: "\0")
+    )
+
+describe 'a server', ->
+  # The client, which does not trust it, ends the handshake with an alert.
+  test 'fails its first read for a client whose handshake fails, and each write', ->
+    listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
+    accepting := listener.accept()
+    { port } := listener
+    _ := await failure(-> await connect_tls('127.0.0.1', port, trusted: OTHER), port)
+    server := await accepting
+    assert await failure(-> await server.reader.read_line(), port) != 'no failure'
+    assert await failure(-> await server.write('late'), port) != 'no failure'
+
+  # The handshake goes on under the read cancelled.
+  test 'reads after a first read cancelled in the handshake', ->
+    listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
+    accepting := listener.accept()
+    silent := await connect_tcp('127.0.0.1', listener.port)
+    server := await accepting
+    reading := server.reader.read_line()
+    await sleep(0)
+    reading.cancel()
+    silent.close()
+    connecting := connect_tls('127.0.0.1', listener.port, trusted: LOCALHOST)
+    next := await listener.accept()
+    first := next.reader.read_line()
+    await sleep(0)
+    first.cancel()
+    client := await connecting
+    await client.write("after\n")
+    assert await next.reader.read_line() else 'end' == 'after'
+
+  # Its end waits for the handshake, after which the client reads it as the end.
+  test 'ends a connection whose handshake has not been done', ->
+    listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
+    connecting := connect_tls('127.0.0.1', listener.port, trusted: LOCALHOST)
+    server := await listener.accept()
+    ending := server.end()
+    client := await connecting
+    await ending
+    assert await client.reader.read_line() else 'end' == 'end'
+
+  test 'reads and writes at once while its handshake is under way', ->
+    listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
+    connecting := connect_tls('127.0.0.1', listener.port, trusted: LOCALHOST)
+    server := await listener.accept()
+    reading := server.reader.read_line()
+    writing := server.write("from the server\n")
+    client := await connecting
+    await client.write("from the client\n")
+    await writing
+    assert await reading else 'end' == 'from the client'
+    assert await client.reader.read_line() else 'end' == 'from the server'
+
+  # The write that waits for the handshake beside the read is not cancelled with it.
+  test 'writes while a read cancelled in its handshake waits beside it', ->
+    listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
+    connecting := connect_tls('127.0.0.1', listener.port, trusted: LOCALHOST)
+    server := await listener.accept()
+    writing := server.write("written\n")
+    reading := server.reader.read_line()
+    await sleep(0)
+    reading.cancel()
+    client := await connecting
+    await writing
+    assert await client.reader.read_line() else 'end' == 'written'
+    await client.write("read\n")
+    assert await server.reader.read_line() else 'end' == 'read'
+
+  # A close sends no word that all has been sent, which the client reads as the end all the same.
+  test 'closed is read as the end', ->
+    (_listener, client, server) := await connected('127.0.0.1')
+    await server.write("last\n")
+    server.close()
+    assert await client.reader.read_line() else 'end' == 'last'
+    assert await client.reader.read_line() else 'end' == 'end'
+
+  test 'throws a ValueError for a certificate or a key that does not parse, or a key of another', ->
+    listen := (certificates: String, key: String) ->
+      listen_tls('127.0.0.1', certificates: certificates, key: key)
+    assert_throws ValueError('not a certificate chain in PEM'), -> listen('not PEM', LOCALHOST_KEY)
+    key_failure := ValueError('not a private key in PEM, or not one of the certificate')
+    assert_throws key_failure, -> listen(LOCALHOST, 'not PEM')
+    assert_throws key_failure, -> listen(LOCALHOST, OTHER_KEY)
+    assert_throws ValueError('a NUL byte in the key'), -> listen(LOCALHOST, "\0")
+
+# Answers each request that comes over the socket with its path, but /redirect, which it redirects
+# to /secure.
+answer_paths := (socket: Socket) ->
+  while request_line := await socket.reader.read_line()
+    while line := await socket.reader.read_line()
+      break if line.is_empty()
+    path := request_line.split(' ')[1]
+    if path == '/redirect'
+      await socket.write("HTTP/1.1 302 Found\r\nlocation: /secure\r\ncontent-length: 0\r\n\r\n")
+    else
+      await socket.write("HTTP/1.1 200 OK\r\ncontent-length: #{path.byte_count()}\r\n\r\n#{path}")
+  await socket.end()
+
+describe 'fetch', ->
+  # The redirect, relative to the https URL, stays on the connection kept.
+  test 'fetches an https URL from a server that the client trusts, and follows its redirect', ->
+    listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
+    client := Client(trusted: LOCALHOST)
+    fetching := client.fetch("HTTPS://localhost:#{listener.port}/redirect")
+    spawn answer_paths(await listener.accept())
+    response := await fetching
+    assert response.status == 200
+    assert await response.text() else '' == '/secure'
+    client.close()
+
+  # From a server of http, which this test plays, to the https server.
+  test 'follows a redirect from an http URL to an https one', ->
+    secure := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
+    plain := listen_tcp('127.0.0.1')
+    client := Client(trusted: LOCALHOST)
+    fetching := client.fetch("http://127.0.0.1:#{plain.port}/")
+    redirecting := await plain.accept()
+    _request := await redirecting.reader.read(65536)
+    location := "https://localhost:#{secure.port}/secure"
+    head := "HTTP/1.1 302 Found\r\nlocation: #{location}\r\ncontent-length: 0\r\n\r\n"
+    await redirecting.write(head)
+    spawn answer_paths(await secure.accept())
+    response := await fetching
+    assert await response.text() else '' == '/secure'
+    client.close()
+
+  test 'rejects a fetch with trusted certificates that do not parse', ->
+    await assert_rejects(
+      ValueError('no certificate in the trusted certificates')
+      Client(trusted: 'not PEM').fetch('https://127.0.0.1:1/')
+    )
+
+  test 'rejects an https URL of a server whose certificate it does not trust', ->
+    listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
+    { port } := listener
+    fetching := Client(trusted: OTHER).fetch("https://127.0.0.1:#{port}/")
+    accepting := listener.accept()
+    assert await failure(-> await fetching, port) == UNTRUSTED
+    await accepting
+
+await run_tests()

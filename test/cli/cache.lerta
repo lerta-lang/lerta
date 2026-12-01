@@ -5,7 +5,7 @@ import texts_hash from '../../compiler/runtime_cache'
 import Check, posix_check from '../lib/report'
 import compare_text, expect_status, reason_unless from '../lib/expect'
 import
-  compiler, system_build, read_text_or_throw, root_dir, host_executable_suffix
+  compiler, mbedtls_build, system_build, read_text_or_throw, root_dir, host_executable_suffix
 from '../lib/lerta'
 import
   CliRun, cli_work_dir, expect_left, expect_success, succeed, host_platform, host_triple,
@@ -43,12 +43,17 @@ runtime_file_names := ->
   build := await system_build()
   c_files := runtime_c_names(list_dir("#{root_dir}/runtime"), build)
   runtime := ["#{file.without_suffix('.c')!}.o" for file in c_files]
+  object_name := (library: String, source: String) ->
+    "#{library}-#{source.without_suffix('.c')!.replace('/', '-')}.o"
   libuv := [
-    "libuv-#{source.without_suffix('.c')!.replace('/', '-')}.o"
     for source in build.libuv_sources
-    when source.ends_with('.c')
+      object_name('libuv', source)
   ]
-  [runtime..., libuv..., 'function_attributes.txt', 'coro_end_signature.txt'].sorted()
+  mbedtls := [
+    for source in (await mbedtls_build()).sources
+      object_name('mbedtls', source)
+  ]
+  [runtime..., libuv..., mbedtls..., 'function_attributes.txt', 'coro_end_signature.txt'].sorted()
 
 thinlto_entries := (cache: String): String[] ->
   directory := "#{cache}/#{LTO_CACHE}"

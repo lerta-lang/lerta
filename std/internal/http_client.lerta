@@ -3,7 +3,7 @@
 
 import Signal, spawn, timeout, TimeoutError from 'std:async'
 import Reader from 'std:io'
-import connect_tcp from 'std:net'
+import connect_tcp, connect_tls from 'std:net'
 import monotonic from 'std:time'
 import CHUNK_SIZE, chunk_bytes, ChunkedBody, JoinedReads, LAST_CHUNK, SizedBody from './http_chunks'
 import first_head, framing, Head, next_head, NoAnswer from './http_client_head'
@@ -11,7 +11,7 @@ import Connection from './http_connection'
 import
   ascii_lower, Body, check_field, Headers, is_token, keeps_alive, Response
 from './http_message'
-import parse_url, resolve, Target from './http_url'
+import origin_of, parse_url, resolve, Target from './http_url'
 import bytes_of from './utf8'
 
 ## What a request sends besides its URL, whether a redirect is followed, and the seconds that each
@@ -26,14 +26,17 @@ export struct FetchOptions
   timeout := 30.0
 
 ## Keeps each connection whose response has been read to its end, for the next request to the same
-## host and port, for `idle_timeout` seconds and at most `max_idle` of them to each.
+## scheme, host and port, for `idle_timeout` seconds and at most `max_idle` of them to each. An
+## https URL's server is verified by the certificates that the system trusts, or by those of
+## `trusted`, in PEM, in their place.
 export class Client
   args
     idle_timeout := 4.0
     max_idle := 8
+    trusted: String?
 
-  # The connections kept by host and port, the latest last, with the deadlines of their waits, whose
-  # watches go on from one request to the next.
+  # The connections kept by scheme, host and port, the latest last, with the deadlines of their
+  # waits, whose watches go on from one request to the next.
   var idle = Map<String, IdleConnection[]>()
 
   ## The response once its head has come; its body is read as it comes.
@@ -74,12 +77,12 @@ export class Client
   # twice, so it goes on a new connection, which the server has not had the time to close.
   private exchange := (request: Outgoing) ->
     { target, body } := request
-    if connection := body is Reader then nil else @take_idle(target.authority)
+    if connection := body is Reader then nil else @take_idle(origin_of(target))
       try
         return await @send(connection, request)
       catch error: NoAnswer
         throw IOError(error.message) unless request.method in RESENDABLE
-    socket := await connected(target, request.seconds)
+    socket := await connected(target, request.seconds, @trusted)
     try
       await @send(Connection(socket, write_seconds: request.seconds), request)
     catch error: NoAnswer
@@ -108,7 +111,7 @@ export class Client
       # The connection is given back once the body has been read to its end, or closed.
       finish := ->
         if keeps
-          @give_back request.target.authority, connection
+          @give_back origin_of(request.target), connection
         else
           connection.close()
 
@@ -130,11 +133,11 @@ export class Client
       connection.close()
       throw sent?.failure else error
 
-  # The latest connection kept for the host and port, after closing those kept too long, which the
-  # server may be closing. A request on one the server has closed is sent again.
+  # The latest connection kept for the origin, after closing those kept too long, which the server
+  # may be closing. A request on one the server has closed is sent again.
   private
-    take_idle := (authority: String) ->
-      kept := @idle[authority] else return nil
+    take_idle := (origin: String) ->
+      kept := @idle[origin] else return nil
       now := monotonic()
       fresh := [
         for idle in kept when now - idle.since < @idle_timeout
@@ -142,20 +145,26 @@ export class Client
       ]
       for idle in kept
         idle.connection.close() if now - idle.since >= @idle_timeout
-      @idle[authority] = fresh
+      @idle[origin] = fresh
       fresh.is_empty() then nil else fresh.pop().connection
 
-    give_back := (authority: String, connection: Connection) ->
-      kept := @idle[authority] else []
+    give_back := (origin: String, connection: Connection) ->
+      kept := @idle[origin] else []
       if kept.length >= @max_idle
         connection.close()
         return
       kept.push { connection, since: monotonic() }
-      @idle[authority] = kept
+      @idle[origin] = kept
 
-connected := (target: Target, seconds: Float) ->
+connected := (target: Target, seconds: Float, trusted: String?) ->
+  { scheme, host, port } := target
+  connecting :=
+    if scheme == 'https'
+      connect_tls(host, port, trusted: trusted)
+    else
+      connect_tcp(host, port)
   try
-    await timeout(connect_tcp(target.host, target.port), seconds)
+    await timeout(connecting, seconds)
   catch _: TimeoutError
     throw IOError('a connection timed out')
 
@@ -361,7 +370,7 @@ redirected := (request: Outgoing, response: Response): Outgoing? ->
       throw IOError("a malformed redirect: #{location}")
   headers := Headers()
   headers.fields = [request.headers.fields...]
-  if target.authority != request.target.authority
+  if origin_of(target) != origin_of(request.target)
     headers.remove name for name in CREDENTIALS
   see_other := status == 303 and request.method != 'HEAD'
   moved_post := status in [301, 302] and request.method == 'POST'

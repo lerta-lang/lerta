@@ -4,6 +4,7 @@
 #include <time.h>
 #include <uv.h>
 #include <windows.h>
+#include <wincrypt.h>
 
 #include "internal.h"
 
@@ -391,6 +392,31 @@ char *lerta_os_program_file(const char *command) {
     return NULL;
   }
   return file;
+}
+
+// The certificates of the store of trusted roots, each written as PEM, one after another.
+uint8_t *lerta_os_root_certificates(int64_t *length) {
+  HCERTSTORE store = CertOpenSystemStoreW(0, L"ROOT");
+  if (store == NULL) return lerta_checked_calloc(1, 1);
+  uint8_t *pem = NULL;
+  DWORD used = 0;
+  const CERT_CONTEXT *certificate = NULL;
+  while ((certificate = CertEnumCertificatesInStore(store, certificate)) != NULL) {
+    DWORD flags = CRYPT_STRING_BASE64HEADER;
+    DWORD size = 0;
+    if (!CryptBinaryToStringA(certificate->pbCertEncoded, certificate->cbCertEncoded, flags, NULL,
+                              &size)) {
+      continue;
+    }
+    pem = lerta_checked_realloc(pem, used + size);
+    if (CryptBinaryToStringA(certificate->pbCertEncoded, certificate->cbCertEncoded, flags,
+                             (char *)pem + used, &size)) {
+      used += size;
+    }
+  }
+  CertCloseStore(store, 0);
+  *length = used;
+  return pem != NULL ? pem : lerta_checked_calloc(1, 1);
 }
 
 void *lerta_os_map_region(int64_t size) {

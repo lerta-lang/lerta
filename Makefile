@@ -13,10 +13,16 @@ HOST_EXE := $(if $(HOST_WINDOWS),.exe)
 # What the host builds the runtime with (see compiler/platform_description.lerta).
 DESCRIPTION := runtime/$(HOST_SYSTEM).mk
 include $(DESCRIPTION)
+include runtime/mbedtls.mk
 
 # Of libuv, the host's description, the headers, and the sources that it lists.
 LIBUV_HEADERS := $(shell find third_party/libuv/include third_party/libuv/src -name '*.h')
 LIBUV := $(DESCRIPTION) $(LIBUV_HEADERS) $(addprefix third_party/libuv/,$(LIBUV_SOURCES))
+# Of Mbed TLS, its description, the headers, and the sources that it lists; and the flags that find
+# the headers that the runtime includes.
+MBEDTLS_HEADERS := $(shell find third_party/mbedtls -name '*.h')
+MBEDTLS := runtime/mbedtls.mk $(MBEDTLS_HEADERS) $(addprefix third_party/mbedtls/,$(MBEDTLS_SOURCES))
+MBEDTLS_INCLUDE_FLAGS := $(addprefix -Ithird_party/mbedtls/,$(MBEDTLS_PUBLIC_INCLUDES))
 # The host's: of platform_*.c, only those of its description.
 RUNTIME_C := $(filter-out runtime/platform_%.c,$(wildcard runtime/*.c)) \
   $(addprefix runtime/,$(PLATFORM_SOURCES))
@@ -75,9 +81,10 @@ build/seed.ll: seed/minilerta.ll build/host_llvm.sed
 # clang compiles the IR far faster without optimization than the program loses running unoptimized,
 # and each such program runs little.
 link_debug = clang -Wno-override-module $(1) -D LERTA_DEBUG -Ithird_party/libuv/include \
-  $(RUNTIME_C) build/libuv/*.o $(addprefix -l,m $(LIBUV_LIBRARIES)) -o $(2)
+  $(MBEDTLS_INCLUDE_FLAGS) $(RUNTIME_C) build/libuv/*.o build/mbedtls/*.o \
+  $(addprefix -l,m $(LIBRARIES)) -o $(2)
 
-build/minilerta$(HOST_EXE): build/seed.ll $(RUNTIME) build/libuv/built
+build/minilerta$(HOST_EXE): build/seed.ll $(RUNTIME) build/libuv/built build/mbedtls/built
 	$(call link_debug,build/seed.ll,$@)
 
 build/libuv/built: $(LIBUV)
@@ -86,12 +93,20 @@ build/libuv/built: $(LIBUV)
 	  -I../../third_party/libuv/src -w $(addprefix ../../third_party/libuv/,$(LIBUV_SOURCES))
 	touch $@
 
+# No two of its sources share a name, so their objects can share a directory.
+build/mbedtls/built: $(MBEDTLS)
+	@rm -rf build/mbedtls && mkdir -p build/mbedtls
+	cd build/mbedtls && clang -c -w \
+	  $(addprefix -I../../third_party/mbedtls/,$(MBEDTLS_PUBLIC_INCLUDES) $(MBEDTLS_PRIVATE_INCLUDES)) \
+	  $(addprefix ../../third_party/mbedtls/,$(MBEDTLS_SOURCES))
+	touch $@
+
 build/build.ll: build/minilerta$(HOST_EXE) build/host_llvm.sed $(BUILD_TOOL_SOURCES)
 	build/minilerta tools/build.lerta > $@.unfixed || { rm -f $@.unfixed; exit 1; }
 	sed -f build/host_llvm.sed $@.unfixed > $@
 	rm $@.unfixed
 
-build/build$(HOST_EXE): build/build.ll $(RUNTIME) build/libuv/built
+build/build$(HOST_EXE): build/build.ll $(RUNTIME) build/libuv/built build/mbedtls/built
 	$(call link_debug,$<,$@)
 
 clean:

@@ -355,7 +355,7 @@ server := serve(serve_files('public'), port: 8080)
 |---|---|
 | `fetch(url: String, options: FetchOptions): Promise<Response>` | Sends a request with a client that the program shares, as `Client().fetch` does. |
 | `FetchOptions` | A struct of `method = 'GET'`, `headers = Headers()`, `body: Body = ''`, `follow_redirects = true` and `timeout = 30.0` (see [timeouts](#timeouts)), given as named arguments: `fetch(url, method: 'POST', body: 'hi')`. |
-| `Client` | A class of `idle_timeout = 4.0`, the seconds it keeps a connection, and `max_idle = 8`, the connections it keeps to each host and port, and the methods below. |
+| `Client` | A class of `idle_timeout = 4.0`, the seconds it keeps a connection, `max_idle = 8`, the connections it keeps to each scheme, host and port, and `trusted: String? = nil`, the certificates in PEM that its `https` connections trust in place of the system's (see [connect_tls](#tls)), and the methods below. |
 
 - `Client.fetch(url: String, options: FetchOptions): Promise<Response>` is resolved once the head of the response has come.
 - `Client.close()` closes the connections kept; the client keeps those it uses after.
@@ -363,11 +363,11 @@ server := serve(serve_files('public'), port: 8080)
 
 #### URLs
 
-- A URL is `http://`, of a host, an IPv6 address in brackets, a port, 80 if none, a path and a query, which the request line takes.
+- A URL is `http://` or `https://`, of a host, an IPv6 address in brackets, a port, 80 or 443 if none, a path and a query, which the request line takes.
+- An `https` URL is fetched over a connection of `connect_tls` (see [TLS](#tls)), whose failure, as of a certificate that is not trusted, rejects the request.
 - The scheme is told regardless of case, and the fragment is left out.
 - `fetch` throws a `ValueError`, `not an http URL: <url>`, for another scheme, a URL without a host, with a user, a host with a space, a control character or one that is not ASCII, or a port that is not digits or is past 65535.
 - In the path and the query, these are sent as `%XX` of each byte of their UTF-8, as the WHATWG URL Standard has them: a space, a control character, one that is not ASCII, `"`, `<` and `>`; `^`, `` ` ``, `{` and `}` in the path; `'` in the query. A `%` is sent as it is.
-- An `https` URL, which needs TLS, is rejected with an `IOError`, `https is not supported so far: <url>`.
 
 #### Sending a request
 
@@ -425,7 +425,7 @@ server := serve(serve_files('public'), port: 8080)
   - `a malformed redirect: <location>` for a `Location` that is not an http URL, as `fetch` would take it.
 - A 303 to a method other than `HEAD`, and a 301 or a 302 to `POST`, is followed with a `GET` without the body or its `Content-Type`.
 - Another is followed with the method and the body, unless the body is a `Reader`, which has been read: the response is then given as it is.
-- A redirect to another host or port leaves out `Authorization`, `Cookie` and `Proxy-Authorization`.
+- A redirect to another scheme, host or port leaves out `Authorization`, `Cookie` and `Proxy-Authorization`.
 - The body of each response redirected is read to its end and dropped, so that its connection is kept, unless it is longer than 1 MiB: its connection is then closed.
 
 ## std:io
@@ -747,7 +747,7 @@ xs := decode_json<Int[]>(text)
 
 ## std:net
 
-TCP and UDP over IPv4 and IPv6, on the [event loop](functions.md#functions-that-await).
+TCP and UDP over IPv4 and IPv6, and TLS over TCP, on the [event loop](functions.md#functions-that-await).
 
 | Name | |
 |---|---|
@@ -776,6 +776,34 @@ TCP and UDP over IPv4 and IPv6, on the [event loop](functions.md#functions-that-
 - **Cancels.** A cancelled read loses nothing, as the next read gets what comes. A cancelled accept leaves the connection for the next. A cancelled write goes on, which cannot be stopped.
 - **A peer that has gone.** A connection whose peer's address cannot be read, as one that its peer resets before an accept takes it, is given all the same, its address `a peer that has gone`. Its reads fail or end, so that a server goes on accepting.
 - **Serving.** A server serves each connection in a function of its own that it does not await, `spawn serve(await listener.accept())`. That function must catch what it throws, since a rejected promise that nothing awaits ends the program (see [functions that await](functions.md#functions-that-await)).
+
+### TLS
+
+```lerta
+import connect_tls from 'std:net'
+
+socket := await connect_tls('example.com', 443)
+await socket.write("HEAD / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
+print await socket.reader.read_line() else 'end'
+```
+
+| Name | |
+|---|---|
+| `connect_tls(host: String, port: Int, options: ConnectTlsOptions): Promise<Socket>` | Connects as `connect_tcp` does, then does the TLS handshake, and is resolved once it has verified the server's certificate. |
+| `ConnectTlsOptions` | A struct of `trusted: String?`, the certificates in PEM that the connection trusts in place of the system's, given as a named argument: `connect_tls(host, port, trusted: pem)`. |
+| `listen_tls(host: String, options: ListenTlsOptions): Listener` | Listens as `listen_tcp` does, for TLS connections. |
+| `ListenTlsOptions` | A struct of `certificates: String`, the chain of certificates in PEM that the server presents, its own first, `key: String`, the private key of its certificate in PEM, and `port = 0`, given as named arguments. |
+
+- TLS 1.2 and 1.3, through [Mbed TLS](../internals/platforms.md#mbed-tls), with ECDHE key exchange, AES-GCM and ChaCha20-Poly1305, and certificates of ECDSA or RSA keys.
+- A TLS connection is a `Socket` as a TCP one is, and its `Listener` accepts `Socket`s; what is read and written goes encrypted over the TCP connection.
+- **Verification.** The client verifies that the server's certificate is valid now, names the host, as a name or an IP address, and is signed through its chain by a trusted certificate, and sends the host as the server's name (SNI), an IP address too (see [issues](../issues.md)). The server asks no certificate of the client.
+  - The trusted certificates are the system's without `trusted`: on Windows, those of its store of trusted roots; elsewhere, those of the first of the files where the systems keep them, `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`, `/etc/pki/tls/cacert.pem`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` and `/etc/ssl/cert.pem`, as Go looks for them. They are read once, at the first connection that needs them.
+  - A connect whose handshake fails is rejected with `cannot connect to <host>:<port> by TLS: <reason>`, the reason one of `the certificate has expired`, `the certificate is not valid yet`, `the certificate is not of the host`, `the certificate is not signed by a trusted authority`, `the certificate is not valid`, `the connection ended during the TLS handshake`, or what Mbed TLS tells.
+  - It throws an `IOError`, `no trusted certificates on the system`, where none of those files is there.
+- **The server's handshake** starts as `accept` gives the socket, without holding up the next accept, and its reads and writes wait for it. A failed one, as with a client that does not trust the certificate, fails each read and write with what Mbed TLS tells.
+- **Certificates and keys** that do not parse throw a `ValueError`: `no certificate in the trusted certificates`, `not a certificate chain in PEM`, `not a private key in PEM, or not one of the certificate`, or `a NUL byte in the certificates` or `the key`.
+- **The end.** `end()` tells the peer that nothing more is sent before it ends the writing side, and a read gives nil once the peer has told so. The end of the TCP connection without it is an end too: a protocol over it that knows its lengths, as HTTP does, tells one cut short.
+- **Failures** of reads and writes are those of TCP, or what Mbed TLS tells of what the peer sent, as of a TLS 1.3 key update, which Mbed TLS does not take; a close, cancels and the lifetime are as of a TCP `Socket`.
 
 ### UDP
 

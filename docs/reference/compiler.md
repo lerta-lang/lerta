@@ -684,7 +684,7 @@ lerta clean
 lerta license
 ```
 
-- Prints the license notices that the compiler carries, which go with an executable given to others (see [Cache](#cache)): `LICENSE-MIT`, `LICENSE-APACHE`, `third_party/libuv/LICENSE`, `third_party/libuv/LICENSE-extra` and `third_party/ucd/LICENSE`, in that order, each under a line `== <path> ==`.
+- Prints the license notices that the compiler carries, which go with an executable given to others (see [Cache](#cache)): `LICENSE-MIT`, `LICENSE-APACHE`, `third_party/libuv/LICENSE`, `third_party/libuv/LICENSE-extra`, `third_party/mbedtls/LICENSE` and `third_party/ucd/LICENSE`, in that order, each under a line `== <path> ==`.
 - It takes no arguments.
 
 ### Dumps
@@ -748,8 +748,8 @@ lerta license
 
 ## Cache
 
-- The runtime, with [libuv](../internals/platforms.md#platforms), whose sources the compiler carries, is compiled once for each kind of build and kept in a cache. A build only links it, with the system's libraries that libuv needs.
-- An executable holds Lerta's runtime and standard modules, libuv, and tables made from the Unicode Character Database: given to others, it goes with the notice of whichever of Lerta's licenses its distributor follows, `LICENSE-MIT` or `LICENSE-APACHE`, libuv's, `third_party/libuv/LICENSE` and `third_party/libuv/LICENSE-extra`, and Unicode's, `third_party/ucd/LICENSE`, which [`license`](#license) prints.
+- The runtime, with [libuv](../internals/platforms.md#libuv) and [Mbed TLS](../internals/platforms.md#mbed-tls), whose sources the compiler carries, is compiled once for each kind of build and kept in a cache. A build only links it, with the system's libraries that they need.
+- An executable holds Lerta's runtime and standard modules, libuv, Mbed TLS, and tables made from the Unicode Character Database: given to others, it goes with the notice of whichever of Lerta's licenses its distributor follows, `LICENSE-MIT` or `LICENSE-APACHE`, libuv's, `third_party/libuv/LICENSE` and `third_party/libuv/LICENSE-extra`, Mbed TLS's, `third_party/mbedtls/LICENSE`, and Unicode's, `third_party/ucd/LICENSE`, which [`license`](#license) prints.
 - The runtime's directory keeps the object of each standard module that a build compiles too, which a later build of the same module's code links instead of compiling it again (see [Names](#names)). A program's own modules are compiled each time, so that the cache does not grow with each change of them.
 - A build that links a `.c` or `.m` file keeps the runtime's header there too (see [`cflags`](#cflags)), and an optimized build what ThinLTO optimizes.
 
@@ -779,7 +779,7 @@ lerta license
   - the kind: `debug`, or `release` with `-O`, or `release-checked` with `-O --memory-checks`;
   - the target, or without one the host's, as `clang --version` gives it;
   - clang's major version;
-  - a hash of 64 bits, in 16 hex digits, of the runtime's sources and libuv's, of clang's flags, of the names of the files it holds and of what `clang --version` prints, since `-flto` objects depend on clang's version.
+  - a hash of 64 bits, in 16 hex digits, of the runtime's sources, libuv's and Mbed TLS's, of clang's flags, of the names of the files it holds and of what `clang --version` prints, since `-flto` objects depend on clang's version.
 - A target that holds `/` or `\` would name a path: the build prints `not a target: <target>` and exits with code 1.
 
 ### Builds at once

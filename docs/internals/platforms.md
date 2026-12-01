@@ -68,6 +68,12 @@
 - The libuv stream is unreferenced but while a read or an accept waits on it.
 - **Connect.** A connect resolves the host on libuv's thread pool (`uv_getaddrinfo`), and retries with a new libuv stream for each address, as a failed one is not reusable.
 - **Close.** A close gives up what waits, which it rejects. The C `Handle` is freed once the Lerta one has freed it and the pending requests, such as writes, and the closes of its libuv streams have ended. A write holds its bytes and the address until it ends.
+- **TLS.** A TLS `Socket` holds a `TlsSession` of `std/internal/tls.lerta` beside its `Handle`, whose runtime session (`runtime/tls.c`) encrypts and decrypts in memory: it takes what the `Handle` reads and gives what is to be written, which std reads and writes, so that the C knows neither the loop nor the `Handle`.
+  - Why: the reads and writes, their cancels and failures, stay those of the `Handle`, and the waits are Lerta's.
+  - The handshake runs in a task of its own that `start_tls` spawns with the session, which nothing awaits: the reads, the writes and `connect_tls` each wait on a `Signal` of their own, which the task fires as it ends. So a cancel of one of them fails only its own wait, where one that went down to a shared handshake would fail all that wait on it. The task keeps its failure for them rather than reject, so that a server's socket dropped without a read ends nothing; a close ends it, as it fails its read of the `Handle`.
+  - A read answers at once what the peer asks after the handshake, as new keys, by writing what the session gives.
+  - A `TlsConfig` holds the runtime's configuration, which its sessions hold. The client's of the system's certificates is made once and kept.
+  - The system's trusted certificates come from a platform function (`lerta_os_root_certificates`) on Windows, as PEM of its store of roots, and from the files that std reads elsewhere.
 - **UDP.** A `UdpSocket` holds a `Udp` of `runtime/udp.c`, which holds its libuv handle, as a `Handle` does its stream, and is freed as one is.
   - A receive stops libuv's receives at the first datagram, as a read does, into a buffer of the `Udp` that any datagram fits. Its sender is kept in the `Udp` for `std:net` to read, as a promise gives one value.
   - A send parses a numeric host at once (`uv_ip4_addr`, `uv_ip6_addr`), and resolves a name on the thread pool unless it is the name, and the port, that the `Udp` resolved last, within a second.
@@ -88,7 +94,7 @@
 
 - In the runtime, what differs between systems is a small set of functions, declared together in `runtime/internal.h`:
   - `runtime/platform.c` implements those that libuv makes the same on every system, through its synchronous file system calls and its functions of the system.
-  - `runtime/platform_posix.c` and `runtime/platform_windows.c` implement the rest, which libuv lacks, or has not synchronously, or not as the runtime needs: the stack and the memory, the standard streams, the arguments, the file of the command of `run`, how the program ends, the system's name (which libuv tells as Linux under Wine), and the copy of a file (libuv's copy removes the file it was replacing if it fails, and copies the size that the file had when it began).
+  - `runtime/platform_posix.c` and `runtime/platform_windows.c` implement the rest, which libuv lacks, or has not synchronously, or not as the runtime needs: the stack and the memory, the standard streams, the arguments, the file of the command of `run`, how the program ends, the system's name (which libuv tells as Linux under Wine), the certificates that the system trusts for TLS, where it keeps them out of files, and the copy of a file (libuv's copy removes the file it was replacing if it fails, and copies the size that the file had when it began).
 - The compiler compiles of the `platform_*.c` files only those that `runtime/<system>.mk` lists for the system, so no file of the runtime tests the system with the preprocessor. The rest of the runtime is shared and calls no system functions.
 
 ### Windows
@@ -119,3 +125,13 @@
   - a shared one would make programs depend on it;
   - it would not make the optimized build faster either (see [inlining the runtime](architecture.md#inlining-the-runtime)).
 - The [event loop](iteration.md#the-event-loop) runs on it, which absorbs the platform differences of what waits.
+
+### Mbed TLS
+
+- TLS is Mbed TLS's (v4.1.2, an LTS release, `third_party/mbedtls`), which the compiler carries and compiles into the runtime's cache as it does libuv, from the sources and with the headers that `runtime/mbedtls.mk` lists for every system. Its warnings are silenced; the runtime's files take only its public headers. Its objects are linked as libuv's are: an optimized build drops it from a program that makes no TLS connection, and an unoptimized one holds all of it, some 660 KB.
+- Its configuration is Lerta's own, in place of its `include/mbedtls/mbedtls_config.h` and `tf-psa-crypto/include/psa/crypto_config.h`: TLS 1.2 and 1.3, client and server, over streams, with what they need alone. Its sources that compile to nothing under it are left out of `third_party/mbedtls`, and so are its headers that nothing includes.
+- Its random numbers come from the system's (`getrandom`, `getentropy` or `BCryptGenRandom`), which Windows links `bcrypt` for, and its store of roots `crypt32`.
+- Why Mbed TLS:
+  - plain C without a build system of its own, which builds for every target as libuv does, microcontrollers and WebAssembly among them;
+  - the systems' own TLS would be three, OpenSSL's versions differ between distributions, and none is there for mingw-w64 off Windows;
+  - OpenSSL and BoringSSL are far larger, with assembly and builds of their own; BearSSL has no TLS 1.3.

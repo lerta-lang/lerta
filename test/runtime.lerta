@@ -5,7 +5,8 @@ import build_flags, target_flags from '../compiler/clang'
 import Check, in_slot, jobs, select, SuiteChecks from './lib/report'
 import compare_text, expect_status, lines, reason_unless from './lib/expect'
 import
-  exit_in_time, system_build, OUTPUT_LIMIT, root_dir, SetupError, shown_text, suite_dir
+  exit_in_time, mbedtls_build, system_build, OUTPUT_LIMIT, root_dir, SetupError, shown_text,
+  suite_dir
 from './lib/lerta'
 import timeout from 'std:async'
 import Buffer from 'std:io'
@@ -21,6 +22,7 @@ from 'std:io'
 runtime_dir := "#{root_dir}/runtime"
 sources_dir := "#{root_dir}/test/runtime"
 libuv_dir := "#{root_dir}/third_party/libuv"
+mbedtls_dir := "#{root_dir}/third_party/mbedtls"
 work_dir := suite_dir('runtime')
 
 # The seconds that a check whose program could hang waits for it.
@@ -75,45 +77,51 @@ clang := (args: String[], cwd: String = work_dir) ->
   throw SetupError("clang #{args.join(' ')} failed:\n#{outcome.stderr}") if outcome.status != 0
 
 # What the runtime's programs are built with, set up once for all of them by set_up_runtime: the
-# host's runtime C files, and libuv's objects and libraries.
+# host's runtime C files, the objects of libuv and of Mbed TLS, the flags that find the headers of
+# theirs that the runtime includes, and the libraries.
 struct Runtime
   c_files: String[]
-  libuv_objects: String[]
+  objects: String[]
+  includes: String[]
   libraries: String[]
-var runtime = Runtime(c_files: [], libuv_objects: [], libraries: [])
+var runtime = Runtime(c_files: [], objects: [], includes: [], libraries: [])
 
-# Compiles libuv's sources that the target's description lists, with its flags, into the directory
-# that clang runs in, and takes the runtime's C files and the libraries that it lists.
+# Compiles the sources of libuv that the target's description lists, with its flags, and those of
+# Mbed TLS, each into a directory of its own that clang runs in, and takes the runtime's C files and
+# the libraries that the description lists.
 set_up_runtime := ->
   build := await system_build(target_system(target.triple))
+  mbedtls := await mbedtls_build()
   { libuv_sources, libuv_flags, libraries } := build
-  objects_dir := "#{work_dir}/libuv"
-  make_dir objects_dir
-  libuv_paths := ["#{libuv_dir}/#{source}" for source in libuv_sources]
-  libuv_args := [
-    '-c'
-    target_flags(target.triple)...
-    libuv_flags...
-    "-I#{libuv_dir}/include"
-    "-I#{libuv_dir}/src"
-    '-w'
-    libuv_paths...
-  ]
-  await in_slot(-> clang(libuv_args, objects_dir))
+  mbedtls_includes := (dirs: String[]) -> ["-I#{mbedtls_dir}/#{dir}" for dir in dirs]
+  includes := ["-I#{libuv_dir}/include", mbedtls_includes(mbedtls.public_includes)...]
+
+  # The objects of the sources, compiled with the flags into the directory `name` of work_dir.
+  objects := (name: String, dir: String, sources: String[], flags: String[]) ->
+    objects_dir := "#{work_dir}/#{name}"
+    make_dir objects_dir
+    paths := ["#{dir}/#{source}" for source in sources]
+    args := ['-c', target_flags(target.triple)..., flags..., '-w', paths...]
+    await in_slot(-> clang(args, objects_dir))
+    ["#{objects_dir}/#{file}" for file in list_dir(objects_dir)]
+
+  libuv_includes := ["-I#{libuv_dir}/include", "-I#{libuv_dir}/src"]
+  mbedtls_flags := mbedtls_includes(mbedtls.public_includes + mbedtls.private_includes)
+  libuv_objects := await objects('libuv', libuv_dir, libuv_sources, libuv_flags + libuv_includes)
+  mbedtls_objects := await objects('mbedtls', mbedtls_dir, mbedtls.sources, mbedtls_flags)
   c_files := ["#{runtime_dir}/#{file}" for file in runtime_c_names(list_dir(runtime_dir), build)]
-  libuv_objects := ["#{objects_dir}/#{file}" for file in list_dir(objects_dir)]
-  runtime = { c_files, libuv_objects, libraries }
+  runtime = { c_files, includes, libraries, objects: libuv_objects + mbedtls_objects }
 
 # What `build` gives clang for the runtime's sources for the target, with -O or without it and its
-# default memory checks; libuv is compiled once, without them, by set_up_runtime.
+# default memory checks; libuv and Mbed TLS are compiled once, without them, by set_up_runtime.
 runtime_clang_args := (optimize: Bool) ->
   # libm, as compiler/build.lerta links it.
   libraries := ["-l#{library}" for library in ['m', runtime.libraries...]]
   [
     build_flags({ optimize, memory_checks: not optimize, target: target.triple })...
-    "-I#{libuv_dir}/include"
+    runtime.includes...
     runtime.c_files...
-    runtime.libuv_objects...
+    runtime.objects...
     libraries...
     (target.windows then ["#{sources_dir}/binary_stdout.c"] else [])...
   ]

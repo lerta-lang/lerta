@@ -1,9 +1,14 @@
-# TCP and UDP over IPv4 and IPv6 on the event loop (see runtime/handle.c and runtime/udp.c).
+# TCP and UDP over IPv4 and IPv6 on the event loop (see runtime/handle.c and runtime/udp.c), and TLS
+# over TCP (see internal/tls.lerta).
 
 import Reader from 'std:io'
 import
   address_text, close_handle, end_handle, Handle, pointer_of, reader_of, write_handle
 from './internal/handle'
+import
+  client_config, close_tls, end_tls, finish_handshake, read_tls, server_config, TlsConfig,
+  start_tls, TlsSession, write_tls
+from './internal/tls'
 import bytes_of from './internal/utf8'
 
 extern lerta_tcp_new: () -> Int
@@ -21,32 +26,51 @@ extern lerta_udp_send: (Int, Binary, String, Int) -> Promise
 
 new_handle := -> Handle(lerta_tcp_new())
 
-## A TCP connection: its `reader` reads what the other end sends.
+## A TCP connection, or a TLS one over TCP: its `reader` reads what the other end sends.
 export struct Socket
   handle: Handle
   reader: Reader
+  tls: TlsSession?
 
   ## Sends the data.
-  write := (data: String | Binary) -> await write_handle(@handle, data)
+  write := (data: String | Binary) ->
+    if tls := @tls
+      await write_tls(tls, bytes_of(data))
+    else
+      await write_handle(@handle, data)
 
   ## Ends the sending side, once what the writes before it wrote has gone.
   # The writes before it were all awaited, so that the system holds what they wrote.
-  end := (): Promise -> end_handle @handle
+  end := (): Promise ->
+    return await end_tls(tls) if tls := @tls
+    end_handle @handle
 
   ## Closes the connection.
-  close := -> close_handle @handle
+  close := ->
+    if tls := @tls
+      close_tls tls
+    else
+      close_handle @handle
 
-socket_of := (handle: Handle) -> Socket(handle, reader: reader_of(handle))
+# A socket of the stream, through TLS with the configuration if there is one: a client's of the
+# host that it connects to, a server's of ''.
+socket_of := (handle: Handle, tls: TlsConfig? = nil, host = ''): Socket ->
+  config := tls else return { handle, reader: reader_of(handle) }
+  session := start_tls(config, handle, host)
+  { handle, reader: Reader(-> read_tls(session)), tls: session }
 
-## A TCP socket that listens at `port`, as `listen_tcp` gives one.
+## A TCP socket that listens at `port`, as `listen_tcp` and `listen_tls` give one.
 export struct Listener
   handle: Handle
   port: Int
+  tls: TlsConfig?
 
-  accept := ->  ## The next connection that comes, once it has come.
+  ## The next connection that comes, once it has come. A TLS connection's handshake goes on after
+  ## it, and its first read or write waits for it, so that a slow client does not hold up the next.
+  accept := ->
     socket := new_handle()
     await lerta_tcp_accept(pointer_of(@handle), pointer_of(socket))
-    socket_of(socket)
+    socket_of(socket, @tls)
 
   close := -> close_handle @handle  ## Stops listening.
 
@@ -68,6 +92,44 @@ export connect_tcp := (host: String, port: Int) ->
   handle := new_handle()
   await lerta_tcp_connect(pointer_of(handle), host, port)
   socket_of(handle)
+
+## What a TLS listener presents, in PEM: the chain of certificates, the server's first, and the
+## private key that proves it; and the port that it listens at.
+export struct ListenTlsOptions
+  certificates: String
+  key: String
+  port := 0
+
+## Listens at once as `listen_tcp` does, for TLS connections.
+export listen_tls := (host: String, options: ListenTlsOptions) ->
+  config := server_config(options.certificates, options.key)
+  { handle, port } := listen_tcp(host, options.port)
+  Listener(handle, port, tls: config)
+
+## The certificates, in PEM, that a TLS connection trusts in place of the system's.
+export struct ConnectTlsOptions
+  trusted: String?
+
+## A TLS connection to the host and port, once the handshake has verified that the server's
+## certificate is of the host and signed by a certificate that the system trusts, or one of
+## `trusted`.
+export connect_tls := (host: String, port: Int, options: ConnectTlsOptions) ->
+  config := await client_config(options.trusted)
+  check_address 'cannot connect to ', host, port
+  handle := new_handle()
+  await lerta_tcp_connect(pointer_of(handle), host, port)
+  socket := socket_of(handle, config, host)
+
+  # A cancel, as of a timeout, gives up the connection, as it does a TCP connect.
+  try
+    await finish_handshake(socket.tls!)
+  catch error: IOError
+    socket.close()
+    throw IOError("cannot connect to #{address_text(host, port)} by TLS: #{error.message}")
+  catch error: CancelledError
+    socket.close()
+    throw error
+  socket
 
 # The runtime's UDP socket, closed once nothing holds it.
 class UdpHandle

@@ -92,4 +92,4 @@ From here, [the tour](docs/tour/README.md) shows the language, [the reference](d
 
 ## License
 
-Lerta is licensed under either the [MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option. The executables that the compiler builds include Lerta's runtime and standard library, libuv, and tables made from the Unicode Character Database: [`lerta license`](docs/reference/compiler.md#license) prints the notices that go with them. [CONTRIBUTING.md](CONTRIBUTING.md#licensing) says how contributions are licensed.
+Lerta is licensed under either the [MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option. The executables that the compiler builds include Lerta's runtime and standard library, libuv, Mbed TLS, and tables made from the Unicode Character Database: [`lerta license`](docs/reference/compiler.md#license) prints the notices that go with them. [CONTRIBUTING.md](CONTRIBUTING.md#licensing) says how contributions are licensed.

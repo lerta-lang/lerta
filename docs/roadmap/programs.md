@@ -54,11 +54,11 @@ See [the reference](../reference/std.md#stdprocess).
 
 ### std:net and std:http
 
-- In [std:net](../reference/std.md#stdnet): TLS and Unix domain sockets.
+- In [std:net](../reference/std.md#stdnet): Unix domain sockets.
   - Each protocol has functions named by it, as TCP's `listen_tcp` and UDP's `bind_udp`.
   - Types are named by the shape of what they carry. A Unix domain socket, a stream, is a `Socket` of `connect_unix(path)` and a `Listener` of `listen_unix(path)`, as TCP's are.
 - In [std:http](../reference/std.md#stdhttp), later:
-  - TLS, through that of std:net, for the server and for `fetch`;
+  - TLS for the server, through `listen_tls` of std:net;
   - a URL module for the parts of `request.url`, with which `fetch` would parse its URLs;
   - a cookie jar that a `Client` may be given, which stores the cookies of `Set-Cookie` and sends them with the requests they match;
   - HTTP/2.

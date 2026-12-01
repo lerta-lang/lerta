@@ -1,7 +1,7 @@
 # How Linux builds the runtime, which make includes and compiler/platform_description.lerta
 # reads: the runtime's platform_*.c files, relative to runtime/, and libuv's (third_party/libuv,
 # v1.53.0) source files, relative to its root, the flags of the compiler for those and the
-# libraries to link with, from its CMakeLists.txt, a word on each line.
+# libraries to link with: libuv's, from its CMakeLists.txt; a word on each line.
 
 PLATFORM_SOURCES := \
   platform_posix.c
@@ -50,7 +50,7 @@ LIBUV_FLAGS := \
   -D_GNU_SOURCE \
   -D_POSIX_C_SOURCE=200112
 
-LIBUV_LIBRARIES := \
+LIBRARIES := \
   pthread \
   dl \
   rt

@@ -423,6 +423,35 @@ int64_t lerta_udp_sender_port(int64_t pointer);
 LertaPromise *lerta_udp_send(int64_t pointer, const LertaString *bytes, const LertaString *host,
                              int64_t port);
 
+// TLS (tls.c), for std:net: configurations, which lerta_tls_config_free frees, and the sessions of
+// one, which lerta_tls_session_free frees, which std frees before their configuration. A session
+// takes what comes from its peer and gives what is to go to it, in memory. A failure of the peer's
+// throws an IOError, and certificates or a key that do not parse a ValueError. No text holds a NUL
+// byte: std refuses those first.
+// A client's, which trusts the certificates of the PEM text, at least one.
+int64_t lerta_tls_client_config(const LertaString *trusted);
+// A server's, which presents the chain of certificates and holds its key, of PEM texts.
+int64_t lerta_tls_server_config(const LertaString *certificates, const LertaString *key);
+void lerta_tls_config_free(int64_t pointer);
+// A session of the configuration: a client's of the host that it connects to, a server's of ''.
+int64_t lerta_tls_session(int64_t config, const LertaString *host);
+void lerta_tls_session_free(int64_t pointer);
+// Takes the bytes that have come from the peer.
+void lerta_tls_take(int64_t pointer, const LertaString *bytes);
+// What is to go to the peer, as a Binary, which the session then holds no more.
+LertaString *lerta_tls_give(int64_t pointer);
+// Goes on with the handshake: true once it is done, false while it waits for the peer.
+bool lerta_tls_handshake(int64_t pointer);
+// What the peer has sent, as a Binary, empty while it waits for the peer, or NULL at the peer's end.
+LertaString *lerta_tls_read(int64_t pointer);
+// Sends the bytes, once the handshake is done.
+void lerta_tls_write(int64_t pointer, const LertaString *bytes);
+// Tells the peer that nothing more is sent.
+void lerta_tls_close_notify(int64_t pointer);
+// The PEM text of the certificates that the system trusts, where it keeps them out of files, or
+// NULL where they are in files, which std reads.
+LertaString *lerta_tls_system_roots(void);
+
 // Output (io.c), by file descriptor: 1 for stdout or 2 for stderr, the only ones that std:io gives.
 // Its writes go through a buffer, written out on the event loop (output.c; see
 // docs/internals/platforms.md#output).
