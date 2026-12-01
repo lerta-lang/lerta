@@ -7,8 +7,8 @@ import NodeFacts, ProgramWide, settles_promise from '../checker/shared'
 import '../core/core' as core
 import lower_body from './statement'
 import lower_expression from './expression'
-import ending, read from './nodes'
-import FunctionType, Type from '../types'
+import empty_block, ending, held, negation, read from './nodes'
+import bool_type, FunctionType, never_type, optional_type, Type, void_type from '../types'
 
 # What a function is lowered with: the program, the facts of its nodes, its `@`, its variables, by
 # their declarations' names, and the variables of the top-level values that it reads, by their
@@ -57,12 +57,41 @@ export lower_function := (
   ]
   settles := settles_promise(facts, literal)
   { yields } := literal
-  body := lower_body(l, literal.body, core.body_result(type, settles, yields))
+  lowered := lower_body(l, literal.body, core.body_result(type, settles, yields))
+  body :=
+    if held := held_this
+      holding_this(weak_this!, held, lowered)
+    else
+      lowered
   defaults := [
     for param in literal.params[defaults_from..]
       lower_expression(l, param.default!)
   ]
-  core.Function(type, this, params, captures, itself, body, settles, yields, held_this, defaults)
+  core.Function(type, this, params, captures, itself, body, settles, yields, defaults)
+
+# The body of a weak function literal, which holds the object of its `@`, captured weakly, as `this`
+# for the call, or does nothing once the object is gone.
+holding_this := (captured: core.Var, this: core.Var, body: core.Block) ->
+  (object, declaration) := held
+    '(weak @)'
+    core.Read(variable: captured, type: optional_type(captured.type), position: nil)
+    nil
+  returned := core.Discard(core.Return(value: nil, type: never_type, position: nil))
+  gone := negation(core.Present(type: bool_type, value: read(object), position: nil))
+  leave := core.If
+    condition: gone
+    then_block: core.Block(statements: [returned], value: nil)
+    else_block: empty_block()
+    type: void_type
+    position: nil
+  holds := core.Let
+    variable: this
+    value: core.Read(variable: object, type: this.type, position: nil)
+    position: nil
+  core.Block(
+    statements: [declaration, core.Discard(leave), holds, body.statements...]
+    value: body.value
+  )
 
 # A field's initial value, which sees `@`, as a function of its own that the constructor calls.
 export lower_computed_value := (
@@ -80,7 +109,6 @@ export lower_computed_value := (
     itself: nil
     settles: false
     yields: false
-    held_this: nil
   )
 
 # The entry of the function that takes its first `given` arguments, and the object of a method,
@@ -114,7 +142,6 @@ export lower_default_entry := (
     body: ending([default], call)
     settles: false
     yields: false
-    held_this: nil
   )
 
 present_read := (variable: core.Var?): core.Expr[] -> variable then [read(variable)] else []
