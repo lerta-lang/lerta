@@ -150,7 +150,7 @@ The leak report is described in [the reference](../reference/compiler.md#build).
 - The generated code tags some loads and stores with the metadata of clang's type-based alias analysis (`compiler/codegen/alias_tags.lerta`), so that LLVM knows that writing one kind of memory leaves another as it was, and keeps reads of it out of a loop.
 - Each kind is a type of its own under clang's `omnipotent char`, in the tree of the runtime's C types, which is compiled with them under link-time optimization:
   - the items of arrays and the values of maps: the runtime's C moves them only by `memcpy`, never as a C type, so writing one leaves an array's length and items pointer, which the C reads as an integer and a pointer, as they were;
-  - the `Float` and `Float32` fields of classes and structs;
+  - the `Float` and `Float32` fields of classes and structs, a kind for each field's name, so that writing `a.vx` leaves `b.mass` as it was even where `a` and `b` may be the same object;
   - top-level values and the flags that tell that they are set;
   - the read of the pending exception, tagged as the C pointer clang tags it as (`any pointer`).
 - Other accesses are untagged, which LLVM takes as touching anything.
