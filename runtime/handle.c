@@ -34,6 +34,14 @@ typedef struct Handle {
   // close fails it, as another task awaits it.
   LertaPromise *pending;
   const LertaString *pending_failure;
+  // Whether libuv reads the stream. Its reads go on after a read ends, so that the next need not
+  // start them again, which would change what the loop watches; they stop once a chunk is kept for
+  // want of a read, which holds at most one, or once the stream fails or ends.
+  bool reading;
+  // What came while no read waited, kept for the next: the count that libuv gave, of bytes, or
+  // UV_EOF or an error; 0 for none.
+  ssize_t kept_count;
+  LertaString *kept;
   // The rest is TCP's. The socket that the accept pending takes the connection into.
   struct Handle *accepted;
   // The connections that have come and are not taken yet.
@@ -86,7 +94,16 @@ static void open_tcp(Handle *handle) {
   set_stream(handle, (uv_stream_t *)tcp);
 }
 
+// What came while no read waited, which no read is to take.
+static void drop_kept(Handle *handle) {
+  if (handle->kept != NULL) lerta_release(handle->kept);
+  handle->kept = NULL;
+  handle->kept_count = 0;
+}
+
 static void close_stream(Handle *handle) {
+  drop_kept(handle);
+  handle->reading = false;
   handle->requests++;
   uv_close((uv_handle_t *)handle->stream, free_stream);
   handle->stream = NULL;
@@ -362,10 +379,9 @@ LertaPromise *lerta_tcp_connect(int64_t pointer, const LertaString *host, int64_
   return promise;
 }
 
-// The socket's stream is referenced while a read waits.
 static void stop_reading(Handle *socket) {
   uv_read_stop(socket->stream);
-  uv_unref((uv_handle_t *)socket->stream);
+  socket->reading = false;
 }
 
 static void allocate_chunk(uv_handle_t *stream, size_t suggested_size, uv_buf_t *buffer) {
@@ -373,41 +389,66 @@ static void allocate_chunk(uv_handle_t *stream, size_t suggested_size, uv_buf_t 
   *buffer = uv_buf_init(lerta_checked_malloc(suggested_size), (unsigned int)suggested_size);
 }
 
-// One chunk ends a read, so that a cancelled read, which stops the reads, loses none; libuv may
-// give 0 bytes, which are none.
-static void read_chunk(uv_stream_t *stream, ssize_t count, const uv_buf_t *buffer) {
-  Handle *socket = stream->data;
-  if (count == 0) {
-    free(buffer->base);
-    return;
-  }
-  stop_reading(socket);
-  LertaPromise *promise = take_pending(socket);
+// The read gives the bytes, or nil at the end, or fails, by the count that libuv gave.
+static void settle_read(Handle *socket, LertaPromise *promise, ssize_t count, LertaString *bytes) {
   if (count == UV_EOF) {
     *(LertaString **)lerta_promise_slot(promise) = NULL;
     lerta_promise_resolve(promise);
   } else if (count < 0) {
     lerta_promise_reject_io(promise, LERTA_STR(cannot_read), socket->address);
   } else {
-    *(LertaString **)lerta_promise_slot(promise) = lerta_string_from_bytes(buffer->base, count);
+    *(LertaString **)lerta_promise_slot(promise) = bytes;
     lerta_promise_resolve(promise);
   }
-  lerta_release(promise);
+}
+
+// One chunk ends a read. One that comes while no read waits, as after a read cancelled, is kept for
+// the next, and the reads stop until it takes it, so that none is lost and at most one chunk waits.
+// libuv may give 0 bytes, which are none.
+static void read_chunk(uv_stream_t *stream, ssize_t count, const uv_buf_t *buffer) {
+  Handle *socket = stream->data;
+  if (count == 0) {
+    free(buffer->base);
+    return;
+  }
+  LertaString *bytes = count > 0 ? lerta_string_from_bytes(buffer->base, count) : NULL;
   free(buffer->base);
+  if (count < 0 || socket->pending == NULL) stop_reading(socket);
+  if (socket->pending == NULL) {
+    socket->kept_count = count;
+    socket->kept = bytes;
+    return;
+  }
+  // The socket's stream is referenced only while a read waits.
+  uv_unref((uv_handle_t *)stream);
+  LertaPromise *promise = take_pending(socket);
+  settle_read(socket, promise, count, bytes);
+  lerta_release(promise);
 }
 
 static void cancel_read(void *context) {
   Handle *socket = context;
-  stop_reading(socket);
+  uv_unref((uv_handle_t *)socket->stream);
   reject_cancelled(socket);
 }
 
 LertaPromise *lerta_handle_read(int64_t pointer) {
   Handle *socket = handle_of(pointer);
   LertaPromise *promise = lerta_promise_new(LERTA_REFERENCE_ITEMS);
-  bool started = socket->stream != NULL &&
-                 uv_read_start(socket->stream, allocate_chunk, read_chunk) == 0;
-  if (!started) {
+  if (socket->kept_count != 0) {
+    settle_read(socket, promise, socket->kept_count, socket->kept);
+    socket->kept = NULL;
+    socket->kept_count = 0;
+    return promise;
+  }
+  // A read while another waits fails, as libuv failed a start of reads that are under way.
+  if (socket->pending != NULL) {
+    lerta_promise_reject_io(promise, LERTA_STR(cannot_read), socket->address);
+    return promise;
+  }
+  if (socket->stream != NULL && !socket->reading)
+    socket->reading = uv_read_start(socket->stream, allocate_chunk, read_chunk) == 0;
+  if (!socket->reading) {
     lerta_promise_reject_io(promise, LERTA_STR(cannot_read), socket->address);
     return promise;
   }

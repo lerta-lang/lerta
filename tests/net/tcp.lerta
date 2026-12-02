@@ -125,6 +125,38 @@ describe 'a Socket', ->
       await failure(-> await client.write('late'), listener.port) ==
         'cannot write to 127.0.0.1:PORT'
 
+  # After a first read, what comes while no read waits waits for the next, in order, and so does the
+  # end: what these tests see, which reads stopped between reads would give too.
+  test 'reads in order what comes between its reads, in parts apart, and the end after it', ->
+    (_listener, client, server) := await connected('127.0.0.1')
+    await server.write("first\n")
+    assert await client.reader.read_line() else 'end' == 'first'
+    await server.write("one\n")
+    await sleep(0.05)
+    await server.write("two\n")
+    await server.end()
+    await sleep(0.05)
+    lines := [await client.reader.read_line() else 'end' for _ in 0..4]
+    assert lines == ['one', 'two', 'end', 'end']
+
+  test 'reads the end that comes while no read waits', ->
+    (_listener, client, server) := await connected('127.0.0.1')
+    await server.write("first\n")
+    assert await client.reader.read_line() else 'end' == 'first'
+    await server.end()
+    await sleep(0.05)
+    assert await client.reader.read_line() else 'end' == 'end'
+
+  test 'closed drops what came while no read waited', ->
+    (listener, client, server) := await connected('127.0.0.1')
+    await server.write("first\n")
+    assert await client.reader.read_line() else 'end' == 'first'
+    await server.write("dropped\n")
+    await sleep(0.05)
+    client.close()
+    message := await failure(-> await client.reader.read_line(), listener.port)
+    assert message == 'cannot read from 127.0.0.1:PORT'
+
   test 'is a Writer, whose end its peer reads as the end, and which fails a write after it', ->
     (_listener, client, server) := await connected('127.0.0.1')
     assert await send(client)
