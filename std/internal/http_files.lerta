@@ -3,38 +3,70 @@
 # copy that is still good.
 
 import floor from 'std:math'
-import FileStatus, open, Reader, stat from 'std:io'
+import FileStatus, open, Reader, real_path, stat from 'std:io'
 import scan from 'std:scanner'
 import percent_decode from 'std:url'
 import date_of, time_of from './http_date'
 import Headers, Request, Response from './http_message'
-import below from './separators'
+import below, end_before_separators, is_separator from './separators'
+
+## Whether `serve_files` gives what a symbolic link under its root names outside it.
+export struct ServeFilesOptions
+  outside_links := false
 
 ## A handler that gives the files under `root`, for GET and HEAD.
 # An empty root is refused, as the paths under it would start at the root of the file system.
-export serve_files := (root: String) ->
+export serve_files := (root: String, options: ServeFilesOptions) ->
   throw ValueError('serve the files under an empty root') if root.is_empty()
-  (request: Request): Promise<Response> -> serve_file(root, request)
+  { outside_links } := options
+  (request: Request): Promise<Response> -> serve_file(root, outside_links, request)
 
-serve_file := (root: String, request: Request) ->
+serve_file := (root: String, outside_links: Bool, request: Request) ->
   return not_allowed() unless request.method in ['GET', 'HEAD']
   (path, query) := target_of(request.url)
   parts := decoded_parts(path) else return plain(400, 'bad request')
   return plain(404, 'not found') if is_hidden(parts)
   file := below(root, parts)
-  status := stat(file) else return plain(404, 'not found')
+  readable := (path: String) -> outside_links then path else real_path_inside(root, path)
+  real_file := readable(file) else return plain(404, 'not found')
+  status := stat(real_file) else return plain(404, 'not found')
   if status.kind == DIR
     # A directory's page is served at a path that ends with `/`, so that its relative links resolve
     # inside it.
     return moved_to(path, query) unless path.ends_with('/')
-    index := below(root, [parts..., 'index.html'])
+    index := readable(below(real_file, ['index.html'])) else return plain(404, 'not found')
     index_status := stat(index) else return plain(404, 'not found')
     return plain(404, 'not found') if index_status.kind != FILE
-    return file_response(index, index_status, request)
+    return file_response('index.html', index, index_status, request)
   return plain(404, 'not found') if status.kind != FILE
-  file_response(file, status, request)
+  file_response(file, real_file, status, request)
 
-file_response := (file: String, status: FileStatus, request: Request): Response ->
+# The real path of the path, with its links resolved, if it is the root's or under it and not
+# hidden there; nil for one outside it or hidden, so that a link under the root that names what is
+# outside, or a hidden file, as one put there by mistake, or by one who may write there but not
+# read those, gives nothing; and for one that cannot be resolved, as one removed meanwhile. The
+# file is then read by this path, so that a link put in its place after the check is not followed.
+real_path_inside := (root: String, path: String) ->
+  try
+    root_bytes := real_path(root).binary
+    real := real_path(path)
+    bytes := real.binary
+
+    # Without the separators that end a root, as `/` or `C:\` does.
+    end := end_before_separators(root_bytes)
+    is_under := bytes.length == end or (bytes.length > end and is_separator(bytes[end]))
+    return nil if not bytes.occurs_at(0, root_bytes[..end]) or not is_under
+
+    # Split at either separator: a `\` in a name on POSIX can only make it taken as hidden.
+    names := bytes.text(end, bytes.length)!.replace('\', '/').split('/')
+    return nil if is_hidden([name for name in names when not name.is_empty()])
+    real
+  catch _: IOError
+    nil
+
+# The response of the file read at `path`, of the type of the name of `file`, as the request names
+# it, rather than of the file that a link under the root names.
+file_response := (file: String, path: String, status: FileStatus, request: Request): Response ->
   modified := floor(status.modified_time).to_int()!
 
   # The bits of the time, which has no hexadecimal of its own before 1970.
@@ -50,7 +82,7 @@ file_response := (file: String, status: FileStatus, request: Request): Response 
   headers.set 'content-length', status.size.to_string()
 
   # HEAD, which sends no body, reads none.
-  body := request.method == 'HEAD' then Reader(-> nil) else open(file)
+  body := request.method == 'HEAD' then Reader(-> nil) else open(path)
   { headers, body }
 
 # Whether the client's copy is still good, as RFC 9110 tells: by If-None-Match if it is given, and

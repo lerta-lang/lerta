@@ -1,0 +1,115 @@
+# serve_files gives what a symbolic link under its root names only if that is under the root too,
+# and not hidden there, unless `outside_links` is given. Here, as Windows lets only some users make
+# links.
+import fetch, Headers, serve, serve_files from 'std:http'
+import make_dir, make_link, remove_tree, write_file from 'std:io'
+import describe, new_dir, run_tests, test from '../../lib/test'
+
+dir := new_dir()
+root := "#{dir}/root"
+make_dir root
+make_dir "#{root}/inner"
+make_dir "#{root}/linked_index"
+make_dir "#{root}/.git"
+make_dir "#{root}/hidden_index"
+make_dir "#{root}/.well-known"
+await write_file("#{root}/.well-known/k.txt", 'known')
+await write_file("#{root}/.env", 'secret')
+await write_file("#{root}/.git/config", 'secret')
+make_dir "#{dir}/outer"
+make_dir "#{dir}/root2"
+await write_file("#{dir}/root2/c.txt", 'beside')
+await write_file("#{root}/inner/a.txt", 'inside')
+await write_file("#{root}/inner/index.html", 'inside index')
+await write_file("#{dir}/outer/b.txt", 'outside')
+await write_file("#{dir}/outer/index.html", 'outside index')
+make_link 'inner/a.txt', "#{root}/in.txt"
+make_link 'inner', "#{root}/in_dir"
+make_link '../outer/b.txt', "#{root}/out.txt"
+make_link '../outer', "#{root}/out_dir"
+make_link '..', "#{root}/up"
+make_link '.', "#{root}/self"
+make_link '../root2/c.txt', "#{root}/beside.txt"
+make_link '../../outer/index.html', "#{root}/linked_index/index.html"
+make_link 'a.txt', "#{root}/inner/b.html"
+make_link '.env', "#{root}/config.txt"
+make_link '.git', "#{root}/src"
+make_link 'missing', "#{root}/dangling.txt"
+make_link '../.env', "#{root}/hidden_index/index.html"
+make_link '.well-known/k.txt', "#{root}/known.txt"
+make_link 'root', "#{dir}/root_link"
+
+# A root whose own path holds a hidden name, of which only the names below it are checked.
+make_dir "#{dir}/.site"
+await write_file("#{dir}/.site/s.txt", 'site')
+make_link 's.txt', "#{dir}/.site/to_s.txt"
+
+guarded := serve(serve_files(root), port: 0)
+open := serve(serve_files(root, outside_links: true), port: 0)
+slashed := serve(serve_files("#{root}/"), port: 0)
+linked_root := serve(serve_files("#{dir}/root_link"), port: 0)
+hidden_root := serve(serve_files("#{dir}/.site"), port: 0)
+
+# The status of the path and the body.
+shown := (port: Int, path: String) ->
+  response := await fetch("http://127.0.0.1:#{port}#{path}", follow_redirects: false)
+  "#{response.status} #{(await response.text())!}"
+
+describe 'serve_files, of a symbolic link,', ->
+  test 'gives what it names under the root', ->
+    assert await shown(guarded.port, '/in.txt') == '200 inside'
+    assert await shown(guarded.port, '/in_dir/a.txt') == '200 inside'
+    assert await shown(guarded.port, '/in_dir/') == '200 inside index'
+    assert await shown(guarded.port, '/self/inner/a.txt') == '200 inside'
+    assert await shown(slashed.port, '/in.txt') == '200 inside'
+    assert await shown(linked_root.port, '/in.txt') == '200 inside'
+    assert await shown(linked_root.port, '/in_dir/a.txt') == '200 inside'
+    assert await shown(guarded.port, '/known.txt') == '200 known'
+    assert await shown(hidden_root.port, '/to_s.txt') == '200 site'
+
+  test 'answers 304 to a copy that is still good', ->
+    url := "http://127.0.0.1:#{guarded.port}/in.txt"
+    etag := (await fetch(url)).headers.get('etag')!
+    headers := Headers()
+    headers.set 'if-none-match', etag
+    assert (await fetch(url, headers: headers)).status == 304
+
+  test 'gives its head to HEAD', ->
+    response := await fetch("http://127.0.0.1:#{guarded.port}/in.txt", method: 'HEAD')
+    assert response.status == 200
+    assert response.headers.get('content-length')! == '6'
+
+  test 'gives the type of the name that the path has, not of the name that it links to', ->
+    response := await fetch("http://127.0.0.1:#{guarded.port}/inner/b.html")
+    assert response.headers.get('content-type')! == 'text/html; charset=utf-8'
+
+  test 'answers 404 for what it names outside the root, or hidden, or nothing', ->
+    paths := ['/out.txt', '/out_dir/b.txt', '/out_dir/', '/out_dir', '/up/outer/b.txt']
+
+    # A directory beside the root whose name starts with the root's, and an index.html that names
+    # one outside.
+    paths.append ['/beside.txt', '/linked_index/']
+
+    # A hidden file or directory under the root, and what names nothing.
+    paths.append ['/config.txt', '/src/config', '/hidden_index/', '/dangling.txt']
+    for path in paths
+      assert "#{path}: #{await shown(guarded.port, path)}" == "#{path}: 404 not found"
+      assert "#{path}: #{await shown(slashed.port, path)}" == "#{path}: 404 not found"
+
+  test 'gives what it names outside the root with outside_links', ->
+    assert await shown(open.port, '/out.txt') == '200 outside'
+    assert await shown(open.port, '/out_dir/b.txt') == '200 outside'
+    assert await shown(open.port, '/out_dir/') == '200 outside index'
+
+  # Only the path's own names are checked for hidden ones then.
+  test 'gives what it names hidden with outside_links, but not what names nothing', ->
+    assert await shown(open.port, '/config.txt') == '200 secret'
+    assert await shown(open.port, '/dangling.txt') == '404 not found'
+
+await run_tests()
+await guarded.close()
+await open.close()
+await slashed.close()
+await linked_root.close()
+await hidden_root.close()
+await remove_tree(dir)

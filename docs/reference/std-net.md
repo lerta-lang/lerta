@@ -157,12 +157,17 @@ import serve, serve_files from 'std:http'
 server := serve(serve_files('public'), port: 8080)
 ```
 
-`serve_files(root: String): (Request) -> Promise<Response>` gives a handler that serves the files under a directory, as a static web server does. An empty `root` throws a `ValueError`, `serve the files under an empty root`, as the paths under it would start at the root of the file system.
+`serve_files(root: String, options: ServeFilesOptions): (Request) -> Promise<Response>` gives a handler that serves the files under a directory, as a static web server does. An empty `root` throws a `ValueError`, `serve the files under an empty root`, as the paths under it would start at the root of the file system. `ServeFilesOptions`, a struct of `outside_links = false`, is given as named arguments, as `serve_files(root, outside_links: true)`: whether a symbolic link under `root` is followed outside it (see Symbolic links below).
 
 - **Methods.** It takes `GET` and `HEAD`, and answers any other method 405, with `Allow: GET, HEAD`.
 - **Paths.** The path of the URL, what follows its host up to the first `?` or `#`, is split at its `/`s, and each part decoded from `%XX`. The file is the parts joined under `root` with a single `/`, the empty parts and `.` left out: the separators that end `root`, as in `/` or `C:\`, are left out, since on Windows two at the start of a path would start a network share.
-  - A path that has a `..` part, a part that holds `/`, `\` or a NUL once decoded, an escape that is not `%` and two hexadecimal digits, or a part that is not UTF-8 once decoded, is answered 400. So a request never reaches outside `root`, but through a symbolic link under it.
+  - A path that has a `..` part, a part that holds `/`, `\` or a NUL once decoded, an escape that is not `%` and two hexadecimal digits, or a part that is not UTF-8 once decoded, is answered 400. So a request never reaches outside `root`, but through a symbolic link under it (below).
   - What names nothing, nor a file or a directory, is answered 404, with a body of text.
+  - **Symbolic links** under `root` are followed, but what one names outside `root`, or hidden under it (below), is answered 404: what the path names, and a directory's `index.html`, are served only if their real paths, with every link resolved, are `root`'s real path or under it, and not hidden there. So a link put under `root` by mistake, or by one who may write there but not read outside, gives nothing.
+    - The file is read by that real path, so that a link put in its place after the check is not followed, though one that replaces a directory on the way to it still is.
+    - Its `Content-Type` is that of the name in the path, not of the file that a link names.
+    - A path that cannot be resolved, as of a file removed meanwhile, or of a link that names nothing, is answered 404 too.
+    - `outside_links: true` has links followed wherever they lead, as they are, with only the path's own names checked for hidden ones.
   - **Hidden files** are answered 404 too, as the files of a site often hold some that they do not mean to give, as `.git` or `.env`:
     - A path that has a part that starts with `.`, but for a first part of `.well-known`, which RFC 8615 gives the sites.
     - A path that has a part that holds a `~` followed by a digit, as the short names do that Windows gives files, as `GIT~1` for `.git`, which a FAT volume or a share of Windows also finds on other systems.
