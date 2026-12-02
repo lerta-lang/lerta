@@ -2,9 +2,10 @@
 # their method, URL, headers and body, read as text or a Binary or left unread; and what each
 # response holds, its head byte by byte, with its Date field written as `Date: DATE`.
 import fetch, Headers, Request, Response, serve from 'std:http'
-import connect_tcp, Socket from 'std:net'
+import connect_tcp, listen_tcp, Socket from 'std:net'
+import process_id, run from 'std:process'
 import masked_date, masked_dates from './lib/date'
-import describe, run_tests, test from '../lib/test'
+import assert_rejects, assert_throws, describe, run_tests, test from '../lib/test'
 
 NOT_UTF8: Byte[] = [0xFF]
 
@@ -69,6 +70,31 @@ head_of := (client: Socket, request: String) ->
   lines
 
 describe 'a server', ->
+  test 'serves through a listener given, which it closes once closed', ->
+    listener := listen_tcp('127.0.0.1')
+    server := serve((_: Request) -> { body: 'given' }, listener: listener)
+    assert server.port == listener.port
+    response := await fetch("http://127.0.0.1:#{listener.port}/")
+    assert (await response.text())! == 'given'
+    await server.close()
+    refused := IOError("cannot connect to 127.0.0.1:#{listener.port}")
+    await assert_rejects(refused, connect_tcp('127.0.0.1', listener.port))
+
+  # Of tests/bin/serve_socket.lerta, which answers with its process ID; this program accepts none.
+  test 'serves through a listener that a program it runs is given', ->
+    listener := listen_tcp('127.0.0.1')
+    serving := run('serve_socket', socket: listener)
+    response := await fetch("http://127.0.0.1:#{listener.port}/")
+    answer := (await response.text())!
+    assert answer.parse_int() != nil and answer != process_id.to_string()
+    await serving
+
+  test 'throws an IOError for a listener given that is closed', ->
+    listener := listen_tcp('127.0.0.1')
+    listener.close()
+    assert_throws IOError('cannot serve through a closed listener'), ->
+      serve((_: Request) -> Response(), listener: listener)
+
   # The headers are told apart regardless of case.
   test 'hands the method, the URL, the headers and the body to the handler', ->
     server := serve(echo)

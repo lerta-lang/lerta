@@ -3,8 +3,8 @@
 
 import Signal, spawn from 'std:async'
 import Reader from 'std:io'
-import Listener, listen_tcp, listen_tls, Socket from 'std:net'
-import address_text from './internal/handle'
+import Listener, listen_tcp, Socket from 'std:net'
+import address_text, is_closed_handle from './internal/handle'
 import CHUNK_SIZE from './internal/http_chunks'
 import Connection from './internal/http_connection'
 import Request, Response from './internal/http_message'
@@ -12,6 +12,7 @@ import
   Incoming, read_rest_of_request, read_request_line, RequestError, ServerOptions
 from './internal/http_request'
 import has_body, reader_length, response_bytes, write_body from './internal/http_response'
+import server_config from './internal/tls'
 
 export Body, Headers, Request, Response from './internal/http_message'
 export ServerOptions from './internal/http_request'
@@ -28,6 +29,9 @@ export class Server
     # Where it listens, as the host of the URL of a request that names none.
     address: String
   port := @listener.port
+
+  # Of the URL that a request is handed with.
+  scheme := @listener.tls then 'https' else 'http'
   private
     var closed = false
 
@@ -76,14 +80,19 @@ export serve := (handler: (Request) -> Promise<Response>, options: ServerOptions
   spawn accept_all(server)
   server
 
-# TLS's with both the certificates and the key, TCP's with neither.
+# The listener given, or else a new one of TCP; through TLS when the certificates and the key are
+# given.
 listener_of := (options: ServerOptions) ->
-  { host, port } := options
-  if certificates := options.certificates
-    key := options.key else throw ValueError('certificates without a key')
-    return listen_tls(host, certificates: certificates, key: key, port: port)
-  throw ValueError('a key without certificates') if options.key
-  listen_tcp(host, port)
+  { host, port, certificates, key } := options
+  throw ValueError('a key without certificates') if key and not certificates
+  throw ValueError('certificates without a key') if certificates and not key
+  given := options.listener
+  if given and is_closed_handle(given.handle)
+    throw IOError('cannot serve through a closed listener')
+  listener := given else listen_tcp(host, port)
+  return listener unless certificates
+  throw ValueError('certificates for a listener of TLS') if listener.tls
+  Listener(listener..., tls: server_config(certificates, key!))
 
 check_options := (options: ServerOptions) ->
   limits :=
@@ -256,4 +265,4 @@ read_request := (connection: Connection, server: Server) ->
       await read_request_line(connection, options) else return nil
     finally
       server.waiting.remove socket
-  await read_rest_of_request(line, connection, options, server.address)
+  await read_rest_of_request(line, connection, options, server.scheme, server.address)
