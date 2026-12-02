@@ -84,6 +84,19 @@ describe 'a Reader', ->
 # A longer one throws a LineTooLongError, which leaves its bytes for the next read, whether the
 # chunk that goes beyond the count holds the "\n" or not.
 describe 'a line of at most a count of bytes', ->
+  # Its bytes are left in `taken` before the "\n" left in the chunk, which the next read reads
+  # after them.
+  test 'that is longer, in one chunk, is left whole for the next read', ->
+    reader := reader_of(["abcdef\nx\n"])
+    await assert_rejects(LineTooLongError('a line is longer than 3 bytes'), reader.read_line(3))
+    assert await reader.read_line() == 'abcdef'
+    assert await reader.read_line() == 'x'
+
+  test 'is read among others of one chunk, the last without its "\n"', ->
+    reader := reader_of(["a\nb\r\nc"])
+    lines := [await reader.read_line() for _ in 0..4]
+    assert lines == ['a', 'b', 'c', nil]
+
   test 'is read across chunks', ->
     reader := slow_reader_of(['abc', "d\r\n", 'efg', "hij\nk", "\n", "\n", 'lm', 'no', "\n"])
     assert await reader.read_line(5) == 'abcd'

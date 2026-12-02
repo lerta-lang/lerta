@@ -643,6 +643,7 @@ export class Reader
   ## for a line that is not UTF-8 does.
   read_line := (max: Int = INT_MAX, crlf = false) ->
     throw ValueError("read a line of a negative count of bytes: #{max}") if max < 0
+    return line if line := @buffered_line(max, crlf)
     await @exclusive(-> await @line(max, crlf))
 
   ## The bytes there are to read, at most `max`, waiting for some only if there are none; nil at the
@@ -697,6 +698,16 @@ export class Reader
       bytes := @taken
       @taken = b''
       bytes
+
+    # The line, if the chunk holds it whole and no read is under way: read at once, without the
+    # waits of `line`, as most lines of a network protocol come. Else nil, for `line` to read it.
+    buffered_line := (max: Int, crlf: Bool) ->
+      return nil if @reading or not @taken.is_empty()
+      end := @chunk.index_of(b"\n", @start) else return nil
+      return nil if end - @start > max
+      bytes := @chunk[@start..end]
+      @start = end + 1
+      ended_line_text(bytes, crlf)
 
     line := (max: Int, crlf: Bool) ->
       while await @fill()
