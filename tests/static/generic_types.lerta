@@ -1,0 +1,77 @@
+# Static members of generic classes and structs, whose type arguments are inferred or written.
+import describe, run_tests, test from '../lib/test'
+import Pair from './lib/pairs'
+import './lib/pairs' as pairs
+
+class Stack<T>
+  args
+    items: T[]
+  static of := (items: T...) -> Stack(items)
+  static single := (item: T) -> Stack([item])
+  static empty := (): Stack<T> -> Stack([])
+  static paired := <U>(item: T, other: U) -> (Stack([item]), other)
+  static doubled := (item: T) -> Stack.of(item, item)
+  size := -> @items.length
+  cleared := (): Stack<T> -> Stack<T>.empty()
+
+interface Parsing
+  static parse: (String) -> Self
+
+struct Box<T>
+  items: T[]
+  static parse := (text: String) -> Box<T>([])
+
+struct Texts<T>
+  texts: String[]
+  label: T?
+  static parse := (text: String) -> Texts<T>(texts: [text], label: nil)
+
+single_of := <T>(item: T) -> Stack<T>.single(item)
+
+parsed := <T: Parsing>(text: String) -> T.parse(text)
+
+describe 'of a generic type', ->
+  test 'infers the type arguments from the arguments', -> assert Stack.of(1, 2).items == [1, 2]
+
+  test 'takes written type arguments', -> assert Stack<Int>.empty().size() == 0
+
+  test 'infers them from the type expected', ->
+    stack: Stack<String> = Stack.empty()
+    assert stack.size() == 0
+
+  test 'takes type arguments of its own', ->
+    (stack, other) := Stack<Int>.paired<String>(1, 'a')
+    assert stack.items == [1] and other == 'a'
+
+  test 'infers its own type arguments', ->
+    (stack, other) := Stack.paired(1, true)
+    assert stack.items == [1] and other
+
+  test 'is called from a method of its type', -> assert Stack.of(1).cleared().size() == 0
+
+  test 'takes nested type arguments', -> assert Stack<Stack<Int>>.empty().size() == 0
+
+  test 'calls another', -> assert Stack.doubled('a').items == ['a', 'a']
+
+  test 'is a value where a function type is expected', ->
+    make: (Int) -> Stack<Int> = Stack.single
+    assert make(3).items == [3]
+
+  test 'is of another module', ->
+    assert Pair<Int>.same(1) == { first: 1, second: 1 }
+    assert pairs.Pair<String>.same('a').second == 'a'
+
+  test 'is a value with written type arguments', ->
+    make: (Int) -> Stack<Int> = Stack<Int>.single
+    assert make(4).items == [4]
+
+  test 'takes a type parameter as a written type argument', ->
+    assert single_of('a').items == ['a']
+
+  test 'gives an instance its type arguments through a bound', ->
+    texts := parsed<Texts<Int>>('x')
+    assert texts.texts == ['x'] and texts.label == nil
+
+  test 'satisfies an interface', -> assert parsed<Box<Int>>('x') == Box<Int>([])
+
+await run_tests()

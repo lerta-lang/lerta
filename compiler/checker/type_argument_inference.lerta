@@ -1,7 +1,7 @@
 # Finds the type arguments of a call of a generic function or method: those written, and those
 # inferred from the receiver, the arguments and the type the call is expected to have.
 import
-  ArrayLiteral, binary_literal_bytes, Call, Expression, FloatLiteral, FunctionLiteral,
+  ArrayLiteral, binary_literal_bytes, Call, Expression, FloatLiteral, FunctionLiteral, Identifier,
   IntegerLiteral, MapLiteral, NilLiteral, Position, RecordLiteral, StringLiteral, TupleLiteral
 from '../ast'
 import keep_constructions from './collection'
@@ -164,9 +164,15 @@ class Inferrer
 widens := (bound: Type, type: Type) -> type is OptionalType then type.inner == bound else false
 
 # `f<Int>(x)` gives the first type arguments, and the others are inferred; `x.f<Int>(y)` gives
-# those of the method's own, as the receiver gives the extend's.
+# those of the method's own, as the receiver gives the extend's, and `Stack<Int>.of<String>(x)`
+# those of the static member's own, as the type gives the type's.
 written_bindings := (body: Body, call: Call, generic: GenericFunction) ->
   bindings: Map<String, TypeBinding>
+  { callee } := call
+  type_arguments := callee is Identifier then body.facts.static_type_args[callee]
+  if type_arguments
+    for type at i in type_arguments
+      bindings[generic.type_params[i].name.name] = { type, at: callee.position }
   { name } := generic
   type_params := generic.literal.type_params
   if call.type_args.length > type_params.length

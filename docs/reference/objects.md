@@ -91,7 +91,7 @@ Point(x: 0, y: 0)
 - Its name is one of the type's members, so that `Point.name` names one: a field or a method of the name is an error, `'origin' is already a member of Point`.
 - It is a function: neither `var`, `weak`, nor in `args`, and `init` and `deinit` cannot be static.
 - `private` before it keeps it to the type's module, as for any member of a class: `private static`, in that order.
-- An extend has none. A generic class or struct has none so far (see [the roadmap](../roadmap/objects.md#classes-and-structs)). An interface's are [static interface members](#static-interface-members).
+- An extend has none. An interface's are [static interface members](#static-interface-members).
 - A trace names it by its type, as a method: `at Point.origin`.
 
 #### Methods
@@ -157,6 +157,9 @@ A weak reference holds an object of a class without keeping it alive, so that ob
 - **Instances.** Each set of type arguments makes an instance. Its fields have the types the arguments give, and its methods are [generic methods](#generic-methods) with those arguments.
 - Instances of different type arguments are different types: a `Stack<Square>` is not a `Stack<Shape>`.
 - **Construction** takes the type arguments written, `Stack<Int>()`, or else infers them from the expected type and the arguments, as for a generic function (see [generic functions](functions.md#generic-functions)): `Pair(first: 1, second: 'a')` is a `Pair<Int, String>`.
+- **Static members** see the type parameters, as a generic function's own: `static of := (items: T...) -> Stack(items)`. A call infers the type arguments from its arguments and the type expected, `Stack.of(1, 2)`, or takes them written on the type, `Stack<Int>.empty()`, before those of the static member's own, `Stack<Int>.paired<String>(1, 'a')`. One that it cannot infer is an error: `cannot infer the type argument T of 'Stack.empty'; write it, as in Stack<...>.empty(...)`.
+  - It is a value only where a function type is expected, as a generic function is.
+  - An instance, `Stack<Int>`, satisfies a [static interface member](#static-interface-members) by a static member with no type parameters of its own.
 - **Checking.** Field initializers are checked once at the definition, constructed or not, with the type parameters standing for themselves. Each instance is then checked and compiled on its own, as a generic function is.
 
 #### Bounds

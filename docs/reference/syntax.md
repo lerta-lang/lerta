@@ -345,7 +345,7 @@ From weakest to strongest:
 ### Angle brackets
 
 - `<<` and `>>` are each two `<` or `>` with no space between them, so that `Map<String, Set<Int>>` ends with two closing brackets.
-- A `<` right after a name, without a space, starts type arguments where a `>` right before a `(` closes a list of types: `f<Int>(x)` is a call with type arguments, and so is `a<b, c>(d)` in `f(a<b, c>(d))`, which passes one argument. So it does where the `>` closes the callee of a call without parentheses, `f<Int> x`, or one before a block of arguments: comparisons do not chain, so neither can be read otherwise.
+- A `<` right after a name, without a space, starts type arguments where a `>` right before a `(` closes a list of types: `f<Int>(x)` is a call with type arguments, and so is `a<b, c>(d)` in `f(a<b, c>(d))`, which passes one argument. So it does where the `>` closes the callee of a call without parentheses, `f<Int> x`, or one before a block of arguments, or comes right before `.` and a name, as in `Stack<Int>.empty()` (see [static members](objects.md#generic-classes-and-structs)): comparisons do not chain, so none can be read otherwise.
 - Two comparisons are written with spaces: `f(a < b, c > d)`.
 
 ### in

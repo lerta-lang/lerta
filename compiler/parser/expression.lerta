@@ -11,7 +11,8 @@ import integer_literal, parse_primary from './primary'
 import parse_element, spread_of from './compound'
 import TokenStream from './token_stream'
 import
-  at_type_arguments, parse_cast_type, parse_tested_type, parse_type_arguments, type_arguments_end
+  at_object_type_arguments, at_type_arguments, parse_cast_type, parse_tested_type,
+  parse_type_arguments, type_arguments_end
 from './type'
 
 # Arithmetic and bitwise operators by precedence, weakest first. Comparisons are weaker than all of
@@ -443,13 +444,19 @@ parse_nil_safe := (tokens: TokenStream, object: Expression) ->
 
 # The expression with the call `f(x)`, indexing `xs[i]`, member access `x.name` or unwrapping `x!`
 # that follows it, written without a space before `(`, `[`, `.` or `!`, or the call with type
-# arguments, `f<Int>(x)` or `x.f<Int>(y)`; nil if none follows.
+# arguments, `f<Int>(x)` or `x.f<Int>(y)`, or the static member of a generic type with type
+# arguments, `Stack<Int>.empty`; nil if none follows.
 extend_by_postfix := (tokens: TokenStream, expression: Expression): Expression? ->
   is_name := expression is Identifier | Member
   if is_name and at_type_arguments(tokens)
     type_args := parse_type_arguments(tokens)
     tokens.next()
     return call_of(expression, parse_parenthesized_arguments(tokens), type_args)
+  if is_name and at_object_type_arguments(tokens)
+    object_args := parse_type_arguments(tokens)
+    tokens.next()
+    name := parse_identifier(tokens)
+    return Member(object_args, name, object: expression, position: expression.position)
   token := tokens.peek()
   return nil if token.spaced or token.kind not in POSTFIX_OPERATORS
   tokens.next()

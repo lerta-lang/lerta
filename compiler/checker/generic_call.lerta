@@ -166,11 +166,24 @@ type_arguments_of := (
   body: Body, call: Call, generic: GenericFunction, inferred: Map<String, TypeBinding>
 ) ->
   callee := generic.name.name
-  binding_of := (param: TypeParameter) ->
+
+  # Those of a static member's generic type, which come first, are written on the type.
+  outer_count := generic.type_params.length - generic.literal.type_params.length
+  is_static := generic.receiver == nil and outer_count > 0
+  binding_of := (param: TypeParameter, i: Int) ->
     name := param.name.name
-    written := generic.receiver then "x.#{callee}" else callee
-    inferred[name] else fail_cannot_infer(body.program, call.position, name, callee, written)
-  given := [binding_of(param) for param in generic.type_params]
+    example :=
+      case
+        when generic.receiver then "x.#{callee}<...>(...)"
+        when is_static and i < outer_count
+          (type_name, member) := callee.split_once('.')!
+          "#{type_name}<...>.#{member}(...)"
+        else "#{callee}<...>(...)"
+    inferred[name] else fail_cannot_infer(body.program, call.position, name, callee, example)
+  given := [
+    for param at i in generic.type_params
+      binding_of(param, i)
+  ]
   types := [each.type for each in given]
   reject_unsatisfied_bounds body, generic, types, [each.at for each in given]
   types

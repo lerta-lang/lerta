@@ -1,6 +1,6 @@
 # Types the names that expressions use: locals, the module's functions, the names it imports and
 # the builtins, in that order.
-import Expression, FunctionLiteral, Identifier, Member from '../ast'
+import Expression, FunctionLiteral, Identifier, Member, NamedType from '../ast'
 import captured from './closure'
 import COMPLETION_NAME, probe_locals, probe_module, probe_statics from './completion_probe'
 import Constant from './constants'
@@ -19,8 +19,8 @@ from './references'
 import Local from './scopes'
 import Body, has_declared_type, LocalFunctionUse, Shared from './shared'
 import abort_if_failed, fail_runs_later, reject_pending from './top_level_values'
-import has_alias from './type_names'
-import ObjectType, TypeParameterType from '../types'
+import has_alias, resolve from './type_names'
+import ObjectType, Type, TypeParameterType from '../types'
 
 # The local of the name: in the scopes, or outside them, as a function literal captures it from
 # around it, as a top-level value that a function or a method sees, or as an imported value.
@@ -181,6 +181,8 @@ static_name := (body: Body, member: Member): Identifier? ->
   return nil if type_name is not Identifier or lookup(body, type_name.name) != nil
   type := static_owner(body, type_name.name) else return nil
   if type is TypeParameterType
+    unless member.object_args.is_empty()
+      fail body.program, type_name.position, 'a type parameter takes no type arguments'
     return bound_static_name(body, member, type)
   probe_statics body, type if member.name.name == COMPLETION_NAME
   info := info_of(body.program, type)
@@ -190,7 +192,21 @@ static_name := (body: Body, member: Member): Identifier? ->
   name := Identifier(member.name..., name: key)
   body.facts.replacements[member] = name
   body.facts.statics[name] = info.module_index
+  type_arguments := static_type_arguments(body, member, type_name, type)
+  body.facts.static_type_args[name] = type_arguments unless type_arguments.is_empty()
   name
+
+# The type arguments that `Type<Args>.name` gives the type's type parameters, or that a type
+# parameter standing for an instance of the type gives them; none where they are inferred.
+static_type_arguments := (
+  body: Body, member: Member, type_name: Identifier, type: ObjectType
+): Type[] ->
+  unless member.object_args.is_empty()
+    written :=
+      NamedType(name: type_name.name, args: member.object_args, position: type_name.position)
+    resolved := resolve(body.program, body.resolver, written) as ObjectType!
+    return resolved.args
+  type_name.name in body.resolver.type_parameters then type.args else []
 
 # The type that the name names, which may have static members: a class or struct, or a type
 # parameter, which stands for its type argument or for itself.

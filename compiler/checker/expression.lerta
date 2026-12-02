@@ -24,6 +24,7 @@ import type_of_elided_member, type_of_literal_member, type_of_qualified_member f
 import type_of_generic_call from './generic_call'
 import converts_through_itab from './interface_values'
 import interface_statics, named_interface, std_interface from './interfaces'
+import object_type from './object_types'
 import float_literal, int_literal, integer_literal from './literals'
 import check_loop_jump, type_of_comprehension from './loop'
 import named_type, names_type, type_of_function_reference from './function_references'
@@ -150,7 +151,7 @@ compute_type := (body: Body, expression: Expression, expected: Type?): Type ->
         return type_of(body, name, expected)
       return member if member := type_of_qualified_member(body, expression, expected)
       return reference if reference := type_of_function_reference(body, expression, expected)
-      reject_missing_static body, expression
+      reject_missing_static body, expression, false
       type_of_property(body, expression, expected)
     when ArrayLiteral then type_of_array(body, expression, expected)
     when MapLiteral then type_of_map(body, expression, expected)
@@ -205,7 +206,7 @@ type_of_call := (body: Body, call: Call, expected: Type?): Type ->
       facts.recordable.add call
     return type
   if callee is Member
-    reject_missing_static body, callee
+    reject_missing_static body, callee, true
     if text_call := contains_of_char(body, call, callee)
       body.facts.replacements[call] = text_call
       return type_of(body, text_call, expected)
@@ -224,19 +225,32 @@ type_of_call := (body: Body, call: Call, expected: Type?): Type ->
 
 # A call on a type, or a value read from one, is a static member, which qualified_name finds if
 # the type has it.
-reject_missing_static := (body: Body, callee: Member) ->
+reject_missing_static := (body: Body, callee: Member, is_call: Bool) ->
   written := callee.object
   object := written is Member then qualified_name(body, written) else written
+  reject_value_type_arguments body, callee, object
   return unless object is Identifier
   reject_interface_static body, object, callee.name
-  return unless names_type_or_parameter(body, object)
+  type := static_owner_type(body, object) else return
   { name } := callee.name
-  is_member := find_member(body, named_type(body, object), callee.name) != nil
+  is_member := find_member(body, type, callee.name) != nil
+
+  # A member read by its type is a function by its type (see type_of_function_reference), which
+  # takes no type arguments.
+  return if is_member and not is_call and callee.object_args.is_empty()
   hint := is_member then ": '#{name}' is called on an object" else ''
   fail
     body.program
     callee.name.position
     "type #{object.name} has no static member '#{name}'#{hint}"
+
+# Only a type takes type arguments before `.`, as in `Stack<Int>.empty`.
+reject_value_type_arguments := (body: Body, callee: Member, object: Expression?) ->
+  return if callee.object_args.is_empty()
+  is_type := object is Identifier and lookup(body, object.name) == nil
+  return if is_type
+  message := 'only a generic type takes type arguments before `.`, as in `Stack<Int>.empty()`'
+  fail body.program, callee.object.position, message
 
 # An interface's static member is called on a type parameter that it bounds, which stands for the
 # type that has it.
@@ -249,9 +263,13 @@ reject_interface_static := (body: Body, object: Identifier, name: Identifier) ->
       "that it bounds, as `T.#{name.name}()` with `<T: #{object.name}>`"
   fail body.program, name.position, message
 
-names_type_or_parameter := (body: Body, name: Identifier) ->
-  is_parameter := lookup(body, name.name) == nil and name.name in body.resolver.type_parameters
-  is_parameter or names_type(body, name)
+# The type that the name names where no local takes it: a type parameter, a type, or a generic class
+# or struct, as its type parameters stand in it.
+static_owner_type := (body: Body, name: Identifier): Type? ->
+  return nil if lookup(body, name.name) != nil
+  is_named := name.name in body.resolver.type_parameters or names_type(body, name)
+  return named_type(body, name) if is_named
+  object_type(body.shared, name.name)
 
 # The call of a function literal where it is written, whose arguments give the types of the
 # parameters that leave them out, as `((x) -> x + 1)(2)`; the others expect theirs.

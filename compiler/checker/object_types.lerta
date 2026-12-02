@@ -179,16 +179,17 @@ add_static := (shared: Shared, info: ObjectInfo, member: MemberDeclaration) ->
   { name } := member.name
   if name in ['init', 'deinit']
     fail program, member.name.position, "#{name} runs on an object: it cannot be static"
-  if is_generic_object(info)
-    fail program, member.position, 'a generic class or struct has no static members so far'
   info.statics[name] = literal
   shared.static_literals.add literal
   key := method_key(info.declaration.name.name, name)
-  if literal.type_params.is_empty()
+
+  # Of a generic type, it is generic by the type's type parameters, which come first.
+  outer := info.declaration.type_params
+  if literal.type_params.is_empty() and outer.is_empty()
     add_function shared, key, member.name, literal, nil
   else
     named := Identifier(member.name..., name: key)
-    add_generic_function shared, make_generic_function(shared, named, literal, nil)
+    add_generic_function shared, make_generic_function(shared, named, literal, nil, outer)
 
 # The types written in a member: a field's, or a method's parameters' and result's.
 export written_types := (member: MemberDeclaration) ->
@@ -415,6 +416,7 @@ make_instance := (generic: ObjectInfo, type: ObjectType, bounds: Map<String, Int
   if satisfies := generic.satisfies
     info.satisfies = substitute(satisfies, type_bindings) as InterfaceType!
   info.methods = methods
+  info.statics = generic.statics
   info.generics = generics
   info.has_init = has_init
   info.has_deinit = has_deinit

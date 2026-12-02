@@ -8,6 +8,7 @@ import set_type, type_of from './expression'
 import ExtensionMethod from './extensions'
 import common_field_problem from './fields'
 import function_type_of, generic_function, method_key from './functions'
+import instantiate from './generics'
 import
   interface_members, interface_of, InterfaceMember, members_for, SELF, statics_for, std_interface
 from './interfaces'
@@ -64,8 +65,7 @@ unsatisfied_static_reason := (
     info := info_of(body.program, type)
     is_own := name in info.statics
     return "its static #{name} is private" if is_own and name in info.private_names
-    is_generic := is_own and
-      generic_function(body.program.shared[info.module_index], static_key(info, name)) != nil
+    is_generic := is_own and not info.statics[name]!.type_params.is_empty()
     return "its static #{name} has type parameters of its own" if is_generic
   if found := static_type(body, type, name, at)
     return nil if found == member.type
@@ -81,8 +81,14 @@ static_type := (body: Body, type: Type, name: String, at: Position): Type? ->
   case type
     when ObjectType
       info := info_of(program, type)
-      return nil unless name in info.statics
-      function_type_of(program, info.module_index, static_key(info, name), at)
+      literal := info.statics[name] else return nil
+      return nil unless literal.type_params.is_empty()
+      key := static_key(info, name)
+
+      # Of a generic type, generic by the type's type parameters alone, which the type gives.
+      ref := generic_function(program.shared[info.module_index], key) else
+        return function_type_of(program, info.module_index, key, at)
+      instantiate(program, ref, type.args, [], at).entry.type
     when TypeParameterType
       bound := body.resolver.bounds[type.name] else return nil
       statics_for(program, bound, type).find((each) -> each.name == name)?.type
