@@ -347,7 +347,7 @@ print shape.area() for shape in shapes
 ```
 
 - `interface Name` at the top level, followed by an indented block of members, `name: Type`, one per line, declares what a type must have to satisfy it.
-- It has at least one member; only std:codable's [Codable](std-data.md#codable) has none.
+- It has at least one member; only std:codable's [Codable](std-data.md#codable), declared `intrinsic interface Codable`, has none.
 - Its name shares the namespace of types and values, and may shadow a builtin, as a class's.
 
 ### Interface members
