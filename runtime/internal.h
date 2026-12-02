@@ -287,6 +287,9 @@ _Noreturn void lerta_os_end_by_signal(int signal_number);
 void lerta_os_end_at_second_signal(const int *signal_numbers, int count);
 // Ends the program as a failure that is not an exit code, as C's abort does.
 _Noreturn void lerta_os_abort(void);
+
+// Listens with the bound socket, whose connections then wait for a program to accept them.
+bool lerta_os_listen(int64_t socket);
 // Memory from the system for the allocator (allocator.c): `size` bytes, a multiple of
 // LERTA_REGION_SIZE, aligned to it, or NULL; and back to the system. A region discarded stays
 // mapped, but the system may take its pages, so that what it held is undefined until written again.

@@ -1,6 +1,10 @@
 # Programs that run starts: their arguments, input, directory and variables, their output kept,
 # merged or dropped, the limit of a Buffer they write to, and the runs that fail.
+import '../net/data/localhost.key' as LOCALHOST_KEY: String
+import '../net/data/localhost.pem' as LOCALHOST: String
+import all from 'std:async'
 import Buffer, create, make_dir, Pipe, read_file, rename from 'std:io'
+import connect_tcp, inherit_socket, listen_tcp, listen_tls from 'std:net'
 import run from 'std:process'
 import monotonic from 'std:time'
 import assert_rejects, describe, new_dir, run_tests, test from '../lib/test'
@@ -272,5 +276,101 @@ describe 'a run that cannot start', ->
       ValueError('stdout cannot be Output.STDOUT')
       run('print_both', stdout: STDOUT)
     )
+
+# The program of tests/bin/take_socket.lerta prints what it took.
+describe 'a program that run gives a socket', ->
+  # Kept here, where nothing accepts, which takes none of the connections.
+  test 'listens through a listener, at its port', ->
+    listener := listen_tcp('127.0.0.1')
+    printed := Buffer()
+    taking := run('take_socket', socket: listener, stdout: printed)
+    connection := await connect_tcp('127.0.0.1', listener.port)
+    assert await connection.reader.read_line() == "listening at #{listener.port}"
+    await taking
+    assert printed.text() == "listener\ntaken once\n"
+
+  # Each program accepts one connection, and may take one more as it ends, which then ends
+  # unanswered; this one, which runs them, accepts none, as a program that runs the others does.
+  test 'is shared by the programs it is given to', ->
+    listener := listen_tcp('127.0.0.1')
+    taking := [
+      for _ in 0..2
+        run('take_socket', socket: listener, stdout: Buffer())
+    ]
+    answer := "listening at #{listener.port}"
+    var answered = 0
+    var tries = 0
+    while answered < 2 and tries < 100
+      connection := await connect_tcp('127.0.0.1', listener.port)
+      answered += 1 if await connection.reader.read_line() == answer
+      tries += 1
+    assert answered == 2
+    await all(taking)
+
+  # As a program that hands it on does.
+  test 'gives a listener that this program closes at once', ->
+    listener := listen_tcp('127.0.0.1')
+    taking := run('take_socket', socket: listener, stdout: Buffer())
+    listener.close()
+    connection := await connect_tcp('127.0.0.1', listener.port)
+    assert await connection.reader.read_line() == "listening at #{listener.port}"
+    await taking
+
+  test 'gives none to a program that cannot start', ->
+    listener := listen_tcp('127.0.0.1')
+    await assert_rejects(
+      IOError('cannot run: no-such-command')
+      run('no-such-command', socket: listener)
+    )
+
+  test 'is refused one that is closed', ->
+    listener := listen_tcp('127.0.0.1')
+    listener.close()
+    await assert_rejects(
+      IOError('cannot give a closed socket to take_socket')
+      run('take_socket', socket: listener)
+    )
+
+  test 'writes to a connected socket', ->
+    listener := listen_tcp('127.0.0.1')
+    accepting := listener.accept()
+    client := await connect_tcp('127.0.0.1', listener.port)
+    server := await accepting
+
+    # Sent before, which the program reads, as nothing here has read it.
+    await client.write("sent before\n")
+    printed := Buffer()
+    await run('take_socket', socket: server, stdout: printed)
+    assert await client.reader.read_line() == 'connected after sent before'
+    assert printed.text() == "socket\ntaken once\n"
+
+  # Nor does a program that it runs, given none.
+  test 'takes none when given none', ->
+    alone := Buffer()
+    await run('take_socket', stdout: alone)
+    assert alone.text() == "none\ntaken once\n"
+    listener := listen_tcp('127.0.0.1')
+    with_run := Buffer()
+    taking := run('take_socket', 'run', socket: listener, stdout: with_run)
+    connection := await connect_tcp('127.0.0.1', listener.port)
+    _ := await connection.reader.read_line()
+    await taking
+    assert with_run.text() == "listener\ntaken once\nnone\ntaken once\n"
+
+  test 'is refused the variable that tells a program it is given one', ->
+    await assert_rejects(
+      ValueError('the environment variable LERTA_INHERITED_SOCKET is set by `socket` alone')
+      run('take_socket', env: { 'LERTA_INHERITED_SOCKET': '1' })
+    )
+
+  test 'is refused one of TLS', ->
+    listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
+    await assert_rejects(
+      ValueError('a TLS socket cannot be given to a program')
+      run('take_socket', socket: listener)
+    )
+
+describe 'inherit_socket', ->
+  test 'is nil in a program given none', -> assert await inherit_socket() == nil
 
 await run_tests()

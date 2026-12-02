@@ -169,18 +169,56 @@ static bool open_pipe(int64_t handle, bool program_reads, uv_file *child, bool *
   return true;
 }
 
+// The socket sent to a program over the pipe of its fourth stream, after a byte that tells whether
+// it listens, `L`, or is connected, `S`; the end here is closed once it is sent (see
+// lerta_tcp_inherit).
+typedef struct {
+  uv_write_t request;
+  uv_pipe_t *channel;
+} SentSocket;
+
+static void free_channel(uv_handle_t *channel) { free(channel); }
+
+static void end_send(uv_write_t *request, int status) {
+  (void)status;
+  SentSocket *sent = request->data;
+  uv_close((uv_handle_t *)sent->channel, free_channel);
+  free(sent);
+}
+
+static void send_socket(uv_pipe_t *channel, uv_stream_t *socket, bool listening) {
+  // On Windows, a listener queues many accepts at once, which would take every connection from
+  // the programs that share it.
+  if (listening) uv_tcp_simultaneous_accepts((uv_tcp_t *)socket, 0);
+  SentSocket *sent = lerta_checked_malloc(sizeof(SentSocket));
+  sent->channel = channel;
+  sent->request.data = sent;
+  uv_buf_t buffer = uv_buf_init(listening ? "L" : "S", 1);
+  if (uv_write2(&sent->request, (uv_stream_t *)channel, &buffer, 1, socket, end_send) != 0) {
+    uv_close((uv_handle_t *)channel, free_channel);
+    free(sent);
+  }
+}
+
 // Starts the program; on Windows, the file comes found (see lerta_os_program_file), and libuv
 // quotes the arguments. The ends of the pipes that the program inherits are closed here once it
 // has started, or failed to.
 static bool spawn(Program *program, char *file, char **args, char **env, const char *cwd,
-                  const int64_t handles[3]) {
+                  const int64_t handles[3], int64_t socket, bool listening) {
   uv_file children[3] = {-1, -1, -1};
   bool made[3] = {false, false, false};
   bool opened = true;
   for (int i = 0; i < 3 && opened; i++) {
     opened = open_pipe(handles[i], i == 0, &children[i], &made[i]);
   }
-  uv_stdio_container_t stdio[3];
+  uv_stdio_container_t stdio[4];
+  uv_pipe_t *channel = NULL;
+  if (socket != 0) {
+    channel = lerta_checked_malloc(sizeof(uv_pipe_t));
+    uv_pipe_init(lerta_loop(), channel, 1);
+    stdio[3] = (uv_stdio_container_t){.flags = UV_CREATE_PIPE | UV_READABLE_PIPE | UV_WRITABLE_PIPE,
+                                      .data.stream = (uv_stream_t *)channel};
+  }
   for (int i = 0; i < 3; i++) {
     int fd = children[i] >= 0 ? children[i] : i;
     stdio[i] = (uv_stdio_container_t){.flags = UV_INHERIT_FD, .data.fd = fd};
@@ -196,13 +234,17 @@ static bool spawn(Program *program, char *file, char **args, char **env, const c
     .env = env,
     .cwd = cwd,
     .flags = UV_PROCESS_WINDOWS_FILE_PATH_EXACT_NAME,
-    .stdio_count = 3,
+    .stdio_count = channel != NULL ? 4 : 3,
     .stdio = stdio,
   };
   program->process.data = program;
   bool spawned = opened && uv_spawn(lerta_loop(), &program->process, &options) == 0;
   for (int i = 0; i < 3; i++) {
     if (made[i]) lerta_os_close(children[i]);
+  }
+  if (channel != NULL) {
+    if (spawned) send_socket(channel, lerta_handle_stream(socket), listening);
+    else uv_close((uv_handle_t *)channel, free_channel);
   }
   if (spawned) {
     program->open_handles++;
@@ -217,7 +259,8 @@ static bool spawn(Program *program, char *file, char **args, char **env, const c
 }
 
 int64_t lerta_program_run(const LertaArray *args, const LertaString *cwd, const LertaArray *env,
-                          const LertaArray *streams, int64_t kill_after) {
+                          const LertaArray *streams, int64_t kill_after, int64_t socket,
+                          bool listening) {
   char **c_args = c_strings_of(args);
   char *file = lerta_os_program_file(c_args[0]);
   char **c_env = env == NULL ? NULL : c_strings_of(env);
@@ -229,7 +272,8 @@ int64_t lerta_program_run(const LertaArray *args, const LertaString *cwd, const 
   lerta_output_flush();
   const int64_t handles[3] = {
     lerta_word_item(streams, 0), lerta_word_item(streams, 1), lerta_word_item(streams, 2)};
-  bool spawned = file != NULL && spawn(program, file, c_args, c_env, c_cwd, handles);
+  bool spawned =
+    file != NULL && spawn(program, file, c_args, c_env, c_cwd, handles, socket, listening);
   free_c_strings(c_args);
   free(file);
   if (c_env != NULL) free_c_strings(c_env);

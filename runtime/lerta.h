@@ -320,9 +320,12 @@ void lerta_exit(int64_t code);
 // given; its standard input, output and error are the streams of the three handles of `streams`,
 // from lerta_pipe_new, or this program's, for 0, or, for -1 minus a file of lerta_system_pipe, that
 // file, which it inherits and the caller closes. `args` starts with the command. No text holds a
-// NUL byte, which std:process refuses first. 0 if the program cannot start.
+// NUL byte, which std:process refuses first. 0 if the program cannot start. A `socket`, an open TCP
+// handle or 0 for none, is sent to it over a pipe of its fourth stream, after a byte that tells
+// whether it is `listening`, `L`, or connected, `S` (see lerta_tcp_inherit).
 int64_t lerta_program_run(const LertaArray *args, const LertaString *cwd, const LertaArray *env,
-                          const LertaArray *streams, int64_t kill_after);
+                          const LertaArray *streams, int64_t kill_after, int64_t socket,
+                          bool listening);
 // A promise of its exit code, or minus the signal that ended it, settled once it ends; one wait at
 // most. A cancel stops the program and rejects the promise once it ends.
 LertaPromise *lerta_program_wait(int64_t pointer);
@@ -399,6 +402,11 @@ int64_t lerta_tcp_listen(int64_t pointer, const LertaString *host, int64_t port)
 // Resolved once a connection is taken into the new socket, which std:net holds until then. One
 // accept is pending at most: another throws a ValueError.
 LertaPromise *lerta_tcp_accept(int64_t listener_pointer, int64_t socket_pointer);
+// The socket that the program that ran this one sent it (see lerta_program_run), taken into the
+// handle; the promise gives the port of a listener, or -1 for a connected socket.
+LertaPromise *lerta_tcp_inherit(int64_t pointer);
+// Whether the handle has been closed.
+bool lerta_handle_is_closed(int64_t pointer);
 LertaPromise *lerta_tcp_connect(int64_t pointer, const LertaString *host, int64_t port);
 // A chunk of what has come, as a Binary, or NULL at the end. One read is pending at most.
 LertaPromise *lerta_handle_read(int64_t pointer);

@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <time.h>
@@ -491,3 +492,5 @@ int64_t lerta_os_utc_offset(int64_t seconds) {
   if (localtime_r(&time, &local) == NULL) return INT64_MIN;
   return local.tm_gmtoff;
 }
+
+bool lerta_os_listen(int64_t socket) { return listen((int)socket, SOMAXCONN) == 0; }

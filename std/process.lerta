@@ -2,7 +2,10 @@
 
 import Pipe, Reader, Writer from 'std:io'
 import ceil from 'std:math'
-import close_handle, Handle, pointer_of, reader_of, write_handle from './internal/handle'
+import Listener, Socket from 'std:net'
+import
+  close_handle, Handle, INHERITED_SOCKET, is_closed_handle, pointer_of, reader_of, write_handle
+from './internal/handle'
 import platform from './internal/platform'
 
 extern lerta_exit: (Int) -> never
@@ -10,7 +13,7 @@ extern lerta_pipe_new: (String) -> Int
 
 # The command and its arguments, and the milliseconds that a stop waits before it kills; 0 if the
 # program cannot start.
-extern lerta_program_run: (String[], String?, Binary[]?, Int[], Int) -> Int
+extern lerta_program_run: (String[], String?, Binary[]?, Int[], Int, Int, Bool) -> Int
 
 extern lerta_program_wait: (Int) -> Promise<Int>
 extern lerta_program_stop: (Int) -> void
@@ -43,8 +46,8 @@ export enum Output
 
 ## How `run` runs a program: what it reads as its standard input, where its standard output and
 ## error go, a Writer that they are copied to as they come or an Output, its directory, the
-## environment variables set and removed, and how long a cancel waits for it to end before it is
-## killed.
+## environment variables set and removed, how long a cancel waits for it to end before it is
+## killed, and a TCP socket that it is given, which `inherit_socket` of std:net takes there.
 export struct RunOptions
   stdin: Binary | Reader | Pipe?
   stdout: Output | Writer | Pipe?
@@ -53,6 +56,7 @@ export struct RunOptions
   env := Map<String, String>()
   unset_env: String[] = []
   kill_after := 5.0
+  socket: Listener | Socket?
 
 ## How a program ended: its exit code, which a signal makes 128 plus its number, as shells do, and
 ## that signal.
@@ -79,8 +83,17 @@ export run := (command: String, args: String..., options: RunOptions) ->
   texts := [command, args..., cwd else '', env.values()...]
   throw IOError("cannot run: #{command}") if texts.any(holds_nul)
 
-  changes_env := not env.is_empty() or not unset_env.is_empty()
-  program_env := changes_env then env_with(env, unset_env)
+  { socket } := options
+  is_tls := socket is Listener then socket.tls != nil else socket?.tls != nil
+  throw ValueError('a TLS socket cannot be given to a program') if is_tls
+  if socket and is_closed_handle(socket.handle)
+    throw IOError("cannot give a closed socket to #{command}")
+
+  # The variable that tells a program that it is given a socket, which this one's own does not
+  # tell the programs it runs.
+  marked := socket != nil or lerta_env(INHERITED_SOCKET) != nil
+  changes_env := not env.is_empty() or not unset_env.is_empty() or marked
+  program_env := changes_env then env_with(env, unset_env, socket != nil)
   input := input_of(options.stdin, command)
   output := output_of(options.stdout, 'standard output', command)
   errors := output_of(options.stderr, 'standard error', command)
@@ -92,7 +105,14 @@ export run := (command: String, args: String..., options: RunOptions) ->
   # Rounded up, so as not to kill early.
   kill_milliseconds := ceil(kill_after * 1000.0).to_int() else INT_MAX
 
-  pointer := lerta_program_run([command, args...], cwd, program_env, streams, kill_milliseconds)
+  pointer := lerta_program_run
+    [command, args...]
+    cwd
+    program_env
+    streams
+    kill_milliseconds
+    socket then pointer_of(socket.handle) else 0
+    socket is Listener
   throw IOError("cannot run: #{command}") if pointer == 0
   program := Program(pointer)
   give options.stdin, true
@@ -300,16 +320,17 @@ ended := <T>(copy: Promise<T>) ->
 
 # This program's variables, as NAME=VALUE, but those that `set` names, which it gives, or that
 # `unset` names.
-env_with := (set: Map<String, String>, unset: String[]) ->
+env_with := (set: Map<String, String>, unset: String[], inherits: Bool) ->
   entries: Binary[]
   lerta_environ entries
-  changed := [name.binary for name in [set.keys()..., unset...]]
+  changed := [name.binary for name in [set.keys()..., unset..., INHERITED_SOCKET]]
   is_changed := (name: Binary) -> changed.any((each) -> same_env_name(each, name))
   env := [
     for entry in entries when not is_changed(env_name(entry))
       entry
   ]
   env.push b"#{name}=#{value}" for (name, value) in set
+  env.push b"#{INHERITED_SOCKET}=1" if inherits
   env
 
 # The name of a variable's NAME=VALUE, up to its first `=`. Windows names some of its own variables
@@ -331,6 +352,10 @@ check_options := (options: RunOptions) ->
   for name in options.unset_env
     if set_names.any((each) -> same_env_name(each.binary, name.binary))
       throw ValueError("the environment variable #{name} is both set and removed")
+
+  # Only `socket` tells a program that it is given one.
+  if set_names.any((each) -> same_env_name(each.binary, INHERITED_SOCKET.binary))
+    throw ValueError("the environment variable #{INHERITED_SOCKET} is set by `socket` alone")
 
 ## The value of the environment variable of the name, or nil.
 # No variable's name holds `=`, which the system would take as the end of the name, nor a NUL byte.

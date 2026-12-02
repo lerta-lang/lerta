@@ -14,6 +14,7 @@ LERTA_STATIC_STRING(cannot_accept, "cannot accept at ");
 LERTA_STATIC_STRING(gone_peer, "a peer that has gone");
 LERTA_STATIC_STRING(cannot_connect, "cannot connect to ");
 LERTA_STATIC_STRING(cannot_read, "cannot read from ");
+LERTA_STATIC_STRING(cannot_inherit, "cannot take the socket that the program was given");
 LERTA_STATIC_STRING(cannot_write, "cannot write to ");
 LERTA_STATIC_STRING(cannot_open_pipe, "cannot open ");
 LERTA_STATIC_STRING(accepted_twice, "a Listener is accepted by another accept that has not ended");
@@ -38,6 +39,9 @@ typedef struct Handle {
   // start them again, which would change what the loop watches; they stop once a chunk is kept for
   // want of a read, which holds at most one, or once the stream fails or ends.
   bool reading;
+  // Whether libuv watches a listener, which it starts doing at the first accept: until then, the
+  // connections wait for a program that accepts, which libuv would otherwise take one of here.
+  bool watching;
   // What came while no read waited, kept for the next: the count that libuv gave, of bytes, or
   // UV_EOF or an error; 0 for none.
   ssize_t kept_count;
@@ -104,6 +108,7 @@ static void drop_kept(Handle *handle) {
 static void close_stream(Handle *handle) {
   drop_kept(handle);
   handle->reading = false;
+  handle->watching = false;
   handle->requests++;
   uv_close((uv_handle_t *)handle->stream, free_stream);
   handle->stream = NULL;
@@ -245,19 +250,115 @@ int64_t lerta_tcp_listen(int64_t pointer, const LertaString *host, int64_t port)
   // Without a callback, libuv resolves the name at once.
   bool resolved = uv_getaddrinfo(lerta_loop(), &request, NULL, name,
                                  lerta_port_text(port, buffer), &tcp_hints) == 0;
-  bool listening = resolved && uv_tcp_bind(tcp_of(handle), request.addrinfo->ai_addr, 0) == 0 &&
-                   uv_listen(handle->stream, SOMAXCONN, come_connection) == 0;
-  if (resolved) uv_freeaddrinfo(request.addrinfo);
+  // libuv keeps a failed bind's error for uv_listen, which comes at the first accept: a socket that
+  // is not bound has port 0, and listen() would bind it to another.
   struct sockaddr_storage address;
   int length = sizeof(address);
-  bool bound =
-    listening && uv_tcp_getsockname(tcp_of(handle), (struct sockaddr *)&address, &length) == 0;
-  int64_t bound_port = bound ? lerta_port_of(&address) : -1;
+  uv_os_fd_t socket;
+  bool attempted = resolved && uv_tcp_bind(tcp_of(handle), request.addrinfo->ai_addr, 0) == 0 &&
+                   uv_tcp_getsockname(tcp_of(handle), (struct sockaddr *)&address, &length) == 0;
+  if (resolved) uv_freeaddrinfo(request.addrinfo);
+  int64_t bound_port = attempted ? lerta_port_of(&address) : -1;
+  bool bound = bound_port > 0 &&
+               uv_fileno((uv_handle_t *)handle->stream, &socket) == 0 &&
+               lerta_os_listen((int64_t)(intptr_t)socket);
   set_address(handle, lerta_address_text(name, bound ? bound_port : port));
   free(name);
   if (!bound) lerta_raise_with(LERTA_IO_ERROR, LERTA_STR(cannot_listen), handle->address);
   return bound_port;
 }
+
+// The pipe of the fourth stream, from the program that ran this one, and the handle that takes the
+// socket that comes over it.
+typedef struct {
+  uv_pipe_t channel;
+  Handle *socket;
+  LertaPromise *promise;
+} Inheriting;
+
+static void free_inheriting(uv_handle_t *channel) { free(channel->data); }
+
+static void fail_inherit(LertaPromise *promise) {
+  lerta_raise(LERTA_IO_ERROR, LERTA_STR(cannot_inherit));
+  lerta_promise_reject(promise);
+}
+
+static void allocate_message(uv_handle_t *handle, size_t suggested_size, uv_buf_t *buffer) {
+  (void)handle;
+  *buffer = uv_buf_init(lerta_checked_malloc(suggested_size), (unsigned int)suggested_size);
+}
+
+// A listener takes its address, whose port it gives, and accepts as any does, which starts libuv's
+// watch of it; a connected socket takes its peer's, and gives -1; or -2 if it cannot be taken.
+static int64_t take_socket(uv_stream_t *channel, Handle *socket, bool listening) {
+  if (uv_pipe_pending_count((uv_pipe_t *)channel) == 0 ||
+      uv_accept(channel, socket->stream) != 0)
+    return -2;
+  if (!listening) {
+    LertaString *address = peer_address(socket);
+    set_address(socket, address != NULL ? address : (LertaString *)&gone_peer);
+    return -1;
+  }
+  struct sockaddr_storage address;
+  int length = sizeof(address);
+  char host[INET6_ADDRSTRLEN];
+  // On Windows, the socket taken is a handle of its own, which takes one accept at a time as the
+  // sender's did (see send_socket).
+  bool listens = uv_tcp_simultaneous_accepts(tcp_of(socket), 0) == 0 &&
+                 uv_tcp_getsockname(tcp_of(socket), (struct sockaddr *)&address, &length) == 0 &&
+                 lerta_host_of(&address, host);
+  if (!listens) return -2;
+  int64_t port = lerta_port_of(&address);
+  set_address(socket, lerta_address_text(host, port));
+  return port;
+}
+
+static void end_inherit(uv_stream_t *channel, ssize_t count, const uv_buf_t *buffer) {
+  if (count == 0) {
+    free(buffer->base);
+    return;
+  }
+  Inheriting *inheriting = channel->data;
+  Handle *socket = inheriting->socket;
+  uv_read_stop(channel);
+  char kind = count > 0 ? buffer->base[0] : 0;
+  free(buffer->base);
+  // A socket closed meanwhile, as one that a task cancelled while it waited dropped, takes none.
+  bool takes = socket->stream != NULL && (kind == 'L' || kind == 'S');
+  int64_t port = takes ? take_socket(channel, socket, kind == 'L') : -2;
+  if (port != -2) {
+    *(int64_t *)lerta_promise_slot(inheriting->promise) = port;
+    lerta_promise_resolve(inheriting->promise);
+  } else {
+    fail_inherit(inheriting->promise);
+  }
+  lerta_release(inheriting->promise);
+  uv_close((uv_handle_t *)channel, free_inheriting);
+  end_request(socket);
+}
+
+LertaPromise *lerta_tcp_inherit(int64_t pointer) {
+  Handle *socket = handle_of(pointer);
+  LertaPromise *promise = lerta_promise_new(LERTA_PLAIN_ITEMS);
+  Inheriting *inheriting = lerta_checked_malloc(sizeof(Inheriting));
+  uv_pipe_init(lerta_loop(), &inheriting->channel, 1);
+  inheriting->channel.data = inheriting;
+  inheriting->socket = socket;
+  inheriting->promise = promise;
+  uv_stream_t *channel = (uv_stream_t *)&inheriting->channel;
+  if (uv_pipe_open(&inheriting->channel, 3) != 0 ||
+      uv_read_start(channel, allocate_message, end_inherit) != 0) {
+    uv_close((uv_handle_t *)channel, free_inheriting);
+    fail_inherit(promise);
+    return promise;
+  }
+  // The socket is kept until the socket comes, even if Lerta frees it first.
+  socket->requests++;
+  lerta_retain(promise);
+  return promise;
+}
+
+bool lerta_handle_is_closed(int64_t pointer) { return handle_of(pointer)->stream == NULL; }
 
 static void cancel_accept(void *context) {
   Handle *listener = context;
@@ -278,6 +379,13 @@ LertaPromise *lerta_tcp_accept(int64_t listener_pointer, int64_t socket_pointer)
   if (listener->stream == NULL) {
     lerta_promise_reject_io(promise, LERTA_STR(cannot_accept), listener->address);
     return promise;
+  }
+  if (!listener->watching) {
+    if (uv_listen(listener->stream, SOMAXCONN, come_connection) != 0) {
+      lerta_promise_reject_io(promise, LERTA_STR(cannot_accept), listener->address);
+      return promise;
+    }
+    listener->watching = true;
   }
   listener->accepted = handle_of(socket_pointer);
   if (listener->connections > 0) {

@@ -451,3 +451,5 @@ int64_t lerta_os_utc_offset(int64_t seconds) {
   int64_t minutes = hours * 60 + local.tm_min - utc.tm_min;
   return minutes * 60 + local.tm_sec - utc.tm_sec;
 }
+
+bool lerta_os_listen(int64_t socket) { return listen((SOCKET)socket, SOMAXCONN) != SOCKET_ERROR; }
