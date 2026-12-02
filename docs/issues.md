@@ -18,3 +18,7 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 ## add_day and add_month keep the offset across summer time
 
 `add_day` and `add_month` of `DateTime` in `std/time.lerta` keep the offset, so that `DateTime.local()` in July, a day of New York's summer time, moved to January by `add_month(-6)` is written at `-04:00`, a time of day that New York's January does not have; `start_of_day` and `start_of_month` take the date in local time again, but the time of day is lost. Fix: decide whether a `DateTime` of local time keeps that it is local, so that these give the offset of the new date, or add a method that takes its date and time of day in local time again.
+
+## std:args reads no required field of a type that converts itself
+
+`find_defaults` of `std/internal/args_fields.lerta` reads the struct with a stand-in for each required field, an empty `String` for a `DateTime`, which `from_codable` refuses, so that `decode_args<{ at: DateTime }>` throws `std:args: at is required, of a type that converts itself`; an optional one, or one with a default, is read. Fix: let the probe skip a field whose stand-in its type refuses, and find the defaults of the others without it.

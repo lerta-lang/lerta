@@ -11,7 +11,8 @@ import
   Block, BuiltinCallee, Call, CodableCallee, Constant, Discard, Expr, Field, For, Function, Holds,
   If, IterSource, Let, MethodCallee, Present, Read, SequenceSource, Statement, Text, Var
 from '../core/core'
-import is_inline, map_shape, MAP, SCALARS, SET from './codable'
+import is_inline, map_shape, MAP, own_codable, SCALARS, SET from './codable'
+import info_of, OwnCodable from '../checker/object_types'
 import
   ArrayType, bool_type, EnumType, format_type, FunctionType, int_type, kind_of, MapType, ObjectType,
   OptionalType, RecordType, string_type, TupleType, Type, type_key, UnionType, void_type
@@ -43,6 +44,8 @@ class Encoding
 
   # The parts of a value of the type, or the value itself for a type that others write inline.
   write_parts := (out: Statement[], value: Expr, type: Type) ->
+    if own := own_codable(@program, type)
+      return @write(out, @to_codable(value, type as ObjectType!, own), own.codable)
     case type
       when ArrayType then @write_array(out, value, type)
       when MapType then @write_map(out, value, type)
@@ -177,6 +180,13 @@ class Encoding
       tested := Holds(value: Read(type, variable: held), tested: member, type: bool_type)
       otherwise = [@branch(tested, written, otherwise)]
     out.append otherwise
+
+  # The value converted by its type's `to_codable`.
+  to_codable := (value: Expr, type: ObjectType, own: OwnCodable) ->
+    source := OwnMethod(receiver: type, generic: info_of(@program, type).generics['to_codable'])
+    method_type := FunctionType(params: [], result: own.codable)
+    callee := MethodCallee(source, type: method_type, name: 'to_codable', instance: own.to)
+    Call(callee, arguments: [value], type: own.codable)
 
   # A const that holds the value, which the code reads again or narrows.
   held := (out: Statement[], value: Expr, type: Type) ->

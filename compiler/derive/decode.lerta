@@ -7,15 +7,17 @@ import BuiltinMethod, builtin_method from '../checker/builtins'
 import codable_kind from '../checker/codable'
 import OwnMethod from '../checker/methods'
 import method_key from '../checker/functions'
-import info_of, is_argument from '../checker/object_types'
+import info_of, is_argument, OwnCodable from '../checker/object_types'
 import ProgramWide from '../checker/shared'
 import is_boxed_member from '../checker/value_layout'
 import
-  Argument, Assign, Block, BuiltinCallee, Call, CodableCallee, Constant, Construct, Convert,
-  ConvertKind, Discard, Do, Expr, Function, If, Item, Let, MakeArray, MakeMap, MakeValues,
-  MethodCallee, Nil, Operate, ParseCallee, Present, Read, Statement, Text, Unary, Unwrap, Var, While
+  Argument, Assign, Block, BuiltinCallee, Call, Callee, Catch, CodableCallee, Constant, Construct,
+  Convert, ConvertKind, Discard, Do, Expr, Function, FunctionCallee, If, InstanceCallee, Item, Let,
+  MakeArray, MakeMap, MakeValues, MethodCallee, Nil, Operate, ParseCallee, Present, Read, Statement,
+  Text, Try, Unary, Unwrap, Var, While
 from '../core/core'
-import is_inline, map_shape, MAP, SCALARS, SET from './codable'
+import is_inline, map_shape, MAP, own_codable, SCALARS, SET from './codable'
+import FunctionReference from '../checker/references'
 import
   ArrayType, bool_type, EnumType, format_type, FunctionType, int_type, integer_range, kind_of,
   MapType, never_type, ObjectType, optional_type, OptionalType, RecordType, string_type, TupleType,
@@ -65,6 +67,8 @@ class Decoding
 
   # A value of the type, read with the statements put in `out` first.
   read_parts := (out: Statement[], type: Type): Expr ->
+    if own := own_codable(@program, type)
+      return @read_own(out, type as ObjectType!, own)
     case type
       when ArrayType then @read_array(out, type)
       when MapType then @read_map(out, type)
@@ -269,7 +273,7 @@ class Decoding
         type: bool_type
         operator: '=='
         left: @read_var(kind)
-        right: Constant(type: kind_type, text: "#{codable_kind(member)!}")
+        right: Constant(type: kind_type, text: "#{codable_kind(@program, member)!}")
       otherwise = Block
         statements: []
         value: If(
@@ -279,6 +283,28 @@ class Decoding
           else_block: otherwise
         )
     otherwise.value!
+
+  # A value of its own conversion's type, converted by the type's `from_codable`, whose exception
+  # the decoder's fail_value takes.
+  read_own := (out: Statement[], type: ObjectType, own: OwnCodable) ->
+    codable := @held(out, @read(out, own.codable))
+    converted := Call(type, callee: @from_codable(type, own), arguments: [@read_var(codable)])
+    error := Var(name: 'error', type: own.error)
+    fail := @call('fail_value', [@read_var(error)], [own.error], never_type)
+    Try(
+      type
+      body: Block(statements: [], value: converted)
+      catches: [Catch(variable: error, body: Block(statements: [], value: fail))]
+      finally_block: nil
+      position: nil
+    )
+
+  from_codable := (type: ObjectType, own: OwnCodable): Callee ->
+    return InstanceCallee(instance) if instance := own.from
+    info := info_of(@program, type)
+    name := method_key(info.declaration.name.name, 'from_codable')
+    reference := FunctionReference(name, module_index: info.module_index)
+    FunctionCallee(reference, type: FunctionType(params: [own.codable], result: type))
 
   # A const that holds the value, which the code reads again.
   held := (out: Statement[], value: Expr) ->

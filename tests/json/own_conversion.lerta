@@ -1,0 +1,97 @@
+# The JSON of classes and structs that convert themselves through to_codable and from_codable:
+# wherever they are parts, of unions too, with the errors of from_codable at their paths, generic
+# ones, and ones whose fields are private or no data.
+import decode_json, encode_json, JSONError from 'std:json'
+import DateTime from 'std:time'
+import URL from 'std:url'
+import assert_throws, describe, run_tests, test from '../lib/test'
+
+# Written as a string, with a field that is private.
+class Celsius
+  args
+    degrees: Float
+  private var reads = 0
+
+  to_codable := -> "#{@degrees}C"
+
+  static from_codable := (text: String) ->
+    degrees :=
+      text.without_suffix('C')?.parse_float() else throw ValueError("not in Celsius: #{text}")
+    Celsius(degrees)
+
+  value := ->
+    @reads += 1
+    @degrees
+
+# Written as another record, with a field that is no data.
+class Counter
+  args
+    count: Int
+  weak var next: Counter?
+
+  to_codable := -> { n: @count }
+  static from_codable := (json: { n: Int }) -> Counter(json.n)
+
+# A generic class, written as its items.
+class Bag<T>
+  args
+    items: T[]
+
+  to_codable := -> @items
+  static from_codable := (items: T[]) -> Bag(items)
+
+# A struct written as an optional, null for none.
+struct Level
+  value: Int
+  to_codable := -> @value == 0 then nil else @value
+  static from_codable := (value: Int?) -> Level(value else 0)
+
+struct Reading
+  at: Int | Celsius
+  counters: Counter[]
+
+describe 'an object of its own conversion', ->
+  test 'is written as what to_codable gives, wherever it is a part', ->
+    reading := Reading(at: Celsius(21.5), counters: [Counter(1), Counter(2)])
+    assert encode_json(reading) == '{"at":"21.5C","counters":[{"n":1},{"n":2}]}'
+    assert encode_json(Celsius(0.0)) == '"0.0C"'
+
+  test 'is read through from_codable, as a member of a union by the kind of its value', ->
+    reading := decode_json<Reading>('{"at": "3.5C", "counters": [{"n": 4}]}')
+    assert (reading.at as Celsius!).value() == 3.5
+    assert reading.counters[0].count == 4
+    assert decode_json<Reading>('{"at": 7, "counters": []}').at == 7
+
+  test 'reads an error of from_codable as a JSONError at its path', ->
+    assert_throws JSONError('$.at: not in Celsius: 3F'), ->
+      decode_json<Reading>('{"at": "3F", "counters": []}')
+    assert_throws JSONError('$[1].x[0]: not in Celsius: 2'), ->
+      decode_json<{ x: Celsius[] }[]>('[{"x": []}, {"x": ["2"]}]')
+
+  test 'reads the value of its own type first, as it is written', ->
+    assert_throws JSONError('$.counters[0]: missing the key "n"'), ->
+      decode_json<Reading>('{"at": 1, "counters": [{}]}')
+
+  test 'of a struct is written and read as an optional', ->
+    assert encode_json([Level(0), Level(3)]) == '[null,3]'
+    assert [level.value for level in decode_json<Level[]>('[null, 3]')] == [0, 3]
+
+  test 'of a generic class is written and read', ->
+    assert encode_json(Bag(['a', 'b'])) == '["a","b"]'
+    assert decode_json<Bag<Int>>('[1, 2]').items == [1, 2]
+
+describe 'a DateTime and a URL', ->
+  test 'are written and read as their text', ->
+    at := DateTime.of(2026, 12, 1, hour: 10, offset: 9 * 3600)!
+    text := encode_json({ at, url: URL.parse('https://lerta.org/a?b')! })
+    assert text == '{"at":"2026-12-01T10:00:00+09:00","url":"https://lerta.org/a?b"}'
+    read := decode_json<{ at: DateTime, url: URL }>(text)
+    assert read.at == at
+    assert read.url.host == 'lerta.org'
+
+  test 'read text that is none as a JSONError', ->
+    assert_throws JSONError('$[0]: not a date and time of ISO 8601: 2026-13-01'), ->
+      decode_json<DateTime[]>('["2026-13-01"]')
+    assert_throws JSONError('$: not a URL: lerta.org'), -> decode_json<URL>('"lerta.org"')
+
+await run_tests()

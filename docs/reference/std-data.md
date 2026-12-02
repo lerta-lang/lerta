@@ -20,9 +20,31 @@ JSON, the encoding and decoding that it is built on, and the members of enums. T
   - Why: a type of values would not tell which type to convert by.
 - It has no members: the types that satisfy it are those of data, which the compiler tells by their parts, and it generates the code that converts each, so no type declares anything for it. It is the only interface without members, which std:codable declares `intrinsic interface Codable`.
 - A type with a part that is not data does not satisfy it: a function, a `Promise`, an `Iter`, an interface or a `weak` field.
-- Nor does a class or struct with a [private](objects.md#private-members) field: it is the state of the type's methods, not data, which decoding would set as it is written. As with an interface, this holds in the type's own module too, since the code that converts it, as std:json's, is in another.
+- Nor does a class or struct with a [private](objects.md#private-members) field, unless it has its [own conversion](#a-types-own-conversion): it is the state of the type's methods, not data, which decoding would set as it is written. As with an interface, this holds in the type's own module too, since the code that converts it, as std:json's, is in another.
 - That is an error at the call, which names the path of the part, as JSONError's messages write it, with `$[]` for an item of an array or a set, `$.*` for a value of a map of `String` keys, and `$[][0]` and `$[][1]` for a key and a value of another map: `Request does not satisfy Codable: $.handler is of type (Int) -> Int, which is not data`.
 - So far, neither does a union that std:json's [unions](#types) leave out.
+
+### A type's own conversion
+
+```lerta
+class Celsius
+  args
+    degrees: Float
+  private var reads = 0
+
+  to_codable := -> "#{@degrees}C"
+  static from_codable := (text: String) ->
+    Celsius(text.without_suffix('C')?.parse_float() else throw ValueError("not Celsius: #{text}"))
+```
+
+- A class or struct with a method `to_codable` and a [static member](objects.md#static-members) `from_codable` is written as the value that `to_codable` gives, of a Codable type `J`, and read as a `J` that `from_codable` takes, wherever it is a part. So std:json writes a `Celsius` as `"21.5C"`.
+  - `to_codable` takes no arguments, and `from_codable` is of type `(J) -> Self`; neither takes type parameters. One without the other is an error.
+  - Then the type is Codable if `J` is, whatever its fields: they may be private, weak or no data.
+  - `J` may not be the type itself, made optional or a member of a union, nor convert back to it so through other types' `to_codable`, which would convert itself without end.
+  - These are errors at the call that asks Codable of the type, as the others are.
+- As a member of a union, it is of the kind of `J`.
+- An error that `from_codable` throws is the decoder's `fail_value`: for std:json, a `JSONError` at the path of the value, `$.at: not Celsius: 3F`.
+- Every format converts it so, as std:args does: `DateTime` and `URL` are written and read as their text.
 
 ### Encoder
 
@@ -49,6 +71,7 @@ JSON, the encoding and decoding that it is built on, and the members of enums. T
   - For each key, `is_field` is asked of the fields in their order until one has it, all of them for a key that none has; the value of a key read twice is that of the last. After the last key, `fail_missing_field` is called for each field in turn that has no default, is not optional and was not given, of which the first throws. [std:args](std.md#stdargs) finds the fields of a struct by these.
 - A union: `peek_kind(): Int` gives the kind of the value, without reading it: `KIND_BOOL`, `KIND_NUMBER`, `KIND_TEXT` (a `String`, a `Binary`, a `Char` or an enum's member), `KIND_RECORD` (a class or struct) or `KIND_OTHER`, and the member of that kind is read; `fail_expected(expected)` throws for one of no member's kind.
 - `fail_member(enum_name, name)` throws for a name read that names no member.
+- `fail_value(error)` throws for the error that a type's [own conversion](#a-types-own-conversion) threw for the value just read.
 
 ## std:enums
 
@@ -101,6 +124,7 @@ xs := decode_json<Int[]>(text)
 | `Set<T>` | An array of its items, in their order; `decode_json` takes no item twice: `$[2]: the same as one before`. |
 | `Map<String, V>` | An object, of the entries in their order. |
 | `Map<K, V>` of other keys | An array of the entries in their order, each an array of its key and its value: `[[1,"one"]]`; `decode_json` takes no key twice. |
+| classes and structs of their [own conversion](#a-types-own-conversion) | What `to_codable` gives. |
 | classes, structs, anonymous structs | An object, of a key for each field, as `JSONKeys` writes its name, in the order of the fields (below). |
 | enums | The member's text, as `to_string` gives it, as a string. |
 | unions | The member, as it is written alone (below). |

@@ -2,6 +2,7 @@ import ArgsError, decode_args, parse_command, usage, wants_help from 'std:args'
 import Codable from 'std:codable'
 import INFINITY from 'std:math'
 import program from 'std:process'
+import DateTime from 'std:time'
 import assert_throws, describe, run_tests, test from '../lib/test'
 
 enum Color
@@ -162,6 +163,15 @@ describe 'decode_args', ->
   test 'a required list of an enum takes its members', ->
     colors := decode_args<Colors>(['red', 'light-blue'], { colors: { positional: true } }).colors
     assert colors == [red, light_blue]
+
+  test 'a type of its own conversion takes what it converts from', ->
+    at := decode_args<{ at: DateTime? }>(['--at', '2026-12-01T10:00:00Z'], {}).at
+    assert at == DateTime.of(2026, 12, 1, hour: 10, offset: 0)
+    assert_throws ArgsError('--at: not a date and time of ISO 8601: soon'), ->
+      decode_args<{ at: DateTime? }>(['--at', 'soon'], {})
+    message :=
+      'std:args: at is required, of a type that converts itself, which std:args does not read'
+    assert_throws ValueError(message), -> decode_args<{ at: DateTime }>([], {})
 
   test 'a struct that needs no spec takes {}', ->
     bare := decode_args<Bare>(['--verbose', '--name', 'x'], {})

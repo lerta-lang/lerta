@@ -3,15 +3,18 @@
 import Call, Identifier, Position from '../ast'
 import fail from './diagnostics'
 import type_of from './expression'
+import function_type_of, generic_function, method_key from './functions'
+import Instance, instantiate from './generics'
+import std_interface from './interfaces'
 import record_reference from './name'
 import CodableConversion, CodableDirection from './references'
 import Body, ProgramWide, Shared from './shared'
 import resolve from './type_names'
-import field_type, info_of from './object_types'
+import field_type, info_of, ObjectInfo, OwnCodable from './object_types'
 import
   ArrayType, EnumType, format_type, InterfaceType, is_kind, is_number, is_one_of_kinds, is_set,
   MapType, NUMBER_KINDS, ObjectType, OptionalType, RecordType, TupleType, Type, type_key, TypeKind,
-  TypeParameterType, UnionType, void_type
+  FunctionType, TypeParameterType, UnionType, void_type
 from '../types'
 
 # std:serialize, or std:codable until std is renamed after the seed refresh.
@@ -36,7 +39,7 @@ is_codable_module := (shared: Shared) ->
 # of a tuple and a field.
 export reject_uncodable := (body: Body, type: Type, at: Position) ->
   { program } := body
-  finder := PartFinder(program, at, bounds: body.resolver.bounds)
+  finder := PartFinder(program, at, shared: body.shared, bounds: body.resolver.bounds)
   part := finder.uncodable_part(type, '$') else return
   where := part.path == '$' then 'it' else part.path
   reason := "#{where} #{part.problem}"
@@ -54,6 +57,9 @@ class PartFinder
   args
     program: ProgramWide
     at: Position
+
+    # The module of the call, whose Error own_codable takes.
+    shared: Shared
 
     # Those of the type parameters that stand for themselves, which Codable may bound.
     bounds: Map<String, InterfaceType>
@@ -98,7 +104,7 @@ class PartFinder
       for member in type.members
         return part if part := @uncodable_part(member, path)
         no_union := "has a member of type #{format_type(member)}, which no union holds so far"
-        kind := codable_kind(member) else return { path, problem: no_union }
+        kind := codable_kind(@program, member) else return { path, problem: no_union }
         if other := members_by_kind[kind]
           both := "#{format_type(other)} and #{format_type(member)}"
           problem := "has two members that are #{KIND_WORDS[kind]}, #{both}"
@@ -110,6 +116,7 @@ class PartFinder
       key := type_key(type)
       return nil unless @visited.add(key)
       info := info_of(@program, type)
+      return @uncodable_part(own.codable, path) if own := @own_codable(info)
       for field in info.fields
         field_path := "#{path}.#{field.name.name}"
 
@@ -121,10 +128,89 @@ class PartFinder
         return part if part := @uncodable_part(field_type(@program, info, field, @at), field_path)
       nil
 
+    # The conversion of its own, if it declares `to_codable` and `from_codable`: then its fields
+    # are not looked at, so that they may be the state of its methods.
+    own_codable := (info: ObjectInfo): OwnCodable? ->
+      return own if own := info.own_codable
+      has_to := 'to_codable' in info.methods
+      has_from := 'from_codable' in info.statics
+      return nil if not has_to and not has_from
+      name := format_type(info.type)
+      if not has_to or not has_from
+        (given, missing) :=
+          has_to then ('to_codable', 'a static from_codable') else ('from_codable', 'to_codable')
+        fail @program, @at, "#{name} has #{given} without #{missing}"
+      (to_type, to) := @member_function(info, 'to_codable', false)
+      (from_type, from) := @member_function(info, 'from_codable', true)
+      @reject_unconvertible name, info.type, to_type, from_type
+      error := std_interface(@shared, 'Error', @at).type
+      own := OwnCodable(to, from, error, codable: to_type.result)
+      info.own_codable = own
+      own
+
+    # Rejects members whose types do not convert the type to a J and back.
+    reject_unconvertible := (
+      name: String, type: ObjectType, to_type: FunctionType, from_type: FunctionType
+    ) ->
+      codable := to_type.result
+      unless to_type.params.is_empty()
+        fail @program, @at, "#{name}.to_codable takes no arguments"
+      expected := FunctionType(params: [codable], result: type)
+      if type_key(from_type) != type_key(expected)
+        message := "must be of type #{format_type(expected)}, as to_codable gives"
+        fail @program, @at, "#{name}.from_codable #{message}"
+      @reject_conversion_cycle name, type, codable
+
+    # Rejects a J that is the type itself, or converts to it through other types' to_codable alone,
+    # each optional or a member of a union or not, which would convert itself without end; one
+    # inside an array or a field is a part of a smaller value.
+    reject_conversion_cycle := (name: String, type: ObjectType, codable: Type) ->
+      through := @converted_back(codable, [type_key(type)]) else return
+      message := "gives #{format_type(codable)}, which converts without end through #{through}"
+      fail @program, @at, "#{name}.to_codable #{message}"
+
+    # The type that the value converts back to, by the keys of those on the way to it, if any.
+    converted_back := (value: Type, path: String[]): String? ->
+      case value
+        when OptionalType then @converted_back(value.inner, path)
+        when UnionType then @first_converted_back(value.members, path)
+        when ObjectType then @object_converted_back(value, path)
+        else nil
+
+    first_converted_back := (members: Type[], path: String[]): String? ->
+      for member in members
+        return found if found := @converted_back(member, path)
+      nil
+
+    object_converted_back := (object: ObjectType, path: String[]): String? ->
+      info := info_of(@program, object)
+      return nil unless 'to_codable' in info.methods
+      return format_type(object) if type_key(object) in path
+      (to_type, _) := @member_function(info, 'to_codable', false)
+      @converted_back(to_type.result, [path..., type_key(object)])
+
+    # The type of the method or static member, with its instance if the class or struct is generic.
+    member_function := (
+      info: ObjectInfo, name: String, is_static: Bool
+    ): (FunctionType, Instance?) ->
+      literal := (is_static then info.statics else info.methods)[name]!
+      unless literal.type_params.is_empty()
+        fail @program, @at, "#{format_type(info.type)}.#{name} takes no type parameters"
+      key := method_key(info.declaration.name.name, name)
+      shared := @program.shared[info.module_index]
+      if ref := is_static then generic_function(shared, key) else info.generics[name]
+        instance := instantiate(@program, ref, info.type.args, [], @at)
+        return (instance.entry.type as FunctionType!, instance)
+      type := function_type_of(@program, info.module_index, key, @at)!
+      (type as FunctionType!, nil)
+
 # The kind of a member of a union, as a KIND_ number of std:codable, which a Decoder's peek_kind
-# gives for its value; nil for an array, a map, a tuple or an anonymous struct, which decoding does
-# not tell apart so far.
-export codable_kind := (member: Type) ->
+# gives for its value, that of its own conversion's type for a class or struct with one; nil for an
+# array, a map, a tuple or an anonymous struct, which decoding does not tell apart so far. The
+# member is one that reject_uncodable has looked through, which found its own conversion.
+export codable_kind := (program: ProgramWide, member: Type): Int? ->
+  if member is ObjectType
+    return codable_kind(program, own.codable) if own := info_of(program, member).own_codable
   case
     when is_kind(member, 'Bool') then 0
     when is_number(member) then 1

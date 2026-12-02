@@ -359,7 +359,7 @@ https://example.com/d
 |---|---|
 | `URL` | A struct of its parts as they are written, escapes and all: `scheme: String`, in lower case; `user: String?`, the part of the authority before its `@`; `host: String?`, without the brackets of an IPv6 address, nil without an authority (`mailto:x@y`) and empty for an empty one (`file:///etc`); `port: Int?`; `path: String`, which may be empty; `query: String?` and `fragment: String?`, after their `?` and `#`, nil without them and empty for `?` or `#` alone. |
 | `URL.parse(text: String): URL?` | The URL of the text, which starts with its scheme, or nil if it is not one. |
-| `url.to_string(): String` | The URL as text, from its parts, so that `{ url..., path: '/b' }` makes another. |
+| `url.to_string(): String` | The URL as text, from its parts, so that `{ url..., path: '/b' }` makes another. It is [converted](std-data.md#a-types-own-conversion) as this text, as std:json writes it: one that `URL.parse` does not take is an error, `not a URL: <text>`. |
 | `url.path_parts(): String[]?` | The parts of the path between its `/`s, each as `percent_decode` gives it: `/a/b%20c` gives `a` and `b c`, `/` one empty part, an empty path none. Nil if one does not decode. A part may be `.` or `..` decoded from escapes, as `%2E%2E`, which parsing does not take out: a program that makes a file's path of them refuses those. |
 | `url.query_pairs(): (String, String)[]?` | The names and values of the query, as an HTML form encodes them, decoded: a `+` is a space; a pair without `=` has an empty value; empty pairs are skipped. Nil if one does not decode. |
 | `url.resolve(reference: String): URL?` | The URL that the reference names relative to this one, as RFC 3986 resolves it, or nil if it does not parse. |

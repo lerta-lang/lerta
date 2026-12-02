@@ -273,6 +273,7 @@ A struct of the fields `year`, `month`, from 1 for January to 12, `day`, from 1,
 - `to_string` writes the milliseconds only if they are not 0. They are cut, but a time less than a microsecond under the next millisecond is written as that one, as a Float's fraction is a little under its decimal one: `DateTime.utc(1796119200.123)` is written with `.123`.
 - It writes the offset as `Z` if it is 0, and with its seconds only if it has any, as `+00:20:34`.
 - It writes a year outside 0 to 9999 in six digits after its sign, as `-000001` and `+010000`, as JavaScript does.
+- A `DateTime` is [converted](std-data.md#a-types-own-conversion) as the text of `to_string`, to the millisecond, as std:json writes it: one that `DateTime.parse` does not take is an error, `not a date and time of ISO 8601: <text>`.
 - `local` and `utc` throw a `ValueError`, `no date for the time <at>`, for a time that has no `Int` of seconds, and `local` that of `utc_offset` for one that it cannot convert.
 
 #### DateTime.of
