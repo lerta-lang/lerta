@@ -113,6 +113,16 @@ struct Dump
 
 DUMP_SPEC := { source: { positional: true } }
 
+struct DumpLlvm
+  source: String
+  no_trace: Bool
+  panic_on_assert: Bool
+
+DUMP_LLVM_SPEC :=
+  DUMP_SPEC...
+  no_trace: OPTIONS_SPEC.no_trace
+  panic_on_assert: OPTIONS_SPEC.panic_on_assert
+
 # The name of the entry source of the argument (see given_sources): standard input, read whole,
 # for `-`.
 entry_name := (arg: String) ->
@@ -132,8 +142,10 @@ fail_usage := (message: String, usage_text: String) ->
   exit 2
 
 # Prints the IR of the source file, line by line, as it is too large to make one String of.
-run_dump_ir := (source: String) ->
-  await write_ir(await generate_ir(await entry_name(source), false), stdout)
+run_dump_ir := (args: String[], name: String) ->
+  { source, no_trace, panic_on_assert } := parse_args<DumpLlvm>(args, DUMP_LLVM_SPEC, name)
+  ir := await generate_ir(await entry_name(source), false, not no_trace, panic_on_assert)
+  await write_ir(ir, stdout)
 
 # Prints what `dump` makes of the source file.
 run_dump := (source: String, dump: (String) -> Promise<String>) ->
@@ -244,7 +256,7 @@ try
     when Command.dump_ast then await run_dump(source(), dump_file_ast)
     when Command.dump_checked then await run_dump(source(), dump_program_checked)
     when Command.dump_core then await run_dump(source(), dump_program_core)
-    when dump_llvm then await run_dump_ir(source())
+    when dump_llvm then await run_dump_ir(args, name)
 catch error: CompileError
   print_error error.message
   exit 1

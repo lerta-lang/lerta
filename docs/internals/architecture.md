@@ -23,6 +23,7 @@
 - A standard module's object is kept in the runtime's directory of the cache, by the hash of its IR, and linked by a later build whose IR of it is the same (`cached_module_object` in `compiler/runtime_cache.lerta`; see [the cache](../reference/compiler.md#cache)). The IR is generated each time, since a standard module's IR can differ from one program to another.
   - Why: compiling the standard modules took most of a small program's build, about 0.4 s of its 0.6 s of CPU time.
 - `dump-llvm` prints the modules as one, which declares nothing of its own, so that the seed is one `.ll` and `make test-bootstrap` compares one.
+  - Of that one module, it keeps only the functions and globals that `@lerta_main` reaches through the names in their text (`keep_reached` in `compiler/codegen/ir_linking.lerta`). A module of `build` keeps all of its own, as others may use them, and its IR so depends on nothing else (see [What a module's IR depends on](#what-a-modules-ir-depends-on)).
 
 #### Stable paths for the cache
 
@@ -131,6 +132,7 @@ Every build so checks that the seed builds the current source.
   - The paths are relative to the current directory, so minilerta must run from the repository's root, as the Makefile and `build/build` run it.
   - It holds nothing of the runtime, libuv and Mbed TLS, which minilerta, printing IR only, does not use.
 - So stage1 is built with the working tree's std and runtime, and the seed does not hold them.
+- `make seed` dumps it with `--no-trace`, as the traces would take a tenth of it, and with `--panic-on-assert`, so that a debugger still sees where an assert of minilerta fails. stage1, which minilerta generates, traces as before.
 - `make seed` writes such a module beside a copy of `compiler/`, in `build/seed/`, so that the build's own one stays as it is.
 
 ### make test-bootstrap

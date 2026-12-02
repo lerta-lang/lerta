@@ -17,16 +17,17 @@ export struct Definition
 definition_of := (symbol: String, text: String, declaration: String?) ->
   Definition(symbol, text, declaration, names: names_in(text))
 
-# The symbols, `@name` or `@"name"`, and the named types, `%"name"`, in the text, in order, read in
-# one pass, as the text of a function is long. Other quoted text, as a `c"..."` constant, is passed
-# over, so that an `@` in it starts no name; in well-formed IR, every quote is closed.
+# The symbols, `@name` or `@"name"`, and the named types, `%"name"`, or `%lerta.<name>` for those
+# of the module's own (see IRModule.named), in the text, in order, read in one pass, as the text of
+# a function is long. Other quoted text, as a `c"..."` constant, is passed over, so that an `@` in
+# it starts no name; in well-formed IR, every quote is closed.
 names_in := (text: String) ->
   bytes := text.binary
   names: String[]
   var i = 0
   while i < bytes.length
     byte := bytes[i]
-    is_type := byte == b'%' and i + 1 < bytes.length and bytes[i + 1] == b'"'
+    is_type := byte == b'%' and (bytes.occurs_at(i + 1, b'"') or bytes.occurs_at(i + 1, b'lerta.'))
     if byte == b'@' or is_type
       start := i
       i += 1
@@ -67,14 +68,14 @@ export class IRModule
     program: ProgramWide
 
   # The definitions of named types, by name.
-  types := Map<String, String>()
+  var types = Map<String, String>()
 
-  globals: Definition[] = []
+  var globals: Definition[] = []
 
   # The declarations by symbol, in the order they were first made.
-  private declarations := Map<String, String>()
+  private var declarations = Map<String, String>()
 
-  functions: Definition[] = []
+  var functions: Definition[] = []
   private
     defined := Set<String>()
     var symbol_count = 0
@@ -150,6 +151,25 @@ export class IRModule
     declaration := has_linkage then nil else "declare #{signature}"
     symbol := defined_symbol(signature)
     @functions.push definition_of(symbol, text, declaration)
+
+  # Keeps only the globals and functions with the symbols, and the declarations and types that
+  # they name.
+  keep := (symbols: Set<String>) ->
+    @globals = [definition for definition in @globals when definition.symbol in symbols]
+    @functions = [definition for definition in @functions when definition.symbol in symbols]
+    named := Set([name for definition in @globals + @functions for name in definition.names])
+    declarations: Map<String, String>
+    for (key, text) in @declarations
+      names := names_in(text)
+      declared := names.find((name) -> name.starts_with('@')) else continue
+      continue unless declared in named
+      declarations[key] = text
+      named.add name for name in names
+    @declarations = declarations
+    types: Map<String, String>
+    for (name, text) in @types
+      types[name] = text if name in named
+    @types = types
 
   # The lines of the module, with the declarations and the types that it takes from other modules,
   # which are written out one by one rather than joined, as a module's text is large.

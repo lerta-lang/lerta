@@ -387,7 +387,7 @@ lerta license
 
 - These commands print what the lexer, the parser, the checker, the lowering to Core and codegen make of the source.
 - They are there for debugging the compiler.
-- Each takes one argument, the source: more, or an option, is a usage error.
+- Each takes one argument, the source: more, or an option other than those of `dump-llvm`, is a usage error.
 
 | Command | Prints | Reads imports |
 |---|---|---|
@@ -395,7 +395,7 @@ lerta license
 | `lerta dump-ast <source>` | The syntax tree of one file | No |
 | `lerta dump-checked <source>` | The checked syntax trees of the program | Yes |
 | `lerta dump-core <source>` | The Core of the entry module's functions | Yes |
-| `lerta dump-llvm <source>` | The LLVM IR of the program | Yes |
+| `lerta dump-llvm <source> [--no-trace] [--panic-on-assert]` | The LLVM IR of the program | Yes |
 
 #### dump-tokens
 
@@ -438,7 +438,8 @@ lerta license
 
 #### dump-llvm
 
-- Prints the LLVM IR that `build` has clang compile, before optimization, with the modules as one rather than one each.
+- Prints the LLVM IR that `build` has clang compile, before optimization, with the modules as one rather than one each, and of only what the program reaches from its top-level code: a function that nothing calls, and a constant that only such functions use, are left out.
+- [`--no-trace`](#--no-trace) and [`--panic-on-assert`](#--panic-on-assert) change the IR as they change a build's.
 - It names no target, so it is the same for every one. `build` also gives every function the attributes of the target, from [the cached runtime](#cache).
 - Warnings and errors are reported as by `build`.
 

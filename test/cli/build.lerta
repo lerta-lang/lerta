@@ -421,6 +421,64 @@ dump_listed_check := ->
     reasons
   )
 
+# A function that the program calls, one that it calls as a value, and one that it never calls,
+# the only one with its literal and with a map; and values in boxes, of a type of the module's own.
+UNCALLED := '''
+  called := -> 'called text'
+  by_value := -> 'by value text'
+  uncalled := -> ({ 'uncalled text': 1 }).length
+  print called()
+  print [by_value][0]()
+  values: (Int | String)[] = [1, 'a']
+  print values.length
+  '''
+
+# The types of the module's own, `%lerta.<kind>.<n>`, that the lines use but do not define.
+undefined_local_types := (lines: String[]) ->
+  defined := Set([line.before(' = type ')! for line in lines when ' = type ' in line])
+  is_name_char := (c: Char) -> c.is_alphanumeric() or c == '.'
+  used: Set<String>
+  for line in lines
+    for after in line.split('%lerta.')[1..]
+      used.add "%lerta.#{after.without_suffix(after.skip_while(is_name_char))!}"
+  [name for name in used when name not in defined]
+
+# The IR holds only what lerta_main reaches, and declares only what that uses.
+dump_reached_check := ->
+  Check(name: 'lerta dump-llvm leaves out what the program never reaches', run: ->
+    dumped := await run_command(compiler, ['dump-llvm', '-'], cli_work_dir, UNCALLED.binary)
+    lines := dumped.stdout_text().split("\n")
+    reasons := expect_status(0, dumped.status)
+    reasons.push 'no function called' if function_body(lines, 'called') == nil
+    reasons.push 'no function by_value' if function_body(lines, 'by_value') == nil
+    reasons.push 'the function uncalled' if function_body(lines, 'uncalled') != nil
+    reasons.push 'the literal of uncalled' if lines.any((line) -> 'uncalled text' in line)
+    reasons.push 'the map functions of uncalled' if lines.any((line) -> '@lerta_map_' in line)
+    reasons.append ["undefined type #{name}" for name in undefined_local_types(lines)]
+    reasons
+  )
+
+# A function that may throw, and an assert that fails.
+TRACED := '''
+  first := (xs: Int[]) -> xs[0]
+  assert first([1]) == 2
+  '''
+
+# The flag changes the IR as it does a build's: the text is in the IR only with the flag if
+# `added`, or else only without it.
+dump_flag_check := (flag: String, text: String, added: Bool) ->
+  Check(name: "lerta dump-llvm #{flag} #{added then 'adds' else 'leaves out'} #{text}", run: ->
+    dump := (flags: String[]) ->
+      await run_command(compiler, ['dump-llvm', '-', flags...], cli_work_dir, TRACED.binary)
+    plain := await dump([])
+    flagged := await dump([flag])
+    reasons := [expect_status(0, plain.status)..., expect_status(0, flagged.status)...]
+    (with, without) := added then (flagged, plain) else (plain, flagged)
+    reasons.push "no #{text}" unless text in with.stdout_text()
+    reasons.push "#{text} where it should not be" if text in without.stdout_text()
+    reasons
+  )
+
 # A function whose loop borrows the items of an array, from which the program takes out none.
 BORROWED_ITEMS := '''
   struct Token
@@ -781,7 +839,8 @@ dump_symbols_check := ->
       '@"lerta.thunk.lerta.fn.lib/\E5\90\8D\E5\89\8D \22a\5Cb\22.lerta.describe"'
       '@"lerta.method.lib/\E5\90\8D\E5\89\8D \22a\5Cb\22.lerta.Box.doubled"'
       '@"lerta.extend.lib/\E5\90\8D\E5\89\8D \22a\5Cb\22.lerta.Int.tripled"'
-      '%"lerta.object.lib/\E5\90\8D\E5\89\8D \22a\5Cb\22.lerta.Pair<String>"'
+      '%"lerta.object.lib/\E5\90\8D\E5\89\8D \22a\5Cb\22.lerta.Resource"'
+      '@"lerta.new.lib/\E5\90\8D\E5\89\8D \22a\5Cb\22.lerta.Pair<String>"'
       '@"lerta.value../escaped_path.lerta.box.set"'
       '@"lerta.fn.std:builtins/text.print<String>"'
     missing := ["no #{symbol}" for symbol in symbols when symbol not in ir]
@@ -1007,6 +1066,9 @@ export checks: Check[] = [
   dump_seldom_check()
   dump_joined_literals_check()
   dump_listed_check()
+  dump_reached_check()
+  dump_flag_check('--no-trace', 'call void @lerta_trace_push(', false)
+  dump_flag_check('--panic-on-assert', 'call void @lerta_panic_string(', true)
   dump_unchecked_methods_check()
   dump_filled_length_check()
   dump_hidden_exception_check()
