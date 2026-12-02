@@ -6,6 +6,7 @@
 import BuiltinMethod, builtin_method from '../checker/builtins'
 import codable_kind from '../checker/codable'
 import OwnMethod from '../checker/methods'
+import method_key from '../checker/functions'
 import info_of, is_argument from '../checker/object_types'
 import ProgramWide from '../checker/shared'
 import is_boxed_member from '../checker/value_layout'
@@ -37,6 +38,13 @@ export decode_function := (program: ProgramWide, coder: ObjectType, type: Type) 
     settles: false
     yields: false
   )
+
+# The result type of the method of the class or struct, which is checked.
+method_result := (program: ProgramWide, type: ObjectType, name: String) ->
+  info := info_of(program, type)
+  key := method_key(info.declaration.name.name, name)
+  entry := program.shared[info.module_index].functions.entries[key]!
+  (entry.type as FunctionType!).result
 
 # A field read from a record's key, into a var of its own, with whether its key was given: a field
 # with a default, or of an optional type, may be left out. A var of a type that is not optional
@@ -248,7 +256,8 @@ class Decoding
 
   # The member that the kind of the value tells (see checker/codable), in its box if it has one.
   read_union := (out: Statement[], type: UnionType) ->
-    kind := @held(out, @call('peek_kind', [], [], int_type))
+    kind_type := method_result(@program, @coder, 'peek_kind')
+    kind := @held(out, @call('peek_kind', [], [], kind_type))
     fail := @call('fail_expected', [@text(format_type(type))], [string_type], never_type)
     var otherwise: Block = Block(statements: [], value: fail)
     for member in type.members.reversed()
@@ -260,7 +269,7 @@ class Decoding
         type: bool_type
         operator: '=='
         left: @read_var(kind)
-        right: @int(codable_kind(member)!)
+        right: Constant(type: kind_type, text: "#{codable_kind(member)!}")
       otherwise = Block
         statements: []
         value: If(
