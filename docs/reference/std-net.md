@@ -65,7 +65,7 @@ print (await response.text())!
 | Option | |
 |---|---|
 | `host = '127.0.0.1'`, `port = 0` | Where the server listens; at a free port for 0. |
-| `max_line = 8192` | The bytes of the request line and of each field, before its CR LF or its LF alone. It answers 414 for a longer request line and 431 for a longer field. |
+| `max_line = 8192` | The bytes of the request line and of each field, before its CR LF. It answers 414 for a longer request line and 431 for a longer field. |
 | `max_fields = 100` | The fields of a request. Beyond them it answers 431. |
 | `max_body = 10485760` | The length of a body (below). |
 | `idle_timeout = 5.0` | Seconds until the request line of a request has come. After them, the connection is closed without a response. |
@@ -123,7 +123,7 @@ The server answers these without calling the handler, and closes the connection 
 | | A method that is not a token. |
 | | A target that holds a character that is not printable ASCII, or that neither starts with `/` nor is a URL of `http` or `https`, as `*`. |
 | | A field that `Headers` does not take, or that has no `:`. |
-| | A line that is not UTF-8. |
+| | A line that is not UTF-8, or that ends with a lone LF or holds a lone CR. |
 | | A `Content-Length` that is not digits alone. |
 | | A `Host` that is empty, holds a character that is not printable ASCII, or holds `/`, `\`, `?`, `#` or `@`, as it would change the path of the URL; a second `Host`; an HTTP/1.1 request without one. |
 | | An HTTP/1.0 request with `Transfer-Encoding`; one whose `Transfer-Encoding` names no coding, its empty elements dropped, or `chunked` more than once; one with both `Transfer-Encoding` and `Content-Length`, which could tell another end of the body to a proxy before the server. |
@@ -131,6 +131,8 @@ The server answers these without calling the handler, and closes the connection 
 | 501 | A `Transfer-Encoding` other than `chunked`. |
 
 These responses, and the 500 below, have an empty body.
+
+- Why a lone LF or CR is refused: RFC 9112 has each line of the head end with CR LF, and a proxy before the server that ended a line otherwise would read other fields than the server.
 
 #### Errors of the handler
 

@@ -119,13 +119,14 @@ read_headers := (reader: Reader, options: ServerOptions) ->
     headers.append name, without_ows(value)
   throw bad_request()
 
-# A line of at most `max` bytes before its CR LF, or its LF alone; a longer one is answered with
-# `status`. The reader takes a CR more, which the line then leaves out.
+# A line of at most `max` bytes before its CR LF; a longer one is answered with `status`. The reader
+# takes a CR more, which the line then leaves out. Only CR LF ends a line, as RFC 9112 has it, so
+# that a proxy before the server reads the same fields.
 read_limited_line := (reader: Reader, max: Int, status: Int) ->
   too_long := -> RequestError(status, message: 'line too long')
   line :=
     try
-      await reader.read_line(min(max, INT_MAX - 1) + 1) else return nil
+      await reader.read_line(min(max, INT_MAX - 1) + 1, true) else return nil
     catch _: LineTooLongError
       throw too_long()
   throw too_long() if line.binary.length > max
