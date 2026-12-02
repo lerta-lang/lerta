@@ -2,7 +2,7 @@
 # that the compiler generates read the struct through a Probe (see std/args.lerta). That code asks
 # `is_field` of each field in turn for each key it reads, then reads the value by the method of its
 # type, and calls `fail_missing_field` for a field without a default whose key it did not read.
-import Codable, decode, encode from 'std:codable'
+import Kind, Serializable, deserialize, serialize from 'std:serialize'
 import TreeWriter from './args_tree'
 
 # How a field takes its value from the command line.
@@ -36,7 +36,7 @@ export class Field
   var shown_default: String?
 
 # The fields of T, in their order, with what they take.
-export fields_of := <T: Codable>(): Field[] ->
+export fields_of := <T: Serializable>(): Field[] ->
   fields := [
     for name in field_names<T>()
       kind_of<T>(name)
@@ -45,14 +45,14 @@ export fields_of := <T: Codable>(): Field[] ->
   fields
 
 # The names of the fields: the probe gives one key that no field has.
-field_names := <T: Codable>() ->
+field_names := <T: Serializable>() ->
   probe := Probe(keys: [''], target: nil)
   read<T> probe
   probe.names
 
 # The field of the name, with its kind: the probe gives its key alone, and stops at the first read
 # of a value that is no list or optional.
-kind_of := <T: Codable>(name: String) ->
+kind_of := <T: Serializable>(name: String) ->
   field := Field(name)
   read<T> Probe(keys: [name], target: field)
 
@@ -62,14 +62,14 @@ kind_of := <T: Codable>(name: String) ->
 
 # Marks the fields without a default as required, and shows the defaults of the others: T is read
 # with a stand-in value for each required field, which the probe finds one by one, then written.
-find_defaults := <T: Codable>(fields: Field[]) ->
+find_defaults := <T: Serializable>(fields: Field[]) ->
   while true
     required := [field for field in fields when field.required]
     probe := Probe(keys: [field.name for field in required], target: nil)
     try
-      value := decode<T>(probe)
+      value := deserialize<T>(probe)
       writer := TreeWriter()
-      encode writer, value
+      serialize writer, value
       for (name, node) in writer.root!.fields
         field := fields.find((each) -> each.name == name)!
         field.shown_default = node.shown() unless field.required
@@ -82,9 +82,9 @@ find_defaults := <T: Codable>(fields: Field[]) ->
       field.required = true
 
 # Reads T, as far as the probe lets it.
-read := <T: Codable>(probe: Probe) ->
+read := <T: Serializable>(probe: Probe) ->
   try
-    decode<T> probe
+    deserialize<T> probe
     return
   catch _: Found | Missing
     return
@@ -98,7 +98,7 @@ struct Missing: Error
   name: String
   message := 'missing'
 
-# A Decoder that gives the keys, then tells the kind of the target's value, or gives a stand-in
+# A Deserializer that gives the keys, then tells the kind of the target's value, or gives a stand-in
 # value of each kind: an empty list, false, zero, or an empty String.
 class Probe
   args
@@ -183,7 +183,7 @@ class Probe
   entry_value := (): void -> return
   end_entry := (): void -> return
   fail_duplicate := -> throw Found()
-  peek_kind := (): Int -> @unsupported('a union')
+  peek_kind := (): Kind -> @unsupported('a union')
   fail_expected := (expected: String) -> throw Found()
   fail_member := (enum_name: String, name: String) -> throw Found()
 

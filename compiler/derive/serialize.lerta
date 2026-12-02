@@ -1,6 +1,6 @@
-# The function that writes values of a type through an Encoder, of its type, as Core (see
-# std:codable): it calls the encoder's methods directly, and writes a part that has a function of
-# its own by a call of it (see is_inline), through which a type that holds itself is written by a
+# The function that writes values of a type through a Serializer, of its type, as Core (see
+# std:serialize): it calls the serializer's methods directly, and writes a part that has a function
+# of its own by a call of it (see is_inline), through which a type that holds itself is written by a
 # recursive call. What the function holds, and what a method's exception releases, are Core's.
 import BuiltinMethod, builtin_method from '../checker/builtins'
 import OwnMethod from '../checker/methods'
@@ -8,21 +8,21 @@ import field_names, part_types from '../checker/object_types'
 import ProgramWide from '../checker/shared'
 import is_value_type from '../checker/value_layout'
 import
-  Block, BuiltinCallee, Call, CodableCallee, Constant, Discard, Expr, Field, For, Function, Holds,
-  If, IterSource, Let, MethodCallee, Present, Read, SequenceSource, Statement, Text, Var
+  Block, BuiltinCallee, Call, SerializationCallee, Constant, Discard, Expr, Field, For, Function,
+  Holds, If, IterSource, Let, MethodCallee, Present, Read, SequenceSource, Statement, Text, Var
 from '../core/core'
-import is_inline, map_shape, MAP, own_codable, SCALARS, SET from './codable'
-import info_of, OwnCodable from '../checker/object_types'
+import is_inline, map_shape, MAP, own_serialization, SCALARS, SET from './serialization'
+import info_of, OwnSerialization from '../checker/object_types'
 import
   ArrayType, bool_type, EnumType, format_type, FunctionType, int_type, kind_of, MapType, ObjectType,
   OptionalType, RecordType, string_type, TupleType, Type, type_key, UnionType, void_type
 from '../types'
 
-# The function of the encoder's type and the value's: `(encoder, value) -> void`.
-export encode_function := (program: ProgramWide, coder: ObjectType, type: Type) ->
-  writer := Var(name: 'encoder', type: coder)
+# The function of the serializer's type and the value's: `(serializer, value) -> void`.
+export serialize_function := (program: ProgramWide, coder: ObjectType, type: Type) ->
+  writer := Var(name: 'serializer', type: coder)
   value := Var(type, name: 'value')
-  d := Encoding(program, coder, writer)
+  d := Serializing(program, coder, writer)
   statements: Statement[]
   d.write_parts statements, Read(type, variable: value), type
   Function(
@@ -36,7 +36,7 @@ export encode_function := (program: ProgramWide, coder: ObjectType, type: Type) 
     yields: false
   )
 
-class Encoding
+class Serializing
   args
     program: ProgramWide
     coder: ObjectType
@@ -44,8 +44,8 @@ class Encoding
 
   # The parts of a value of the type, or the value itself for a type that others write inline.
   write_parts := (out: Statement[], value: Expr, type: Type) ->
-    if own := own_codable(@program, type)
-      return @write(out, @to_codable(value, type as ObjectType!, own), own.codable)
+    if own := own_serialization(@program, type)
+      return @write(out, @serialize(value, type as ObjectType!, own), own.serialized)
     case type
       when ArrayType then @write_array(out, value, type)
       when MapType then @write_map(out, value, type)
@@ -57,8 +57,8 @@ class Encoding
   # The value, inline or by the function of its type.
   write := (out: Statement[], value: Expr, type: Type): void ->
     unless is_inline(type)
-      callee := CodableCallee(type, direction: ENCODE)
-      out.push Discard(Call(callee, arguments: [@encoder(), value], type: void_type))
+      callee := SerializationCallee(type, direction: SERIALIZE)
+      out.push Discard(Call(callee, arguments: [@serializer(), value], type: void_type))
       return
     case type
       when OptionalType
@@ -151,8 +151,8 @@ class Encoding
     out.push @method('end_tuple', [], [])
 
   # The fields of an anonymous struct, a class or a struct. A class or struct that may hold itself
-  # is entered, so that the encoder finds a cycle; a struct's value has no address, so the array or
-  # the map on its way back to itself is entered instead (see leads_to_value_cycle).
+  # is entered, so that the serializer finds a cycle; a struct's value has no address, so the array
+  # or the map on its way back to itself is entered instead (see leads_to_value_cycle).
   write_fields := (out: Statement[], object: Expr, type: Type) ->
     held := @held(out, object, type)
     may_cycle :=
@@ -181,12 +181,12 @@ class Encoding
       otherwise = [@branch(tested, written, otherwise)]
     out.append otherwise
 
-  # The value converted by its type's `to_codable`.
-  to_codable := (value: Expr, type: ObjectType, own: OwnCodable) ->
-    source := OwnMethod(receiver: type, generic: info_of(@program, type).generics['to_codable'])
-    method_type := FunctionType(params: [], result: own.codable)
-    callee := MethodCallee(source, type: method_type, name: 'to_codable', instance: own.to)
-    Call(callee, arguments: [value], type: own.codable)
+  # The value converted by its type's `serialize`.
+  serialize := (value: Expr, type: ObjectType, own: OwnSerialization) ->
+    source := OwnMethod(receiver: type, generic: info_of(@program, type).generics['serialize'])
+    method_type := FunctionType(params: [], result: own.serialized)
+    callee := MethodCallee(source, type: method_type, name: 'serialize', instance: own.to)
+    Call(callee, arguments: [value], type: own.serialized)
 
   # A const that holds the value, which the code reads again or narrows.
   held := (out: Statement[], value: Expr, type: Type) ->
@@ -198,14 +198,14 @@ class Encoding
     address := @address_of(Read(variable: held, type: held.type))
     out.push @method('enter', [address], [int_type])
 
-  encoder := -> Read(variable: @writer, type: @coder)
+  serializer := -> Read(variable: @writer, type: @coder)
 
-  # A call of the encoder's method of the name, of the parameters, with the arguments.
+  # A call of the serializer's method of the name, of the parameters, with the arguments.
   method := (name: String, args: Expr[], params: Type[]): Statement ->
     type := FunctionType(params, result: void_type)
     source := OwnMethod(receiver: @coder, generic: nil)
     callee := MethodCallee(source, name, type, instance: nil)
-    Discard(Call(callee, arguments: [@encoder(), args...], type: void_type))
+    Discard(Call(callee, arguments: [@serializer(), args...], type: void_type))
 
   branch := (condition: Expr, chosen: Statement[], otherwise: Statement[]): Statement ->
     then_block := Block(statements: chosen, value: nil)

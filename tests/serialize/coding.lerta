@@ -1,7 +1,7 @@
-# The generated code reads and writes each type through the methods of the decoder or encoder that
-# it is given, and each format through its own, though another format reads and writes the same
-# type in the program.
-import Codable, decode, encode from 'std:codable'
+# The generated code reads and writes each type through the methods of the deserializer or
+# serializer that it is given, and each format through its own, though another format reads and
+# writes the same type in the program.
+import Serializable, deserialize, serialize from 'std:serialize'
 import decode_json, encode_json from 'std:json'
 import Script from './lib/script'
 import Trace from './lib/trace'
@@ -29,7 +29,7 @@ struct Line
   from: Spot
   to: Spot
 
-# Defaults of a value type, a tuple and a union in a box, which a decoder may leave out.
+# Defaults of a value type, a tuple and a union in a box, which a deserializer may leave out.
 class Defaults
   args
     at: Spot = { x: 1, y: 2 }
@@ -37,23 +37,23 @@ class Defaults
     either: Int | Spot = Spot(x: 4, y: 5)
     maybe: Int? = 6
 
-# What the encoder is given, as Trace writes it. Top-level, as only those can be generic so far.
-encoded := <T: Codable>(value: T) ->
+# What the serializer is given, as Trace writes it. Top-level, as only those can be generic so far.
+encoded := <T: Serializable>(value: T) ->
   trace := Trace()
-  encode trace, value
+  serialize trace, value
   trace.text()
 
 # What is read, as Trace writes it, but for the `,` before each item; or the message of the error.
-decoded := <T: Codable>(words: String) ->
+decoded := <T: Serializable>(words: String) ->
   try
-    value := decode<T>(Script(words: words.split(' ')))
+    value := deserialize<T>(Script(words: words.split(' ')))
     trace := Trace()
-    encode trace, value
+    serialize trace, value
     [call for call in trace.calls when call != ','].join(' ')
   catch error: ValueError
     "error: #{error.message}"
 
-describe 'encode', ->
+describe 'serialize', ->
   test 'writes collections, tuples, maps and anonymous structs', ->
     assert encoded([1, 2]) == '[ , int:1 , int:2 ]'
     assert encoded((2.5, true, b'ab')) == '(3 , float:2.5 , bool:true , binary:2 )'
@@ -88,7 +88,7 @@ describe 'encode', ->
   test 'writes fields that camel case writes as one key as data', ->
     assert encoded({ a_b: 1, aB: 2 }) == '{ field:aB int:2 field:a_b int:1 }'
 
-describe 'decode', ->
+describe 'deserialize', ->
   test 'reads collections, tuples and maps', ->
     assert decoded<Int[]>('[ int:1 int:2 ]') == '[ int:1 int:2 ]'
     assert
@@ -173,7 +173,7 @@ describe 'two formats of one type', ->
     assert [line.from.x, line.from.y, line.to.x, line.to.y] == [1, 2, 3, 4]
     words :=
       '{ field:from { field:x int:5 field:y int:6 } field:to { field:x int:7 field:y int:8 } }'
-    read := decode<Line>(Script(words.split(' ')))
+    read := deserialize<Line>(Script(words.split(' ')))
     assert [read.from.x, read.from.y, read.to.x, read.to.y] == [5, 6, 7, 8]
     written := Line(from: { x: 1, y: 2 }, to: { x: 3, y: 4 })
     assert encode_json(written) == '{"from":{"x":1,"y":2},"to":{"x":3,"y":4}}'

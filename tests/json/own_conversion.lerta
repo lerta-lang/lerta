@@ -1,5 +1,5 @@
-# The JSON of classes and structs that convert themselves through to_codable and from_codable:
-# wherever they are parts, of unions too, with the errors of from_codable at their paths, generic
+# The JSON of classes and structs that convert themselves through serialize and deserialize:
+# wherever they are parts, of unions too, with the errors of deserialize at their paths, generic
 # ones, and ones whose fields are private or no data.
 import decode_json, encode_json, JSONError from 'std:json'
 import DateTime from 'std:time'
@@ -12,9 +12,9 @@ class Celsius
     degrees: Float
   private var reads = 0
 
-  to_codable := -> "#{@degrees}C"
+  serialize := -> "#{@degrees}C"
 
-  static from_codable := (text: String) ->
+  static deserialize := (text: String) ->
     degrees :=
       text.without_suffix('C')?.parse_float() else throw ValueError("not in Celsius: #{text}")
     Celsius(degrees)
@@ -29,40 +29,40 @@ class Counter
     count: Int
   weak var next: Counter?
 
-  to_codable := -> { n: @count }
-  static from_codable := (json: { n: Int }) -> Counter(json.n)
+  serialize := -> { n: @count }
+  static deserialize := (json: { n: Int }) -> Counter(json.n)
 
 # A generic class, written as its items.
 class Bag<T>
   args
     items: T[]
 
-  to_codable := -> @items
-  static from_codable := (items: T[]) -> Bag(items)
+  serialize := -> @items
+  static deserialize := (items: T[]) -> Bag(items)
 
 # A struct written as an optional, null for none.
 struct Level
   value: Int
-  to_codable := -> @value == 0 then nil else @value
-  static from_codable := (value: Int?) -> Level(value else 0)
+  serialize := -> @value == 0 then nil else @value
+  static deserialize := (value: Int?) -> Level(value else 0)
 
 struct Reading
   at: Int | Celsius
   counters: Counter[]
 
 describe 'an object of its own conversion', ->
-  test 'is written as what to_codable gives, wherever it is a part', ->
+  test 'is written as what serialize gives, wherever it is a part', ->
     reading := Reading(at: Celsius(21.5), counters: [Counter(1), Counter(2)])
     assert encode_json(reading) == '{"at":"21.5C","counters":[{"n":1},{"n":2}]}'
     assert encode_json(Celsius(0.0)) == '"0.0C"'
 
-  test 'is read through from_codable, as a member of a union by the kind of its value', ->
+  test 'is read through deserialize, as a member of a union by the kind of its value', ->
     reading := decode_json<Reading>('{"at": "3.5C", "counters": [{"n": 4}]}')
     assert (reading.at as Celsius!).value() == 3.5
     assert reading.counters[0].count == 4
     assert decode_json<Reading>('{"at": 7, "counters": []}').at == 7
 
-  test 'reads an error of from_codable as a JSONError at its path', ->
+  test 'reads an error of deserialize as a JSONError at its path', ->
     assert_throws JSONError('$.at: not in Celsius: 3F'), ->
       decode_json<Reading>('{"at": "3F", "counters": []}')
     assert_throws JSONError('$[1].x[0]: not in Celsius: 2'), ->

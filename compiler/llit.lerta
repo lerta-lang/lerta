@@ -1,15 +1,13 @@
-# llit, Lerta literals as data (see docs/internals/llit.md): a file of a bracketless block
-# of literals, as a file of settings, read as a value of a Codable type through the code that the
-# compiler generates for it, by an LlitReader, its Decoder, which walks the literals that the parser
-# gives.
+# llit, Lerta literals as data (see docs/internals/llit.md): a file of a bracketless block of
+# literals, as a file of settings, read as a value of a Serializable type through the code that the
+# compiler generates for it, by an LlitReader, its Deserializer, which walks the literals that the
+# parser gives.
 import
   ArrayLiteral, BooleanLiteral, Call, Expression, FloatLiteral, Identifier, IntegerLiteral,
   Interpolation, MapEntry, MapLiteral, NilLiteral, Position, RecordLiteral, StringLiteral,
   TupleLiteral, uint64_value
 from './ast'
-import
-  Codable, decode, KIND_BOOL, KIND_NUMBER, KIND_OTHER, KIND_RECORD, KIND_TEXT
-from 'std:codable'
+import Serializable, deserialize, Kind from 'std:serialize'
 import INFINITY from 'std:math'
 import CompileError from './errors'
 import TextPart from './lexer/string_literal'
@@ -22,9 +20,9 @@ import TokenStream from './parser/token_stream'
 export struct LlitError: Error
 
 # The value of type T that the text holds, whose errors name the path.
-export decode_llit := <T: Codable>(text: String, path: String): T ->
+export decode_llit := <T: Serializable>(text: String, path: String): T ->
   reader := LlitReader(path, value: parse_llit(text, path))
-  decode<T>(reader)
+  deserialize<T>(reader)
 
 # The literals of the text, read as the lines of a block literal are, after its first line. A text
 # of nothing but blank lines and comments holds a record without fields.
@@ -69,7 +67,7 @@ class Level
 
     is_done := -> @at == @values.length
 
-# The Decoder of llit: `value` is the literal to read next, which each read takes.
+# The Deserializer of llit: `value` is the literal to read next, which each read takes.
 class LlitReader
   args
     path: String
@@ -227,14 +225,14 @@ class LlitReader
   # A field that the type has not is a mistake, as in a struct literal of Lerta.
   skip_value := (): void -> @fail_last "no field #{@field}"
 
-  peek_kind := ->
+  peek_kind := (): Kind ->
     value := @value!
     case
-      when value is BooleanLiteral then KIND_BOOL
-      when number_text(value) != nil then KIND_NUMBER
-      when value is StringLiteral | Interpolation | Identifier then KIND_TEXT
-      when value is RecordLiteral then KIND_RECORD
-      else KIND_OTHER
+      when value is BooleanLiteral then BOOL
+      when number_text(value) != nil then NUMBER
+      when value is StringLiteral | Interpolation | Identifier then TEXT
+      when value is RecordLiteral then RECORD
+      else OTHER
 
   fail_expected := (expected: String) ->
     value := @value!

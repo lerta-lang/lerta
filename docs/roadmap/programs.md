@@ -25,7 +25,7 @@ The planned design of modules, FFI, the standard library and tools.
 
 ### std:json
 
-- Unions with an array, a map, a tuple or an anonymous struct as a member. An array and a tuple are written as JSON arrays, a map and an anonymous struct as objects, so decoding tells apart one of each kind, as it does a class from the others.
+- Unions with an array, a map, a tuple or an anonymous struct as a member. An array and a tuple are written as JSON arrays, a map and an anonymous struct as objects, so deserializing tells apart one of each kind, as it does a class from the others.
 - Unions of objects told apart by a field, as `kind`, and a dynamic JSON value type, once a program needs them. Meanwhile, a message whose fields depend on another field is decoded twice: first as a type with only that field, then as the type it names.
 
 See [the reference](../reference/std-data.md#stdjson).

@@ -1,6 +1,6 @@
 # llit
 
-llit (Lerta literals) is a text of data written as Lerta's literals, as a file of settings, whose name ends with `.llit`. `decode_llit` of `compiler/llit.lerta`, for the tools of the repository, reads it as std:json's `decode_json` reads JSON (see [std:codable](../reference/std-data.md#stdcodable)).
+llit (Lerta literals) is a text of data written as Lerta's literals, as a file of settings, whose name ends with `.llit`. `decode_llit` of `compiler/llit.lerta`, for the tools of the repository, reads it as std:json's `decode_json` reads JSON (see [std:serialize](../reference/std-data.md#stdserialize)).
 
 ```lerta
 # The hosts by their names.
@@ -12,7 +12,7 @@ hosts:
 
 | Name | |
 |---|---|
-| `decode_llit<T: Codable>(text: String, path: String): T` | The value of type `T` that the text holds. Throws an `LlitError` for text that is not llit or does not fit `T`. |
+| `decode_llit<T: Serializable>(text: String, path: String): T` | The value of type `T` that the text holds. Throws an `LlitError` for text that is not llit or does not fit `T`. |
 | `LlitError` | Its error, a struct of a `message`, `<path>:<line>:<column>: <message>`, of the first error found, the path as given. |
 
 ## Text

@@ -183,7 +183,7 @@ After a trailing `=` or `:=` (of a declaration, a destructuring one among them, 
 
 ### Arguments in a block
 
-A callee followed by an indented block gives the block as the call's arguments, after those on its line: `draw` above is `draw('p', x: 10, y: 20, label: ...)`, and `draw 'p'` followed by a block of `x: 10` and `y: 20` is `draw('p', x: 10, y: 20)`. The callee is the name, `@name` or member of a [call without parentheses](#calls), with its type arguments if any, as in `decode<Point>`, or a call.
+A callee followed by an indented block gives the block as the call's arguments, after those on its line: `draw` above is `draw('p', x: 10, y: 20, label: ...)`, and `draw 'p'` followed by a block of `x: 10` and `y: 20` is `draw('p', x: 10, y: 20)`. The callee is the name, `@name` or member of a [call without parentheses](#calls), with its type arguments if any, as in `deserialize<Point>`, or a call.
 
 - It is written as a statement, or as a whole value where a block literal may be: after `=`, `key:` or a `return`, and as the operand of `throw` or `yield`.
 - A callee inside an operation, as in `1 + f` or `await f`, takes no block.

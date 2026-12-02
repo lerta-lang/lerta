@@ -64,7 +64,7 @@ export class Counter
   - Why the module, not the type: a module's functions and helper types work with its types' state, as a constructing function or a type's `equals` with another object's.
 - A struct's members are public: `a struct's members are public: they cannot be private`. A struct is its fields, which its constructor takes.
 - A private field in `args` is an argument that any module gives, as `args` says what the class takes; it is private only to read, assign and call.
-- It satisfies no member of an interface (see [satisfying an interface](#satisfying-an-interface)), and an interface member cannot be private; nor can a method of an extend, whose module is not its type's. A type with a private field is not [Codable](std-data.md#codable).
+- It satisfies no member of an interface (see [satisfying an interface](#satisfying-an-interface)), and an interface member cannot be private; nor can a method of an extend, whose module is not its type's. A type with a private field is not [Serializable](std-data.md#serializable).
 
 #### Static members
 
@@ -347,7 +347,7 @@ print shape.area() for shape in shapes
 ```
 
 - `interface Name` at the top level, followed by an indented block of members, `name: Type`, one per line, declares what a type must have to satisfy it.
-- It has at least one member; only std:codable's [Codable](std-data.md#codable), declared `intrinsic interface Codable`, has none.
+- It has at least one member; only std:serialize's [Serializable](std-data.md#serializable), declared `intrinsic interface Serializable`, has none.
 - Its name shares the namespace of types and values, and may shadow a builtin, as a class's.
 
 ### Interface members

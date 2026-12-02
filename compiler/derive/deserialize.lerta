@@ -1,22 +1,22 @@
-# The function that reads values of a type through a Decoder, of its type, as Core (see
-# std:codable), which gives the value owned: it calls the decoder's methods directly, and reads a
-# part that has a function of its own by a call of it (see is_inline), through which a type that
-# holds itself is read by a recursive call. What the function holds, and what a method's exception
-# releases, are Core's.
+# The function that reads values of a type through a Deserializer, of its type, as Core (see
+# std:serialize), which gives the value owned: it calls the deserializer's methods directly, and
+# reads a part that has a function of its own by a call of it (see is_inline), through which a type
+# that holds itself is read by a recursive call. What the function holds, and what a method's
+# exception releases, are Core's.
 import BuiltinMethod, builtin_method from '../checker/builtins'
-import codable_kind from '../checker/codable'
+import serialized_kind from '../checker/serializable'
 import OwnMethod from '../checker/methods'
 import method_key from '../checker/functions'
-import info_of, is_argument, OwnCodable from '../checker/object_types'
+import info_of, is_argument, OwnSerialization from '../checker/object_types'
 import ProgramWide from '../checker/shared'
 import is_boxed_member from '../checker/value_layout'
 import
-  Argument, Assign, Block, BuiltinCallee, Call, Callee, Catch, CodableCallee, Constant, Construct,
-  Convert, ConvertKind, Discard, Do, Expr, Function, FunctionCallee, If, InstanceCallee, Item, Let,
-  MakeArray, MakeMap, MakeValues, MethodCallee, Nil, Operate, ParseCallee, Present, Read, Statement,
-  Text, Try, Unary, Unwrap, Var, While
+  Argument, Assign, Block, BuiltinCallee, Call, Callee, Catch, SerializationCallee, Constant,
+  Construct, Convert, ConvertKind, Discard, Do, Expr, Function, FunctionCallee, If, InstanceCallee,
+  Item, Let, MakeArray, MakeMap, MakeValues, MethodCallee, Nil, Operate, ParseCallee, Present, Read,
+  Statement, Text, Try, Unary, Unwrap, Var, While
 from '../core/core'
-import is_inline, map_shape, MAP, own_codable, SCALARS, SET from './codable'
+import is_inline, map_shape, MAP, own_serialization, SCALARS, SET from './serialization'
 import FunctionReference from '../checker/references'
 import
   ArrayType, bool_type, EnumType, format_type, FunctionType, int_type, integer_range, kind_of,
@@ -24,10 +24,10 @@ import
   Type, UnionType, void_type
 from '../types'
 
-# The function of the decoder's type giving a value of the type: `(decoder) -> T`.
-export decode_function := (program: ProgramWide, coder: ObjectType, type: Type) ->
-  reader := Var(name: 'decoder', type: coder)
-  d := Decoding(program, coder, reader)
+# The function of the deserializer's type giving a value of the type: `(deserializer) -> T`.
+export deserialize_function := (program: ProgramWide, coder: ObjectType, type: Type) ->
+  reader := Var(name: 'deserializer', type: coder)
+  d := Deserializing(program, coder, reader)
   statements: Statement[]
   value := d.read_parts(statements, type)
   Function(
@@ -59,7 +59,7 @@ struct FieldToRead
   value: Var
   given: Var
 
-class Decoding
+class Deserializing
   args
     program: ProgramWide
     coder: ObjectType
@@ -67,7 +67,7 @@ class Decoding
 
   # A value of the type, read with the statements put in `out` first.
   read_parts := (out: Statement[], type: Type): Expr ->
-    if own := own_codable(@program, type)
+    if own := own_serialization(@program, type)
       return @read_own(out, type as ObjectType!, own)
     case type
       when ArrayType then @read_array(out, type)
@@ -80,8 +80,8 @@ class Decoding
   # The value, inline or by the function of its type.
   read := (out: Statement[], type: Type): Expr ->
     unless is_inline(type)
-      callee := CodableCallee(type, direction: DECODE)
-      return Call(callee, type, arguments: [@decoder()])
+      callee := SerializationCallee(type, direction: DESERIALIZE)
+      return Call(callee, type, arguments: [@deserializer()])
     case type
       when OptionalType
         inner: Statement[]
@@ -104,7 +104,7 @@ class Decoding
     word := @call('read_integer', args, [string_type, int_type, int_type], int_type)
     return word if kind_of(type) == 'Int'
 
-    # The conversion gives nil where the Int is out of the type's range, which the decoder has
+    # The conversion gives nil where the Int is out of the type's range, which the deserializer has
     # ruled out.
     Unwrap(type, value: @builtin(word, "to_#{name.to_lower()}"))
 
@@ -225,8 +225,8 @@ class Decoding
         FieldToRead(name, has_default, value, given, type: field_type)
     ]
 
-  # Reads the value of the key into the field whose key it is, as the decoder tells, or skips it if
-  # no field has it as its key.
+  # Reads the value of the key into the field whose key it is, as the deserializer tells, or skips
+  # it if no field has it as its key.
   read_field_of_key := (fields: FieldToRead[], key: Expr): Statement ->
     var otherwise: Statement[] = [@discard(@call('skip_value', [], [], void_type))]
     for field in fields.reversed()
@@ -258,7 +258,8 @@ class Decoding
     body Read(variable: key, type: string_type), statements
     out.push @loop(more, statements)
 
-  # The member that the kind of the value tells (see checker/codable), in its box if it has one.
+  # The member that the kind of the value tells (see checker/serializable), in its box if it has
+  # one.
   read_union := (out: Statement[], type: UnionType) ->
     kind_type := method_result(@program, @coder, 'peek_kind')
     kind := @held(out, @call('peek_kind', [], [], kind_type))
@@ -273,7 +274,7 @@ class Decoding
         type: bool_type
         operator: '=='
         left: @read_var(kind)
-        right: Constant(type: kind_type, text: "#{codable_kind(@program, member)!}")
+        right: Constant(type: kind_type, text: "#{serialized_kind(@program, member)!}")
       otherwise = Block
         statements: []
         value: If(
@@ -284,11 +285,11 @@ class Decoding
         )
     otherwise.value!
 
-  # A value of its own conversion's type, converted by the type's `from_codable`, whose exception
-  # the decoder's fail_value takes.
-  read_own := (out: Statement[], type: ObjectType, own: OwnCodable) ->
-    codable := @held(out, @read(out, own.codable))
-    converted := Call(type, callee: @from_codable(type, own), arguments: [@read_var(codable)])
+  # A value of its own conversion's type, converted by the type's `deserialize`, whose exception
+  # the deserializer's fail_value takes.
+  read_own := (out: Statement[], type: ObjectType, own: OwnSerialization) ->
+    serialized := @held(out, @read(out, own.serialized))
+    converted := Call(type, callee: @deserialize(type, own), arguments: [@read_var(serialized)])
     error := Var(name: 'error', type: own.error)
     fail := @call('fail_value', [@read_var(error)], [own.error], never_type)
     Try(
@@ -299,12 +300,12 @@ class Decoding
       position: nil
     )
 
-  from_codable := (type: ObjectType, own: OwnCodable): Callee ->
+  deserialize := (type: ObjectType, own: OwnSerialization): Callee ->
     return InstanceCallee(instance) if instance := own.from
     info := info_of(@program, type)
-    name := method_key(info.declaration.name.name, 'from_codable')
+    name := method_key(info.declaration.name.name, 'deserialize')
     reference := FunctionReference(name, module_index: info.module_index)
-    FunctionCallee(reference, type: FunctionType(params: [own.codable], result: type))
+    FunctionCallee(reference, type: FunctionType(params: [own.serialized], result: type))
 
   # A const that holds the value, which the code reads again.
   held := (out: Statement[], value: Expr) ->
@@ -314,15 +315,15 @@ class Decoding
 
   read_var := (variable: Var) -> Read(variable, type: variable.type)
 
-  decoder := -> @read_var(@reader)
+  deserializer := -> @read_var(@reader)
 
-  # A call of the decoder's method of the name, of the parameters and the result, with the
+  # A call of the deserializer's method of the name, of the parameters and the result, with the
   # arguments.
   call := (name: String, args: Expr[], params: Type[], result: Type) ->
     type := FunctionType(params, result)
     source := OwnMethod(receiver: @coder, generic: nil)
     callee := MethodCallee(source, name, type, instance: nil)
-    Call(callee, arguments: [@decoder(), args...], type: result)
+    Call(callee, arguments: [@deserializer(), args...], type: result)
 
   # A call of the value's builtin method of the name, with the arguments.
   builtin_call := (value: Expr, name: String, args: Expr[], result: Type) ->

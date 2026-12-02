@@ -6,7 +6,7 @@
   | Page | Modules |
   |---|---|
   | This one | [`'std:args'`](#stdargs), [`'std:async'`](#stdasync), [`'std:math'`](#stdmath), [`'std:random'`](#stdrandom), [`'std:scanner'`](#stdscanner), [`'std:time'`](#stdtime) |
-  | [Data](std-data.md) | [`'std:codable'`](std-data.md#stdcodable), [`'std:enums'`](std-data.md#stdenums), [`'std:json'`](std-data.md#stdjson) |
+  | [Data](std-data.md) | [`'std:serialize'`](std-data.md#stdserialize), [`'std:enums'`](std-data.md#stdenums), [`'std:json'`](std-data.md#stdjson) |
   | [Input and output](std-io.md) | [`'std:io'`](std-io.md#stdio), [`'std:path'`](std-io.md#stdpath), [`'std:process'`](std-io.md#stdprocess) |
   | [The network](std-net.md) | [`'std:http'`](std-net.md#stdhttp), [`'std:net'`](std-net.md#stdnet), [`'std:url'`](std-net.md#stdurl) |
 
@@ -35,11 +35,11 @@ args := parse_args<Args>(argv, SPEC)
 
 | Name | |
 |---|---|
-| `parse_args<T: Codable, S: Codable>(args: String[], spec: S, command: String? = nil): T` | The arguments read into a `T`, as the spec says how (below), for the command of the name if given. For `-h` or `--help` where an option may be, not as an option's value nor after `--`, it prints the usage message and exits with 0, though other arguments do not fit; for arguments that do not fit, it prints `<program>: ` and the error to stderr, then the usage message, and exits with 2. |
-| `decode_args<T: Codable, S: Codable>(args: String[], spec: S, command: String? = nil): T` | As `parse_args`, but throws an `ArgsError` for arguments that do not fit, and takes `-h` and `--help` as any other unknown option. |
-| `usage<T: Codable, S: Codable>(spec: S, command: String? = nil): String` | The usage message that `parse_args` prints. |
-| `wants_help<T: Codable, S: Codable>(args: String[], spec: S): Bool` | Whether `parse_args` would print the usage message for the arguments, for a program that prints it itself with `usage`, as one that cleans up before it exits; the command, which names it there, changes nothing here. |
-| `parse_command<C: Enum, S: Codable>(args: String[], spec: S): (C, String[])` | The member of `C` that the first argument names, with `-` for `_`, and the arguments after it, for `parse_args` of that command's struct. Its spec gives the `help` of each member, and `option: true` for one written as an option, `--` before its name, even one of one letter, as `--version`: it is listed with `-h, --help` under `options:`, and some member must be a command. It prints the usage message of the commands and exits as `parse_args` does, for `-h` or `--help` alone, no argument or an unknown command; an argument after `-h` or `--help` is an error. |
+| `parse_args<T: Serializable, S: Serializable>(args: String[], spec: S, command: String? = nil): T` | The arguments read into a `T`, as the spec says how (below), for the command of the name if given. For `-h` or `--help` where an option may be, not as an option's value nor after `--`, it prints the usage message and exits with 0, though other arguments do not fit; for arguments that do not fit, it prints `<program>: ` and the error to stderr, then the usage message, and exits with 2. |
+| `decode_args<T: Serializable, S: Serializable>(args: String[], spec: S, command: String? = nil): T` | As `parse_args`, but throws an `ArgsError` for arguments that do not fit, and takes `-h` and `--help` as any other unknown option. |
+| `usage<T: Serializable, S: Serializable>(spec: S, command: String? = nil): String` | The usage message that `parse_args` prints. |
+| `wants_help<T: Serializable, S: Serializable>(args: String[], spec: S): Bool` | Whether `parse_args` would print the usage message for the arguments, for a program that prints it itself with `usage`, as one that cleans up before it exits; the command, which names it there, changes nothing here. |
+| `parse_command<C: Enum, S: Serializable>(args: String[], spec: S): (C, String[])` | The member of `C` that the first argument names, with `-` for `_`, and the arguments after it, for `parse_args` of that command's struct. Its spec gives the `help` of each member, and `option: true` for one written as an option, `--` before its name, even one of one letter, as `--version`: it is listed with `-h, --help` under `options:`, and some member must be a command. It prints the usage message of the commands and exits as `parse_args` does, for `-h` or `--help` alone, no argument or an unknown command; an argument after `-h` or `--help` is an error. |
 | `ArgsError` | An [error](errors.md) whose message tells what does not fit, as `--jobs takes an Int, not 'x'` or `missing <file>`. |
 
 The fields of `T` are the options and the positional arguments:
@@ -74,7 +74,7 @@ options:
 
 - `<program>` is std:process's [`program`](std-io.md#stdprocess), and the command follows it if given.
 - A positional argument is shown as `<name>`, with `...` for a list and in brackets if it may be left out; the field that is `after_dashes` as `[-- <name>...]`.
-- An option's value is called after its type, as `<int>` or `<text>`, unless the spec says otherwise. Its default is the one that `T` gives, unless it is nil, false, blank or a list of nothing to show. To find them, std:args reads a `T` with a stand-in value for each required field, through a `Decoder` of its own, and writes it.
+- An option's value is called after its type, as `<int>` or `<text>`, unless the spec says otherwise. Its default is the one that `T` gives, unless it is nil, false, blank or a list of nothing to show. To find them, std:args reads a `T` with a stand-in value for each required field, through a `Deserializer` of its own, and writes it.
 - A spec or a `T` that std:args cannot read arguments into throws a `ValueError` whatever the arguments are: a spec of a name or a key that is none, of a value of another type, or of two options of one name, or a field of a type that is no `Bool`, `String`, number, `Char` or enum, or an optional or a list of one; a list of optional values, a `Bool` of the default true or a list of them, or a required enum.
 
 ## std:async

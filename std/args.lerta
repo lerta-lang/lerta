@@ -1,6 +1,6 @@
 # Command-line arguments read into a struct, whose fields are the options and the positional
 # arguments, and the usage message made of it (see docs/reference/std.md#stdargs).
-import Codable, decode, encode from 'std:codable'
+import Serializable, deserialize, serialize from 'std:serialize'
 import Enum, members from 'std:enums'
 import exit, program from 'std:process'
 import Field, fields_of from './internal/args_fields'
@@ -12,7 +12,11 @@ export ArgsError from './internal/args_reader'
 ## Reads the arguments into a T, as the spec says how, for the command of the name if given; prints
 ## the usage message and exits with 0 for `-h` or `--help`, or with 2, after the error, for
 ## arguments that do not fit.
-export parse_args := <T: Codable, S: Codable>(args: String[], spec: S, command: String? = nil): T ->
+export parse_args := <T: Serializable, S: Serializable>(
+  args: String[]
+  spec: S
+  command: String? = nil
+): T ->
   form := form_of<T>(spec, command)
   if asks_for_help(form.parts, args)
     print form.usage()
@@ -24,26 +28,26 @@ export parse_args := <T: Codable, S: Codable>(args: String[], spec: S, command: 
 
 ## As parse_args, but throws an ArgsError for arguments that do not fit, and takes `-h` and `--help`
 ## as any other unknown option.
-export decode_args := <T: Codable, S: Codable>(
+export decode_args := <T: Serializable, S: Serializable>(
   args: String[]
   spec: S
   command: String? = nil
 ): T -> form_of<T>(spec, command).read(args)
 
 ## The usage message that parse_args prints.
-export usage := <T: Codable, S: Codable>(spec: S, command: String? = nil) ->
+export usage := <T: Serializable, S: Serializable>(spec: S, command: String? = nil) ->
   form_of<T>(spec, command).usage()
 
 ## Whether the arguments ask for the usage message, as parse_args takes them, for a program that
 ## prints it itself, as one that cleans up before it exits.
-export wants_help := <T: Codable, S: Codable>(args: String[], spec: S) ->
+export wants_help := <T: Serializable, S: Serializable>(args: String[], spec: S) ->
   asks_for_help(form_of<T>(spec, nil).parts, args)
 
 ## The command that the first argument names, a member of C named as the member with `-` for `_`,
 ## or after `--` if the spec says that it is an option, and the arguments after it; prints the usage
 ## message, of the commands with what the spec says of each, and exits, as parse_args does, but that
 ## `-h` or `--help` must be alone: an argument after it does not fit.
-export parse_command := <C: Enum, S: Codable>(args: String[], spec: S): (C, String[]) ->
+export parse_command := <C: Enum, S: Serializable>(args: String[], spec: S): (C, String[]) ->
   commands := members<C>()
   names := [command.to_string() for command in commands]
   specs := read_spec(spec, names, ['help', 'option'])
@@ -93,9 +97,9 @@ SPEC_KEYS := ['short', 'help', 'value', 'positional', 'after_dashes']
 
 # What the spec, a record of records, says of each of the names, which are all it may name, by the
 # keys that it may give.
-read_spec := <S: Codable>(spec: S, names: String[], keys: String[]): Map<String, FieldSpec> ->
+read_spec := <S: Serializable>(spec: S, names: String[], keys: String[]): Map<String, FieldSpec> ->
   writer := TreeWriter()
-  encode writer, spec
+  serialize writer, spec
   specs: Map<String, FieldSpec>
   for (name, node) in record_fields(writer.root!, 'the spec')
     invalid "the spec names '#{name}', which is not one of #{names.join(', ')}" unless name in names
@@ -164,7 +168,7 @@ struct Part
       else @field.kind.to_string().to_lower()
 
 # The fields of T with what the spec says of them, for the command of the name if given.
-class Form<T: Codable>
+class Form<T: Serializable>
   args
     parts: Part[]
     command: String?
@@ -172,7 +176,7 @@ class Form<T: Codable>
   read := (args: String[]): T ->
     given := sort_arguments(@parts, args)
     labels := Map([(part.field.name, part.label()) for part in @parts])
-    decode<T>(ArgsReader(given, labels))
+    deserialize<T>(ArgsReader(given, labels))
 
   usage := ->
     name := @command then "#{program} #{@command}" else program
@@ -181,7 +185,7 @@ class Form<T: Codable>
     head := ["usage: #{name} [options]", positionals...].join(' ')
     [head, '', 'options:', table([rows..., HELP_ROW])...].join("\n")
 
-form_of := <T: Codable, S: Codable>(spec: S, command: String?) ->
+form_of := <T: Serializable, S: Serializable>(spec: S, command: String?) ->
   fields := fields_of<T>()
   specs := read_spec(spec, [field.name for field in fields], SPEC_KEYS)
   parts := [

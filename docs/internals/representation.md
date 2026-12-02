@@ -128,16 +128,16 @@ What `std:builtins`, in the files of `std/builtins/`, cannot write in Lerta (see
 - Float's `pow`, which `**` calls, whose result C checks, as i686 holds what libm returns in an x87 register, wider than a `Float`, until it is stored.
 - `print` and `print_error` write with `lerta_print_stdout` and `lerta_print_stderr`, which write at once rather than through the buffer of `stdout` (see [output](platforms.md#output)).
 
-### std:codable and std:json
+### std:serialize and std:json
 
-- The code that writes and reads each type is the compiler's; the rest is Lerta's: each format's, as std:json's (`std/json.lerta`, and in `std/internal/` the `JSONWriter`, the `JSONReader` and what they share): its tokens, escapes, the paths of its errors and the objects being written, in the methods of its `Encoder` and `Decoder`.
-- `encode` and `decode` call `encode_value(encoder, value)` and `decode_value<T>(decoder)`, [intrinsics](compiler.md#intrinsics) that std:codable declares and does not export, which std:json's `encode_json` and `decode_json` call through them. The checker types them by the value's type in the instance (`compiler/checker/codable.lerta`), and codegen calls the function of that type, which `compiler/derive/encode.lerta` and `decode.lerta` make as Core, and which calls the methods of the encoder's or decoder's type in the instance.
+- The code that writes and reads each type is the compiler's; the rest is Lerta's: each format's, as std:json's (`std/json.lerta`, and in `std/internal/` the `JSONWriter`, the `JSONReader` and what they share): its tokens, escapes, the paths of its errors and the objects being written, in the methods of its `Serializer` and `Deserializer`.
+- `serialize` and `deserialize` call `serialize_value(serializer, value)` and `deserialize_value<T>(deserializer)`, [intrinsics](compiler.md#intrinsics) that std:serialize declares and does not export, which std:json's `encode_json` and `decode_json` call through them. The checker types them by the value's type in the instance (`compiler/checker/serializable.lerta`), and codegen calls the function of that type, which `compiler/derive/serialize.lerta` and `deserialize.lerta` make as Core, and which calls the methods of the serializer's or deserializer's type in the instance.
 - There is one such function per type, format and module, defined at its first use.
   - It writes or reads a scalar, an enum or an optional value inline by a method: an integer of fewer bits than an `Int` as an `Int`, read in the type's range, and a `Binary` in base64, in Lerta.
   - Other types go through functions of their own, so a type that holds itself is a recursive call.
 - The function of a class or struct that may hold itself, through any of its parts, gives the writer the object's address on entering it and leaves it after.
 - A field is given to the methods by its name, which std:json's then writes in camel case for `JSONKeys.CAMEL_CASE`.
-- Reading a union reads the member that the kind of the value tells, by the decoder's `peek_kind`, whose numbers `codable_kind` gives the members.
+- Reading a union reads the member that the kind of the value tells, by the deserializer's `peek_kind`, whose member of `Kind` `serialized_kind` gives each member by its place.
 - Reading an object keeps each field that the constructor takes in a slot with whether its key was given, then calls the constructor with them, as a call does.
 - Such a function passes an exception of a method on at once, releasing what it holds, such as an array or the fields partly read, or a map's cursor.
 

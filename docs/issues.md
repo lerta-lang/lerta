@@ -21,4 +21,4 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 
 ## std:args reads no required field of a type that converts itself
 
-`find_defaults` of `std/internal/args_fields.lerta` reads the struct with a stand-in for each required field, an empty `String` for a `DateTime`, which `from_codable` refuses, so that `decode_args<{ at: DateTime }>` throws `std:args: at is required, of a type that converts itself`; an optional one, or one with a default, is read. Fix: let the probe skip a field whose stand-in its type refuses, and find the defaults of the others without it.
+`find_defaults` of `std/internal/args_fields.lerta` reads the struct with a stand-in for each required field, an empty `String` for a `DateTime`, which `deserialize` refuses, so that `decode_args<{ at: DateTime }>` throws `std:args: at is required, of a type that converts itself`; an optional one, or one with a default, is read. Fix: let the probe skip a field whose stand-in its type refuses, and find the defaults of the others without it.
