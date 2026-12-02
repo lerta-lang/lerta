@@ -59,7 +59,7 @@ What to keep in mind when reading the results:
 
 ## Results
 
-Seconds, lower is better. Measured on 2026-11-30 with `make bench` on Ubuntu 22.04 with an Intel Core i7-12700KF, on commit 7c07341c with the benchmark programs and the runner as they are here.
+Seconds, lower is better. Measured on 2026-12-02 with `make bench` on Ubuntu 22.04 with an Intel Core i7-12700KF, on commit c1763a87 with the benchmark programs and the runner as they are here.
 
 ```
 swift: Swift version 6.4.1 (swift-6.4.1-RELEASE)
@@ -71,15 +71,15 @@ benchmark       lerta    swift       go     node        c
 ---------------------------------------------------------
 binary_trees     0.13     0.29     0.21     0.13     0.13
 expr             0.30     0.39     0.36     1.00     0.36
-fib              0.36     0.35     0.34     0.62     0.10
-iter             0.19     0.19     0.19     1.57     0.25
-json             0.45     1.00     0.42     0.71     0.52
+fib              0.32     0.35     0.35     0.63     0.10
+iter             0.19     0.19     0.19     1.58     0.25
+json             0.46     0.99     0.42     0.72     0.52
 mandelbrot       0.32     0.32     0.34     0.35     0.32
-nbody            0.43     0.32     0.53     0.49     0.34
-regex            0.39     4.22     0.75     0.32        -
-sieve            0.25     0.25     0.23     0.31     0.23
-tokens           0.19     0.30     0.23     0.45     0.14
-word_count       0.59     1.83     0.57     0.88     0.52
+nbody            0.33     0.32     0.53     0.49     0.34
+regex            0.24     4.21     0.75     0.32        -
+sieve            0.24     0.25     0.23     0.31     0.23
+tokens           0.18     0.31     0.22     0.45     0.14
+word_count       0.64     1.84     0.56     0.86     0.52
 ---------------------------------------------------------
-geomean          0.30     0.50     0.34     0.51     0.25
+geomean          0.28     0.50     0.34     0.51     0.25
 ```

@@ -100,21 +100,21 @@ Reference counting does not free objects that refer to each other in a cycle, an
 
 ## Fast
 
-Generics are monomorphized, and exceptions compile to ordinary return values. In most of [the benchmarks](../bench/README.md), Lerta is as fast as Go, Swift and Node.js, or faster. The times in seconds, lower is better, measured on Linux x86-64 on 2026-11-30:
+Generics are monomorphized, and exceptions compile to ordinary return values. In most of [the benchmarks](../bench/README.md), Lerta is as fast as Go, Swift and Node.js, or faster. The times in seconds, lower is better, measured on Linux x86-64 on 2026-12-02:
 
 | Benchmark | Lerta | Swift | Go | Node.js | C |
 |---|---|---|---|---|---|
 | binary_trees | 0.13 | 0.29 | 0.21 | 0.13 | 0.13 |
 | expr | 0.30 | 0.39 | 0.36 | 1.00 | 0.36 |
-| fib | 0.36 | 0.35 | 0.34 | 0.62 | 0.10 |
-| iter | 0.19 | 0.19 | 0.19 | 1.57 | 0.25 |
-| json | 0.45 | 1.00 | 0.42 | 0.71 | 0.52 |
+| fib | 0.32 | 0.35 | 0.35 | 0.63 | 0.10 |
+| iter | 0.19 | 0.19 | 0.19 | 1.58 | 0.25 |
+| json | 0.46 | 0.99 | 0.42 | 0.72 | 0.52 |
 | mandelbrot | 0.32 | 0.32 | 0.34 | 0.35 | 0.32 |
-| nbody | 0.43 | 0.32 | 0.53 | 0.49 | 0.34 |
-| regex | 0.39 | 4.22 | 0.75 | 0.32 | – |
-| sieve | 0.25 | 0.25 | 0.23 | 0.31 | 0.23 |
-| tokens | 0.19 | 0.30 | 0.23 | 0.45 | 0.14 |
-| word_count | 0.59 | 1.83 | 0.57 | 0.88 | 0.52 |
+| nbody | 0.33 | 0.32 | 0.53 | 0.49 | 0.34 |
+| regex | 0.24 | 4.21 | 0.75 | 0.32 | – |
+| sieve | 0.24 | 0.25 | 0.23 | 0.31 | 0.23 |
+| tokens | 0.18 | 0.31 | 0.22 | 0.45 | 0.14 |
+| word_count | 0.64 | 1.84 | 0.56 | 0.86 | 0.52 |
 
 C is included as a baseline. The benchmarks are small programs that were written for this project, in each language, and Lerta has been tuned on them. [Method](../bench/README.md#method) explains how they are built and timed, and what to keep in mind when reading the results.
 
