@@ -92,6 +92,7 @@ GitHub Actions runs the tests on each push to `main` and on each pull request (`
 - Each target of [`--target`](docs/reference/compiler.md#--target-target) but `macos-universal` and `linux-armhf` runs `make test-target` in a job of its own, on a runner of its system and architecture; a 32-bit target runs on the runner of its 64-bit one. GitHub has no runner for `linux-armhf`, whose tests run on a Raspberry Pi with `make test-targets`.
 - Another job runs `make check`, on Linux.
 - The Windows jobs use llvm-mingw of the version that the `wine` image has, and turn off the [scanning of new programs](#scanning-of-new-programs); the macOS jobs run with it.
+- The actions are pinned to commits, which Dependabot updates monthly (`.github/dependabot.yml`), and llvm-mingw to a version and its checksum, so that a tag moved upstream changes nothing here; make is pinned to a version of its Chocolatey package, which checks no checksum here. llvm-mingw and make are updated by hand. Checkouts keep no credentials, as no step pushes.
 
 ### Scanning of new programs
 
