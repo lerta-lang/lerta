@@ -54,12 +54,24 @@ export parse_extern := (tokens: TokenStream) ->
   tokens.expect ':'
   Extern(symbol, name, position, type: parse_type_name(tokens))
 
-# `intrinsic name`, or `intrinsic name: Type`.
-export parse_intrinsic := (tokens: TokenStream) ->
+# `intrinsic name`, `intrinsic name: Type`, or `intrinsic interface Name`.
+export parse_intrinsic := (tokens: TokenStream): Statement ->
+  return parse_intrinsic_interface(tokens) if tokens.peek_at(1).kind == 'interface'
   position := tokens.next().position()
   name := parse_identifier(tokens)
   type := tokens.accept(':') then parse_type_name(tokens)
   Intrinsic(position, name, type)
+
+parse_intrinsic_interface := (tokens: TokenStream) ->
+  position := tokens.next().position()
+  { name, type_params, members } := parse_interface(tokens)
+  unless type_params.is_empty()
+    tokens.fail type_params[0].name.position, 'an intrinsic interface has no type parameters'
+  unless members.is_empty()
+    tokens.fail members[0].position, 'an intrinsic interface has no members'
+  declaration := InterfaceDeclaration(name, type_params, position, members)
+  declaration.is_intrinsic = true
+  declaration
 
 at_reexport := (tokens: TokenStream) ->
   case tokens.peek().kind

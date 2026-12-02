@@ -7,6 +7,7 @@
 import
   FunctionTypeName, InterfaceDeclaration, MemberDeclaration, NamedType, Position, TypeName
 from '../ast'
+import is_standard_name, module_location from '../source'
 import fail, fail_already_defined, fail_already_member from './diagnostics'
 import reject_bad_type_parameters from './generics'
 import
@@ -105,12 +106,27 @@ export add_interfaces := (shared: Shared, declarations: InterfaceDeclaration[]) 
     shared.interfaces[name] = info
     program.interfaces[symbol] = info
 
+# Only a standard module declares an intrinsic interface, and only std:codable's Codable is one, as
+# the compiler tells it by its module and name.
+reject_wrongly_intrinsic := (shared: Shared, declaration: InterfaceDeclaration) ->
+  program := shared.program
+  { name, position } := declaration.name
+  is_codable := is_codable_declaration(shared, name)
+  if declaration.is_intrinsic
+    unless is_standard_name(module_location(program.entry_path, shared.path))
+      fail program, declaration.position, 'only a standard module can declare an intrinsic'
+    unless is_codable
+      fail program, position, "no intrinsic interface '#{name}'"
+
 # A member is `name: Type`.
 reject_invalid_members := (shared: Shared, declaration: InterfaceDeclaration) ->
   program := shared.program
 
-  # Codable has none: the compiler tells the types that satisfy it.
-  if declaration.members.is_empty() and not is_codable_declaration(shared, declaration.name.name)
+  reject_wrongly_intrinsic shared, declaration
+
+  # Codable has none, until the seed reads `intrinsic interface`.
+  is_codable := is_codable_declaration(shared, declaration.name.name)
+  if declaration.members.is_empty() and not declaration.is_intrinsic and not is_codable
     fail program, declaration.position, 'an interface needs at least one member'
 
   seen: Set<String>
