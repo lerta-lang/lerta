@@ -4,9 +4,7 @@ The planned syntax, control flow, types and operators. Interfaces and generics a
 
 ## Syntax
 
-- **Local function literals.** A function literal held by a local `const` may:
-  - have [defaults](../reference/functions.md), as a top-level function does. Its defaults may use the locals it captures, so each is computed by a closure.
-  - call itself by that name, its return type written as for any recursive function. It does not capture itself, but calls its own code with its own captures. Why: capturing itself would make a cycle that is never freed.
+- **Defaults of local function literals.** A function literal held by a local `const` may have [defaults](../reference/functions.md), as a top-level function does. Its defaults may use the locals it captures, so each is computed by a closure.
 - **Fix suggestions** in errors of a [call without parentheses](../reference/syntax.md#calls):
   - `f g x` suggests `f g(x)`.
   - A callee that is not a name with `.name`s, as `xs[i].push x`, suggests `xs[i].push(x)`.
@@ -20,7 +18,6 @@ The planned syntax, control flow, types and operators. Interfaces and generics a
 
 ## Control flow
 
-- The error for a range outside a `for` names every place that takes one, the `in` of a comprehension too, not only `after 'in' of a 'for'`.
 
 ### Ranges
 
@@ -85,7 +82,6 @@ The planned syntax, control flow, types and operators. Interfaces and generics a
   - A head that takes several lines could continue deeper than its body (`if a and`, `b` four columns deeper, then the body two deeper) instead of in brackets. No token starts the line, so the condition would be that the line before continues.
   - A line starting with `.` or an operator could continue the expression outside a block value (`.join ', '` after the body of a function literal passed to `map`), which [member lines](../reference/syntax.md#member-lines) now do at the value's indentation.
   - Allowing it only before `,` keeps a mistyped indentation an error; allowing it generally covers all three.
-- An index in an Iter comprehension, `(f(x, i) for x at i in xs)`.
 - A literal of an empty map, such as `{:}`, so that `to_literal` of one reads back: it gives `{}` now, an empty anonymous struct.
 - Whether a local declared with an array type alone, `names: String[]`, stays an empty array, while a field so declared is a required argument.
 - Which uses of the same tokens in different constructs could be removed, listed with the summary of the grammar ([follow-ups](README.md#follow-ups)). `?`, of `T?` and `x?.y`, stays: each is about nil.

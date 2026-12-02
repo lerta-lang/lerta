@@ -75,7 +75,7 @@ options:
 - `<program>` is std:process's [`program`](std-io.md#stdprocess), and the command follows it if given.
 - A positional argument is shown as `<name>`, with `...` for a list and in brackets if it may be left out; the field that is `after_dashes` as `[-- <name>...]`.
 - An option's value is called after its type, as `<int>` or `<text>`, unless the spec says otherwise. Its default is the one that `T` gives, unless it is nil, false, blank or a list of nothing to show. To find them, std:args reads a `T` with a stand-in value for each required field, through a `Deserializer` of its own, and writes it.
-- A spec or a `T` that std:args cannot read arguments into throws a `ValueError` whatever the arguments are: a spec of a name or a key that is none, of a value of another type, or of two options of one name, or a field of a type that is no `Bool`, `String`, number, `Char` or enum, or an optional or a list of one; a list of optional values, a `Bool` of the default true or a list of them, or a required enum.
+- A spec or a `T` that std:args cannot read arguments into throws a `ValueError` whatever the arguments are: a spec of a name or a key that is none, of a value of another type, or of two options of one name, or a field of a type that is no `Bool`, `String`, number, `Char` or enum, or an optional or a list of one; an optional `Bool`, a list of optional values, a `Bool` of the default true or a list of them, or a required enum.
 
 ## std:async
 

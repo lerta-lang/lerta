@@ -16,7 +16,7 @@ JSON, the serialization that it is built on, and the members of enums. The other
 
 ### Serializable
 
-- It only bounds type parameters, as `<T: Serializable>` of a function that passes its type on to `encode` and `decode`, or to std:json's `encode_json` and `decode_json`.
+- It only bounds type parameters, as `<T: Serializable>` of a function that passes its type on to `serialize` and `deserialize`, or to std:json's `encode_json` and `decode_json`.
   - Why: a type of values would not tell which type to convert by.
 - It has no members: the types that satisfy it are those of data, which the compiler tells by their parts, and it generates the code that converts each, so no type declares anything for it. It is the only interface without members, which std:serialize declares `intrinsic interface Serializable`.
 - A type with a part that is not data does not satisfy it: a function, a `Promise`, an `Iter`, an interface or a `weak` field.
