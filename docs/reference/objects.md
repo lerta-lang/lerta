@@ -91,7 +91,7 @@ Point(x: 0, y: 0)
 - Its name is one of the type's members, so that `Point.name` names one: a field or a method of the name is an error, `'origin' is already a member of Point`.
 - It is a function: neither `var`, `weak`, nor in `args`, and `init` and `deinit` cannot be static.
 - `private` before it keeps it to the type's module, as for any member of a class: `private static`, in that order.
-- An extend has none. Of an interface and of a generic class or struct, not so far (see [the roadmap](../roadmap/objects.md#classes-and-structs)).
+- An extend has none. A generic class or struct has none so far (see [the roadmap](../roadmap/objects.md#classes-and-structs)). An interface's are [static interface members](#static-interface-members).
 - A trace names it by its type, as a method: `at Point.origin`.
 
 #### Methods
@@ -354,9 +354,33 @@ print shape.area() for shape in shapes
 - A function member is called, as a method is, not read as a value.
 - **`Self`** in the members stands for the type that satisfies the interface: `equals: (Self) -> Bool` is satisfied by a `Point` with `equals: (Point) -> Bool`. An interface whose members name `Self` can only bound type parameters; it cannot be a type of values, since its values could not tell which type `Self` is.
 
+### Static interface members
+
+```lerta
+interface Parsing
+  static parse: (String) -> Self
+
+struct Count
+  n: Int
+  static parse := (text: String) -> Count(text.count())
+
+parsed := <T: Parsing>(text: String) -> T.parse(text)
+
+print parsed<Count>('abc')
+```
+
+```output
+Count(n: 3)
+```
+
+- `static name: Type` declares a static member, which a type satisfies by a [static member](#static-members) of the name and of exactly its type, public and with no type parameters of its own. Its type is a function type, which may name `Self`.
+- A type parameter that the interface bounds calls it as a type calls its own: `T.parse(text)`, or `T.parse` as a function value. An instance calls the type argument's.
+  - Why: a function that makes values, as one that parses them, has no value to be called on, so generic code finds it by the type.
+- An interface value has none, as the type of the value it holds is not known where it is called: `'Parsing' is an interface, whose static members are called on a type parameter that it bounds`. So an interface with static members does not satisfy itself (see [interface values](#interface-values)).
+
 ### Satisfying an interface
 
-- A type satisfies an interface when it has, for each member, a method, a field or a property of the member's name and of exactly its type. Nothing needs to declare it (structural typing).
+- A type satisfies an interface when it has, for each member, a method, a field or a property of the member's name and of exactly its type, and its [static members](#static-interface-members). Nothing needs to declare it (structural typing).
   - Why exactly the member's type, not one assignable to it: generic code is checked with the member's type (see [generic functions](functions.md#generic-functions)), so a `String` field for a member `name: String?` would fail in that code rather than where the type is given.
 - A private member satisfies none, even in its own module, as an interface value would reach it from anywhere.
 - A method may come from an extend in effect where the check is made. A method with type parameters of its own has no single type and satisfies no member.
@@ -384,7 +408,7 @@ print shape.area() for shape in shapes
 
 - An interface bounds type parameters (see [generic functions](functions.md#generic-functions)), and is also a type of values. An interface value holds a value of a type that satisfies it, through which `shape.area()` and `shape.name` read the members.
 - A value converts to an interface type, or to its optional type, where one is expected, as a value converts to an optional type. Its type must satisfy the interface where it is converted, with the extends in effect there.
-- An interface type satisfies itself, so an interface value can be given to a type parameter that the interface bounds.
+- An interface type satisfies itself, so an interface value can be given to a type parameter that the interface bounds, unless the interface has [static members](#static-interface-members).
 - A union converts, whatever its members, as it satisfies the interface by what every member has: a union of `Int` and `String` is a `Stringable`.
 - Limits so far:
   - Only references convert to interface values, not `Int`, `Float`, `Bool`, `Byte` or enum values.

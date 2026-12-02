@@ -23,13 +23,14 @@ import described_parameter from './functions'
 import type_of_elided_member, type_of_literal_member, type_of_qualified_member from './enums'
 import type_of_generic_call from './generic_call'
 import converts_through_itab from './interface_values'
-import std_interface from './interfaces'
+import interface_statics, named_interface, std_interface from './interfaces'
 import float_literal, int_literal, integer_literal from './literals'
 import check_loop_jump, type_of_comprehension from './loop'
 import named_type, names_type, type_of_function_reference from './function_references'
 import find_member, type_of_method_call, type_of_property from './member'
 import
-  generic_callee, intrinsic_named, named_function_literal, qualified_name, type_of_identifier
+  generic_callee, intrinsic_named, lookup, named_function_literal, qualified_name,
+  type_of_identifier
 from './name'
 import type_of_intrinsic_call from './intrinsics'
 import narrowable from './narrowable'
@@ -149,6 +150,7 @@ compute_type := (body: Body, expression: Expression, expected: Type?): Type ->
         return type_of(body, name, expected)
       return member if member := type_of_qualified_member(body, expression, expected)
       return reference if reference := type_of_function_reference(body, expression, expected)
+      reject_missing_static body, expression
       type_of_property(body, expression, expected)
     when ArrayLiteral then type_of_array(body, expression, expected)
     when MapLiteral then type_of_map(body, expression, expected)
@@ -220,11 +222,14 @@ type_of_call := (body: Body, call: Call, expected: Type?): Type ->
       type_of(body, callee)
   check_arguments(body, call, callee_type, named_function_literal(body, callee))
 
-# A call on a type calls a static member, which qualified_name finds if the type has it.
+# A call on a type, or a value read from one, is a static member, which qualified_name finds if
+# the type has it.
 reject_missing_static := (body: Body, callee: Member) ->
   written := callee.object
   object := written is Member then qualified_name(body, written) else written
-  return if object is not Identifier or not names_type(body, object)
+  return unless object is Identifier
+  reject_interface_static body, object, callee.name
+  return unless names_type_or_parameter(body, object)
   { name } := callee.name
   is_member := find_member(body, named_type(body, object), callee.name) != nil
   hint := is_member then ": '#{name}' is called on an object" else ''
@@ -232,6 +237,21 @@ reject_missing_static := (body: Body, callee: Member) ->
     body.program
     callee.name.position
     "type #{object.name} has no static member '#{name}'#{hint}"
+
+# An interface's static member is called on a type parameter that it bounds, which stands for the
+# type that has it.
+reject_interface_static := (body: Body, object: Identifier, name: Identifier) ->
+  return if lookup(body, object.name) != nil
+  info := named_interface(body.program, body.resolver, object.name) else return
+  return unless interface_statics(body.program, info).any((member) -> member.name == name.name)
+  message :=
+    "'#{object.name}' is an interface, whose static members are called on a type parameter " +
+      "that it bounds, as `T.#{name.name}()` with `<T: #{object.name}>`"
+  fail body.program, name.position, message
+
+names_type_or_parameter := (body: Body, name: Identifier) ->
+  is_parameter := lookup(body, name.name) == nil and name.name in body.resolver.type_parameters
+  is_parameter or names_type(body, name)
 
 # The call of a function literal where it is written, whose arguments give the types of the
 # parameters that leave them out, as `((x) -> x + 1)(2)`; the others expect theirs.

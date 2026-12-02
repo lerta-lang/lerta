@@ -304,6 +304,7 @@ xs := empty<String>()
 
 - `T: Shape` bounds a type parameter by an [interface](objects.md#interfaces): its type argument must satisfy it, with the extends in effect where the function is called. `Stringable` is a builtin one (see [Stringable](builtins.md#stringable)).
 - A bound is checked at the call, so an argument that does not satisfy it is an error there.
+- The type parameter calls the bound's [static members](objects.md#static-interface-members) as a type calls its own, `T.parse(text)`.
 - The bound of a generic interface may name the type parameters, as in `<T, S: Source<T>>`. The type argument of `S` then gives `T` by its members, as a `Counter` whose `next_value` is of type `() -> Int` gives `T = Int`.
 - A parameter of an interface type, `(s: Source<T>)` or `(s: Source<T>?)`, gives its type arguments so from the argument's type too, but not one in which the interface type is a part, as in `Source<T>[]`.
 

@@ -396,5 +396,5 @@ These words are not keywords. Each acts as one only where it is written so, and 
 | `from` | in an [import](modules.md) or an [export](modules.md#exports) |
 | `type` | before an alias's name and `=` (see [unions](types.md#unions)) |
 | `private` | before a member, a name or `var` in a class or struct, or alone before an indented block of members (see [private members](objects.md#private-members)) |
-| `static` | before a member's name in a class or struct (see [static members](objects.md#static-members)) |
+| `static` | before a member's name in a class, struct or interface (see [static members](objects.md#static-members)) |
 | `weak` | before a function literal, a field or a declaration (`name :=`, `name:` or `var`) (see [weak function literals](functions.md#weak-function-literals), [weak fields and locals](objects.md#weak-references)); a function named `weak` is called with parentheses |

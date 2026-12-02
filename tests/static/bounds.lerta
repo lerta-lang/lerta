@@ -1,0 +1,105 @@
+# Static members of interfaces, which a type parameter that they bound is called with.
+import describe, run_tests, test from '../lib/test'
+import Point from './lib/shapes'
+import Parsed from './lib/parsed'
+
+interface Parsing
+  static parse: (String) -> Self
+  describe: () -> String
+
+interface Made<T>
+  static make: (T) -> Self
+
+interface Summing
+  static zero: () -> Self
+  static plus: (Self, Self) -> Self
+
+interface Named
+  static kind: () -> String
+
+struct Count
+  n: Int
+  static parse := (text: String) -> Count(text.count())
+  describe := -> "#{@n} letters"
+
+  # Satisfies Made<Int> and Summing as well.
+  static make := (n: Int) -> Count(n)
+  static zero := -> Count(0)
+  static plus := (a: Count, b: Count) -> Count(a.n + b.n)
+
+# Says it satisfies the interface, which its static members do.
+struct Kind: Named
+  name: String
+  static kind := -> 'kind'
+
+class Tag
+  args
+    text: String
+  static parse := (text: String) -> Tag(text)
+  describe := -> "tag #{@text}"
+  static kind := -> 'tag'
+
+parsed := <T: Parsing>(text: String) -> T.parse(text)
+
+described := <T: Parsing>(texts: String[]) -> [T.parse(text).describe() for text in texts]
+
+made := <T, M: Made<T>>(value: T): M -> M.make(value)
+
+parsers := <T: Parsing>(): ((String) -> T) -> T.parse
+
+kind_of := <T: Named>() -> T.kind()
+
+sum := <T: Summing>(values: T[]) -> values.fold(T.zero(), T.plus)
+
+sum_of := <T: Summing>(values: T[]) -> sum<T>(values)
+
+class Box<T: Parsing>
+  args
+    text: String
+  get := -> T.parse(@text)
+
+parsed_later := <T: Parsing>(text: String) -> -> T.parse(text)
+
+shadowed := <T: Parsing>(text: String) ->
+  T := text.count()
+  T
+
+# A type parameter of another generic stands for its type argument here.
+twice := <T: Parsing>(text: String) -> (parsed<T>(text), parsed<T>(text + text))
+
+describe 'of a bound', ->
+  test 'is called on the type argument', -> assert parsed<Count>('abc') == Count(3)
+
+  test 'is called on a class', -> assert parsed<Tag>('x').describe() == 'tag x'
+
+  test 'gives a value whose members the bound tells', ->
+    assert described<Count>(['a', 'bb']) == ['1 letters', '2 letters']
+
+  test 'is of a generic interface', -> assert made<Int, Count>(4) == Count(4)
+
+  test 'is a value', -> assert parsers<Count>()('ab') == Count(2)
+
+  test 'takes no parameters', -> assert kind_of<Tag>() == 'tag'
+
+  test 'is passed on to another generic', -> assert twice<Count>('ab') == (Count(2), Count(4))
+
+  test 'is of a type of another module', -> assert parsed<Parsed>('q') == Parsed('q!')
+
+  test 'takes and gives Self', -> assert sum_of<Count>([Count(1), Count(2)]) == Count(3)
+
+  test 'is called in a method of a generic class', -> assert Box<Count>('ab').get() == Count(2)
+
+  test 'is called in a function literal', -> assert parsed_later<Count>('a')() == Count(1)
+
+  test 'is hidden by a local named as the type parameter', -> assert shadowed<Count>('abc') == 3
+
+  test 'is of a type that says it satisfies the interface', -> assert kind_of<Kind>() == 'kind'
+
+  test 'is no member of a value of the interface type', ->
+    named: Named = Kind('k')
+    assert named is Kind
+
+  test 'leaves the static members of other types alone', ->
+    assert Point.origin() == { x: 0, y: 0 }
+
+await run_tests()

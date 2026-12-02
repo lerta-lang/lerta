@@ -1,8 +1,12 @@
 # Interfaces, `interface Shape` with members such as `area: () -> Int`, or generic ones,
-# `interface Iterable<T>`: their declarations, their types and their members. A type satisfies an
-# interface by its members (see satisfaction); an interface bounds type parameters, and is the
-# type of values that hold a value of a type that satisfies it (see interface_values).
-import InterfaceDeclaration, NamedType, Position, TypeName from '../ast'
+# `interface Iterable<T>`: their declarations, their types and their members, and their static
+# members, as `static parse: (String) -> Self`. A type satisfies an interface by its members and
+# static members (see satisfaction); an interface bounds type parameters, and is the type of values
+# that hold a value of a type that satisfies it (see interface_values), whose static members are
+# not called through it.
+import
+  FunctionTypeName, InterfaceDeclaration, MemberDeclaration, NamedType, Position, TypeName
+from '../ast'
 import fail, fail_already_defined, fail_already_member from './diagnostics'
 import reject_bad_type_parameters from './generics'
 import
@@ -37,6 +41,10 @@ export class InterfaceInfo
     # In which the type parameters and Self stand for themselves; nil until resolved (see
     # interface_members), as the types may name those declared later.
     var members: InterfaceMember[]?
+
+    # The same of the static members, which a type parameter that it bounds is called with, as
+    # `T.parse(text)`; resolved with the members.
+    var statics: InterfaceMember[] = []
 
     # The declaring module, which resolves the members' types; nil for a builtin interface.
     module_index: Int?
@@ -114,10 +122,11 @@ reject_invalid_members := (shared: Shared, declaration: InterfaceDeclaration) ->
       fail program, member.position, "an interface member cannot be #{modifier}"
     if member.private
       fail program, member.position, 'an interface member cannot be private'
-    if member.is_static
-      fail program, member.position, 'an interface member cannot be static so far'
     if member.value != nil
       fail program, member.position, 'an interface member has a type and no value'
+    if member.is_static and member.type is not FunctionTypeName
+      message := 'a static member is a function, as in `static parse: (String) -> Self`'
+      fail program, member.position, message
 
 # As a generic function's (see reject_bad_type_parameters), besides Self, and without bounds.
 reject_invalid_type_parameters := (program: ProgramWide, info: InterfaceInfo) ->
@@ -208,29 +217,45 @@ export resolve_interfaces := (shared: Shared) ->
     reject_invalid_type_parameters program, info
     interface_members program, info
 
-# The members, in which the type parameters and Self stand for themselves.
+# The members, in which the type parameters and Self stand for themselves; resolving them resolves
+# the static members too.
 export interface_members := (program: ProgramWide, info: InterfaceInfo) ->
   return members if members := info.members
   declaration := info.declaration!
   own := placeholders(declaration.type_params)
   own[SELF] = TypeParameterType(SELF)
   resolver := with_type_parameters(module_resolver(info.module_index!), own)
-  members := [
+  resolved := (member: MemberDeclaration) ->
     InterfaceMember(name: member.name.name, type: resolve(program, resolver, member.type!))
-    for member in declaration.members
-  ]
+  members := [resolved(member) for member in declaration.members when not member.is_static]
+  info.statics = [resolved(member) for member in declaration.members when member.is_static]
   info.members = members
   members
+
+# The static members, as the members.
+export interface_statics := (program: ProgramWide, info: InterfaceInfo) ->
+  interface_members program, info
+  info.statics
 
 # The members of the interface type, with its type arguments, for the type that satisfies it, which
 # Self stands for.
 export members_for := (program: ProgramWide, type: InterfaceType, satisfying: Type) ->
   info := interface_of(program, type)
+  substitute_members(interface_members(program, info), info, type, satisfying)
+
+# The same of the static members.
+export statics_for := (program: ProgramWide, type: InterfaceType, satisfying: Type) ->
+  info := interface_of(program, type)
+  substitute_members(interface_statics(program, info), info, type, satisfying)
+
+substitute_members := (
+  members: InterfaceMember[], info: InterfaceInfo, type: InterfaceType, satisfying: Type
+) ->
   bindings := Map(info.type_params.zip(type.args))
   bindings[SELF] = satisfying
   substituted := (member: InterfaceMember) ->
     InterfaceMember(member..., type: substitute(member.type, bindings))
-  [substituted(member) for member in interface_members(program, info)]
+  [substituted(member) for member in members]
 
 # The member of a value of the interface type by the name, and its place among the members, which
 # is its place in an itab; or of the type that satisfies it, as a type parameter that it bounds.

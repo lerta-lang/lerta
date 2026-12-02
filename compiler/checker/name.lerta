@@ -11,6 +11,7 @@ import
   InterfaceExport, IntrinsicExport, qualified_import, TypeExport, use_import, value_local,
   ValueExport
 from './imports'
+import statics_for from './interfaces'
 import info_of, object_type, reject_private_member from './object_types'
 import
   ExternReference, FunctionReference, LocalFunction, Reference, ScopedLocal, TopLevelValue
@@ -19,6 +20,7 @@ import Local from './scopes'
 import Body, has_declared_type, LocalFunctionUse, Shared from './shared'
 import abort_if_failed, fail_runs_later, reject_pending from './top_level_values'
 import has_alias from './type_names'
+import ObjectType, TypeParameterType from '../types'
 
 # The local of the name: in the scopes, or outside them, as a function literal captures it from
 # around it, as a top-level value that a function or a method sees, or as an imported value.
@@ -40,6 +42,7 @@ export named_function := (body: Body, callee: Expression): (FunctionLiteral, Sha
   return nil unless callee is Identifier
   { program, shared } := body
   name := callee.name
+  return nil if callee in body.facts.bound_statics
   if module_index := body.facts.statics[callee]
     declaring := program.shared[module_index]
     return (declaring.functions.entries[name]!.literal, declaring)
@@ -53,6 +56,7 @@ export named_function := (body: Body, callee: Expression): (FunctionLiteral, Sha
 export type_of_identifier := (body: Body, identifier: Identifier, is_callee: Bool) ->
   { program, shared } := body
   { name, position } := identifier
+  return type if type := body.facts.bound_statics[identifier]
   if module_index := body.facts.statics[identifier]
     fail_only_called body, identifier if generic_function(program.shared[module_index], name)
     record_reference body, identifier, FunctionReference(name, module_index)
@@ -168,13 +172,16 @@ module_export_name := (body: Body, member: Member): Identifier? ->
   body.facts.replacements[member] = name
   name
 
-# `Type.name` of a static member of a class or struct, or `mod.Type.name`, where no local takes the
-# type's name, as the name of its function (see NodeFacts.statics).
+# `Type.name` of a static member of a class or struct, or `mod.Type.name`, or `T.name` of a type
+# parameter, where no local takes the type's name, as the name of its function (see
+# NodeFacts.statics), or of the static member of its bound (see bound_static_name).
 static_name := (body: Body, member: Member): Identifier? ->
   object := member.object
   type_name := object is Member then qualified_name(body, object) else object
   return nil if type_name is not Identifier or lookup(body, type_name.name) != nil
-  type := object_type(body.shared, type_name.name) else return nil
+  type := static_owner(body, type_name.name) else return nil
+  if type is TypeParameterType
+    return bound_static_name(body, member, type)
   probe_statics body, type if member.name.name == COMPLETION_NAME
   info := info_of(body.program, type)
   return nil unless member.name.name in info.statics
@@ -185,12 +192,34 @@ static_name := (body: Body, member: Member): Identifier? ->
   body.facts.statics[name] = info.module_index
   name
 
+# The type that the name names, which may have static members: a class or struct, or a type
+# parameter, which stands for its type argument or for itself.
+static_owner := (body: Body, name: String): (ObjectType | TypeParameterType)? ->
+  parameter := body.resolver.type_parameters[name] else return object_type(body.shared, name)
+  case parameter
+    when ObjectType then parameter
+    when TypeParameterType then parameter
+    else nil
+
+# `T.name` of a static member of the bound of a type parameter standing for itself, which has no
+# function of its own: its replacement is typed as the member (see NodeFacts.bound_statics).
+bound_static_name := (body: Body, member: Member, type: TypeParameterType): Identifier? ->
+  bound := body.resolver.bounds[type.name] else return nil
+  { name } := member.name
+  statics := statics_for(body.program, bound, type)
+  found := statics.find((each) -> each.name == name) else return nil
+  replacement := Identifier(member.name..., name: method_key(type.name, name))
+  body.facts.replacements[member] = replacement
+  body.facts.bound_statics[replacement] = found.type
+  replacement
+
 # The generic function that the callee names: one of the module, an imported one or a builtin,
 # unless a local or another name of the module takes the name.
 export generic_callee := (body: Body, callee: Expression) ->
   return nil unless callee is Identifier
   shared := body.shared
   name := callee.name
+  return nil if callee in body.facts.bound_statics
   if module_index := body.facts.statics[callee]
     return generic_function(body.program.shared[module_index], name)
   return nil if lookup(body, name) != nil

@@ -1,14 +1,15 @@
-# Whether a type satisfies an interface: it must have each member of the interface type, with the
-# type arguments and the type itself, which Self stands for, in the members' types (see
-# members_for). The type arguments of a generic interface may be inferred from how a type
-# satisfies it.
+# Whether a type satisfies an interface: it must have each member and static member of the
+# interface type, with the type arguments and the type itself, which Self stands for, in the
+# members' types (see members_for). The type arguments of a generic interface may be inferred from
+# how a type satisfies it.
 import Call, Identifier, Member, Position from '../ast'
 import fail from './diagnostics'
 import set_type, type_of from './expression'
 import ExtensionMethod from './extensions'
 import common_field_problem from './fields'
+import function_type_of, generic_function, method_key from './functions'
 import
-  interface_members, interface_of, InterfaceMember, members_for, SELF, std_interface
+  interface_members, interface_of, InterfaceMember, members_for, SELF, statics_for, std_interface
 from './interfaces'
 import
   compares_by_bounds, find_member, member_type_by_name, record_member, union_method_problem
@@ -16,12 +17,12 @@ from './member'
 import is_codable_bound, reject_uncodable from './codable'
 import is_enum_bound, reject_non_enum from './enums'
 import find_method from './methods'
-import info_of from './object_types'
+import info_of, ObjectInfo from './object_types'
 import Body from './shared'
 import infer, substitute, type_parameter_names from './type_patterns'
 import
   binary_type, format_type, InterfaceType, is_kind, ObjectType, OptionalType, string_type, Type,
-  UnionType
+  TypeParameterType, UnionType
 from '../types'
 
 # Rejects a type that does not satisfy the interface type.
@@ -32,6 +33,9 @@ export reject_unsatisfied := (body: Body, type: Type, bound: InterfaceType, at: 
     return reject_non_enum(body, type, at)
   for member in members_for(body.program, bound, type)
     satisfying_member body, type, bound, member, Identifier(position: at, name: member.name), nil
+  for member in statics_for(body.program, bound, type)
+    reason := unsatisfied_static_reason(body, type, member, at) else continue
+    fail body.program, at, "#{format_type(type)} does not satisfy #{format_type(bound)}: #{reason}"
 
 # Whether the type satisfies the interface type, which reject_unsatisfied would not reject. A bound
 # that it checks in its own way, as Codable or Enum, only bounds type parameters, so it is not asked
@@ -42,7 +46,49 @@ export satisfies := (body: Body, type: Type, bound: InterfaceType, at: Position)
     return false if has_private(body, type, member.name)
     found := find_member(body, type, name, nil)
     unsatisfied_reason(body, type, member, name, found?.type) == nil
-  members_for(body.program, bound, type).all(satisfied)
+  members_for(body.program, bound, type).all(satisfied) and has_statics(body, type, bound, at)
+
+# Whether the type has the static members of the interface type.
+has_statics := (body: Body, type: Type, bound: InterfaceType, at: Position) ->
+  satisfied := (member: InterfaceMember) -> unsatisfied_static_reason(body, type, member, at) == nil
+  statics_for(body.program, bound, type).all(satisfied)
+
+# Why the type's static member does not satisfy the interface's static member, or nil if it does:
+# it must be of exactly the member's type, as a member must, and public.
+unsatisfied_static_reason := (
+  body: Body, type: Type, member: InterfaceMember, at: Position
+): String? ->
+  { name } := member
+  expected := format_type(member.type)
+  if type is ObjectType
+    info := info_of(body.program, type)
+    is_own := name in info.statics
+    return "its static #{name} is private" if is_own and name in info.private_names
+    is_generic := is_own and
+      generic_function(body.program.shared[info.module_index], static_key(info, name)) != nil
+    return "its static #{name} has type parameters of its own" if is_generic
+  if found := static_type(body, type, name, at)
+    return nil if found == member.type
+    return "its static #{name} is of type #{format_type(found)}, not #{expected}"
+  is_member := find_member(body, type, Identifier(name, position: at), nil) != nil
+  hint := is_member then ": its #{name} is called on an object" else ''
+  "it has no static #{name} of type #{expected}#{hint}"
+
+# The type of the type's static member of the name that is no generic function: a class's or
+# struct's own, or, of a type parameter standing for itself, its bound's.
+static_type := (body: Body, type: Type, name: String, at: Position): Type? ->
+  { program } := body
+  case type
+    when ObjectType
+      info := info_of(program, type)
+      return nil unless name in info.statics
+      function_type_of(program, info.module_index, static_key(info, name), at)
+    when TypeParameterType
+      bound := body.resolver.bounds[type.name] else return nil
+      statics_for(program, bound, type).find((each) -> each.name == name)?.type
+    else nil
+
+static_key := (info: ObjectInfo, name: String) -> method_key(info.declaration.name.name, name)
 
 # The type's member that satisfies the interface's member.
 satisfying_member := (
@@ -147,8 +193,12 @@ satisfied_bindings := (body: Body, type: Type, pattern: InterfaceType, at: Posit
   satisfies_member := (member: InterfaceMember) ->
     name := Identifier(position: at, name: member.name)
     unsatisfied_reason(body, type, member, name, member_type_by_name(body, type, name)) == nil
-  members := members_for(body.program, bound as InterfaceType!, type)
-  members.all(satisfies_member) then bindings
+  bound_type := bound as InterfaceType!
+  members := members_for(body.program, bound_type, type)
+  if members.all(satisfies_member) and has_statics(body, type, bound_type, at)
+    bindings
+  else
+    nil
 
 # The type of the items of a type that satisfies Iterable, which its iter gives.
 export iterable_item_of := (body: Body, type: Type, at: Position) ->
