@@ -10,3 +10,7 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 
 `lerta_tls_session` of `runtime/tls.c` gives Mbed TLS the host as it is, which it sends as SNI even for an IP address, which RFC 6066 forbids; a strict server may refuse it. *Unverified.* Fix: leave SNI out for an IP address, as Go and curl do, which Mbed TLS 4.1 cannot without the host it verifies the certificate against: a change to its `ssl_write_hostname_ext`, or a newer version that leaves it out.
 
+
+## serve_files of a drive-relative root on Windows
+
+`serve_files('C:')` of `std/internal/http_files.lerta` serves the current directory of the drive at `/`, as `real_path` and `stat` take the root as it is, but `C:\a.txt` at `/a.txt`, as `below` joins the names after a `/`: with `outside_links`, a file from another directory than the root's; without it, 404 for each file. *Unverified.* Fix: resolve the root once as `serve_files` starts, or refuse a drive-relative one.
