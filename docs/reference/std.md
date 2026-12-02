@@ -220,14 +220,8 @@ print "#{name}: #{scanner.rest()}"
 | `time(): Float` | The seconds since the Unix epoch, 1970-01-01T00:00:00Z, with their fraction, as the system's clock tells them. It may go back if the clock is set back. |
 | `monotonic(): Float` | The seconds, with their fraction, since a time that is not specified, as a clock that only goes forward tells them, which a setting of the system's clock does not move: what a time that has passed is measured by. |
 | `utc_offset(at: Float = time()): Int` | The seconds that local time is ahead of UTC at a time, given as `time` gives it (below). |
-| `local_time(at: Float = time()): DateTime` | The time in the calendar of local time, with its offset, as `utc_offset` gives it (below). |
-| `utc_time(at: Float = time()): DateTime` | The time in the calendar of UTC, with an offset of 0. |
-| `from_local_time(year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0): Float?` | The time, as `time` gives it, of a date and time of day in local time (below). |
-| `from_utc_time(year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0): Float?` | Likewise, of one in UTC. |
-| `start_of_day(days = 0, at: Float = time()): Float` | The time of 00:00 in local time that many days after the time's day, or before for a negative count: `start_of_day(1)` is the start of tomorrow. |
-| `start_of_month(months = 0, at: Float = time()): Float` | The time of 00:00 in local time on the first day of the month that many months after the time's: `start_of_month(-1)` is the start of last month, and `start_of_month(1)` the end of this one. |
-| `parse_time(text: String): Float?` | The time, as `time` gives it, that ISO 8601 text tells (below). |
 | `DateTime` | A time in the Gregorian calendar (below). |
+| `Clock` | A struct of what a clock shows, which `DateTime.of` takes: `hour = 0`, `minute = 0` and `second = 0.0`, and the offset that it is set to, `offset: Int?`, nil for local time and when left out. |
 | `MINUTE`, `HOUR` | `60` and `3600`, the seconds of a minute and an hour. A day has no constant, as a local one may have 23 or 25 hours: `add_day` moves by days. |
 
 ### utc_offset
@@ -241,7 +235,27 @@ print "#{name}: #{scanner.rest()}"
 
 ### DateTime
 
+```lerta
+import DateTime, HOUR from 'std:time'
+
+tokyo := DateTime.of(2026, 12, 1, hour: 10, offset: 9 * HOUR)!
+print tokyo
+print DateTime.parse('2026-12-01T02:00Z')! < tokyo
+```
+
+```output
+2026-12-01T10:00:00+09:00
+false
+```
+
 A struct of the fields `year`, `month`, from 1 for January to 12, `day`, from 1, `hour`, `minute`, `second: Float`, with its fraction, and `offset`, the seconds that its time of day is ahead of UTC.
+
+| Static member | |
+|---|---|
+| `local(at: Float = time()): DateTime` | The time in the calendar of local time, with its offset, as `utc_offset` gives it. |
+| `utc(at: Float = time()): DateTime` | The time in the calendar of UTC, with an offset of 0. |
+| `of(year: Int, month: Int, day: Int, clock: Clock): DateTime?` | The time of a date and a time of day, `DateTime.of(2026, 12, 1, hour: 10, offset: 0)`, at the offset, or in local time without one (below). |
+| `parse(text: String): DateTime?` | The time that ISO 8601 text tells, at its offset (below). |
 
 | Method | |
 |---|---|
@@ -249,31 +263,41 @@ A struct of the fields `year`, `month`, from 1 for January to 12, `day`, from 1,
 | `time(): Float` | The time, as `time` gives it, that the fields and the offset tell. |
 | `add_day(count: Int): DateTime` | The date that many days later, or earlier for a negative count. |
 | `add_month(count: Int): DateTime` | The date that many months later, or earlier: on the last day of the month if it has not the day, as 2026-01-31 one month later is 2026-02-28. |
+| `start_of_day(): DateTime` | 00:00 of its date in local time: `DateTime.local().add_day(1).start_of_day()` is the start of tomorrow (below). |
+| `start_of_month(): DateTime` | 00:00 of the first day of its month in local time. |
 | `days_in_month(): Int` | The days of its month, from 28 to 31. |
+| `compare(other: DateTime): Ordering` | Earlier or later as they pass, and of one time, as their offsets are (below). |
 | `to_string(): String` | The time as ISO 8601 writes it: `2026-12-01T10:00:00.250+09:00`. |
 
-- `add_day` and `add_month` keep the time of day and the offset, which then may not be the local one of the new date, where summer time starts or ends between them. `from_local_time` gives the time of the new date: `from_local_time(d.year, d.month, d.day, d.hour, d.minute, d.second)`.
-- `to_string` writes the milliseconds only if they are not 0. They are cut, but a time less than a microsecond under the next millisecond is written as that one, as a Float's fraction is a little under its decimal one: `utc_time(1796119200.123)` is written with `.123`.
+- `add_day` and `add_month` keep the time of day and the offset, which then may not be the local one of the new date, where summer time starts or ends between them. `DateTime.of` gives the time of the new date in local time: `DateTime.of(d.year, d.month, d.day, hour: d.hour, minute: d.minute, second: d.second)`.
+- `to_string` writes the milliseconds only if they are not 0. They are cut, but a time less than a microsecond under the next millisecond is written as that one, as a Float's fraction is a little under its decimal one: `DateTime.utc(1796119200.123)` is written with `.123`.
 - It writes the offset as `Z` if it is 0, and with its seconds only if it has any, as `+00:20:34`.
 - It writes a year outside 0 to 9999 in six digits after its sign, as `-000001` and `+010000`, as JavaScript does.
-- `local_time` and `utc_time` throw a `ValueError`, `no date for the time <at>`, for a time that has no `Int` of seconds, and `local_time` that of `utc_offset` for one that it cannot convert.
+- `local` and `utc` throw a `ValueError`, `no date for the time <at>`, for a time that has no `Int` of seconds, and `local` that of `utc_offset` for one that it cannot convert.
 
-### from_local_time and from_utc_time
+#### DateTime.of
 
-- Each is nil for a date that is none, as 2026-02-29, or a time of day out of range: an hour from 0 to 23, a minute from 0 to 59 and a second from 0 to below 61 are taken. A second of 60, a leap second, is the first of the next minute.
-- Of a local time that the end of summer time makes twice, `from_local_time` gives the first: New York's 2026-11-01 01:30 is that of summer time, `-14400`. Of one that the start of summer time skips, it gives the time as much later as is skipped: New York's 2026-03-08 02:30 is 03:30 of summer time. Both are as in JavaScript.
-- `from_local_time` reads the offsets a day before and after the time, and throws as `utc_offset` does if the system cannot convert one: on Windows, for a time within a day of 1970 or 3000 too.
-- A date so far from 1970 that its seconds pass what an `Int` holds, is an [overflow](types.md#int) for these and for `add_day` and `add_month`, as any arithmetic of `Int`s past that is.
+- It is nil for a date that is none, as 2026-02-29, a time of day out of range, or an offset of a day or more: an hour from 0 to 23, a minute from 0 to 59 and a second from 0 to below 61 are taken. A second of 60, a leap second, is the first of the next minute.
+- Of a local time that the end of summer time makes twice, it gives the first: New York's 2026-11-01 01:30 is that of summer time, `-14400`. Of one that the start of summer time skips, it gives the time as much later as is skipped: New York's 2026-03-08 02:30 is 03:30 of summer time. Both are as in JavaScript.
+- Of local time, it reads the offsets a day before and after the time, and throws as `utc_offset` does if the system cannot convert one: on Windows, for a time within a day of 1970 or 3000 too.
+- A date so far from 1970 that its seconds pass what an `Int` holds, is an [overflow](types.md#int) for it and for `add_day` and `add_month`, as any arithmetic of `Int`s past that is.
 
-### start_of_day and start_of_month
+#### start_of_day and start_of_month
 
-- A day where 00:00 is skipped, as summer time starts there at midnight, starts at the time after the skip, as `from_local_time` gives it.
-- The end of a day or a month is the start of the next, which a range leaves out: `time() in start_of_month()..start_of_month(1)` is whether now is this month.
-- They throw as `local_time` and `from_local_time` do for a time that the system cannot convert.
+- They take its date, whatever its offset, and give 00:00 of it in local time, as `DateTime.of` does. So a day or a month of local time starts at its own offset, even where summer time starts or ends between it and the time.
+- A day where 00:00 is skipped, as summer time starts there at midnight, starts at the time after the skip.
+- The end of a day or a month is the start of the next: `now.start_of_month() <= t and t < now.add_month(1).start_of_month()` is whether `t` is in the month of `now`.
+- They throw as `DateTime.of` does for a time that the system cannot convert, and `start_of_day` a `ValueError`, `no date: <time>`, for fields of no date, as 2026-02-30.
 
-### parse_time
+#### compare
+
+- It orders times as they pass, and two of one time by their offsets, so that `<`, `sorted`, `min` and `max` order them as they pass.
+- So `==`, which `compare` gives, is of one time at one offset, which is of equal fields for the times that `DateTime` gives, though not for any that the fields make: a second of 60 is equal to the next minute's 0. `2026-12-01T10:00+09:00` and `2026-12-01T01:00Z` are not equal. Whether two are one time is `a.time() == b.time()`.
+
+#### DateTime.parse
 
 - It reads a date, `2026-12-01`, or a date and time of day after `T`, `2026-12-01T10:00`, with seconds, `10:00:15`, and with a fraction of them of any digits, `10:00:15.5`, and then an offset, `Z` or `+09:00`, with seconds, `+00:20:34`. The year is of four digits, or of six after its sign, which may be within 0 to 9999 too, as `+002026`, but not `-000000`. It reads what `to_string` writes.
-- A second of 60, a leap second, is the first of the next minute, as `from_utc_time` takes it.
-- It is nil for any other text, as `2026-12-01 10:00`, `+0900` or an offset after a date alone, and for a time that `from_utc_time` or `from_local_time` gives nil for, or an offset of 24 hours or more.
-- A time without an offset is local, as `from_local_time` takes it. Unlike JavaScript, a date alone is local too, not UTC.
+- A second of 60, a leap second, is the first of the next minute, as `DateTime.of` takes it.
+- It is nil for any other text, as `2026-12-01 10:00`, `+0900` or an offset after a date alone, and for a time that `DateTime.of` gives nil for.
+- A time without an offset is local, as `DateTime.of` takes it. Unlike JavaScript, a date alone is local too, not UTC.
+- The `DateTime` keeps the offset that the text writes, so that it is written back as it was read.

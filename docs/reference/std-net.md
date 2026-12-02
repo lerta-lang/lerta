@@ -197,8 +197,8 @@ server := serve(serve_files('public'), port: 8080)
 - A URL is parsed as [std:url](#stdurl) parses it, of the scheme `http` or `https`, with a host and no user; its port is 80 or 443 if none is written. Its path and its query, `/` for an empty path, make the target of the request line.
 - An `https` URL is fetched over a connection of `connect_tls` (see [TLS](#tls)), whose failure, as of a certificate that is not trusted, rejects the request.
 - The fragment is left out.
-- `fetch` throws a `ValueError`, `not an http URL: <url>`, for a text that `parse_url` does not take, another scheme, a URL without a host or with a user.
-- The path and the query are sent as `parse_url` escapes them.
+- `fetch` throws a `ValueError`, `not an http URL: <url>`, for a text that `Url.parse` does not take, another scheme, a URL without a host or with a user.
+- The path and the query are sent as `Url.parse` escapes them.
 
 #### Sending a request
 
@@ -339,9 +339,9 @@ print datagram.data.text()!
 URLs, by the generic syntax of RFC 3986.
 
 ```lerta
-import parse_url from 'std:url'
+import Url from 'std:url'
 
-url := parse_url('https://example.com/a/b%20c?q=x+y#top')!
+url := Url.parse('https://example.com/a/b%20c?q=x+y#top')!
 print url.host!
 print url.path_parts()!
 print url.query_pairs()!
@@ -357,8 +357,8 @@ https://example.com/d
 
 | Name | |
 |---|---|
-| `parse_url(text: String): Url?` | The URL of the text, which starts with its scheme, or nil if it is not one. |
 | `Url` | A struct of its parts as they are written, escapes and all: `scheme: String`, in lower case; `user: String?`, the part of the authority before its `@`; `host: String?`, without the brackets of an IPv6 address, nil without an authority (`mailto:x@y`) and empty for an empty one (`file:///etc`); `port: Int?`; `path: String`, which may be empty; `query: String?` and `fragment: String?`, after their `?` and `#`, nil without them and empty for `?` or `#` alone. |
+| `Url.parse(text: String): Url?` | The URL of the text, which starts with its scheme, or nil if it is not one. |
 | `url.to_string(): String` | The URL as text, from its parts, so that `{ url..., path: '/b' }` makes another. |
 | `url.path_parts(): String[]?` | The parts of the path between its `/`s, each as `percent_decode` gives it: `/a/b%20c` gives `a` and `b c`, `/` one empty part, an empty path none. Nil if one does not decode. A part may be `.` or `..` decoded from escapes, as `%2E%2E`, which parsing does not take out: a program that makes a file's path of them refuses those. |
 | `url.query_pairs(): (String, String)[]?` | The names and values of the query, as an HTML form encodes them, decoded: a `+` is a space; a pair without `=` has an empty value; empty pairs are skipped. Nil if one does not decode. |
@@ -372,5 +372,5 @@ https://example.com/d
 - **Dot segments** of the path, `.` and `..`, are taken out as it is parsed, and as a reference is resolved, as RFC 3986 does: `http://h/a/./b/../c` has the path `/a/c`.
 - A `Url` that a program makes is written as its parts are: `to_string` escapes nothing, and leaves out a user and a port without a host. A path that does not start with `/` with a host is written after a `/`, so that it is not read back as a part of the host. A path that starts with `//` without a host, as `..//x` resolved against `foo:/a` gives, is written after `/.`, `foo:/.//x`, so that it is not read back as a host, as the WHATWG URL Standard writes it.
 - Why the parts as they are written: decoded, an escaped `/` of a path, `%2F`, could not be told from one that separates its parts, nor an escaped `&` of a query from one that separates its pairs.
-- A request's `url` (see [std:http](#stdhttp)) is a `String`, which `parse_url` parses.
+- A request's `url` (see [std:http](#stdhttp)) is a `String`, which `Url.parse` parses.
 

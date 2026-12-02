@@ -36,7 +36,8 @@ export HOUR := 3600
 SECONDS_PER_DAY := 86400
 
 ## A time in the calendar: its date, its time of day, and the seconds that the time of day is ahead
-## of UTC, as local_time and utc_time give them.
+## of UTC. Times are ordered as they pass, and those of one time by their offsets, so that equal
+## ones that DateTime gives have equal fields.
 export struct DateTime
   year: Int
   month: Int
@@ -45,6 +46,53 @@ export struct DateTime
   minute: Int
   second: Float
   offset: Int
+
+  ## The time in local time, as utc_offset tells it.
+  static local := (at: Float = time()) ->
+    offset := utc_offset(at)
+    calendar_time(at + offset.to_float(), offset)
+
+  ## The time in UTC.
+  static utc := (at: Float = time()) -> calendar_time(at, 0)
+
+  ## The time of the date and the time of day, `DateTime.of(2026, 12, 1, hour: 10, offset: 0)`, at
+  ## the offset, or in local time without one; nil for a date or a time of day that is none, or an
+  ## offset of a day or more. A second of 60, a leap second, is taken as the first of the next
+  ## minute. Of a local time that summer time's end makes twice, the first; of one that its start
+  ## skips, the time as many seconds later as it skips.
+  static of := (year: Int, month: Int, day: Int, clock: Clock) ->
+    { hour, minute, second, offset } := clock
+    shifted := shifted_seconds(year, month, day, hour, minute, second) else return nil
+    if given := offset
+      return nil if given.abs() >= SECONDS_PER_DAY
+      return calendar_time(shifted, given)
+    DateTime.local(local_seconds(shifted))
+
+  ## The time as ISO 8601 writes it, with its offset, or nil for other text or a time that is none.
+  ## Without an offset, the time is local, as `DateTime.of` takes it.
+  static parse := (text: String) ->
+    s := scan(text)
+    year := read_year(s) else return nil
+    return nil unless s.take('-')
+    month := read_digits(s, 2) else return nil
+    return nil unless s.take('-')
+    day := read_digits(s, 2) else return nil
+    unless s.take('T')
+      return s.done() then DateTime.of(year, month, day)
+    hour := read_digits(s, 2) else return nil
+    return nil unless s.take(':')
+    minute := read_digits(s, 2) else return nil
+    var second = 0.0
+    if s.take(':')
+      whole := read_digits(s, 2) else return nil
+      second = whole.to_float()
+      if s.take('.')
+        second += read_fraction(s) else return nil
+    if s.done()
+      return DateTime.of(year, month, day, { hour, minute, second, offset: nil })
+    offset := read_offset(s) else return nil
+    return nil unless s.done()
+    DateTime.of(year, month, day, { hour, minute, second, offset })
 
   ## The day of the week, 0 for Sunday to 6 for Saturday.
   # 1970-01-01 was a Thursday.
@@ -69,8 +117,20 @@ export struct DateTime
     month := modulo(months, 12) + 1
     DateTime(@..., year, month, day: min(@day, days_in_month(year, month)))
 
+  ## 00:00 of its date in local time, as `DateTime.of` takes it, whatever its own offset: with
+  ## add_day, `DateTime.local().add_day(1).start_of_day()` is the start of tomorrow.
+  start_of_day := -> DateTime.of(@year, @month, @day) else throw ValueError("no date: #{@}")
+
+  ## 00:00 of the first day of its month in local time, likewise.
+  start_of_month := -> DateTime.of(@year, @month, 1) else throw ValueError("no date: #{@}")
+
   ## The days of its month, 28 to 31.
   days_in_month := -> days_in_month(@year, @month)
+
+  ## Before or after the other as they pass, or as their offsets are if they are the same time.
+  compare := (other: DateTime) ->
+    by_time := @time().compare(other.time())
+    by_time != EQUAL then by_time else @offset.compare(other.offset)
 
   ## The time as ISO 8601 writes it, `2026-12-01T10:00:00.250+09:00`: the milliseconds only if
   ## not 0, `Z` for an offset of 0, and a year outside 0 to 9999 in six digits after its sign.
@@ -86,28 +146,24 @@ export struct DateTime
     clock := [two_digits(n) for n in [@hour, @minute, whole_second]].join(':')
     "#{date}T#{clock}#{fraction}#{offset_text(@offset)}"
 
-## The time in local time, as utc_offset tells it.
-export local_time := (at: Float = time()) ->
-  offset := utc_offset(at)
-  calendar_time(at + offset.to_float(), offset)
+## What a clock shows, which `DateTime.of` takes: the time of day, and the offset that the clock
+## is set to, nil for local time.
+export struct Clock
+  hour := 0
+  minute := 0
+  second := 0.0
+  offset: Int?
 
-## The time in UTC.
-export utc_time := (at: Float = time()) -> calendar_time(at, 0)
-
-## The seconds since the Unix epoch of a time in UTC, or nil for a date or a time of day that is
-## none. A second of 60, a leap second, is taken as the first of the next minute.
-export from_utc_time := (year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0) ->
+# The seconds since the epoch of the date and time of day taken as UTC, or nil for one that is none.
+shifted_seconds := (year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Float) ->
   return nil if month not in 1..=12 or day not in 1..=days_in_month(year, month)
   return nil if hour not in 0..24 or minute not in 0..60 or second not in 0.0..61.0
   seconds_of_date(year, month, day) + (hour * HOUR + minute * MINUTE).to_float() + second
 
-## The seconds since the Unix epoch of a time in local time, or nil as from_utc_time gives it. Of a
-## time that summer time's end makes twice, the first; of one that its start skips, the time as
-## many seconds later as it skips.
+# The seconds since the epoch of a time of local time, given as `shifted_seconds` takes it as UTC.
 # The offsets a day before and after hold on either side of a change, as zones change at most once
 # within a day but in rare history, as Samoa's skipped day.
-export from_local_time := (year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0) ->
-  as_utc := from_utc_time(year, month, day, hour, minute, second) else return nil
+local_seconds := (as_utc: Float) ->
   before := utc_offset(as_utc - SECONDS_PER_DAY.to_float())
   after := utc_offset(as_utc + SECONDS_PER_DAY.to_float())
   holds := (offset: Int) -> utc_offset(as_utc - offset.to_float()) == offset
@@ -115,46 +171,6 @@ export from_local_time := (year: Int, month: Int, day: Int, hour = 0, minute = 0
 
   # Of a skipped time, the offset before reads it as after the change.
   times.min() else as_utc - before.to_float()
-
-## The time of 00:00 in local time some days after the time, or before for a negative count:
-## `start_of_day(1)` is the start of tomorrow.
-export start_of_day := (days = 0, at: Float = time()) ->
-  date := local_time(at).add_day(days)
-  from_local_time(date.year, date.month, date.day)!
-
-## The time of 00:00 in local time on the first day of the month some months after the time's, or
-## before: `start_of_month(-1)` is the start of last month, and `start_of_month(1)` the end of this.
-export start_of_month := (months = 0, at: Float = time()) ->
-  date := local_time(at)
-  first := DateTime(date..., day: 1).add_month(months)
-  from_local_time(first.year, first.month, 1)!
-
-## The seconds since the Unix epoch of a time as ISO 8601 writes it, or nil for other text or a
-## time that is none. Without an offset, the time is local, as from_local_time takes it.
-export parse_time := (text: String) ->
-  s := scan(text)
-  year := read_year(s) else return nil
-  return nil unless s.take('-')
-  month := read_digits(s, 2) else return nil
-  return nil unless s.take('-')
-  day := read_digits(s, 2) else return nil
-  unless s.take('T')
-    return s.done() then from_local_time(year, month, day)
-  hour := read_digits(s, 2) else return nil
-  return nil unless s.take(':')
-  minute := read_digits(s, 2) else return nil
-  var second = 0.0
-  if s.take(':')
-    whole := read_digits(s, 2) else return nil
-    second = whole.to_float()
-    if s.take('.')
-      second += read_fraction(s) else return nil
-  if s.done()
-    return from_local_time(year, month, day, hour, minute, second)
-  offset := read_offset(s) else return nil
-  return nil unless s.done()
-  as_utc := from_utc_time(year, month, day, hour, minute, second) else return nil
-  as_utc - offset.to_float()
 
 # A year of four digits, or of six after its sign.
 read_year := (s: Scanner) ->

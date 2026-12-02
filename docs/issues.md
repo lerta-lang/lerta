@@ -14,3 +14,7 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 ## serve_files of a drive-relative root on Windows
 
 `serve_files('C:')` of `std/internal/http_files.lerta` serves the current directory of the drive at `/`, as `real_path` and `stat` take the root as it is, but `C:\a.txt` at `/a.txt`, as `below` joins the names after a `/`: with `outside_links`, a file from another directory than the root's; without it, 404 for each file. *Unverified.* Fix: resolve the root once as `serve_files` starts, or refuse a drive-relative one.
+
+## add_day and add_month keep the offset across summer time
+
+`add_day` and `add_month` of `DateTime` in `std/time.lerta` keep the offset, so that `DateTime.local()` in July, a day of New York's summer time, moved to January by `add_month(-6)` is written at `-04:00`, a time of day that New York's January does not have; `start_of_day` and `start_of_month` take the date in local time again, but the time of day is lost. Fix: decide whether a `DateTime` of local time keeps that it is local, so that these give the offset of the new date, or add a method that takes its date and time of day in local time again.
