@@ -87,7 +87,7 @@ print (await response.text())!
 
 - It stops listening and closes the connections that wait for their next request, before the whole of its request line has come.
 - It also closes those that read and drop what the client still sends after their last response, even if what one leaves unread resets it.
-- A request being served gets its response, with `connection: close`, and its connection ends then, as it ends after any response.
+- A request being served gets its response, with `Connection: close`, and its connection ends then, as it ends after any response.
 - It resolves once every connection has ended, as does a `close` of a closed server.
 
 #### Connections
@@ -144,6 +144,7 @@ These responses, and the 500 below, have an empty body.
 
 - The server writes `Content-Length` and `Connection` itself, in place of those the handler gives, but the `Content-Length` of a `Reader` body (below), and leaves out its `Transfer-Encoding`.
 - It writes `Date`, the time of the response in the form of RFC 9110, `Thu, 29 Oct 2026 08:00:00 GMT`, unless the handler gives one.
+- It writes the names of these fields as they are written here, and those of `Headers` as its `fields` hold them.
 - **A `Reader` body** of a length that the handler gives in a `Content-Length` is sent with it, as it comes, and the connection may go on after it. One that ends before the length, or goes on after it, is sent up to where it ends or to the length, and ends the connection then, as the client cannot tell where the next response starts. A `Content-Length` that is not a length, or given twice, is answered 500.
 - **A `Reader` body** without one has no `Content-Length`. It is sent with `Transfer-Encoding: chunked`, or to an HTTP/1.0 request as it is, ended by closing the connection.
   - What its reads give at once, without waiting, is joined, up to 64 KiB, into one chunk and one write, the last chunk with it once they give the end, so that a `Reader` of small pieces takes few writes.
@@ -204,6 +205,7 @@ server := serve(serve_files('public'), port: 8080)
 
 - Before it connects, it throws a `ValueError`, `not a method: <method>`, for a method that is not a token, and for fields that `Headers` would not take, put in `fields` directly.
 - The client writes `Host` and `Content-Length` itself, in place of those it is given in any case.
+- It writes the names of these, and of `Transfer-Encoding`, as they are written here, and those of `Headers` as its `fields` hold them.
 - It leaves out `Connection`, as connections are kept alive by default in HTTP/1.1, and `Transfer-Encoding`.
 - It writes a `Content-Length` for a body that is not empty, and for an empty one of `POST`, `PUT` and `PATCH`.
 - **A `Reader` body** is sent with `Transfer-Encoding: chunked`, its chunks joined as the server's are.

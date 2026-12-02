@@ -3,6 +3,7 @@
 # what it refuses.
 import fetch, Headers, Request, Response, serve from 'std:http'
 import Reader from 'std:io'
+import RawRequest, raw_server from './lib/raw_server'
 import assert_rejects, describe, run_tests, test from '../lib/test'
 
 # The status and the text of the body.
@@ -83,6 +84,25 @@ describe 'fetch', ->
     delete := await fetch("#{base}/delete", method: 'DELETE')
     assert await shown(delete) == "200 DELETE http://127.0.0.1:PORT/delete [] ''"
     await server.close()
+
+  # As curl, Go, Node.js and browsers write them; those of the Headers go in lower case, as kept.
+  test 'writes the names of its own fields capitalized', ->
+    var fields: String[]
+    server := raw_server((request: RawRequest) ->
+      fields = request.fields
+
+      # Before the raw server, which knows no chunks, reads those of a body as a request.
+      { text: "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n", close: true }
+    )
+    await fetch(server.url('/'))
+    assert fields == ["Host: 127.0.0.1:#{server.port}"]
+    headers := Headers()
+    headers.set 'X-Name', 'lerta'
+    await fetch(server.url('/'), headers: headers, method: 'POST', body: 'hi')
+    assert fields == ["Host: 127.0.0.1:#{server.port}", 'x-name: lerta', 'Content-Length: 2']
+    await fetch(server.url('/'), method: 'POST', body: Reader(-> nil))
+    assert fields == ["Host: 127.0.0.1:#{server.port}", 'Transfer-Encoding: chunked']
+    server.close()
 
   # As a server sends a Response whose body is a Reader, as it comes.
   test 'gives a response that a server can send on', ->

@@ -1,6 +1,6 @@
 # What a server hands to the handler and what it writes back: requests on one connection kept alive,
 # their method, URL, headers and body, read as text or a Binary or left unread; and what each
-# response holds, its head byte by byte, with its Date field written as `date: DATE`.
+# response holds, its head byte by byte, with its Date field written as `Date: DATE`.
 import fetch, Headers, Request, Response, serve from 'std:http'
 import connect_tcp, Socket from 'std:net'
 import masked_date, masked_dates from './lib/date'
@@ -26,7 +26,7 @@ read_response := (client: Socket) ->
     break if line.is_empty()
     lines.push masked_date(line)
     (name, value) := line.split_once(': ')!
-    length = value.parse_int()! if name == 'content-length'
+    length = value.parse_int()! if name.to_lower() == 'content-length'
   lines.push (await client.reader.read_exactly(length))!.text()! if length > 0
   lines
 
@@ -81,9 +81,9 @@ describe 'a server', ->
         [
           'HTTP/1.1 201 Created'
           'x-echo: lerta'
-          'date: DATE'
-          'content-length: 35'
-          'connection: keep-alive'
+          'Date: DATE'
+          'Content-Length: 35'
+          'Connection: keep-alive'
           'POST http://example.com/a?b=1 hello'
         ]
 
@@ -94,9 +94,9 @@ describe 'a server', ->
         [
           'HTTP/1.1 201 Created'
           'x-echo: none'
-          'date: DATE'
-          'content-length: 24'
-          'connection: close'
+          'Date: DATE'
+          'Content-Length: 24'
+          'Connection: close'
           'GET http://example.com/ '
         ]
     await server.close()
@@ -110,19 +110,19 @@ describe 'a server', ->
     )
     assert
       await read_response(client) ==
-        ['HTTP/1.1 200 OK', 'date: DATE', 'content-length: 7', 'connection: keep-alive', 'skipped']
+        ['HTTP/1.1 200 OK', 'Date: DATE', 'Content-Length: 7', 'Connection: keep-alive', 'skipped']
     assert
       await read_response(client) ==
-        ['HTTP/1.1 200 OK', 'date: DATE', 'content-length: 7', 'connection: keep-alive', 'skipped']
+        ['HTTP/1.1 200 OK', 'Date: DATE', 'Content-Length: 7', 'Connection: keep-alive', 'skipped']
     await client.write("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
     assert
       await read_response(client) ==
         [
           'HTTP/1.1 201 Created'
           'x-echo: none'
-          'date: DATE'
-          'content-length: 24'
-          'connection: close'
+          'Date: DATE'
+          'Content-Length: 24'
+          'Connection: close'
           'GET http://example.com/ '
         ]
     assert await client.reader.read_line() else 'end' == 'end'
@@ -145,12 +145,12 @@ describe 'a response', ->
     client := await connect_tcp('127.0.0.1', server.port)
     assert
       await head_of(client, "HEAD /head HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 200 OK', 'date: DATE', 'content-length: 15', 'connection: keep-alive', '']
+        ['HTTP/1.1 200 OK', 'Date: DATE', 'Content-Length: 15', 'Connection: keep-alive', '']
 
     # The next request on the connection reads cleanly, so nothing more was written.
     assert
       await head_of(client, "GET /empty HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 204 No Content', 'date: DATE', 'connection: keep-alive', '']
+        ['HTTP/1.1 204 No Content', 'Date: DATE', 'Connection: keep-alive', '']
     await server.close()
 
   test 'of 204 and 304 has no body', ->
@@ -158,16 +158,16 @@ describe 'a response', ->
     client := await connect_tcp('127.0.0.1', server.port)
     assert
       await head_of(client, "GET /empty HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 204 No Content', 'date: DATE', 'connection: keep-alive', '']
+        ['HTTP/1.1 204 No Content', 'Date: DATE', 'Connection: keep-alive', '']
     assert
       await head_of(client, "GET /same HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 304 Not Modified', 'date: DATE', 'connection: keep-alive', '']
+        ['HTTP/1.1 304 Not Modified', 'Date: DATE', 'Connection: keep-alive', '']
     assert
       await head_of(client, "GET /unchanged HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 304 Not Modified', 'date: DATE', 'connection: keep-alive', '']
+        ['HTTP/1.1 304 Not Modified', 'Date: DATE', 'Connection: keep-alive', '']
     assert
       await head_of(client, "HEAD /unchanged HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 304 Not Modified', 'date: DATE', 'connection: keep-alive', '']
+        ['HTTP/1.1 304 Not Modified', 'Date: DATE', 'Connection: keep-alive', '']
     await server.close()
 
   test 'of a status that has no reason phrase has none', ->
@@ -175,13 +175,13 @@ describe 'a response', ->
     client := await connect_tcp('127.0.0.1', server.port)
     assert
       await head_of(client, "GET /teapot HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 418 ', 'date: DATE', 'content-length: 3', 'connection: keep-alive', '']
+        ['HTTP/1.1 418 ', 'Date: DATE', 'Content-Length: 3', 'Connection: keep-alive', '']
     assert (await client.reader.read_exactly(3))!.text()! == 'tea'
 
     # The next request on the connection reads cleanly, so nothing more was written.
     assert
       await head_of(client, "GET /empty HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 204 No Content', 'date: DATE', 'connection: keep-alive', '']
+        ['HTTP/1.1 204 No Content', 'Date: DATE', 'Connection: keep-alive', '']
     await server.close()
 
   # In place of the handler's.
@@ -190,13 +190,13 @@ describe 'a response', ->
     client := await connect_tcp('127.0.0.1', server.port)
     assert
       await head_of(client, "GET /own HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 200 OK', 'date: DATE', 'content-length: 3', 'connection: keep-alive', '']
+        ['HTTP/1.1 200 OK', 'Date: DATE', 'Content-Length: 3', 'Connection: keep-alive', '']
     assert (await client.reader.read_exactly(3))!.text()! == 'own'
 
     # The next request on the connection reads cleanly, so nothing more was written.
     assert
       await head_of(client, "GET /empty HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 204 No Content', 'date: DATE', 'connection: keep-alive', '']
+        ['HTTP/1.1 204 No Content', 'Date: DATE', 'Connection: keep-alive', '']
     await server.close()
 
   # Set or pushed among the fields.
@@ -205,17 +205,17 @@ describe 'a response', ->
     client := await connect_tcp('127.0.0.1', server.port)
     assert
       await head_of(client, "GET /dated HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 200 OK', 'date: yesterday', 'content-length: 3', 'connection: keep-alive', '']
+        ['HTTP/1.1 200 OK', 'date: yesterday', 'Content-Length: 3', 'Connection: keep-alive', '']
     assert (await client.reader.read_exactly(3))!.text()! == 'old'
     assert
       await head_of(client, "GET /pushed HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 200 OK', 'Date: yesterday', 'content-length: 3', 'connection: keep-alive', '']
+        ['HTTP/1.1 200 OK', 'Date: yesterday', 'Content-Length: 3', 'Connection: keep-alive', '']
     assert (await client.reader.read_exactly(3))!.text()! == 'old'
 
     # The next request on the connection reads cleanly, so nothing more was written.
     assert
       await head_of(client, "GET /empty HTTP/1.1\r\nHost: a\r\n\r\n") ==
-        ['HTTP/1.1 204 No Content', 'date: DATE', 'connection: keep-alive', '']
+        ['HTTP/1.1 204 No Content', 'Date: DATE', 'Connection: keep-alive', '']
     await server.close()
 
 describe 'a server, of the URL it hands to the handler,', ->
@@ -227,7 +227,7 @@ describe 'a server, of the URL it hands to the handler,', ->
       "POST HTTP://b/abs HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nConnection: close\r\n\r\nab"
     assert
       await head_of(client, absolute) ==
-        ['HTTP/1.1 200 OK', 'date: DATE', 'content-length: 14', 'connection: close', '']
+        ['HTTP/1.1 200 OK', 'Date: DATE', 'Content-Length: 14', 'Connection: close', '']
     assert masked_dates((await client.reader.read_all()).text()!) == 'HTTP://b/abs 2'
     await server.close()
 
@@ -245,27 +245,27 @@ describe 'a server, of the URL it hands to the handler,', ->
       seen ==
         [
           'HTTP/1.1 200 OK'
-          'date: DATE'
-          'content-length: 14'
-          'connection: close'
+          'Date: DATE'
+          'Content-Length: 14'
+          'Connection: close'
           ''
           'http://b/old 0'
           'HTTP/1.1 200 OK'
-          'date: DATE'
-          'content-length: 28'
-          'connection: close'
+          'Date: DATE'
+          'Content-Length: 28'
+          'Connection: close'
           ''
           'http://127.0.0.1:PORT/old 0'
           'HTTP/1.1 200 OK'
-          'date: DATE'
-          'content-length: 14'
-          'connection: close'
+          'Date: DATE'
+          'Content-Length: 14'
+          'Connection: close'
           ''
           'http://b/old 0'
           'HTTP/1.1 200 OK'
-          'date: DATE'
-          'content-length: 24'
-          'connection: close'
+          'Date: DATE'
+          'Content-Length: 24'
+          'Connection: close'
           ''
           'http://[::1]:PORT/old 0'
         ]
