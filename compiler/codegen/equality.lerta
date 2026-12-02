@@ -11,7 +11,7 @@ import emit_own_equals, emit_own_hash, EQUAL, GREATER, LESS from './comparison_m
 import equals_symbol, has_nan_symbol, hash_symbol from './derived'
 import emit_float_word, emit_is_nan, emit_nan_panic from './float'
 import Generator from './generator'
-import emit_branch, IrBuilder, IrModule from './ir_builder'
+import emit_branch, IRBuilder, IRModule from './ir_builder'
 import ir_type from './lerta_ir'
 import call_runtime from './runtime_calls'
 import ORDERING, scalar_of, widened_to_word from './scalar'
@@ -31,7 +31,7 @@ export emit_hash_by_contents := (g: Generator, value: String, type: Type) ->
 
 # As emit_equals_by_contents, emitted by the builder, which may be another function's than the
 # generator's, whose module defines what the comparison calls.
-equals_in := (g: Generator, ir: IrBuilder, left: String, right: String, type: Type): String ->
+equals_in := (g: Generator, ir: IRBuilder, left: String, right: String, type: Type): String ->
   program := ir.program
   if equals_by_parts(program, type)
     function_type := FunctionType(params: [type, type], result: bool_type)
@@ -50,7 +50,7 @@ equals_in := (g: Generator, ir: IrBuilder, left: String, right: String, type: Ty
 # to itself at once (see equals_in), which also ends `s == s` for a value that holds itself through
 # one (see docs/reference/objects.md#equality-and-order).
 emit_collection_equals := (
-  g: Generator, ir: IrBuilder, left: String, right: String, type: ArrayType | MapType
+  g: Generator, ir: IRBuilder, left: String, right: String, type: ArrayType | MapType
 ) ->
   case type
     when ArrayType
@@ -63,7 +63,7 @@ emit_collection_equals := (
       call_runtime(ir, 'zeroext i1 @lerta_map_equals(ptr, ptr, ptr)', args)
 
 # As emit_hash_by_contents, emitted by the builder (see equals_in).
-hash_in := (g: Generator, ir: IrBuilder, value: String, type: Type): String ->
+hash_in := (g: Generator, ir: IRBuilder, value: String, type: Type): String ->
   program := ir.program
   if hashes_by_parts(program, type)
     function_type := FunctionType(params: [type], result: int_type)
@@ -94,7 +94,7 @@ export emit_has_nan := (g: Generator, value: String, type: Type) ->
   )
 
 # Two hashes combined into one, whose bits each of theirs changes.
-export emit_hash_combine := (ir: IrBuilder, left: String, right: String) ->
+export emit_hash_combine := (ir: IRBuilder, left: String, right: String) ->
   both := ir.assign("xor i64 #{left}, #{right}")
   call_runtime(ir, 'i64 @lerta_hash_word(i64)', "i64 #{both}")
 
@@ -112,10 +112,10 @@ item_hash_function := (g: Generator, type: Type) ->
   word_hash_function(g, type, 'item', from_item_word)
 
 word_equals_function := (
-  g: Generator, type: Type, word: String, from_word: (IrBuilder, String, Type) -> String
+  g: Generator, type: Type, word: String, from_word: (IRBuilder, String, Type) -> String
 ) ->
-  define := (name: String, defined: IrModule) ->
-    ir := IrBuilder(defined)
+  define := (name: String, defined: IRModule) ->
+    ir := IRBuilder(defined)
     left := from_word(ir, '%a', type)
     right := from_word(ir, '%b', type)
     ir.emit "ret i1 #{equals_in(g, ir, left, right, type)}"
@@ -123,17 +123,17 @@ word_equals_function := (
   g.ir.module.named("#{word} equals #{type_key(type)}", "@lerta.#{word}_equals", define)
 
 word_hash_function := (
-  g: Generator, type: Type, word: String, from_word: (IrBuilder, String, Type) -> String
+  g: Generator, type: Type, word: String, from_word: (IRBuilder, String, Type) -> String
 ) ->
-  define := (name: String, defined: IrModule) ->
-    ir := IrBuilder(defined)
+  define := (name: String, defined: IRModule) ->
+    ir := IRBuilder(defined)
     ir.emit "ret i64 #{hash_in(g, ir, from_word(ir, '%a', type), type)}"
     ir.finish "private i64 #{name}(i64 %a)"
   g.ir.module.named("#{word} hash #{type_key(type)}", "@lerta.#{word}_hash", define)
 
 # Whether two values of a type that is neither a reference nor optional are equal: as bits, but a
 # float's -0.0 equals 0.0.
-export emit_value_equals := (ir: IrBuilder, left: String, right: String, type: Type) ->
+export emit_value_equals := (ir: IRBuilder, left: String, right: String, type: Type) ->
   if is_float(type)
     emit_nan_panic ir, left, type
     emit_nan_panic ir, right, type
@@ -144,7 +144,7 @@ export emit_value_equals := (ir: IrBuilder, left: String, right: String, type: T
 is_value_type := (type: Type) ->
   scalar_of(type) != nil or is_one_of_kinds(type, ['String', 'Binary'])
 
-emit_value_hash := (ir: IrBuilder, value: String, type: Type) ->
+emit_value_hash := (ir: IRBuilder, value: String, type: Type) ->
   if is_one_of_kinds(type, ['String', 'Binary'])
     return call_runtime(ir, 'i64 @lerta_string_hash(ptr)', "ptr #{value}")
 
@@ -155,7 +155,7 @@ emit_value_hash := (ir: IrBuilder, value: String, type: Type) ->
   widened_to_word(ir, value, scalar_of(type)!)
 
 # The Ordering of two numbers of the type.
-export emit_number_compare := (ir: IrBuilder, left: String, right: String, type: Type) ->
+export emit_number_compare := (ir: IRBuilder, left: String, right: String, type: Type) ->
   signed := is_float(type) or is_signed(type)
   less := is_float(type) then 'fcmp olt' else "icmp #{signed then 'slt' else 'ult'}"
   operands := "#{ir_type(ir.program, type)} #{left}, #{right}"

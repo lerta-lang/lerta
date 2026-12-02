@@ -9,7 +9,7 @@ import item_functions from './equality'
 import Generator from './generator'
 import emit_float_word from './float'
 import emit_values, fixed from './heap_object'
-import emit_branch, IrBuilder from './ir_builder'
+import emit_branch, IRBuilder from './ir_builder'
 import emit_wrap, nil_constant from './optional'
 import
   define_kind, emit_end_unless, emit_give, emit_iter, IterKind, load_state
@@ -37,7 +37,7 @@ key_kind := (program: ProgramWide, key: Type) ->
     when is_identity_type(key) and not compares_by_contents(program, key) then OBJECT_KEYS
     else VALUE_KEYS
 
-key_word := (ir: IrBuilder, key: String, type: Type) ->
+key_word := (ir: IRBuilder, key: String, type: Type) ->
   if is_float(type)
     emit_float_word(ir, key, type)
   else
@@ -53,30 +53,30 @@ export emit_map_new := (g: Generator, type: MapType) ->
   args := "i32 #{kind}, i32 #{emit_item_kind(ir, type.value)}, ptr #{hash}, ptr #{equals}"
   call_runtime(ir, 'ptr @lerta_map_create(i32, i32, ptr, ptr)', args)
 
-export emit_map_length := (ir: IrBuilder, map: String) ->
+export emit_map_length := (ir: IRBuilder, map: String) ->
   call_runtime(ir, 'i64 @lerta_map_length(ptr)', "ptr #{map}")
 
 # The place of the key's value in the map, which is read and written there as the value's type, as
 # an array's items are, or null for a key that the map does not hold.
-export emit_find := (ir: IrBuilder, map: String, key: String, type: MapType) ->
+export emit_find := (ir: IRBuilder, map: String, key: String, type: MapType) ->
   with_key(ir, key, type, false, (word) ->
     call_runtime(ir, 'ptr @lerta_map_find(ptr, i64)', "ptr #{map}, i64 #{word}")
   )
 
 # The result of `use` of the word of the key, which the map keeps if `may_keep`.
-with_key := (ir: IrBuilder, key: String, type: MapType, may_keep: Bool, use: (String) -> String) ->
+with_key := (ir: IRBuilder, key: String, type: MapType, may_keep: Bool, use: (String) -> String) ->
   with_key_word(ir, key, type.key, may_keep, (each) -> key_word(ir, each, type.key), use)
 
 # The place of the key's value, with zeros for a key that the map then holds, retained; the caller
 # writes the value there, retained.
-export emit_place := (ir: IrBuilder, map: String, key: String, type: MapType) ->
+export emit_place := (ir: IRBuilder, map: String, key: String, type: MapType) ->
   with_key(ir, key, type, true, (word) ->
     call_runtime(ir, 'ptr @lerta_map_place(ptr, i64)', "ptr #{map}, i64 #{word}")
   )
 
 # The value as a V?, owned. A missing key reads as zeros, which are nil of an optional V, so that
 # it reads as a nil value does, but for an opaque V (see OptionalType), whose own nil is apart.
-export emit_map_get := (ir: IrBuilder, map: String, key: String, type: MapType) ->
+export emit_map_get := (ir: IRBuilder, map: String, key: String, type: MapType) ->
   place := emit_find(ir, map, key, type)
   found := ir.is_not_null(place)
   value := emit_held_at(ir, place, found, type)
@@ -92,7 +92,7 @@ export emit_map_get := (ir: IrBuilder, map: String, key: String, type: MapType) 
 
 # The value at the place that emit_find gave, owned, where `found` tells that it gave one; zeros
 # elsewhere.
-export emit_held_at := (ir: IrBuilder, place: String, found: String, type: MapType) ->
+export emit_held_at := (ir: IRBuilder, place: String, found: String, type: MapType) ->
   read := ->
     held := emit_load_item(ir, place, type.value)
     emit_retain_value ir, held, type.value
@@ -101,45 +101,45 @@ export emit_held_at := (ir: IrBuilder, place: String, found: String, type: MapTy
 
 # The map retains the key and the value, which stay owned by the caller. The new value is retained
 # before the old one is released, in case they are the same object.
-export emit_map_set := (ir: IrBuilder, map: String, key: String, value: String, type: MapType) ->
+export emit_map_set := (ir: IRBuilder, map: String, key: String, value: String, type: MapType) ->
   emit_set_at ir, emit_place(ir, map, key, type), value, type
 
 # Writes the value, retained, at the place of a key's value, releasing the one there.
-export emit_set_at := (ir: IrBuilder, place: String, value: String, type: MapType) ->
+export emit_set_at := (ir: IRBuilder, place: String, value: String, type: MapType) ->
   emit_replace_item ir, place, value, type.value
 
 # The builtin methods of maps and sets (see codegen builtins), of borrowed arguments.
 # Whether the key was there.
-export emit_map_remove := (ir: IrBuilder, map: String, key: String, type: MapType) ->
+export emit_map_remove := (ir: IRBuilder, map: String, key: String, type: MapType) ->
   with_key(ir, key, type, false, (word) ->
     call_runtime(ir, 'i1 @lerta_map_remove(ptr, i64)', "ptr #{map}, i64 #{word}")
   )
 
-export emit_map_keys := (ir: IrBuilder, map: String, type: MapType) ->
+export emit_map_keys := (ir: IRBuilder, map: String, type: MapType) ->
   emit_cursor_iter(ir, map, type, true)
 
-export emit_map_iter := (ir: IrBuilder, map: String, type: MapType) ->
+export emit_map_iter := (ir: IRBuilder, map: String, type: MapType) ->
   emit_cursor_iter(ir, map, type, false)
 
 # A set is a map whose values take no bytes, which the place of an item holds.
-export emit_set_contains := (ir: IrBuilder, set: String, item: String, type: MapType) ->
+export emit_set_contains := (ir: IRBuilder, set: String, item: String, type: MapType) ->
   ir.is_not_null(emit_find(ir, set, item, type))
 
 # Whether the item is new to the set, which it then holds: whether the write made the set longer,
 # which takes one lookup of the item.
-export emit_set_add := (ir: IrBuilder, set: String, item: String, type: MapType) ->
+export emit_set_add := (ir: IRBuilder, set: String, item: String, type: MapType) ->
   before := emit_map_length(ir, set)
   emit_place ir, set, item, type
   ir.assign("icmp ne i64 #{before}, #{emit_map_length(ir, set)}")
 
-export emit_set_iter := (ir: IrBuilder, set: String, type: MapType) ->
+export emit_set_iter := (ir: IRBuilder, set: String, type: MapType) ->
   emit_cursor_iter(ir, set, type, true)
 
 # The entries of a borrowed map, which the Iter traverses by a cursor (LertaMapCursor in
 # runtime/lerta.h): the keys alone, as a set gives its items, or as tuples of a key and a value.
-emit_cursor_iter := (ir: IrBuilder, map: String, type: MapType, keys_only: Bool) ->
+emit_cursor_iter := (ir: IRBuilder, map: String, type: MapType, keys_only: Bool) ->
   item := keys_only then type.key else TupleType([type.key, type.value])
-  next := (body: IrBuilder, kind: IterKind) ->
+  next := (body: IRBuilder, kind: IterKind) ->
     cursor := load_state(body, kind, 0)
     more := call_runtime(body, 'i1 @lerta_map_cursor_has_next(ptr)', "ptr #{cursor}")
     emit_end_unless body, kind, more

@@ -1,7 +1,7 @@
 # Bodies that suspend, as LLVM coroutines (see docs/internals/iteration.md#functions-that-yield).
 import release_held from './exceptions'
 import Coroutine, Generator from './generator'
-import IrBuilder, IrModule from './ir_builder'
+import IRBuilder, IRModule from './ir_builder'
 import call_runtime, call_void_runtime from './runtime_calls'
 
 # The function `symbol`, of the parameters, as in `i64 %p0`, whose body `generate_body` generates
@@ -21,17 +21,17 @@ export generate_coroutine := (
 # The function `symbol`, of the linkage and the parameters, which makes a handle with
 # `make_handle`, runs the body `body_symbol` with it first and returns it.
 export emit_ramp := (
-  module: IrModule, linkage: String, symbol: String, body_symbol: String, params: String[],
-  make_handle: (IrBuilder) -> String
+  module: IRModule, linkage: String, symbol: String, body_symbol: String, params: String[],
+  make_handle: (IRBuilder) -> String
 ) ->
-  ir := IrBuilder(module)
+  ir := IRBuilder(module)
   handle := make_handle(ir)
   ir.emit "call void #{body_symbol}(#{["ptr #{handle}", params...].join(', ')})"
   ir.emit "ret ptr #{handle}"
   ir.finish "#{linkage}ptr #{symbol}(#{params.join(', ')})"
 
 # Makes the coroutine's frame.
-start_coroutine := (ir: IrBuilder) ->
+start_coroutine := (ir: IRBuilder) ->
   no_promise := 'i32 0, ptr null, ptr null, ptr null'
   id := call_runtime(ir, 'token @llvm.coro.id(i32, ptr, ptr, ptr)', no_promise)
   size := call_runtime(ir, 'i64 @llvm.coro.size.i64()', '')
@@ -59,13 +59,13 @@ export emit_final_suspension := (g: Generator) ->
 # Goes on by the state that a suspension gives: at `resumed` where the body is resumed, at
 # `destroyed` where it is destroyed, and back to the caller while it is suspended.
 emit_suspend_switch := (
-  ir: IrBuilder, state: String, coroutine: Coroutine, resumed: String, destroyed: String
+  ir: IRBuilder, state: String, coroutine: Coroutine, resumed: String, destroyed: String
 ) ->
   cases := "i8 0, label %#{resumed} i8 1, label %#{destroyed}"
   ir.emit "switch i8 #{state}, label %#{coroutine.suspended_label} [ #{cases} ]"
 
 # Frees the frame, and gives control back to the caller, or to whatever resumed the body.
-finish_coroutine := (ir: IrBuilder, coroutine: Coroutine) ->
+finish_coroutine := (ir: IRBuilder, coroutine: Coroutine) ->
   { id, handle, free_label, suspended_label } := coroutine
   ir.start_block free_label
   memory := call_runtime(ir, 'ptr @llvm.coro.free(token, ptr)', "token #{id}, ptr #{handle}")
@@ -81,7 +81,7 @@ finish_coroutine := (ir: IrBuilder, coroutine: Coroutine) ->
     call_runtime ir, signature, args
   ir.emit 'ret void'
 
-emit_suspend_call := (ir: IrBuilder, is_final: Bool) ->
+emit_suspend_call := (ir: IRBuilder, is_final: Bool) ->
   call_runtime(ir, 'i8 @llvm.coro.suspend(token, i1)', "token none, i1 #{is_final}")
 
 # Suspends the body until it is resumed. If it is destroyed instead, it releases what it holds and

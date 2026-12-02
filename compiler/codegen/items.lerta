@@ -6,7 +6,7 @@
 import ProgramWide from '../checker/shared'
 import is_value_type from '../checker/value_layout'
 import item_tag from './alias_tags'
-import IrBuilder from './ir_builder'
+import IRBuilder from './ir_builder'
 import emit_box, emit_stack_box, emit_unbox from './boxes'
 import
   emit_release, emit_release_value, emit_retain_value, ir_type, is_nil_by_null, ownership,
@@ -83,7 +83,7 @@ export narrow_item_kind := (type: Type) ->
 # The value of LertaItemKind that holds values of the type. A value's places of references depend on
 # the size of a pointer, which the IR does not, so they are computed by instructions, which LLVM
 # folds for the target.
-export emit_item_kind := (ir: IrBuilder, type: Type) ->
+export emit_item_kind := (ir: IRBuilder, type: Type) ->
   program := ir.program
   case item_form(program, type)
     when NONE then "#{NO_ITEMS}"
@@ -94,7 +94,7 @@ export emit_item_kind := (ir: IrBuilder, type: Type) ->
     when OPTIONAL then "#{MASKED_ITEMS | WIDE_ITEMS}"
     when VALUE then emit_value_item_kind(ir, type)
 
-emit_value_item_kind := (ir: IrBuilder, type: Type) ->
+emit_value_item_kind := (ir: IRBuilder, type: Type) ->
   program := ir.program
   kind := MASKED_ITEMS | (is_wide_value(program, type) then WIDE_ITEMS else 0)
   value_type := ir_type(program, type)
@@ -135,13 +135,13 @@ export item_room_type := (program: ProgramWide, type: Type) ->
     else item_ir_type(program, type)
 
 # The value as a word.
-export to_item := (ir: IrBuilder, operand: String, type: Type) ->
+export to_item := (ir: IRBuilder, operand: String, type: Type) ->
   scalar := scalar_of(type) else return ir.assign("ptrtoint ptr #{operand} to i64")
   widened_to_word(ir, operand, scalar)
 
 # The value of a word, or of the address of an item that the runtime gives as its word, as it may be
 # wider than one; the box itself of a boxed item.
-from_item := (ir: IrBuilder, item: String, type: Type) ->
+from_item := (ir: IRBuilder, item: String, type: Type) ->
   form := item_form(ir.program, type)
   if form in [OPTIONAL, VALUE]
     pointer := ir.assign("inttoptr i64 #{item} to ptr")
@@ -152,13 +152,13 @@ from_item := (ir: IrBuilder, item: String, type: Type) ->
 # The value of an item's word as the runtime gives it to the functions that compare and hash items
 # (see lerta_item_word), borrowed as the item is: its address, read through, but an integer item's
 # word.
-export from_item_word := (ir: IrBuilder, word: String, type: Type) ->
+export from_item_word := (ir: IRBuilder, word: String, type: Type) ->
   if item_form(ir.program, type) == NARROW
     return from_item(ir, word, type)
   emit_load_item(ir, ir.assign("inttoptr i64 #{word} to ptr"), type)
 
 # The item that holds the value, owned, which it takes over.
-to_held_item := (ir: IrBuilder, operand: String, type: Type) ->
+to_held_item := (ir: IRBuilder, operand: String, type: Type) ->
   case item_form(ir.program, type)
     when BOXED then to_item(ir, emit_box(ir, operand, type), type)
     when NARROW
@@ -167,7 +167,7 @@ to_held_item := (ir: IrBuilder, operand: String, type: Type) ->
     else to_item(ir, operand, type)
 
 # The value of an item as it is held, borrowed as the item is.
-from_held_item := (ir: IrBuilder, item: String, type: Type) ->
+from_held_item := (ir: IRBuilder, item: String, type: Type) ->
   case item_form(ir.program, type)
     when BOXED then emit_unbox(ir, from_item(ir, item, type), type)
     when NARROW
@@ -176,29 +176,29 @@ from_held_item := (ir: IrBuilder, item: String, type: Type) ->
     else from_item(ir, item, type)
 
 # Room for an item of the type, which the runtime writes.
-export emit_item_slot := (ir: IrBuilder, type: Type) -> ir.alloca(item_room_type(ir.program, type))
+export emit_item_slot := (ir: IRBuilder, type: Type) -> ir.alloca(item_room_type(ir.program, type))
 
-load_held := (ir: IrBuilder, pointer: String, type: Type) ->
+load_held := (ir: IRBuilder, pointer: String, type: Type) ->
   ir.load(item_ir_type(ir.program, type), pointer, item_tag(ir))
 
 # The value of the item at the pointer, borrowed as the item is.
-export emit_load_item := (ir: IrBuilder, pointer: String, type: Type) ->
+export emit_load_item := (ir: IRBuilder, pointer: String, type: Type) ->
   from_held_item(ir, load_held(ir, pointer, type), type)
 
 # The value of the item at the pointer, which the caller owns, owned: taken out of its box, if it
 # has one, which is released.
-export emit_take_item := (ir: IrBuilder, pointer: String, type: Type) ->
+export emit_take_item := (ir: IRBuilder, pointer: String, type: Type) ->
   if item_form(ir.program, type) == BOXED
     emit_taken(ir, load_held(ir, pointer, type), type)
   else
     emit_load_item(ir, pointer, type)
 
-export emit_store_item := (ir: IrBuilder, address: String, value: String, type: Type) ->
+export emit_store_item := (ir: IRBuilder, address: String, value: String, type: Type) ->
   held := to_held_item(ir, value, type)
   ir.store item_ir_type(ir.program, type), held, address, item_tag(ir)
 
 # Writes the value, retained, as the item at the address, releasing the one there.
-export emit_replace_item := (ir: IrBuilder, address: String, value: String, type: Type) ->
+export emit_replace_item := (ir: IRBuilder, address: String, value: String, type: Type) ->
   emit_retain_value ir, value, type
   old := load_held(ir, address, type)
   emit_store_item ir, address, value, type
@@ -209,7 +209,7 @@ export emit_replace_item := (ir: IrBuilder, address: String, value: String, type
 
 # Gives `use` room that holds the value as an item, which the runtime copies, retaining what each
 # copy holds; the caller still owns the value. A box made for it is released after.
-export with_item_slot := (ir: IrBuilder, value: String, type: Type, use: (String) -> String) ->
+export with_item_slot := (ir: IRBuilder, value: String, type: Type, use: (String) -> String) ->
   slot := emit_item_slot(ir, type)
   boxed := item_form(ir.program, type) == BOXED
   if boxed
@@ -224,13 +224,13 @@ export with_item_slot := (ir: IrBuilder, value: String, type: Type, use: (String
 is_boxed_key := (program: ProgramWide, type: Type) -> is_value_type(program, inner_of(type))
 
 # The value of a word, a key, borrowed as it is: that in the box of a value.
-export from_key := (ir: IrBuilder, word: String, type: Type) ->
+export from_key := (ir: IRBuilder, word: String, type: Type) ->
   unless is_boxed_key(ir.program, type)
     return from_item(ir, word, type)
   emit_unbox(ir, ir.assign("inttoptr i64 #{word} to ptr"), type)
 
 # The value of a word, a key, owned, of which the caller owns the box of a value.
-export emit_taken := (ir: IrBuilder, word: String, type: Type) ->
+export emit_taken := (ir: IRBuilder, word: String, type: Type) ->
   value := from_key(ir, word, type)
   if is_boxed_key(ir.program, type)
     emit_retain_value ir, value, type
@@ -240,7 +240,7 @@ export emit_taken := (ir: IrBuilder, word: String, type: Type) ->
 # The word of a key, borrowed, given to `use`: that of a box of a value, made for it, on the heap
 # if the runtime may keep it, and otherwise on the stack (see emit_stack_box).
 export with_key_word := (
-  ir: IrBuilder, key: String, type: Type, may_keep: Bool, word_of: (String) -> String,
+  ir: IRBuilder, key: String, type: Type, may_keep: Bool, word_of: (String) -> String,
   use: (String) -> String
 ) ->
   return use(word_of(key)) unless is_boxed_key(ir.program, type)

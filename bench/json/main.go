@@ -14,7 +14,7 @@ const (
 	parses  = 5
 )
 
-type Json interface{}
+type JSON interface{}
 
 // MINSTD, whose products fit in the integers of every language compared.
 var seed = 1
@@ -66,7 +66,7 @@ func (p *Parser) skipByte() {
 	p.skipSpaces()
 }
 
-func (p *Parser) parseValue() Json {
+func (p *Parser) parseValue() JSON {
 	switch p.bytes[p.position] {
 	case '[':
 		return p.parseArray()
@@ -83,15 +83,15 @@ func (p *Parser) parseValue() Json {
 	}
 }
 
-func (p *Parser) parseWord(length int, value bool) Json {
+func (p *Parser) parseWord(length int, value bool) JSON {
 	p.position += length
 	p.skipSpaces()
 	return value
 }
 
-func (p *Parser) parseArray() Json {
+func (p *Parser) parseArray() JSON {
 	p.skipByte()
-	var items []Json
+	var items []JSON
 	if p.bytes[p.position] != ']' {
 		items = append(items, p.parseValue())
 		for p.bytes[p.position] == ',' {
@@ -103,9 +103,9 @@ func (p *Parser) parseArray() Json {
 	return items
 }
 
-func (p *Parser) parseObject() Json {
+func (p *Parser) parseObject() JSON {
 	p.skipByte()
-	fields := map[string]Json{}
+	fields := map[string]JSON{}
 	if p.bytes[p.position] != '}' {
 		p.parseField(fields)
 		for p.bytes[p.position] == ',' {
@@ -117,7 +117,7 @@ func (p *Parser) parseObject() Json {
 	return fields
 }
 
-func (p *Parser) parseField(fields map[string]Json) {
+func (p *Parser) parseField(fields map[string]JSON) {
 	key := p.parseString()
 	p.skipByte()
 	fields[key] = p.parseValue()
@@ -135,7 +135,7 @@ func (p *Parser) parseString() string {
 	return text
 }
 
-func (p *Parser) parseInt() Json {
+func (p *Parser) parseInt() JSON {
 	value := 0
 	for p.bytes[p.position] >= '0' && p.bytes[p.position] <= '9' {
 		value = value*10 + int(p.bytes[p.position]-'0')
@@ -146,7 +146,7 @@ func (p *Parser) parseInt() Json {
 }
 
 // The integers, the lengths of the strings, the true booleans and the items and fields, added up.
-func sum(value Json) int {
+func sum(value JSON) int {
 	switch value := value.(type) {
 	case int:
 		return value
@@ -157,13 +157,13 @@ func sum(value Json) int {
 			return 1
 		}
 		return 0
-	case []Json:
+	case []JSON:
 		total := len(value)
 		for _, item := range value {
 			total += sum(item)
 		}
 		return total
-	case map[string]Json:
+	case map[string]JSON:
 		total := len(value)
 		for _, field := range value {
 			total += sum(field)

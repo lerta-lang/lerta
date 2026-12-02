@@ -1,27 +1,27 @@
 # Enums in the generated code (see EnumType).
-import IrBuilder, IrModule from './ir_builder'
+import IRBuilder, IRModule from './ir_builder'
 import ir_type, string_constant from './lerta_ir'
 import emit_wrap, nil_constant from './optional'
 import call_runtime from './runtime_calls'
 import EnumMember, EnumType, optional_type from '../types'
 
 # The member's text, an immortal String, read from the enum's member texts.
-export emit_member_name := (ir: IrBuilder, value: String, type: EnumType) ->
+export emit_member_name := (ir: IRBuilder, value: String, type: EnumType) ->
   emit_text_at(ir, value, type, member_texts(ir, type))
 
 # The member as it is declared, an immortal String: its name, or the literal that gives its text,
 # `'('`.
-export emit_member_literal := (ir: IrBuilder, value: String, type: EnumType) ->
+export emit_member_literal := (ir: IRBuilder, value: String, type: EnumType) ->
   emit_text_at(ir, value, type, member_literals(ir, type))
 
-emit_text_at := (ir: IrBuilder, value: String, type: EnumType, texts: String) ->
+emit_text_at := (ir: IRBuilder, value: String, type: EnumType, texts: String) ->
   array_type := member_texts_type(type)
   place := ir.assign("zext #{ir_type(ir.program, type)} #{value} to i64")
   pointer := ir.assign("getelementptr #{array_type}, ptr #{texts}, i64 0, i64 #{place}")
   ir.load('ptr', pointer)
 
 # `parse<E>(text)` of std:enums: the member whose text is the String, or nil.
-export emit_parse := (ir: IrBuilder, text: String, type: EnumType) ->
+export emit_parse := (ir: IRBuilder, text: String, type: EnumType) ->
   texts := member_texts(ir, type)
   args := "ptr #{texts}, i64 #{type.members.length}, ptr #{text}"
   index := call_runtime(ir, 'i64 @lerta_enum_parse(ptr, i64, ptr)', args)
@@ -34,7 +34,7 @@ export emit_parse := (ir: IrBuilder, text: String, type: EnumType) ->
 
 # std's `platform` in a build for no target, which reads the system where the code runs: the member
 # whose text is the system's name.
-export emit_platform_member := (ir: IrBuilder, type: EnumType) ->
+export emit_platform_member := (ir: IRBuilder, type: EnumType) ->
   args := "ptr #{member_texts(ir, type)}, i64 #{type.members.length}"
   place := call_runtime(ir, 'i64 @lerta_platform_member(ptr, i64)', args)
   ir.assign("trunc i64 #{place} to #{ir_type(ir.program, type)}")
@@ -42,16 +42,16 @@ export emit_platform_member := (ir: IrBuilder, type: EnumType) ->
 member_texts_type := (type: EnumType) -> "[#{type.members.length} x ptr]"
 
 # Constant arrays of the members' texts and of the members as declared, in their order.
-member_texts := (ir: IrBuilder, type: EnumType) ->
+member_texts := (ir: IRBuilder, type: EnumType) ->
   text_table(ir, type, 'enum_names', EnumMember.text)
 
-member_literals := (ir: IrBuilder, type: EnumType) ->
+member_literals := (ir: IRBuilder, type: EnumType) ->
   literal_of := (member: EnumMember) ->
     member.is_name then member.text else member.text.to_literal()
   text_table(ir, type, 'enum_literals', literal_of)
 
-text_table := (ir: IrBuilder, type: EnumType, kind: String, text_of: (EnumMember) -> String) ->
-  define := (name: String, module: IrModule) ->
+text_table := (ir: IRBuilder, type: EnumType, kind: String, text_of: (EnumMember) -> String) ->
+  define := (name: String, module: IRModule) ->
     texts := ["ptr #{string_constant(ir, text_of(member))}" for member in type.members]
     value := "[#{texts.join(', ')}]"
     module.define_global name, "private unnamed_addr constant #{member_texts_type(type)} #{value}"

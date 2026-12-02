@@ -32,7 +32,7 @@ An inner loop that indexes an array that a top-level value holds, as `bodies[j]`
 
 ### Optional reads
 
-A loop that reads a `Binary` through `get` and `?.`, `end += 1 while bytes.get(end)?.is_digit()`, should cost what one written with the check, `end < bytes.length and bytes[end].is_digit()`, does. In std:json's `JsonReader`, which reads digits and spaces so, decoding 20,000 objects with spaces between their parts ran 4% more instructions than with the check, which the loops had before.
+A loop that reads a `Binary` through `get` and `?.`, `end += 1 while bytes.get(end)?.is_digit()`, should cost what one written with the check, `end < bytes.length and bytes[end].is_digit()`, does. In std:json's `JSONReader`, which reads digits and spaces so, decoding 20,000 objects with spaces between their parts ran 4% more instructions than with the check, which the loops had before.
 
 ## Discarded values
 

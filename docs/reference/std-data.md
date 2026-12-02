@@ -12,7 +12,7 @@ JSON, the encoding and decoding that it is built on, and the members of enums. T
 | `decode<T: Codable, D: Decoder>(decoder: D): T` | The value of type `T` that the decoder reads, `T` written, as `decode<Config>(reader)`. |
 | `KIND_BOOL`, `KIND_NUMBER`, `KIND_TEXT`, `KIND_RECORD`, `KIND_OTHER` | The kinds that a `Decoder`'s `peek_kind` gives (below). |
 
-- A format is a class or struct with the members of `Encoder` or `Decoder`, as std:json's own `JsonWriter` and `JsonReader`; a union of such types is not one. The code that the compiler generates for each type calls its methods directly, with no interface value between.
+- A format is a class or struct with the members of `Encoder` or `Decoder`, as std:json's own `JSONWriter` and `JSONReader`; a union of such types is not one. The code that the compiler generates for each type calls its methods directly, with no interface value between.
 
 ### Codable
 
@@ -21,7 +21,7 @@ JSON, the encoding and decoding that it is built on, and the members of enums. T
 - It has no members: the types that satisfy it are those of data, which the compiler tells by their parts, and it generates the code that converts each, so no type declares anything for it. It is the only interface without members.
 - A type with a part that is not data does not satisfy it: a function, a `Promise`, an `Iter`, an interface or a `weak` field.
 - Nor does a class or struct with a [private](objects.md#private-members) field: it is the state of the type's methods, not data, which decoding would set as it is written. As with an interface, this holds in the type's own module too, since the code that converts it, as std:json's, is in another.
-- That is an error at the call, which names the path of the part, as JsonError's messages write it, with `$[]` for an item of an array or a set, `$.*` for a value of a map of `String` keys, and `$[][0]` and `$[][1]` for a key and a value of another map: `Request does not satisfy Codable: $.handler is of type (Int) -> Int, which is not data`.
+- That is an error at the call, which names the path of the part, as JSONError's messages write it, with `$[]` for an item of an array or a set, `$.*` for a value of a map of `String` keys, and `$[][0]` and `$[][1]` for a key and a value of another map: `Request does not satisfy Codable: $.handler is of type (Int) -> Int, which is not data`.
 - So far, neither does a union that std:json's [unions](#types) leave out.
 
 ### Encoder
@@ -72,18 +72,18 @@ xs := decode_json<Int[]>(text)
 
 | Name | |
 |---|---|
-| `encode_json<T: Codable>(value: T, keys: JsonKeys = JsonKeys.AS_WRITTEN): String` | The value as JSON, with no whitespace, a value of any [Codable](#codable) type. |
-| `decode_json<T: Codable>(text: String, keys: JsonKeys = JsonKeys.AS_WRITTEN): T` | The value of type `T` that the text holds, with whitespace around its parts and nothing but whitespace after it. Throws a `JsonError` for text that is not JSON, does not fit `T` or nests arrays and objects more than 128 deep. |
-| `JsonKeys` | How the keys of the fields of objects are written (below). |
-| `JsonError` | The error of `decode_json`, and of `encode_json` for a value that holds itself or that camel case cannot write (below), a struct of a `message`. |
+| `encode_json<T: Codable>(value: T, keys: JSONKeys = JSONKeys.AS_WRITTEN): String` | The value as JSON, with no whitespace, a value of any [Codable](#codable) type. |
+| `decode_json<T: Codable>(text: String, keys: JSONKeys = JSONKeys.AS_WRITTEN): T` | The value of type `T` that the text holds, with whitespace around its parts and nothing but whitespace after it. Throws a `JSONError` for text that is not JSON, does not fit `T` or nests arrays and objects more than 128 deep. |
+| `JSONKeys` | How the keys of the fields of objects are written (below). |
+| `JSONError` | The error of `decode_json`, and of `encode_json` for a value that holds itself or that camel case cannot write (below), a struct of a `message`. |
 
-### JsonKeys
+### JSONKeys
 
 - `AS_WRITTEN`: the fields' names.
 - `CAMEL_CASE`: each `_` between another character and a lowercase ASCII letter left out, and the letter in uppercase, as `textDocument` for `text_document`, for formats such as the LSP's.
   - A leading `_`, one after another, and one before anything else, stay.
 - The `String` keys of maps, which are data, stay as they are; keys of other types are written as any other value.
-- `encode_json` throws a `JsonError` for an object with two fields that camel case writes as one key, as `ab_c` and `abC`, which would give it two values of the key: `$.pair: two fields of the key "abC"`. `decode_json` reads the key into the first of them.
+- `encode_json` throws a `JSONError` for an object with two fields that camel case writes as one key, as `ab_c` and `abC`, which would give it two values of the key: `$.pair: two fields of the key "abC"`. `decode_json` reads the key into the first of them.
 
 ### Types
 
@@ -101,7 +101,7 @@ xs := decode_json<Int[]>(text)
 | `Set<T>` | An array of its items, in their order; `decode_json` takes no item twice: `$[2]: the same as one before`. |
 | `Map<String, V>` | An object, of the entries in their order. |
 | `Map<K, V>` of other keys | An array of the entries in their order, each an array of its key and its value: `[[1,"one"]]`; `decode_json` takes no key twice. |
-| classes, structs, anonymous structs | An object, of a key for each field, as `JsonKeys` writes its name, in the order of the fields (below). |
+| classes, structs, anonymous structs | An object, of a key for each field, as `JSONKeys` writes its name, in the order of the fields (below). |
 | enums | The member's text, as `to_string` gives it, as a string. |
 | unions | The member, as it is written alone (below). |
 
@@ -114,13 +114,13 @@ xs := decode_json<Int[]>(text)
   - Nor does a union with an array, a set, a map, a tuple or an anonymous struct as a member, so far.
   - A value of no member's kind is an error: `$.id: expected Int | String, found an array`.
 
-### JsonError
+### JSONError
 
 - Its message gives the path to the value it is about: `$` for the whole value, `[i]` for an item of an array and `.name` for the value of a key.
 - Then what was expected and found: `$.items[1]: expected an Int, found 2.5`.
 - For an object: `$.position: missing the key "line"` and `$.kind: the key "kind" twice`. For an enum: `$.color: expected a member of Color, found "BLUE"`.
 - What is found is written as one of: a number as it is written, `null`, `true`, `false`, `a string`, `an array`, `an object`, `a number that is not JSON`, a character in quotes, or `the end of the text`.
 - A string that does not end, an escape that is not JSON, a lone surrogate and a control character in a string give messages of their own.
-- **Cycles.** `encode_json` throws a `JsonError` for a value that holds itself, through any of its parts, naming the path to where it does and the path it comes back to: `$.children[0].parent: a cycle back to $`.
+- **Cycles.** `encode_json` throws a `JSONError` for a value that holds itself, through any of its parts, naming the path to where it does and the path it comes back to: `$.children[0].parent: a cycle back to $`.
   - An object reached twice otherwise is written twice.
   - Only the classes and structs whose types can hold themselves are looked for.

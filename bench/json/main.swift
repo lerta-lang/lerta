@@ -5,12 +5,12 @@
 let objects = 200000
 let parses = 5
 
-indirect enum Json {
+indirect enum JSON {
   case int(Int)
   case string(String)
   case bool(Bool)
-  case array([Json])
-  case object([String: Json])
+  case array([JSON])
+  case object([String: JSON])
 }
 
 // MINSTD, whose products fit in the integers of every language compared.
@@ -55,7 +55,7 @@ struct Parser {
     skipSpaces()
   }
 
-  mutating func parseValue() -> Json {
+  mutating func parseValue() -> JSON {
     switch bytes[position] {
     case UInt8(ascii: "["): return parseArray()
     case UInt8(ascii: "{"): return parseObject()
@@ -66,15 +66,15 @@ struct Parser {
     }
   }
 
-  mutating func parseWord(_ length: Int, _ value: Bool) -> Json {
+  mutating func parseWord(_ length: Int, _ value: Bool) -> JSON {
     position += length
     skipSpaces()
     return .bool(value)
   }
 
-  mutating func parseArray() -> Json {
+  mutating func parseArray() -> JSON {
     skipByte()
-    var items: [Json] = []
+    var items: [JSON] = []
     if bytes[position] != UInt8(ascii: "]") {
       items.append(parseValue())
       while bytes[position] == UInt8(ascii: ",") {
@@ -86,9 +86,9 @@ struct Parser {
     return .array(items)
   }
 
-  mutating func parseObject() -> Json {
+  mutating func parseObject() -> JSON {
     skipByte()
-    var fields: [String: Json] = [:]
+    var fields: [String: JSON] = [:]
     if bytes[position] != UInt8(ascii: "}") {
       parseField(&fields)
       while bytes[position] == UInt8(ascii: ",") {
@@ -100,7 +100,7 @@ struct Parser {
     return .object(fields)
   }
 
-  mutating func parseField(_ fields: inout [String: Json]) {
+  mutating func parseField(_ fields: inout [String: JSON]) {
     let key = parseString()
     skipByte()
     fields[key] = parseValue()
@@ -115,7 +115,7 @@ struct Parser {
     return text
   }
 
-  mutating func parseInt() -> Json {
+  mutating func parseInt() -> JSON {
     var value = 0
     while bytes[position] >= UInt8(ascii: "0") && bytes[position] <= UInt8(ascii: "9") {
       value = value * 10 + Int(bytes[position] - UInt8(ascii: "0"))
@@ -127,7 +127,7 @@ struct Parser {
 }
 
 // The integers, the lengths of the strings, the true booleans and the items and fields, added up.
-func sum(_ value: Json) -> Int {
+func sum(_ value: JSON) -> Int {
   switch value {
   case .int(let value): return value
   case .string(let value): return value.utf8.count

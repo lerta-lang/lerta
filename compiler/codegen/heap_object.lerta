@@ -4,7 +4,7 @@ import FieldInfo, info_of, ObjectInfo, part_types from '../checker/object_types'
 import ProgramWide from '../checker/shared'
 import field_order, field_place, is_boxed_member, is_value_type from '../checker/value_layout'
 import emit_box_test from './boxes'
-import any_of, emit_branch, IrBuilder, IrModule, phi_incoming from './ir_builder'
+import any_of, emit_branch, IRBuilder, IRModule, phi_incoming from './ir_builder'
 import
   emit_each_reference, emit_load_reference, emit_release_as, emit_retain_value, ir_type, is_counted,
   is_never_null, object_ir_type, Ownership, ownership, quoted_name, shared_string_constant,
@@ -40,20 +40,20 @@ export fixed := (field: HeapField) -> HeapField(field..., fixed: true)
 # an Iter's or a closure's code is called directly and inlined. The object's pointer is laundered
 # as it is made (see emit_laundered), so that an object made later at the same place, which LLVM
 # might take for it, is no longer the same pointer.
-invariant := (ir: IrBuilder) -> ", !invariant.group #{ir.module.metadata.node('!{}')}"
+invariant := (ir: IRBuilder) -> ", !invariant.group #{ir.module.metadata.node('!{}')}"
 
 # The metadata of an access to the field: invariant for a fixed one.
-export access_tag := (ir: IrBuilder, field: HeapField) -> field.fixed then invariant(ir) else ''
+export access_tag := (ir: IRBuilder, field: HeapField) -> field.fixed then invariant(ir) else ''
 
 # The metadata of a read of a field of the type, other than a weak one, which tells LLVM that a
 # reference that is not optional is never null (see is_never_null). A field holds zero only while
 # its constructor runs, where an initializer reads only the fields before its own, which are
 # written, and init runs once all are.
-export never_null_tag := (ir: IrBuilder, type: Type) ->
+export never_null_tag := (ir: IRBuilder, type: Type) ->
   is_never_null(ir.program, type) then ", !nonnull #{ir.module.metadata.node('!{}')}" else ''
 
 # The new object, as a pointer of its own for the fields that it keeps (see invariant).
-export emit_laundered := (ir: IrBuilder, object: String) ->
+export emit_laundered := (ir: IRBuilder, object: String) ->
   launder := 'llvm.launder.invariant.group.p0'
   ir.module.declare launder, "declare ptr @#{launder}(ptr)"
   ir.assign("call ptr @#{launder}(ptr #{object})")
@@ -69,7 +69,7 @@ export heap_object_type := (fields: HeapField[]) ->
 # Defines the LLVM struct type `layout` with the fields, and the type of its objects (see
 # define_type).
 export define_heap_object := (
-  module: IrModule
+  module: IRModule
   layout: String
   type: String
   linkage: String
@@ -87,7 +87,7 @@ export define_heap_object := (
 # object, first lets go of the object's weak box, held in the field at `weak_slot` (see weak_box),
 # and runs `deinit`, the symbol of the class's deinit method, if there is one.
 export define_type := (
-  module: IrModule
+  module: IRModule
   layout: String
   type: String
   linkage: String
@@ -100,16 +100,16 @@ export define_type := (
   define_visit module, layout, visit, linkage, fields
   drop := suffixed_symbol(type, 'drop')
   define_drop module, layout, drop, visit, linkage, fields, deinit, weak_slot
-  name_constant := shared_string_constant(IrBuilder(module), name)
+  name_constant := shared_string_constant(IRBuilder(module), name)
   initial := "{ ptr #{drop}, ptr #{visit}, ptr #{name_constant} }"
   module.define_constant type, linkage, '{ ptr, ptr, ptr }', initial
 
 # Gives the visitor the reference that each counted field holds. It is inlined into the drop
 # function, whose visitor, lerta_release, then is called directly.
 define_visit := (
-  module: IrModule, layout: String, visit: String, linkage: String, fields: HeapField[]
+  module: IRModule, layout: String, visit: String, linkage: String, fields: HeapField[]
 ) ->
-  ir := IrBuilder(module)
+  ir := IRBuilder(module)
   for field at i in fields
     continue unless is_counted(field.owned)
     pointer := emit_heap_field_pointer(ir, layout, '%object', i)
@@ -124,10 +124,10 @@ define_visit := (
 # The fields that are not counted are released first, as a generator's coroutine, which may use
 # what the others hold.
 define_drop := (
-  module: IrModule, layout: String, drop: String, visit: String, linkage: String,
+  module: IRModule, layout: String, drop: String, visit: String, linkage: String,
   fields: HeapField[], deinit: String?, weak_slot: Int?
 ) ->
-  ir := IrBuilder(module)
+  ir := IRBuilder(module)
   if weak_slot
     slot := emit_heap_field_pointer(ir, layout, '%object', weak_slot)
     call_void_runtime ir, 'void @lerta_weak_detach(ptr)', "ptr #{slot}"
@@ -142,11 +142,11 @@ define_drop := (
   ir.emit 'ret void'
   ir.finish "#{linkage}void #{drop}(ptr %object)"
 
-export emit_heap_field_pointer := (ir: IrBuilder, layout: String, object: String, index: Int) ->
+export emit_heap_field_pointer := (ir: IRBuilder, layout: String, object: String, index: Int) ->
   ir.assign("getelementptr #{layout}, ptr #{object}, i32 0, i32 #{HEADER_FIELDS + index}")
 
 # A new object of the type, with reference count 1 and uninitialized fields.
-export emit_heap_allocate := (ir: IrBuilder, layout: String, type: String) ->
+export emit_heap_allocate := (ir: IRBuilder, layout: String, type: String) ->
   end := ir.assign("getelementptr #{layout}, ptr null, i32 1")
   size := ir.assign("ptrtoint ptr #{end} to i64")
   call_runtime(ir, 'ptr @lerta_new(i64, ptr)', "i64 #{size}, ptr #{type}")
@@ -155,12 +155,12 @@ export emit_heap_allocate := (ir: IrBuilder, layout: String, type: String) ->
 # functions (see function).
 
 # The pointer to the field of the name.
-export emit_field_pointer := (ir: IrBuilder, object: String, info: ObjectInfo, name: String) ->
+export emit_field_pointer := (ir: IRBuilder, object: String, info: ObjectInfo, name: String) ->
   place := object_field_place(ir.program, info, name)
   emit_heap_field_pointer(ir, object_ir_type(info.type), object, place)
 
 # The value of the field of the class or struct, borrowed: of the object, or of the value.
-export emit_borrowed_field := (ir: IrBuilder, object: String, info: ObjectInfo, field: FieldInfo) ->
+export emit_borrowed_field := (ir: IRBuilder, object: String, info: ObjectInfo, field: FieldInfo) ->
   name := field.name.name
   unless is_value_type(ir.program, info.type)
     pointer := emit_field_pointer(ir, object, info, name)
@@ -171,7 +171,7 @@ export emit_borrowed_field := (ir: IrBuilder, object: String, info: ObjectInfo, 
 
 # The pointer to the field of the name of a struct's value in the slot, as its constructor builds
 # it.
-export emit_slot_field_pointer := (ir: IrBuilder, slot: String, info: ObjectInfo, name: String) ->
+export emit_slot_field_pointer := (ir: IRBuilder, slot: String, info: ObjectInfo, name: String) ->
   place := object_field_place(ir.program, info, name)
   ir.assign("getelementptr #{ir_type(ir.program, info.type)}, ptr #{slot}, i32 0, i32 #{place}")
 
@@ -197,7 +197,7 @@ export record_field_index := (type: RecordType, name: String) ->
   type.fields.find_index((field) -> field.name == name)!
 
 # A class's object starts without a weak box.
-export emit_allocate := (ir: IrBuilder, info: ObjectInfo) ->
+export emit_allocate := (ir: IRBuilder, info: ObjectInfo) ->
   object := emit_heap_allocate(ir, object_ir_type(info.type), type_symbol(info.type))
   if is_class(info)
     ir.store 'ptr', 'null', emit_weak_slot_pointer(ir, object, info)
@@ -205,7 +205,7 @@ export emit_allocate := (ir: IrBuilder, info: ObjectInfo) ->
 
 # Its type has the linkage.
 export define_object := (
-  module: IrModule, program: ProgramWide, info: ObjectInfo, linkage: String
+  module: IRModule, program: ProgramWide, info: ObjectInfo, linkage: String
 ) ->
   types := field_types(info)
   fields := [
@@ -222,11 +222,11 @@ export define_object := (
 
 is_class := (info: ObjectInfo) -> not info.type.is_struct
 
-emit_weak_slot_pointer := (ir: IrBuilder, object: String, info: ObjectInfo) ->
+emit_weak_slot_pointer := (ir: IRBuilder, object: String, info: ObjectInfo) ->
   emit_heap_field_pointer(ir, object_ir_type(info.type), object, info.fields.length)
 
 # The slot of the weak box of a class's object, or null for a struct's, which has none.
-export emit_weak_slot_or_null := (ir: IrBuilder, object: String, info: ObjectInfo) ->
+export emit_weak_slot_or_null := (ir: IRBuilder, object: String, info: ObjectInfo) ->
   if is_class(info)
     emit_weak_slot_pointer(ir, object, info)
   else
@@ -234,13 +234,13 @@ export emit_weak_slot_or_null := (ir: IrBuilder, object: String, info: ObjectInf
 
 # The weak box of a class's object, which a weak field holds instead of the object, owned; the
 # object is borrowed.
-emit_weak_box := (ir: IrBuilder, object: String, info: ObjectInfo) ->
+emit_weak_box := (ir: IRBuilder, object: String, info: ObjectInfo) ->
   slot := emit_weak_slot_pointer(ir, object, info)
   call_runtime(ir, 'ptr @lerta_weak_box(ptr, ptr)', "ptr #{object}, ptr #{slot}")
 
 # The weak box of a value of a class or of its optional type, which a weak local or field holds,
 # owned, or null for nil; the object is borrowed.
-export emit_weak_box_of := (ir: IrBuilder, program: ProgramWide, object: String, type: Type) ->
+export emit_weak_box_of := (ir: IRBuilder, program: ProgramWide, object: String, type: Type) ->
   info := info_of(program, inner_of(type) as ObjectType!)
   unless type is OptionalType
     return emit_weak_box(ir, object, info)
@@ -248,18 +248,18 @@ export emit_weak_box_of := (ir: IrBuilder, program: ProgramWide, object: String,
   emit_branch(ir, 'ptr', is_present, -> emit_weak_box(ir, object, info), 'null')
 
 # The object of a weak box, borrowed, or null if it is gone; a null box, for nil, gives null.
-export emit_weak_object := (ir: IrBuilder, box: String) ->
+export emit_weak_object := (ir: IRBuilder, box: String) ->
   call_runtime(ir, 'ptr @lerta_weak_object(ptr)', "ptr #{box}")
 
 # An i1: whether the object is of the type, or of a member of the union.
-export emit_type_test := (ir: IrBuilder, object: String, type: Type) ->
+export emit_type_test := (ir: IRBuilder, object: String, type: Type) ->
   tests := [
     for member in members_of(type)
       emit_object_test(ir, object, member)
   ]
   any_of(ir, tests)
 
-emit_object_test := (ir: IrBuilder, object: String, type: Type) ->
+emit_object_test := (ir: IRBuilder, object: String, type: Type) ->
   object_type := emit_object_type(ir, object)
   if is_boxed_member(ir.program, type)
     return emit_box_test(ir, object_type, type)
@@ -268,7 +268,7 @@ emit_object_test := (ir: IrBuilder, object: String, type: Type) ->
 # The type in the header of the objects of a member of a union that is no box: an array's or a
 # map's, which the runtime gives, the same whatever their items, a class's, a struct's, a tuple's
 # or an anonymous struct's own, or a String's, which is none.
-object_type_symbol := (ir: IrBuilder, type: Type) ->
+object_type_symbol := (ir: IRBuilder, type: Type) ->
   return 'null' if is_kind(type, 'String')
   case type
     when ArrayType then runtime_type(ir, 'lerta_array_type')
@@ -276,19 +276,19 @@ object_type_symbol := (ir: IrBuilder, type: Type) ->
     when TupleType, RecordType then values_type(ir, type)
     else type_symbol(type as ObjectType!)
 
-runtime_type := (ir: IrBuilder, name: String) ->
+runtime_type := (ir: IRBuilder, name: String) ->
   ir.module.declare name, "@#{name} = external constant { ptr, ptr, ptr }"
   "@#{name}"
 
 # The type in the object's header.
-export emit_object_type := (ir: IrBuilder, object: String) ->
+export emit_object_type := (ir: IRBuilder, object: String) ->
   pointer := ir.assign("getelementptr { i64, ptr }, ptr #{object}, i32 0, i32 1")
   ir.load('ptr', pointer)
 
 # A value of the IR type, computed by `of_member` for the member of the union that the object is:
 # each member but the last is tested in turn.
 export emit_member_dispatch := (
-  ir: IrBuilder, object: String, members: Type[], result_type: String, of_member: (Type) -> String
+  ir: IRBuilder, object: String, members: Type[], result_type: String, of_member: (Type) -> String
 ) ->
   done := ir.fresh_label('member.done')
   incoming: String[]
@@ -312,13 +312,13 @@ export emit_member_dispatch := (
   ir.assign("phi #{result_type} #{incoming.join(', ')}")
 
 # The LLVM struct type of the type, defined with the type of its objects at the first use.
-values_layout := (ir: IrBuilder, type: Type) ->
+values_layout := (ir: IRBuilder, type: Type) ->
   types := part_types(ir.program, type, nil)
   fields := [
     for i in field_order(ir.module.program, types)
       value_field(ir.program, types[i])
   ]
-  define := (layout: String, module: IrModule) ->
+  define := (layout: String, module: IRModule) ->
     name := format_type(type)
     define_heap_object module, layout, values_type_symbol(type), 'linkonce_odr ', fields, name
   prefix := type is TupleType then '%lerta.tuple' else '%lerta.record'
@@ -329,7 +329,7 @@ values_layout := (ir: IrBuilder, type: Type) ->
 values_type_symbol := (type: Type) -> "@#{quoted_name("lerta.values.#{type_key(type)}")}"
 
 # The type of the objects of the type, defined first.
-values_type := (ir: IrBuilder, type: Type) ->
+values_type := (ir: IRBuilder, type: Type) ->
   values_layout ir, type
   values_type_symbol(type)
 
@@ -337,7 +337,7 @@ values_type := (ir: IrBuilder, type: Type) ->
 layout_type := (layout: String) -> suffixed_symbol(layout, 'type')
 
 # A new anonymous struct or tuple, which takes over the values, owned, in their order.
-export emit_values := (ir: IrBuilder, type: Type, values: String[]) ->
+export emit_values := (ir: IRBuilder, type: Type, values: String[]) ->
   if layout := value_layout_of(ir.program, type)
     value_type := ir_type(ir.program, type)
     var value = 'undef'
@@ -352,22 +352,22 @@ export emit_values := (ir: IrBuilder, type: Type, values: String[]) ->
   object
 
 # A new anonymous struct, which takes over the values, owned, given by field name.
-export emit_record := (ir: IrBuilder, type: Type, values: Map<String, String>) ->
+export emit_record := (ir: IRBuilder, type: Type, values: Map<String, String>) ->
   emit_values(ir, type, [values[field.name]! for field in (type as RecordType!).fields])
 
 # The pointer to the value at the index.
-emit_value_pointer := (ir: IrBuilder, object: String, type: Type, index: Int) ->
+emit_value_pointer := (ir: IRBuilder, object: String, type: Type, index: Int) ->
   place := field_place(ir.program, type, part_types(ir.program, type, nil), index)
   emit_heap_field_pointer(ir, values_layout(ir, type), object, place)
 
 # The value at the index, retained if a reference; the object is borrowed.
-export emit_value_at := (ir: IrBuilder, object: String, type: Type, index: Int) ->
+export emit_value_at := (ir: IRBuilder, object: String, type: Type, index: Int) ->
   value := emit_borrowed_value(ir, object, type, index)
   emit_retain_value ir, value, part_types(ir.program, type, nil)[index]
   value
 
 # The value of an anonymous struct or a tuple at the index, borrowed.
-export emit_borrowed_value := (ir: IrBuilder, values: String, type: Type, index: Int) ->
+export emit_borrowed_value := (ir: IRBuilder, values: String, type: Type, index: Int) ->
   if is_value_type(ir.program, type)
     place := field_place(ir.program, type, part_types(ir.program, type, nil), index)
     return ir.assign("extractvalue #{ir_type(ir.program, type)} #{values}, #{place}")
@@ -376,15 +376,15 @@ export emit_borrowed_value := (ir: IrBuilder, values: String, type: Type, index:
 
 # The part at the index of a value of a class, a struct, an anonymous struct or a tuple, borrowed
 # (see part_types).
-export emit_borrowed_part := (ir: IrBuilder, value: String, type: Type, index: Int) ->
+export emit_borrowed_part := (ir: IRBuilder, value: String, type: Type, index: Int) ->
   unless type is ObjectType
     return emit_borrowed_value(ir, value, type, index)
   info := info_of(ir.program, type)
   emit_borrowed_field(ir, value, info, info.fields[index])
 
 # The LLVM struct type of a cell of the type, defined with the type of its cells at the first use.
-cell_layout := (ir: IrBuilder, type: Type) ->
-  define := (layout: String, module: IrModule) ->
+cell_layout := (ir: IRBuilder, type: Type) ->
+  define := (layout: String, module: IRModule) ->
     # Cells of all types of the same IR type and ownership share it, but a value's, whose type tells
     # what of it to release.
     fields := [value_field(module.program, type)]
@@ -395,12 +395,12 @@ cell_layout := (ir: IrBuilder, type: Type) ->
   ir.module.named(key, '%lerta.cell', define)
 
 # A new cell, which takes over the value, owned.
-export emit_cell := (ir: IrBuilder, type: Type, value: String) ->
+export emit_cell := (ir: IRBuilder, type: Type, value: String) ->
   layout := cell_layout(ir, type)
   cell := emit_heap_allocate(ir, layout, layout_type(layout))
   ir.store ir_type(ir.program, type), value, emit_cell_pointer(ir, type, cell)
   cell
 
 # The pointer to the cell's value, which a var's reads and writes go through.
-export emit_cell_pointer := (ir: IrBuilder, type: Type, cell: String) ->
+export emit_cell_pointer := (ir: IRBuilder, type: Type, cell: String) ->
   emit_heap_field_pointer(ir, cell_layout(ir, type), cell, 0)

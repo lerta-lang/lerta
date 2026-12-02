@@ -197,8 +197,8 @@ server := serve(serve_files('public'), port: 8080)
 - A URL is parsed as [std:url](#stdurl) parses it, of the scheme `http` or `https`, with a host and no user; its port is 80 or 443 if none is written. Its path and its query, `/` for an empty path, make the target of the request line.
 - An `https` URL is fetched over a connection of `connect_tls` (see [TLS](#tls)), whose failure, as of a certificate that is not trusted, rejects the request.
 - The fragment is left out.
-- `fetch` throws a `ValueError`, `not an http URL: <url>`, for a text that `Url.parse` does not take, another scheme, a URL without a host or with a user.
-- The path and the query are sent as `Url.parse` escapes them.
+- `fetch` throws a `ValueError`, `not an http URL: <url>`, for a text that `URL.parse` does not take, another scheme, a URL without a host or with a user.
+- The path and the query are sent as `URL.parse` escapes them.
 
 #### Sending a request
 
@@ -267,8 +267,8 @@ TCP and UDP over IPv4 and IPv6, and TLS over TCP, on the [event loop](functions.
 | `connect_tcp(host: String, port: Int): Promise<Socket>` | Resolves the host and connects to each of its addresses in turn until one connects. Rejected with `cannot connect to <host>:<port>` if none does, including for a host that holds a NUL byte. A cancel gives up the connect. |
 | `Listener` | A struct of `port: Int`, the port it listens at, and the methods `accept(): Promise<Socket>` and `close()`. |
 | `Socket` | A struct of `reader: Reader`, of [std:io](std-io.md#stdio), and the methods `write(data: String \| Binary): Promise`, `end(): Promise` and `close()`. |
-| `bind_udp(host: String, port = 0): UdpSocket` | Binds, at once, at the first address that the host resolves to, and at a free port if `port` is 0. Throws `cannot bind at <host>:<port>` on failure, including for a host that holds a NUL byte. |
-| `UdpSocket` | A struct of `port: Int`, the port it is bound at, and the methods `send(data: String \| Binary, host: String, port: Int): Promise`, `receive(): Promise<Datagram>` and `close()` (see [UDP](#udp)). |
+| `bind_udp(host: String, port = 0): UDPSocket` | Binds, at once, at the first address that the host resolves to, and at a free port if `port` is 0. Throws `cannot bind at <host>:<port>` on failure, including for a host that holds a NUL byte. |
+| `UDPSocket` | A struct of `port: Int`, the port it is bound at, and the methods `send(data: String \| Binary, host: String, port: Int): Promise`, `receive(): Promise<Datagram>` and `close()` (see [UDP](#udp)). |
 | `Datagram` | A struct of `data: Binary`, and `host: String` and `port: Int`, where it came from, `host` a numeric address without brackets. |
 
 - **accept** gives the next connection. It is rejected with `cannot accept at <host>:<port>` on failure.
@@ -301,10 +301,10 @@ print await socket.reader.read_line() else 'end'
 
 | Name | |
 |---|---|
-| `connect_tls(host: String, port: Int, options: ConnectTlsOptions): Promise<Socket>` | Connects as `connect_tcp` does, then does the TLS handshake, and is resolved once it has verified the server's certificate. |
-| `ConnectTlsOptions` | A struct of `trusted: String?`, the certificates in PEM that the connection trusts in place of the system's, given as a named argument: `connect_tls(host, port, trusted: pem)`. |
-| `listen_tls(host: String, options: ListenTlsOptions): Listener` | Listens as `listen_tcp` does, for TLS connections. |
-| `ListenTlsOptions` | A struct of `certificates: String`, the chain of certificates in PEM that the server presents, its own first, `key: String`, the private key of its certificate in PEM, and `port = 0`, given as named arguments. |
+| `connect_tls(host: String, port: Int, options: ConnectTLSOptions): Promise<Socket>` | Connects as `connect_tcp` does, then does the TLS handshake, and is resolved once it has verified the server's certificate. |
+| `ConnectTLSOptions` | A struct of `trusted: String?`, the certificates in PEM that the connection trusts in place of the system's, given as a named argument: `connect_tls(host, port, trusted: pem)`. |
+| `listen_tls(host: String, options: ListenTLSOptions): Listener` | Listens as `listen_tcp` does, for TLS connections. |
+| `ListenTLSOptions` | A struct of `certificates: String`, the chain of certificates in PEM that the server presents, its own first, `key: String`, the private key of its certificate in PEM, and `port = 0`, given as named arguments. |
 
 - TLS 1.2 and 1.3, through [Mbed TLS](../internals/platforms.md#mbed-tls), with ECDHE key exchange, AES-GCM and ChaCha20-Poly1305, and certificates of ECDSA or RSA keys.
 - A TLS connection is a `Socket` as a TCP one is, and its `Listener` accepts `Socket`s; what is read and written goes encrypted over the TCP connection.
@@ -331,7 +331,7 @@ print datagram.data.text()!
 - **send** sends the data as one datagram to the first address of the socket's family, IPv4 or IPv6, that the host resolves to. It is resolved once the datagram has been handed to the system, and rejected with `cannot send to <host>:<port>` on failure, as for a datagram too large or a host of the other family.
   - A numeric host is not resolved. A name is resolved on the thread pool, and the socket keeps the address of the name that it resolved last, with its port, for a second, so that the sends that follow to it are not resolved again.
 - **receive** gives the next datagram, whole, an empty one too. It is rejected with `cannot receive at <host>:<port>`, where the socket is bound, on failure.
-  - It throws a `ValueError`, `a UdpSocket is received by another receive that has not ended`, while another receive is pending, as a `Reader` does.
+  - It throws a `ValueError`, `a UDPSocket is received by another receive that has not ended`, while another receive is pending, as a `Reader` does.
 - **Lifetime, close and cancels** are as of a `Socket`, a receive for a read and a send for a write, but a cancelled send to a name that is still being resolved is given up.
 
 ## std:url
@@ -339,9 +339,9 @@ print datagram.data.text()!
 URLs, by the generic syntax of RFC 3986.
 
 ```lerta
-import Url from 'std:url'
+import URL from 'std:url'
 
-url := Url.parse('https://example.com/a/b%20c?q=x+y#top')!
+url := URL.parse('https://example.com/a/b%20c?q=x+y#top')!
 print url.host!
 print url.path_parts()!
 print url.query_pairs()!
@@ -357,12 +357,12 @@ https://example.com/d
 
 | Name | |
 |---|---|
-| `Url` | A struct of its parts as they are written, escapes and all: `scheme: String`, in lower case; `user: String?`, the part of the authority before its `@`; `host: String?`, without the brackets of an IPv6 address, nil without an authority (`mailto:x@y`) and empty for an empty one (`file:///etc`); `port: Int?`; `path: String`, which may be empty; `query: String?` and `fragment: String?`, after their `?` and `#`, nil without them and empty for `?` or `#` alone. |
-| `Url.parse(text: String): Url?` | The URL of the text, which starts with its scheme, or nil if it is not one. |
+| `URL` | A struct of its parts as they are written, escapes and all: `scheme: String`, in lower case; `user: String?`, the part of the authority before its `@`; `host: String?`, without the brackets of an IPv6 address, nil without an authority (`mailto:x@y`) and empty for an empty one (`file:///etc`); `port: Int?`; `path: String`, which may be empty; `query: String?` and `fragment: String?`, after their `?` and `#`, nil without them and empty for `?` or `#` alone. |
+| `URL.parse(text: String): URL?` | The URL of the text, which starts with its scheme, or nil if it is not one. |
 | `url.to_string(): String` | The URL as text, from its parts, so that `{ url..., path: '/b' }` makes another. |
 | `url.path_parts(): String[]?` | The parts of the path between its `/`s, each as `percent_decode` gives it: `/a/b%20c` gives `a` and `b c`, `/` one empty part, an empty path none. Nil if one does not decode. A part may be `.` or `..` decoded from escapes, as `%2E%2E`, which parsing does not take out: a program that makes a file's path of them refuses those. |
 | `url.query_pairs(): (String, String)[]?` | The names and values of the query, as an HTML form encodes them, decoded: a `+` is a space; a pair without `=` has an empty value; empty pairs are skipped. Nil if one does not decode. |
-| `url.resolve(reference: String): Url?` | The URL that the reference names relative to this one, as RFC 3986 resolves it, or nil if it does not parse. |
+| `url.resolve(reference: String): URL?` | The URL that the reference names relative to this one, as RFC 3986 resolves it, or nil if it does not parse. |
 | `encode_query(pairs: (String, String)[]): String` | The pairs as an HTML form encodes them: a space as `+`, and each byte of the UTF-8 of other characters but ASCII letters and digits, `-`, `.`, `_`, `~` and `*` as `%XX`. |
 | `percent_encode(text: String): String` | The text with each byte of the UTF-8 of its characters but ASCII letters and digits, `-`, `.`, `_` and `~` as `%XX`, as a part of a path or a value of a query is written. |
 | `percent_decode(text: String): String?` | The text with each `%XX` as its byte, or nil if a `%` starts no such escape or the bytes are not UTF-8. |
@@ -370,7 +370,7 @@ https://example.com/d
 - **What parses.** A scheme of a letter and then letters, digits, `+`, `-` and `.`; a user of printable ASCII without `\`, and a host of printable ASCII without `/`, `\`, `?`, `#`, `@`, `[`, `]`, `:`, `%`, `|`, `^`, `<` and `>`, which a browser would read as another host, or an IPv6 address in brackets, of eight groups of hex digits or fewer with `::`, the last two of which may be an IPv4 address; a port of up to five digits, at most 65535, or none after a `:`. A host that is not ASCII, which needs IDNA, does not parse.
 - **Escapes.** In the path, the query and the fragment, the characters that the WHATWG URL Standard escapes are written as `%XX` of each byte of their UTF-8 as they are parsed: controls and those beyond ASCII; a space, `"`, `<` and `>`; `^`, `` ` ``, `{` and `}` in the path, `'` in the query and `` ` `` in the fragment. A `%` is kept, as it may start an escape already written.
 - **Dot segments** of the path, `.` and `..`, are taken out as it is parsed, and as a reference is resolved, as RFC 3986 does: `http://h/a/./b/../c` has the path `/a/c`.
-- A `Url` that a program makes is written as its parts are: `to_string` escapes nothing, and leaves out a user and a port without a host. A path that does not start with `/` with a host is written after a `/`, so that it is not read back as a part of the host. A path that starts with `//` without a host, as `..//x` resolved against `foo:/a` gives, is written after `/.`, `foo:/.//x`, so that it is not read back as a host, as the WHATWG URL Standard writes it.
+- A `URL` that a program makes is written as its parts are: `to_string` escapes nothing, and leaves out a user and a port without a host. A path that does not start with `/` with a host is written after a `/`, so that it is not read back as a part of the host. A path that starts with `//` without a host, as `..//x` resolved against `foo:/a` gives, is written after `/.`, `foo:/.//x`, so that it is not read back as a host, as the WHATWG URL Standard writes it.
 - Why the parts as they are written: decoded, an escaped `/` of a path, `%2F`, could not be told from one that separates its parts, nor an escaped `&` of a query from one that separates its pairs.
-- A request's `url` (see [std:http](#stdhttp)) is a `String`, which `Url.parse` parses.
+- A request's `url` (see [std:http](#stdhttp)) is a `String`, which `URL.parse` parses.
 

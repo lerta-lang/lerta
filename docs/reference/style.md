@@ -15,6 +15,11 @@
 | A `const` holding a computed result | `snake_case`, as an ordinary variable |
 
 - This matches C names imported through FFI naturally.
+- An initialism, read letter by letter, is in capitals in `PascalCase` and in lower case in `snake_case`: `URL`, `JSONError`, `IOError`, `TLSConfig`; `parse_json`, `url`.
+  - Why: it reads as it is spoken and written elsewhere, as Go and Swift write it.
+  - Two side by side are in capitals too, `JSONURL`, though they run together: name it otherwise where a word can stand between them.
+  - A type named by an initialism alone, `URL`, looks like a constant, and editors colour it as one; its position, as `: URL` or `URL.parse`, tells it apart.
+  - C names, as of `runtime/`, keep C's own conventions.
 
 ### Unused names
 

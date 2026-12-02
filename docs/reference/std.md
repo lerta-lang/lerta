@@ -10,7 +10,7 @@
   | [Input and output](std-io.md) | [`'std:io'`](std-io.md#stdio), [`'std:path'`](std-io.md#stdpath), [`'std:process'`](std-io.md#stdprocess) |
   | [The network](std-net.md) | [`'std:http'`](std-net.md#stdhttp), [`'std:net'`](std-net.md#stdnet), [`'std:url'`](std-net.md#stdurl) |
 
-- A standard module may import the files of `std/`'s directories, as `std/internal/`, by relative paths, as a file imports another: `import JsonWriter from './internal/json_writer'`.
+- A standard module may import the files of `std/`'s directories, as `std/internal/`, by relative paths, as a file imports another: `import JSONWriter from './internal/json_writer'`.
   - Those files are not standard modules: a program cannot import them as `std:...`.
   - Their warnings show only when a standard module that imports them is built on its own.
 

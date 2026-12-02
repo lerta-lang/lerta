@@ -51,7 +51,7 @@ is_name_byte := (byte: Byte) -> byte.is_alphanumeric() or byte in [b'.', b'_', b
 
 LINKAGES := ['private ', 'internal ', 'external ', 'linkonce_odr ']
 
-export class IrModule
+export class IRModule
   args
     # Quoted, the name of the Lerta module, or of the program's entry for all modules as one.
     source_filename: String
@@ -87,7 +87,7 @@ export class IrModule
 
   # The name `<prefix>.<n>` given to `key`, the same for the same key; `define` runs when the name
   # is first given, to define what it names.
-  named := (key: String, prefix: String, define: (String, IrModule) -> void) ->
+  named := (key: String, prefix: String, define: (String, IRModule) -> void) ->
     return existing if existing := @names[key]
     name := "#{prefix}.#{@names.length}"
     @names[key] = name
@@ -101,7 +101,7 @@ export class IrModule
     symbol
 
   # Runs `define` the first time `key` is given, for definitions that are made on demand.
-  define_once := (key: String, define: (IrModule) -> void) ->
+  define_once := (key: String, define: (IRModule) -> void) ->
     return unless @defined.add(key)
     define @
 
@@ -184,9 +184,9 @@ defined_symbol := (signature: String) ->
     "@#{after_sigil.before('(')!}"
 
 # Accumulates the body of one function of a module.
-export class IrBuilder
+export class IRBuilder
   args
-    module: IrModule
+    module: IRModule
 
     # Where the code being emitted is in the source, of the function of the name in the file, for
     # the module's source lines; nil for code that is no function of the program.
@@ -296,20 +296,20 @@ export class IrBuilder
 # registers, for `otherwise` first. Use it for a branch to a throw or to an unwinding, which a
 # program seldom takes.
 export emit_seldom_branch := (
-  ir: IrBuilder, condition: String, seldom: String, otherwise: String
+  ir: IRBuilder, condition: String, seldom: String, otherwise: String
 ) ->
   weights := '!prof !{!"branch_weights", i32 1, i32 2000}'
   ir.emit "br i1 #{condition}, label %#{seldom}, label %#{otherwise}, #{weights}"
 
 # Emits `body` to run only where the condition holds.
-export emit_when := (ir: IrBuilder, condition: String, body: () -> void): void ->
+export emit_when := (ir: IRBuilder, condition: String, body: () -> void): void ->
   run := ->
     body()
     ''
   emit_when_valued ir, condition, run
 
 # As emit_when, with the value that `body` gives and the block where it ends, which a phi takes.
-emit_when_valued := (ir: IrBuilder, condition: String, body: () -> String) ->
+emit_when_valued := (ir: IRBuilder, condition: String, body: () -> String) ->
   then_label := ir.fresh_label('branch.then')
   end_label := ir.fresh_label('branch.end')
   ir.branch_if condition, then_label, end_label
@@ -323,14 +323,14 @@ emit_when_valued := (ir: IrBuilder, condition: String, body: () -> String) ->
 # A value of the IR type: `then_value` where the condition holds, computed only there, and
 # `otherwise` elsewhere.
 export emit_branch := (
-  ir: IrBuilder, type: String, condition: String, then_value: () -> String, otherwise: String
+  ir: IRBuilder, type: String, condition: String, then_value: () -> String, otherwise: String
 ) ->
   from := ir.current_block
   (value, value_block) := emit_when_valued(ir, condition, then_value)
   ir.assign("phi #{type} [ #{otherwise}, %#{from} ], [ #{value}, %#{value_block} ]")
 
 # Runs `body` with each index from 0 up to `count`, as an i64.
-export emit_count_up := (ir: IrBuilder, count: String, body: (String) -> void) ->
+export emit_count_up := (ir: IRBuilder, count: String, body: (String) -> void) ->
   counter := ir.alloca('i64')
   ir.store 'i64', '0', counter
   loop := ir.fresh_label('count')
@@ -348,7 +348,7 @@ export emit_count_up := (ir: IrBuilder, count: String, body: (String) -> void) -
   ir.start_block done
 
 # Runs `body` while `more`, which it emits at the start of each turn, gives true.
-export emit_while := (ir: IrBuilder, more: () -> String, body: () -> void) ->
+export emit_while := (ir: IRBuilder, more: () -> String, body: () -> void) ->
   loop := ir.fresh_label('while')
   step := ir.fresh_label('while.step')
   done := ir.fresh_label('while.done')
@@ -365,14 +365,14 @@ export phi_incoming := (operand: String, block: String) ->
   "[ #{operand.is_empty() then 'poison' else operand}, %#{block} ]"
 
 # An i1: whether any of the tests, of which there is at least one, holds.
-export any_of := (ir: IrBuilder, tests: String[]) ->
+export any_of := (ir: IRBuilder, tests: String[]) ->
   tests[1..].fold(tests[0], (any, test) -> ir.assign("or i1 #{any}, #{test}"))
 
 # An i1: whether all the tests hold, true for none.
-export all_of := (ir: IrBuilder, tests: String[]) ->
+export all_of := (ir: IRBuilder, tests: String[]) ->
   tests.fold('true', (all, test) -> ir.assign("and i1 #{all}, #{test}"))
 
 # Tells LLVM that the i1 holds.
-export emit_assume := (ir: IrBuilder, condition: String) ->
+export emit_assume := (ir: IRBuilder, condition: String) ->
   ir.module.declare 'llvm.assume', 'declare void @llvm.assume(i1)'
   ir.emit "call void @llvm.assume(i1 #{condition})"

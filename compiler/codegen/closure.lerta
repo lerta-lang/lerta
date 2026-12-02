@@ -3,7 +3,7 @@ import
   define_type, emit_heap_allocate, emit_heap_field_pointer, emit_laundered, heap_object_type,
   access_tag, fixed, HeapField, plain_field, value_field
 from './heap_object'
-import IrBuilder, IrModule from './ir_builder'
+import IRBuilder, IRModule from './ir_builder'
 import
   ir_return_type, ir_type, LERTA_IMMORTAL, prefixed_symbol, suffixed_symbol, typed_params
 from './lerta_ir'
@@ -17,10 +17,10 @@ CODE := fixed(plain_field('ptr'))
 
 export function_type_of := (type: Type) -> type as FunctionType!
 
-export emit_function_closure := (ir: IrBuilder, symbol: String, type: Type) ->
+export emit_function_closure := (ir: IRBuilder, symbol: String, type: Type) ->
   { params, result } := function_type_of(type)
   thunk := prefixed_symbol('lerta.thunk', symbol)
-  define := (module: IrModule) ->
+  define := (module: IRModule) ->
     params_list := typed_params(module.program, params)
     return_type := ir_return_type(module.program, result)
     call := "call #{return_type} #{symbol}(#{params_list.join(', ')})"
@@ -35,20 +35,20 @@ export emit_function_closure := (ir: IrBuilder, symbol: String, type: Type) ->
   ir.module.define_once thunk, define
   emit_static_closure(ir, thunk)
 
-export emit_static_closure := (ir: IrBuilder, code: String) ->
+export emit_static_closure := (ir: IRBuilder, code: String) ->
   closure := prefixed_symbol('lerta.closure', code)
-  define := (module: IrModule) ->
+  define := (module: IRModule) ->
     header := "i64 #{LERTA_IMMORTAL}, ptr null, ptr #{code}"
     module.define_global closure, "private constant { i64, ptr, ptr } { #{header} }"
   ir.module.define_once closure, define
   closure
 
 # The place of the closure's code.
-emit_code_pointer := (ir: IrBuilder, closure: String) ->
+emit_code_pointer := (ir: IRBuilder, closure: String) ->
   ir.assign("getelementptr { i64, ptr, ptr }, ptr #{closure}, i32 0, i32 #{CODE_FIELD}")
 
 # Calls a closure with the operands of its arguments; the closure is borrowed.
-export emit_closure_call := (ir: IrBuilder, closure: String, type: Type, args: String[]) ->
+export emit_closure_call := (ir: IRBuilder, closure: String, type: Type, args: String[]) ->
   { params, result } := function_type_of(type)
   code := ir.load('ptr', emit_code_pointer(ir, closure), access_tag(ir, CODE))
   all_args := ["ptr #{closure}"]
@@ -69,13 +69,13 @@ export slot_of_capture := (program: ProgramWide, type: Type, is_var: Bool) ->
 closure_ir_type := (slots: HeapField[]) -> heap_object_type([CODE, slots...])
 
 # The pointer to the closure's `index`th capture.
-export emit_capture_pointer := (ir: IrBuilder, closure: String, slots: HeapField[], index: Int) ->
+export emit_capture_pointer := (ir: IRBuilder, closure: String, slots: HeapField[], index: Int) ->
   emit_heap_field_pointer(ir, closure_ir_type(slots), closure, 1 + index)
 
 # A new closure of the code `symbol`, the function `name`, which takes over the captured operands,
 # owned, held in the slots. Its type, defined with it, releases those that are references.
 export emit_closure := (
-  ir: IrBuilder, symbol: String, name: String, slots: HeapField[], operands: String[]
+  ir: IRBuilder, symbol: String, name: String, slots: HeapField[], operands: String[]
 ) ->
   type := suffixed_symbol(symbol, 'type')
   define_closure_type ir, type, name, slots
@@ -89,7 +89,7 @@ export emit_closure := (
 # one for the function, is laundered each time it is made, so that a closure made again in a loop,
 # whose fixed fields hold other values, is another object to LLVM.
 export emit_local_closure := (
-  ir: IrBuilder, symbol: String, slots: HeapField[], operands: String[]
+  ir: IRBuilder, symbol: String, slots: HeapField[], operands: String[]
 ) ->
   layout := closure_ir_type(slots)
   closure := emit_laundered(ir, ir.alloca(layout))
@@ -100,15 +100,15 @@ export emit_local_closure := (
   closure
 
 emit_fill_closure := (
-  ir: IrBuilder, closure: String, symbol: String, slots: HeapField[], operands: String[]
+  ir: IRBuilder, closure: String, symbol: String, slots: HeapField[], operands: String[]
 ) ->
   ir.store 'ptr', symbol, emit_code_pointer(ir, closure), access_tag(ir, CODE)
   for slot at i in slots
     pointer := emit_capture_pointer(ir, closure, slots, i)
     ir.store slot.ir_type, operands[i], pointer, access_tag(ir, slot)
 
-define_closure_type := (ir: IrBuilder, type: String, name: String, slots: HeapField[]) ->
-  define := (module: IrModule) ->
+define_closure_type := (ir: IRBuilder, type: String, name: String, slots: HeapField[]) ->
+  define := (module: IRModule) ->
     fields := [CODE, slots...]
     define_type module, closure_ir_type(slots), type, 'private ', fields, name
   ir.module.define_once type, define

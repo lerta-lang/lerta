@@ -5,14 +5,14 @@
 
 #include "internal.h"
 
-// The UDP sockets of std:net. Lerta holds a Udp by its address, in a UdpHandle of std:net, which
+// The UDP sockets of std:net. Lerta holds a Udp by its address, in a UDPHandle of std:net, which
 // frees it; a close keeps it, closed, until then.
 
 LERTA_STATIC_STRING(cannot_bind, "cannot bind at ");
 LERTA_STATIC_STRING(cannot_receive, "cannot receive at ");
 LERTA_STATIC_STRING(cannot_send, "cannot send to ");
 LERTA_STATIC_STRING(received_twice,
-                    "a UdpSocket is received by another receive that has not ended");
+                    "a UDPSocket is received by another receive that has not ended");
 
 // How long a name that a send resolved is taken for its address, for the sends that follow to it.
 static const uint64_t cache_lifetime_ns = 1000000000;

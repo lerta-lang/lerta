@@ -5,7 +5,7 @@ import generic_of, Instance from '../checker/generics'
 import ObjectInfo from '../checker/object_types'
 import module_symbol_name, ProgramWide from '../checker/shared'
 import is_value_type, value_layout, ValueLayout from '../checker/value_layout'
-import emit_when, IrBuilder, IrModule from './ir_builder'
+import emit_when, IRBuilder, IRModule from './ir_builder'
 import call_void_runtime from './runtime_calls'
 import scalar_of from './scalar'
 import
@@ -193,26 +193,26 @@ ir_string_bytes := (bytes: Binary) ->
   written
 
 # An immortal LertaString (see runtime/lerta.h) holding the literal's bytes.
-export string_constant := (ir: IrBuilder, value: String) -> binary_constant(ir, value.binary)
+export string_constant := (ir: IRBuilder, value: String) -> binary_constant(ir, value.binary)
 
 # As string_constant, of a Binary, which a LertaString holds too.
-export binary_constant := (ir: IrBuilder, bytes: Binary) ->
+export binary_constant := (ir: IRBuilder, bytes: Binary) ->
   ir.module.global('lerta.string', string_definition(bytes))
 
 # The operand of the value of a constant expression (see checker/constants).
-export constant_operand := (ir: IrBuilder, constant: Constant) ->
+export constant_operand := (ir: IRBuilder, constant: Constant) ->
   constant is String then string_constant(ir, constant) else "#{constant}"
 
 # As string_constant, one per module for each value: for the names that the module's traces repeat
 # at every call.
-export shared_string_constant := (ir: IrBuilder, value: String) ->
-  define := (symbol: String, module: IrModule) ->
+export shared_string_constant := (ir: IRBuilder, value: String) ->
+  define := (symbol: String, module: IRModule) ->
     module.define_global symbol, string_definition(value.binary)
   ir.module.named("string #{value}", '@lerta.name', define)
 
 # As binary_constant, of the const whose slot is `slot`: each IR module that reads it defines it
 # alike, by a symbol of the slot's, which the linker keeps one of, as an embedded file may be large.
-export shared_binary_constant := (ir: IrBuilder, slot: String, bytes: Binary) ->
+export shared_binary_constant := (ir: IRBuilder, slot: String, bytes: Binary) ->
   symbol := suffixed_symbol(slot, 'bytes')
   ir.module.define_once "bytes #{slot}", (module) ->
     module.define_global symbol, string_definition(bytes, 'linkonce_odr constant')
@@ -262,17 +262,17 @@ value_parts := (type: Type, layout: ValueLayout?): Type[]? ->
   [field.type for field in fields]
 
 # Reference counting of a value of the type: of the references it holds, if any.
-export emit_retain_value := (ir: IrBuilder, operand: String, type: Type) ->
+export emit_retain_value := (ir: IRBuilder, operand: String, type: Type) ->
   emit_each_reference ir, operand, type, (reference) -> emit_retain(ir, reference)
 
-export emit_release_value := (ir: IrBuilder, operand: String, type: Type) ->
+export emit_release_value := (ir: IRBuilder, operand: String, type: Type) ->
   emit_each_reference ir, operand, type, (reference) -> emit_release(ir, reference)
 
 # Calls `each` with each counted reference that the value of the type holds, which may be null; one
 # that an optional value with a flag holds only where it is present, as its value is unspecified
 # where it is nil.
 export emit_each_reference := (
-  ir: IrBuilder, operand: String, type: Type, each: (String) -> void
+  ir: IRBuilder, operand: String, type: Type, each: (String) -> void
 ): void ->
   program := ir.program
   owned := ownership(program, type)
@@ -310,7 +310,7 @@ export reference_paths := (program: ProgramWide, type: Type): Int[][] ->
 
 # Releases what the value holds, but a value's, which emit_release_value releases, as it needs its
 # type.
-export emit_release_as := (ir: IrBuilder, operand: String, owned: Ownership) ->
+export emit_release_as := (ir: IRBuilder, operand: String, owned: Ownership) ->
   case owned
     when COROUTINE then call_void_runtime(ir, 'void @llvm.coro.destroy(ptr)', "ptr #{operand}")
     when TRACE then call_void_runtime(ir, 'void @lerta_trace_free(ptr)', "ptr #{operand}")
@@ -323,10 +323,10 @@ export is_counted := (owned: Ownership) -> owned in [REFERENCE, INTERFACE, VALUE
 # The reference that the value of the IR type at the pointer holds, which may be null; the value is
 # counted.
 export emit_load_reference := (
-  ir: IrBuilder, pointer: String, value_type: String, owned: Ownership
+  ir: IRBuilder, pointer: String, value_type: String, owned: Ownership
 ) -> reference_of(ir, ir.load(value_type, pointer), owned)!
 
-reference_of := (ir: IrBuilder, operand: String, owned: Ownership) ->
+reference_of := (ir: IRBuilder, operand: String, owned: Ownership) ->
   case owned
     when NONE then nil
     when REFERENCE then operand
@@ -335,17 +335,17 @@ reference_of := (ir: IrBuilder, operand: String, owned: Ownership) ->
     when VALUE, COROUTINE, TRACE then unreachable()
 
 # The data of an interface value, null for nil.
-export emit_interface_data := (ir: IrBuilder, value: String) ->
+export emit_interface_data := (ir: IRBuilder, value: String) ->
   ir.assign("extractvalue #{INTERFACE_IR_TYPE} #{value}, 0")
 
 # Releases what the value of the type at the pointer holds.
-export emit_release_stored := (ir: IrBuilder, pointer: String, type: Type) ->
+export emit_release_stored := (ir: IRBuilder, pointer: String, type: Type) ->
   return if ownership(ir.program, type) == NONE
   emit_release_value ir, ir.load(ir_type(ir.program, type), pointer), type
 
 # Reference counting of an object operand (see runtime/memory.c).
-export emit_retain := (ir: IrBuilder, operand: String) ->
+export emit_retain := (ir: IRBuilder, operand: String) ->
   call_void_runtime ir, 'void @lerta_retain(ptr)', "ptr #{operand}"
 
-export emit_release := (ir: IrBuilder, operand: String) ->
+export emit_release := (ir: IRBuilder, operand: String) ->
   call_void_runtime ir, 'void @lerta_release(ptr)', "ptr #{operand}"

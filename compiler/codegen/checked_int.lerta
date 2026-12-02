@@ -1,7 +1,7 @@
 # Integer arithmetic, which throws on overflow and on division by zero, and the builtin methods of
 # the integer types: those that wrap around instead, the conversions, to_float and to_string.
 import Generator from './generator'
-import IrBuilder from './ir_builder'
+import IRBuilder from './ir_builder'
 import ir_type from './lerta_ir'
 import DIVISION_BY_ZERO, OVERFLOW, SHIFT_OUT_OF_RANGE, throw_if from './runtime_errors'
 import
@@ -90,17 +90,17 @@ division := (g: Generator, operator: String, left: String, right: String, type: 
 
 # `x.wrapping_add(y)` and the like: the operation without the check, modulo 2 to the type's bits.
 export emit_wrapping := (
-  ir: IrBuilder, instruction: String, left: String, right: String, type: Type
+  ir: IRBuilder, instruction: String, left: String, right: String, type: Type
 ) -> ir.assign("#{instruction} #{ir_type(ir.program, type)} #{left}, #{right}")
 
-export emit_integer_to_float := (ir: IrBuilder, value: String, type: Type) ->
+export emit_integer_to_float := (ir: IRBuilder, value: String, type: Type) ->
   ir.assign(
     "#{is_signed(type) then 'sitofp' else 'uitofp'} #{ir_type(ir.program, type)} #{value} to double"
   )
 
 # `x.to_int8()` and the like, to `result`: the type, where it holds every value of the type
 # converted, or else its optional type, nil where the value does not fit.
-export emit_conversion := (ir: IrBuilder, value: String, from: Type, result: Type) ->
+export emit_conversion := (ir: IRBuilder, value: String, from: Type, result: Type) ->
   to := result is OptionalType then result.inner else result
   conversion :=
     if is_kind(to, 'Char')
@@ -121,7 +121,7 @@ struct Conversion
 
 # Converted there and back, a value that fits comes back the same, and with the same sign, as a
 # value of one sign that is negative as one of the other is no value of it.
-integer_conversion := (ir: IrBuilder, value: String, from: Type, to: Type) ->
+integer_conversion := (ir: IRBuilder, value: String, from: Type, to: Type) ->
   converted := resized(ir, value, from, to, is_signed(from))
   back := resized(ir, converted, to, from, is_signed(to))
   same := ir.assign("icmp eq #{ir_type(ir.program, from)} #{back}, #{value}")
@@ -145,7 +145,7 @@ integer_conversion := (ir: IrBuilder, value: String, from: Type, to: Type) ->
 # A number fits in a Char where it is a Unicode scalar value: from 0 to 0x10FFFF, but for the
 # surrogates, from 0xD800 to 0xDFFF. It is compared as a word, where no value of a narrower type
 # is out of place.
-char_conversion := (ir: IrBuilder, value: String, from: Type) ->
+char_conversion := (ir: IRBuilder, value: String, from: Type) ->
   word := resized(ir, value, from, int_type, is_signed(from))
   within := ir.assign("icmp ule i64 #{word}, #{MAX_CHAR}")
   above_surrogates := ir.assign("sub i64 #{word}, #{FIRST_SURROGATE}")
@@ -158,7 +158,7 @@ FIRST_SURROGATE := 0xD800
 SURROGATE_COUNT := 0x800
 
 # The value with the bits of `to`: cut, or extended by its sign if `signed`.
-resized := (ir: IrBuilder, value: String, from: Type, to: Type, signed: Bool) ->
+resized := (ir: IRBuilder, value: String, from: Type, to: Type, signed: Bool) ->
   from_bits := integer_bits(from)
   to_bits := integer_bits(to)
   return value if from_bits == to_bits

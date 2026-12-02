@@ -19,7 +19,7 @@ extern lerta_tls_close_notify: (Int) -> void
 extern lerta_tls_system_roots: () -> String?
 
 # The runtime's configuration, freed once nothing holds it: a session holds its own.
-export class TlsConfig
+export class TLSConfig
   args
     private pointer: Int
   deinit := -> lerta_tls_config_free @pointer
@@ -31,7 +31,7 @@ export client_config := (trusted: String?) ->
   system_config = await system_client_config() if system_config == nil
   system_config!
 
-var system_config: TlsConfig?
+var system_config: TLSConfig?
 
 # The configuration of the trusted certificates, kept for the next connection that trusts the same,
 # as a Client's connections do, so that a bundle is parsed and held once.
@@ -39,15 +39,15 @@ trusted_config := (trusted: String) ->
   if kept := last_trusted
     (text, config) := kept
     return config if text == trusted
-  config := TlsConfig(lerta_tls_client_config(without_nul(trusted, 'certificates')))
+  config := TLSConfig(lerta_tls_client_config(without_nul(trusted, 'certificates')))
   last_trusted = (trusted, config)
   config
 
-var last_trusted: (String, TlsConfig)?
+var last_trusted: (String, TLSConfig)?
 
 # A server's, which presents the chain of certificates and holds its key, of PEM texts.
 export server_config := (certificates: String, key: String) ->
-  TlsConfig(
+  TLSConfig(
     lerta_tls_server_config(without_nul(certificates, 'certificates'), without_nul(key, 'key'))
   )
 
@@ -55,7 +55,7 @@ export server_config := (certificates: String, key: String) ->
 system_client_config := ->
   roots := await system_roots()
   try
-    TlsConfig(lerta_tls_client_config(roots))
+    TLSConfig(lerta_tls_client_config(roots))
   catch _: ValueError
     throw IOError(NO_ROOTS)
 
@@ -84,10 +84,10 @@ ROOT_FILES :=
 # A session of the configuration over the stream, which it reads and writes: a client's of the host
 # that it connects to, a server's of ''. Its handshake starts as `start_tls` makes it, and its reads
 # and writes wait for it.
-export class TlsSession
+export class TLSSession
   args
     private
-      config: TlsConfig
+      config: TLSConfig
       handle: Handle
       host: String
   private
@@ -160,15 +160,15 @@ export class TlsSession
       lerta_tls_take @pointer, bytes
       true
 
-export start_tls := (config: TlsConfig, handle: Handle, host: String) ->
-  session := TlsSession(config, handle, host)
+export start_tls := (config: TLSConfig, handle: Handle, host: String) ->
+  session := TLSSession(config, handle, host)
   spawn session.shake_hands()
   session
 
 # What the peer sends next, nil at its end. The stream's end without the peer's word that it has
 # sent all, which an attacker could have cut it at, is an end all the same, as HTTP's framing tells
 # a cut short.
-export read_tls := (session: TlsSession) ->
+export read_tls := (session: TLSSession) ->
   await session.handshake()
   while true
     plain := await session.alerting(-> lerta_tls_read(session.pointer))
@@ -183,7 +183,7 @@ export read_tls := (session: TlsSession) ->
   # Not reached, as the loop returns, which the compiler does not see.
   nil
 
-export write_tls := (session: TlsSession, data: Binary) ->
+export write_tls := (session: TLSSession, data: Binary) ->
   await session.handshake()
   lerta_tls_write session.pointer, data
   await session.send()
@@ -192,14 +192,14 @@ export write_tls := (session: TlsSession, data: Binary) ->
 # Before the handshake is done, it ends the stream alone, which fails the handshake: waiting for it
 # would wait for as long as a peer that sends nothing, as a server's end of a connection that has
 # timed out.
-export end_tls := (session: TlsSession) ->
+export end_tls := (session: TLSSession) ->
   if session.handshaken
     lerta_tls_close_notify session.pointer
     await session.send()
   end_handle session.handle
 
-export close_tls := (session: TlsSession) -> close_handle session.handle
+export close_tls := (session: TLSSession) -> close_handle session.handle
 
 # Fails as the handshake does: a client gives the session to its program only once the server has
 # been verified.
-export finish_handshake := (session: TlsSession) -> await session.handshake()
+export finish_handshake := (session: TLSSession) -> await session.handshake()

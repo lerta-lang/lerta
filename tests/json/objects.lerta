@@ -1,7 +1,7 @@
 # The JSON of objects: classes, structs, records and tuples, with fields that have defaults or are
 # optional; unions; keys in camel case; constructors that throw; and cycles and infinities, which
 # encode_json refuses by the path of the value.
-import decode_json, encode_json, JsonError from 'std:json'
+import decode_json, encode_json, JSONError from 'std:json'
 import INFINITY from 'std:math'
 import assert_throws, describe, run_tests, test from '../lib/test'
 
@@ -176,14 +176,14 @@ describe 'an object', ->
     (point, record) := decode_json<(Point, { p: Point })>(text)
     assert point.x == 1
     assert record.p.y == 4
-    assert_throws JsonError('$[1]: missing the key "y"'), ->
+    assert_throws JSONError('$[1]: missing the key "y"'), ->
       decode_json<(Point, Point)>('[{"x": 1, "y": 2}, {"x": 3}]')
 
   test 'fails for a member of an enum that is not there, in an array and a map', ->
-    assert_throws JsonError('$[1].c: expected a member of Color, found "BLUE"'), ->
+    assert_throws JSONError('$[1].c: expected a member of Color, found "BLUE"'), ->
       decode_json<{ c: Color? }[]>('[{"c": null}, {"c": "BLUE"}]')
     assert decode_json<{ c: Color? }[]>('[{"c": null}]')[0].c == nil
-    assert_throws JsonError('$.k: expected a member of Color, found "BLUE"'), ->
+    assert_throws JSONError('$.k: expected a member of Color, found "BLUE"'), ->
       decode_json<Map<String, Color>>('{"k": "BLUE"}')
 
 describe 'a map of String keys', ->
@@ -229,7 +229,7 @@ describe 'a union', ->
 
   test 'of fields fails for a value of no member', ->
     fails := (text: String, message: String) ->
-      assert_throws JsonError(message), -> decode_json<Message>(text)
+      assert_throws JSONError(message), -> decode_json<Message>(text)
     fails '{"id": [1], "value": true}', '$.id: expected Int | String, found an array'
     fails '{"id": null, "value": true}', '$.id: expected Int | String, found null'
     fails '{"id": 1, "value": "BLUE"}', '$.value: expected a member of Color, found "BLUE"'
@@ -241,7 +241,7 @@ describe 'a union', ->
     assert encode_json(decode_json<Bool | Int>(' 7')) == '7'
     assert encode_json(decode_json<Bool | Int>("\ntrue ")) == 'true'
     fails := (text: String, message: String) ->
-      assert_throws JsonError(message), -> decode_json<Bool | Int>(text)
+      assert_throws JSONError(message), -> decode_json<Bool | Int>(text)
     fails 'tru', "$: expected a Bool, found 't'"
     fails '-x', '$: expected an Int, found a number that is not JSON'
     fails '', '$: expected Bool | Int, found the end of the text'
@@ -281,11 +281,11 @@ describe 'keys in camel case', ->
     read := (text: String) ->
       decode_json<{ text_document: { uri: String } }>(text, CAMEL_CASE).text_document.uri
     assert read('{"textDocument": {"uri": "x"}}') == 'x'
-    assert_throws JsonError('$: missing the key "textDocument"'), ->
+    assert_throws JSONError('$: missing the key "textDocument"'), ->
       read('{"text_document": {"uri": "x"}}')
-    assert_throws JsonError('$.textDocument: missing the key "uri"'), ->
+    assert_throws JSONError('$.textDocument: missing the key "uri"'), ->
       read('{"textDocument": {}}')
-    assert_throws JsonError('$.textDocument.uri: expected a String, found 1'), ->
+    assert_throws JSONError('$.textDocument.uri: expected a String, found 1'), ->
       read('{"textDocument": {"uri": 1}}')
 
   # The other is skipped.
@@ -295,7 +295,7 @@ describe 'keys in camel case', ->
       decode_json<{ text_document: { uri: String } }>(text, CAMEL_CASE).text_document.uri == 'read'
 
   test 'are not read where the names are expected', ->
-    assert_throws JsonError('$: missing the key "text_document"'), ->
+    assert_throws JSONError('$: missing the key "text_document"'), ->
       decode_json<{ text_document: { uri: String } }>('{"textDocument": {"uri": "x"}}')
 
   test 'keep an uppercase letter or a digit after _, in nested arrays, and an optional left out', ->
@@ -317,9 +317,9 @@ describe 'keys in camel case', ->
   # Which would give the object two values of the key; decoding reads the key into the first.
   test 'refuse two fields that they write as one key', ->
     assert encode_json(Pair(ab_c: 1, abC: 2)) == '{"ab_c":1,"abC":2}'
-    assert_throws JsonError('$[0].pair: two fields of the key "abC"'), ->
+    assert_throws JSONError('$[0].pair: two fields of the key "abC"'), ->
       encode_json([{ pair: Pair(ab_c: 1, abC: 2) }], CAMEL_CASE)
-    assert_throws JsonError('$.pair: two fields of the key "abC"'), ->
+    assert_throws JSONError('$.pair: two fields of the key "abC"'), ->
       encode_json(PairHolder(pair: { ab_c: 1 }, next: nil), CAMEL_CASE)
     pair := decode_json<Pair>('{"abC":3}', CAMEL_CASE)
     assert pair.ab_c == 3
@@ -341,50 +341,50 @@ describe 'a cycle', ->
     root.children.push child
     assert encode_json(root) == '{"name":"root","children":[{"name":"child","children":[],"parent":null},{"name":"child","children":[],"parent":null}],"parent":null}'  # fmt: skip
     child.parent = root
-    assert_throws JsonError('$.children[0].parent: a cycle back to $'), -> encode_json(root)
+    assert_throws JSONError('$.children[0].parent: a cycle back to $'), -> encode_json(root)
     child.parent = child
-    assert_throws JsonError('$[0].children[0].parent: a cycle back to $[0].children[0]'), ->
+    assert_throws JSONError('$[0].children[0].parent: a cycle back to $[0].children[0]'), ->
       encode_json([root])
     child.parent = nil
 
   test 'through a struct is refused', ->
     tree := Tree([])
     tree.items.push tree
-    assert_throws JsonError('$.items[0].items: a cycle back to $.items'), -> encode_json(tree)
+    assert_throws JSONError('$.items[0].items: a cycle back to $.items'), -> encode_json(tree)
     tree.items.pop()
 
   test 'between two classes is refused', ->
     a := A(name: 'a', b: nil)
     a.b = B(a)
-    assert_throws JsonError('$.b.a: a cycle back to $'), -> encode_json(a)
+    assert_throws JSONError('$.b.a: a cycle back to $'), -> encode_json(a)
     a.b = nil
 
   test 'through a map value, a tuple item and a record field is refused', ->
     holder := Holder()
     holder.by_name['self'] = holder
-    assert_throws JsonError('$.by_name.self: a cycle back to $'), -> encode_json(holder)
+    assert_throws JSONError('$.by_name.self: a cycle back to $'), -> encode_json(holder)
     holder.by_name.remove 'self'
     holder.pairs.push (1, holder)
-    assert_throws JsonError('$.pairs[0][1]: a cycle back to $'), -> encode_json(holder)
+    assert_throws JSONError('$.pairs[0][1]: a cycle back to $'), -> encode_json(holder)
     holder.pairs.pop()
     holder.records.push { holder }
-    assert_throws JsonError('$.records[0].holder: a cycle back to $'), -> encode_json(holder)
+    assert_throws JSONError('$.records[0].holder: a cycle back to $'), -> encode_json(holder)
     holder.records.pop()
 
   test 'through a union is refused', ->
     node := Linked(name: 'a', next: 1)
     assert encode_json(node) == '{"name":"a","next":1}'
     node.next = node
-    assert_throws JsonError('$.next: a cycle back to $'), -> encode_json(node)
+    assert_throws JSONError('$.next: a cycle back to $'), -> encode_json(node)
     node.next = nil
 
 describe 'an infinity', ->
   # JSON holds none, of a Float or a Float32.
   test 'is refused by the path of the value', ->
     assert encode_json(Reading(value: 1.5, small: 2.5)) == '{"value":1.5,"small":2.5}'
-    assert_throws JsonError('$.value: -inf, which JSON cannot hold'), ->
+    assert_throws JSONError('$.value: -inf, which JSON cannot hold'), ->
       encode_json(Reading(value: -INFINITY, small: 2.5))
-    assert_throws JsonError('$[0].small: inf, which JSON cannot hold'), ->
+    assert_throws JSONError('$[0].small: inf, which JSON cannot hold'), ->
       encode_json([Reading(value: 1.5, small: INFINITY.to_float32())])
 
 await run_tests()

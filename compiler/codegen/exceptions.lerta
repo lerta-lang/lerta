@@ -5,7 +5,7 @@ import pointer_tag from './alias_tags'
 import merge from './merge'
 import release_scope from './statement'
 import Finally, Generator, Handler from './generator'
-import emit_assume, emit_seldom_branch, IrBuilder, phi_incoming from './ir_builder'
+import emit_assume, emit_seldom_branch, IRBuilder, phi_incoming from './ir_builder'
 import emit_type_test from './heap_object'
 import
   emit_interface_data, emit_release, emit_release_as, emit_release_value, emit_retain_value,
@@ -17,14 +17,14 @@ import is_kind, Type from '../types'
 import emit_end, emit_generator_leave from './iter_protocol'
 
 # The runtime's pending exception (see lerta_exception in runtime/lerta.h), declared in the module.
-export exception_global := (ir: IrBuilder) ->
+export exception_global := (ir: IRBuilder) ->
   symbol := '@lerta_exception'
   ir.module.declare 'lerta_exception', "#{symbol} = external hidden global #{INTERFACE_IR_TYPE}"
   symbol
 
 # Returns, from code that is no function of the program, a value that the caller never reads,
 # since it finds the exception first.
-export emit_return_thrown := (ir: IrBuilder, type: Type) ->
+export emit_return_thrown := (ir: IRBuilder, type: Type) ->
   ir.emit returns_nothing(type) then 'ret void' else "ret #{ir_type(ir.program, type)} poison"
 
 # Holds an owned value while the expression evaluates others, until pop_temporaries.
@@ -51,11 +51,11 @@ export holding := (g: Generator, operand: String, type: Type, rest: () -> String
   result
 
 # The exception is taken: there is none pending.
-emit_clear_exception := (ir: IrBuilder) ->
+emit_clear_exception := (ir: IRBuilder) ->
   ir.store INTERFACE_IR_TYPE, 'zeroinitializer', exception_global(ir)
 
 # Returns at once, from code that is no function of the program, if the call before it has thrown.
-export emit_check_or_return_thrown := (ir: IrBuilder, type: Type) ->
+export emit_check_or_return_thrown := (ir: IRBuilder, type: Type) ->
   emit_check_with ir, -> emit_return_thrown(ir, type)
 
 # Unwinds if the call before it has thrown, adding where the call is to the exception's trace.
@@ -69,18 +69,18 @@ export emit_exception_check_if := (g: Generator, thrown: String) ->
 
 # Runs `unwind` if the call before it has thrown, in code that is no function of the program, as an
 # Iter's has_next and next are: it releases what that code holds and returns.
-export emit_check_with := (ir: IrBuilder, unwind: () -> void) ->
+export emit_check_with := (ir: IRBuilder, unwind: () -> void) ->
   data := ir.load('ptr', exception_global(ir), pointer_tag(ir))
   emit_unwind_if ir, ir.is_not_null(data), unwind
 
 # Tells LLVM that no exception is pending, as none is where a function starts: once it inlines a
 # function that throws on a rare path, the check after the call keeps its read of the global on
 # that path alone, as on the others it knows the exception is none.
-export emit_assume_no_exception := (ir: IrBuilder) ->
+export emit_assume_no_exception := (ir: IRBuilder) ->
   data := ir.load('ptr', exception_global(ir), pointer_tag(ir))
   emit_assume ir, ir.assign("icmp eq ptr #{data}, null")
 
-emit_unwind_if := (ir: IrBuilder, thrown: String, unwind: () -> void) ->
+emit_unwind_if := (ir: IRBuilder, thrown: String, unwind: () -> void) ->
   unwind_label := ir.fresh_label('unwind')
   next_label := ir.fresh_label('no.exception')
   emit_seldom_branch ir, thrown, unwind_label, next_label
@@ -216,7 +216,7 @@ export emit_try := (
 
 # The exception's data, owned, as the caught type: the object, or the value in its box, retained, as
 # the box is released.
-caught_object := (ir: IrBuilder, data: String, type: Type) ->
+caught_object := (ir: IRBuilder, data: String, type: Type) ->
   return data unless is_value_type(ir.program, type)
   value := emit_unbox(ir, data, type)
   emit_retain_value ir, value, type
