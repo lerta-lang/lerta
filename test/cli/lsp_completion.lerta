@@ -147,6 +147,25 @@ completion_enum_check := ->
     ]
   )
 
+completion_static_check := ->
+  Check(name: 'lerta lsp completes the static members that the code reaches after a type', run: ->
+    dir := new_cli_dir('lsp-completion-static')
+    path := "#{dir}/a.lerta"
+    shapes := "export class Shape\n  static make := -> Shape()\n" +
+      "  private static made := -> Shape()\n  size := -> 1\n"
+    await write_file("#{dir}/shapes.lerta", shapes)
+    text := "import Shape from './shapes'\nf := ->\n  print Shape.\n  later := 1\n"
+    await write_file(path, text)
+    uri := uri_of(path)
+    messages := [did_open(uri, text), did_change(uri, text), completion_request(uri, 2, 14)].join()
+    ran := await session(dir, messages)
+    output := ran.stdout_text()
+    [
+      expect_status(0, ran.status)...
+      compare_text('completion labels', 'make', completion_labels(completion_items(output, 1)))...
+    ]
+  )
+
 completion_contexts_check := ->
   Check name: 'lerta lsp completes methods, optional members, and members of @', run: ->
     dir := new_cli_dir('lsp-completion-contexts')
@@ -599,6 +618,7 @@ export checks :=
   completion_names_check()
   completion_before_spread_check()
   completion_enum_check()
+  completion_static_check()
   completion_contexts_check()
   completion_imports_check()
   completion_reexports_check()

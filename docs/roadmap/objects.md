@@ -10,11 +10,9 @@ The planned design of classes and structs, interfaces, generics and equality.
   - To settle with it: what `to_literal`, `==` and std:json do with such a field.
 - **Constructors as functions.** Constructing a class or struct, `Circle(r: 1)`, is also a call to a constructor that takes an anonymous struct with the type-only fields.
 - **Definite assignment.** Definite assignment analysis replaces the rule that an initializer may read only the fields set before it through `@` ([the reference](../reference/objects.md#members)). `@` still cannot leak before all the fields are initialized, but an initializer may use it otherwise, as by calling a method that reads only those fields.
-- **Static members,** called on the type, as `Date.parse(text)`.
-  - Why: a function made for a type is found by the type, as std:json finds `from_json` (see [programs](programs.md#standard-library)).
-  - An interface may have them, as `from_json: static (J) -> Self`, which only bounds type parameters, as `Self` does.
-  - They replace the rule that functions related to a type are module functions ([the reference](../reference/objects.md#members)).
-  - A type cannot have a static member and a field or method of the same name, so that `Type.name` names one: a method or a field named by its type is already a function value (see [functions as values](../reference/functions.md#functions-as-values)).
+- **More static members** than [the reference](../reference/objects.md#static-members) has:
+  - Of an interface, as `static from_json: (J) -> Self`, which only bounds type parameters, as `Self` does, so that std:json finds `from_json` (see [programs](programs.md#standard-library)).
+  - Of a generic class or struct.
 - **Local types.** Classes, structs, enums and type aliases declared inside a function, visible in its scope.
   - Their methods and initializers do not see the function's locals, so that a type does not become a closure.
   - `export`, `import`, `extend` and `extern` stay at the top level, where a module's names and the reach of its extends are decided.

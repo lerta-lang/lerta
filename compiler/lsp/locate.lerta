@@ -193,7 +193,7 @@ add_fact_names := (add: AddCandidate, program: ProgramWide, module_index: Int, f
     if node is Identifier
       add {
         type
-        name: node
+        name: written_static(node, facts)
         declaration: -> name_declaration(program, module_index, facts, node)
         names_alias: false
       }
@@ -219,8 +219,19 @@ add_generic_callees := (add: AddCandidate, program: ProgramWide, facts: NodeFact
     continue unless callee is Identifier
     instance := link.instance
     generic := generic_of(program, instance.generic)
-    declared := Declared(module_index: generic.module_index, name: generic.name)
-    add { name: callee, type: instance.entry.type, declaration: -> declared, names_alias: false }
+    declared := Declared(module_index: generic.module_index, name: member_name(generic.name))
+    name := written_static(callee, facts)
+    add { name, type: instance.entry.type, declaration: -> declared, names_alias: false }
+
+# The name of a static member as `Type.name` writes it, where the checker names its function by its
+# key, `Type.name` (see static_name); any other name as it is.
+written_static := (name: Identifier, facts: NodeFacts) ->
+  name in facts.statics then member_name(name) else name
+
+# The member's name in a function's key, `Type.name`, or the name of any other function.
+member_name := (name: Identifier) ->
+  (_, member) := name.name.split_once('.') else return name
+  Identifier(name..., name: member)
 
 # The names of types that the module writes, which lead to their declarations or to their aliases.
 # One that an import binds, as `Pair` or `m.Pair`, leads to what the import names, as an alias the

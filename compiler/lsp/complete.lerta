@@ -85,6 +85,8 @@ export completion_items := (
   if index := found.module_index
     return exported_items(program, program.shared[index])
   return enum_items(type) if type := found.enum_type
+  if type := found.statics_of
+    return static_items(program, shared, type)
 
   locals := local_items(found.locals)
 
@@ -101,6 +103,16 @@ enum_items := (type: EnumType) ->
     CompletionItem(label: member.text, kind: ENUM_MEMBER, detail: type.name)
     for member in type.members
     when member.is_name
+  ]
+
+# The static members of the class or struct that the code there reaches.
+static_items := (program: ProgramWide, shared: Shared, type: ObjectType) ->
+  info := info_of(program, type)
+  is_inside := shared.index == info.module_index
+  [
+    CompletionItem(label: name, kind: FUNCTION, detail: nil)
+    for name in info.statics.keys()
+    when is_inside or name not in info.private_names
   ]
 
 # The fields and methods of the type, those of the extends in effect where it is read, and the
@@ -217,13 +229,13 @@ names_of := (program: ProgramWide, shared: Shared) ->
   for (name, local) in shared.top_level.locals
     items.push { label: name, kind: VARIABLE, detail: format_type(local.type) }
 
-  # A method's entry is named by its receiver too, as `Point.sum`.
+  # A method's or a static member's entry is named by its type too, as `Point.sum`.
   for (name, entry) in shared.functions.entries
     continue if '.' in name
     items.push { label: name, kind: FUNCTION, detail: formatted(entry.type) }
 
   for generic in shared.generics
-    if generic.receiver == nil
+    if generic.receiver == nil and '.' not in generic.name.name
       items.push { label: generic.name.name, kind: FUNCTION, detail: nil }
   for (name, info) in shared.objects
     items.push { label: name, kind: info.type.is_struct then STRUCT else CLASS, detail: nil }

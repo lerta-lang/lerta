@@ -2,16 +2,16 @@
 # the builtins, in that order.
 import Expression, FunctionLiteral, Identifier, Member from '../ast'
 import captured from './closure'
-import COMPLETION_NAME, probe_locals, probe_module from './completion_probe'
+import COMPLETION_NAME, probe_locals, probe_module, probe_statics from './completion_probe'
 import Constant from './constants'
 import fail from './diagnostics'
-import function_type_of, generic_function, has_function from './functions'
+import function_type_of, generic_function, has_function, method_key from './functions'
 import
   builtin_export, Export, ExternExport, FunctionExport, GenericExport, imported_export,
   InterfaceExport, IntrinsicExport, qualified_import, TypeExport, use_import, value_local,
   ValueExport
 from './imports'
-import object_type from './object_types'
+import info_of, object_type, reject_private_member from './object_types'
 import
   ExternReference, FunctionReference, LocalFunction, Reference, ScopedLocal, TopLevelValue
 from './references'
@@ -40,6 +40,9 @@ export named_function := (body: Body, callee: Expression): (FunctionLiteral, Sha
   return nil unless callee is Identifier
   { program, shared } := body
   name := callee.name
+  if module_index := body.facts.statics[callee]
+    declaring := program.shared[module_index]
+    return (declaring.functions.entries[name]!.literal, declaring)
   return nil if lookup(body, name) != nil
   return (entry.literal, shared) if entry := shared.functions.entries[name]
   exported := export_named(shared, name)
@@ -50,6 +53,10 @@ export named_function := (body: Body, callee: Expression): (FunctionLiteral, Sha
 export type_of_identifier := (body: Body, identifier: Identifier, is_callee: Bool) ->
   { program, shared } := body
   { name, position } := identifier
+  if module_index := body.facts.statics[identifier]
+    fail_only_called body, identifier if generic_function(program.shared[module_index], name)
+    record_reference body, identifier, FunctionReference(name, module_index)
+    return function_type_of(program, module_index, name, position)!
   if local := lookup(body, name)
     origin := local.original()
     origin.used = true
@@ -142,11 +149,16 @@ unseen_part_hint := (body: Body, name: String): String ->
   unseen_part_hint(enclosing, name)
 
 # `name.export` of a module imported as `name`, where no local takes the name, as the name that the
-# export is imported by (see qualified_import), recorded as the member's replacement (see
-# NodeFacts.replacements), which later checks of the member return; nil for any other member.
+# export is imported by (see qualified_import), or a static member by its type (see static_name),
+# recorded as the member's replacement (see NodeFacts.replacements), which later checks of the
+# member return; nil for any other member.
 export qualified_name := (body: Body, member: Member): Identifier? ->
   replacement := body.facts.replacements[member]
   return replacement if replacement is Identifier
+  return exported if exported := module_export_name(body, member)
+  static_name(body, member)
+
+module_export_name := (body: Body, member: Member): Identifier? ->
   object := member.object
   return nil if object is not Identifier or lookup(body, object.name) != nil
   if member.name.name == COMPLETION_NAME
@@ -156,12 +168,31 @@ export qualified_name := (body: Body, member: Member): Identifier? ->
   body.facts.replacements[member] = name
   name
 
+# `Type.name` of a static member of a class or struct, or `mod.Type.name`, where no local takes the
+# type's name, as the name of its function (see NodeFacts.statics).
+static_name := (body: Body, member: Member): Identifier? ->
+  object := member.object
+  type_name := object is Member then qualified_name(body, object) else object
+  return nil if type_name is not Identifier or lookup(body, type_name.name) != nil
+  type := object_type(body.shared, type_name.name) else return nil
+  probe_statics body, type if member.name.name == COMPLETION_NAME
+  info := info_of(body.program, type)
+  return nil unless member.name.name in info.statics
+  reject_private_member body.shared, type, member.name
+  key := method_key(info.declaration.name.name, member.name.name)
+  name := Identifier(member.name..., name: key)
+  body.facts.replacements[member] = name
+  body.facts.statics[name] = info.module_index
+  name
+
 # The generic function that the callee names: one of the module, an imported one or a builtin,
 # unless a local or another name of the module takes the name.
 export generic_callee := (body: Body, callee: Expression) ->
   return nil unless callee is Identifier
   shared := body.shared
   name := callee.name
+  if module_index := body.facts.statics[callee]
+    return generic_function(body.program.shared[module_index], name)
   return nil if lookup(body, name) != nil
   return nil if body.sees_top_level and name in shared.top_level.names
   return nil if has_declared_type(shared, name) or has_alias(shared, name)

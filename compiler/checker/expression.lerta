@@ -26,8 +26,8 @@ import converts_through_itab from './interface_values'
 import std_interface from './interfaces'
 import float_literal, int_literal, integer_literal from './literals'
 import check_loop_jump, type_of_comprehension from './loop'
-import type_of_function_reference from './function_references'
-import type_of_method_call, type_of_property from './member'
+import named_type, names_type, type_of_function_reference from './function_references'
+import find_member, type_of_method_call, type_of_property from './member'
 import
   generic_callee, intrinsic_named, named_function_literal, qualified_name, type_of_identifier
 from './name'
@@ -203,6 +203,7 @@ type_of_call := (body: Body, call: Call, expected: Type?): Type ->
       facts.recordable.add call
     return type
   if callee is Member
+    reject_missing_static body, callee
     if text_call := contains_of_char(body, call, callee)
       body.facts.replacements[call] = text_call
       return type_of(body, text_call, expected)
@@ -218,6 +219,19 @@ type_of_call := (body: Body, call: Call, expected: Type?): Type ->
     else
       type_of(body, callee)
   check_arguments(body, call, callee_type, named_function_literal(body, callee))
+
+# A call on a type calls a static member, which qualified_name finds if the type has it.
+reject_missing_static := (body: Body, callee: Member) ->
+  written := callee.object
+  object := written is Member then qualified_name(body, written) else written
+  return if object is not Identifier or not names_type(body, object)
+  { name } := callee.name
+  is_member := find_member(body, named_type(body, object), callee.name) != nil
+  hint := is_member then ": '#{name}' is called on an object" else ''
+  fail
+    body.program
+    callee.name.position
+    "type #{object.name} has no static member '#{name}'#{hint}"
 
 # The call of a function literal where it is written, whose arguments give the types of the
 # parameters that leave them out, as `((x) -> x + 1)(2)`; the others expect theirs.

@@ -39,6 +39,7 @@ The members of a type, one per line, are declared as locals are (see [declaratio
 | `weak name: Type?`, `weak name: Type!`, either with `weak var` | A [weak field](#weak-references). |
 | `private` before any of the above or below | A member of a class that only the code of its module reaches (see [private members](#private-members)). |
 | `name := (params) -> body` | A method (see below). |
+| `static name := (params) -> body` | A function called on the type, as `Point.origin()` (see [static members](#static-members)). |
 | `pass` alone | No members: a type without them, as an empty struct (see [pass](syntax.md#pass)). |
 
 - A class that takes constructor arguments declares them in `args`, and one without `args` takes none. Outside `args`, a field of a type alone is an error, `a field outside 'args' is no constructor argument: give it a value`, but a `var` of an optional type, which starts nil as a local does. A field that its interface asks for is declared in `args` too: `A does not declare 'message' of Error: declare it in 'args'`.
@@ -49,7 +50,6 @@ The members of a type, one per line, are declared as locals are (see [declaratio
 - Inside methods, `@` is the object and `@x` its member `x`; `@.x` is an error.
 - An initializer can use `@` only to read a field set before it (`@name`). The object is not complete yet, so it cannot be passed on, and its methods cannot be called.
 - `p.x` reads a field; `p.m(...)` calls a method.
-- There are no static members. Write functions related to a type as module functions. `extend` adds methods, not functions without a receiver.
 
 #### Private members
 
@@ -65,6 +65,34 @@ export class Counter
 - A struct's members are public: `a struct's members are public: they cannot be private`. A struct is its fields, which its constructor takes.
 - A private field in `args` is an argument that any module gives, as `args` says what the class takes; it is private only to read, assign and call.
 - It satisfies no member of an interface (see [satisfying an interface](#satisfying-an-interface)), and an interface member cannot be private; nor can a method of an extend, whose module is not its type's. A type with a private field is not [Codable](std-data.md#codable).
+
+#### Static members
+
+```lerta
+struct Point
+  x: Int
+  y: Int
+  static origin := -> Point(x: 0, y: 0)
+  static on_diagonal := (n: Int): Point -> { x: n, y: n }
+
+print Point.origin()
+print [1, 2].map(Point.on_diagonal).to_array()
+```
+
+```output
+Point(x: 0, y: 0)
+[Point(x: 1, y: 1), Point(x: 2, y: 2)]
+```
+
+- `static` before a member declared by a function literal makes it a function of the type rather than of its objects. It is called on the type, `Point.origin()`, or on `geometry.Point` of a module imported as `geometry`, and named so it is a function value, as a top-level function's name is.
+  - Why: a function made for a type, as one that makes or parses its values, is found by the type, `Date.parse(text)`, rather than by a module function's name.
+- It has no `@`: `a static member has no `@`: it is called on its type`. Its type's code calls it as `Type.name` too, not by its name alone. Otherwise it is written as a top-level function is, and may be generic, have defaults, yield or await.
+- It is not called on an object: `type Point has no method 'origin': 'origin' is static, called on its type, as `Point.origin()``. A call on a type of a name that is no static member is an error: `type Point has no static member 'parse'`, which adds `: 'sum' is called on an object` for a method.
+- Its name is one of the type's members, so that `Point.name` names one: a field or a method of the name is an error, `'origin' is already a member of Point`.
+- It is a function: neither `var`, `weak`, nor in `args`, and `init` and `deinit` cannot be static.
+- `private` before it keeps it to the type's module, as for any member of a class: `private static`, in that order.
+- An extend has none. Of an interface and of a generic class or struct, not so far (see [the roadmap](../roadmap/objects.md#classes-and-structs)).
+- A trace names it by its type, as a method: `at Point.origin`.
 
 #### Methods
 

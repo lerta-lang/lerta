@@ -632,6 +632,41 @@ generic_callee_check := ->
     ]
   )
 
+static_member_check := ->
+  Check(name: 'lerta lsp gives a static member by its type and leads it to its declaration', run: ->
+    dir := new_cli_dir('lsp-static-member')
+    path := "#{dir}/a.lerta"
+    text := '''
+      struct Point
+        x: Int
+        static origin := -> Point(0)
+        static pair := <T>(value: T) -> (value, value)
+      print Point.origin()
+      print Point.pair(1)
+      '''
+    await write_file(path, text)
+    uri := uri_of(path)
+    messages :=
+      did_open(uri, text)
+      hover_request(uri, 4, 13, 1)
+      definition_request(uri, 4, 13, 2)
+      hover_request(uri, 5, 13, 3)
+      definition_request(uri, 5, 13, 4)
+    ran := await session(dir, messages.join())
+    [
+      expect_status(0, ran.status)...
+      exact_responses(
+        ran.stdout_text()
+        [
+          hover_fragment(1, 'origin: () -> Point')
+          location_fragment(2, uri, 2, 9, 15)
+          hover_fragment(3, 'pair: (Int) -> (Int, Int)')
+          location_fragment(4, uri, 3, 9, 13)
+        ]
+      )...
+    ]
+  )
+
 definition_contexts_check := ->
   Check name: 'lerta lsp finds assigned fields, enum members, bindings, and methods', run: ->
     dir := new_cli_dir('lsp-definition-contexts')
@@ -1417,6 +1452,7 @@ export checks :=
   alias_hover_check()
   generic_hover_check()
   generic_callee_check()
+  static_member_check()
   definition_contexts_check()
   hover_contexts_check()
   optional_and_interpolation_check()

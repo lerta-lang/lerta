@@ -1,0 +1,94 @@
+# Static members called on their types, of this module and of others, and taken as values.
+import assert_throws, describe, run_tests, test from '../lib/test'
+import Counter, Point from './lib/shapes'
+import './lib/shapes' as shapes
+import Point as Spot from './lib/shapes'
+import sleep from 'std:time'
+import './lib/origins'
+
+struct Range
+  low: Int
+  high: Int
+  static of := (low: Int, high: Int = low): Range -> { low, high }
+  static checked := (low: Int, high: Int): Range ->
+    throw ValueError('reversed') if low > high
+    { low, high }
+  static ordered := (a: Int, b: Int) ->
+    if a <= b
+      Range.of(a, b)
+    else
+      Range.of(b, a)
+  static numbers := (low: Int, high: Int) -> yield n for n in low..high
+
+  static spanning := (values: Int...) -> Range(low: values.min()!, high: values.max()!)
+  static depth := (n: Int): Int ->
+    if n == 0
+      0
+    else
+      1 + Range.depth(n - 1)
+  static around := (low: Int = Range.of(2).low) -> Range.of(low)
+  static later := (low: Int) ->
+    await sleep(0)
+    Range.of(low)
+
+  width := -> @high - @low
+  widened := -> Range.of(@low - 1, @high + 1)
+
+describe 'of this module', ->
+  test 'calls one with its arguments', -> assert Range.of(1, 3) == { low: 1, high: 3 }
+
+  test 'takes defaults', -> assert Range.of(2) == { low: 2, high: 2 }
+
+  test 'calls another from one', -> assert Range.ordered(5, 1) == { low: 1, high: 5 }
+
+  test 'throws', -> assert_throws(ValueError('reversed'), -> Range.checked(2, 1))
+
+  test 'yields', -> assert Range.numbers(1, 4).to_array() == [1, 2, 3]
+
+  test 'takes variadic arguments', -> assert Range.spanning(4, 1, 3) == { low: 1, high: 4 }
+
+  test 'awaits', -> assert await Range.later(2) == { low: 2, high: 2 }
+
+  test 'gives a value whose methods are called', -> assert Range.of(1, 4).width() == 3
+
+describe 'of another module', ->
+  test 'calls one by its imported type', -> assert Point.origin() == { x: 0, y: 0 }
+
+  test 'calls one through the module', -> assert shapes.Point.on_diagonal(2) == { x: 2, y: 2 }
+
+  test 'calls a private one from a public one', -> assert Counter.starting(4).step() == 5
+
+  test 'calls one by the name it is imported as', -> assert Spot.origin() == { x: 0, y: 0 }
+
+  test 'calls a generic one', -> assert Point.pair('a') == ('a', 'a')
+
+describe 'by name', ->
+  test 'is a default', -> assert Range.around() == Range.of(2)
+
+  test 'is called from a method', -> assert Range.of(1, 2).widened() == Range.of(0, 3)
+
+  test 'calls itself', -> assert Range.depth(3) == 3
+
+  test 'is hidden by a local named as its type', ->
+    Range := Counter.starting(0)
+    assert Range.step() == 1
+
+  test 'goes before a method of an extend of another module', ->
+    assert Point.origin() == { x: 0, y: 0 }
+
+describe 'as values', ->
+  test 'is a generic one where a function type is expected', ->
+    pair: (Int) -> (Int, Int) = Point.pair
+    assert pair(1) == (1, 1)
+
+  test 'is passed where a function is expected', ->
+    assert [1, 2].map(Point.on_diagonal).to_array() == [{ x: 1, y: 1 }, { x: 2, y: 2 }]
+
+  test 'is passed through the module', ->
+    assert [3].map(shapes.Point.on_diagonal).to_array() == [{ x: 3, y: 3 }]
+
+  test 'is held by a local', ->
+    make := Point.origin
+    assert make() == { x: 0, y: 0 }
+
+await run_tests()

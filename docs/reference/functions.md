@@ -122,7 +122,7 @@ steps := [double, square]
 
 ### Functions as values
 
-- The name of a top-level function, without a call, is its value. It can be stored, passed, returned and kept in arrays, maps and fields like any value, but not compared or printed.
+- The name of a top-level function, or a [static member](objects.md#static-members) named by its type (`Point.origin`), without a call, is its value. It can be stored, passed, returned and kept in arrays, maps and fields like any value, but not compared or printed.
 - Where a function type is expected, these are function values too: a method of an object (`other.contains`), a method or a field named by its type (`Char.is_digit`, `Span.unused`), a [C function](#c-functions) and a generic function.
   - Each is the function literal that calls it, which takes its parameter types from the expected type, as a generic function's type arguments do too: `files.all(is_file)` and `s.all(Char.is_digit)` are `files.all((file) -> is_file(file))` and `s.all((c) -> c.is_digit())`.
   - A method named by its type takes the receiver as its first argument. The type is a class, a struct or a builtin type of no type arguments, so far, not an enum, an interface, an alias or a generic type.

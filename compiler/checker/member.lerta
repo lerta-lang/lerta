@@ -32,7 +32,7 @@ import Body from './shared'
 import record_taken_items from './taken_items'
 import
   ArrayType, bool_type, format_member, format_type, FunctionType, InterfaceType, is_kind,
-  OptionalType, Type, TypeParameterType, UnionType
+  ObjectType, OptionalType, Type, TypeParameterType, UnionType
 from '../types'
 
 # An array's `pop` takes out an item (see are_items_taken), called directly or through an interface
@@ -85,7 +85,8 @@ type_of_method := (body: Body, member: Member, receiver: Type, source: MethodSou
     else
       nil
   no_method := ->
-    missing := "type #{format_type(receiver)} has no method '#{name}'#{member_hint(receiver, name)}"
+    hint := member_hint(body, receiver, name)
+    missing := "type #{format_type(receiver)} has no method '#{name}'#{hint}"
     fail_missing body, member, receiver, missing
   field := ->
     if receiver is UnionType
@@ -316,18 +317,22 @@ export type_of_property := (body: Body, member: Member, expected: Type?): Type -
     bound := type_of_bound_method(body, member, expected)
     return bound if bound
     fail body.program, position, "a method must be called: write `#{name}()`"
+  hint := member_hint(body, object_type, name)
   fail_missing(
     body
     member
     object_type
-    "type #{format_type(object_type)} has no property '#{name}'#{member_hint(object_type, name)}"
+    "type #{format_type(object_type)} has no property '#{name}'#{hint}"
   )
 
 # What a String gives for the `length` of other languages, as a property or a method: the number of
-# its code points or of its bytes, as counting the code points takes a pass.
-member_hint := (type: Type, name: String) ->
-  is_length := name == 'length' and is_kind(type, 'String')
-  is_length then ': write `count()` for its code points, or `byte_count()` for its bytes' else ''
+# its code points or of its bytes, as counting the code points takes a pass; or that a static member
+# of the name is called on the type.
+member_hint := (body: Body, type: Type, name: String) ->
+  if name == 'length' and is_kind(type, 'String')
+    return ': write `count()` for its code points, or `byte_count()` for its bytes'
+  return '' if type is not ObjectType or name not in info_of(body.program, type).statics
+  ": '#{name}' is static, called on its type, as `#{format_type(type)}.#{name}()`"
 
 # Fails with the message of a member that the object, of the type, has not, saying why when the
 # object is a weak local that would have it if it were not nil, as a test of it does not narrow it.

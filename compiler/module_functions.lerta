@@ -2,6 +2,7 @@
 # dump-core prints, and how traces name them.
 import Declaration, FunctionLiteral, Statement from './ast'
 import ExtensionMethod from './checker/extensions'
+import method_key from './checker/functions'
 import is_generic_object from './checker/object_types'
 import ProgramWide from './checker/shared'
 import format_type, Type from './types'
@@ -14,9 +15,9 @@ export struct ModuleFunction
   this_type: Type?
   extension: ExtensionMethod?
 
-# The module's functions, methods of classes and structs, and methods of extends, but the generic
-# ones, of which each instance is generated (see instances_on_demand); and those of a generic class
-# or struct, whose methods are all generic.
+# The module's functions, methods and static members of classes and structs, and methods of
+# extends, but the generic ones, of which each instance is generated (see instances_on_demand); and
+# those of a generic class or struct, whose methods are all generic.
 export module_functions := (program: ProgramWide, index: Int) ->
   shared := program.shared[index]
   functions: ModuleFunction[]
@@ -28,6 +29,10 @@ export module_functions := (program: ProgramWide, index: Int) ->
     for (method, literal) in info.methods
       continue if method in info.generics
       functions.push { literal, name: method, this_type: info.type, extension: nil }
+    for (name, literal) in info.statics
+      continue unless literal.type_params.is_empty()
+      key := method_key(info.declaration.name.name, name)
+      functions.push { literal, name: key, this_type: nil, extension: nil }
   for method in shared.own_methods
     continue if method.generic != nil
     functions.push {

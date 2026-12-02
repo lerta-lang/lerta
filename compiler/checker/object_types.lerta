@@ -10,7 +10,7 @@ import
   abort_part, check_part, enter_module, fail, fail_already_defined, fail_already_member,
   fail_in_context
 from './diagnostics'
-import add_function, add_generic, CheckState, method_key from './functions'
+import add_function, add_generic, add_generic_function, CheckState, method_key from './functions'
 import
   bounds_of, endless_instances, GenericRef, Instance, instantiate, make_generic_function,
   MAX_INSTANCES, MAX_TYPE_DEPTH, Receiver, reject_bad_type_parameters
@@ -84,6 +84,10 @@ export class ObjectInfo
   # The generic methods, those with type parameters, which have instances instead of a function.
   var generics: Map<String, GenericRef> = Map()
 
+  # The static members, functions called on the type, which are among its module's functions by
+  # their keys (see method_key).
+  var statics: Map<String, FunctionLiteral> = Map()
+
   var has_init = false
 
   # The members declared `private`, which only the code of its module reaches.
@@ -151,12 +155,40 @@ export add_members := (shared: Shared) ->
       if member.private and info.declaration.is_struct
         fail program, member.position, "a struct's members are public: they cannot be private"
       info.private_names.add name if member.private
-      if literal := method_literal(member)
+      if member.is_static
+        add_static shared, info, member
+      else if literal := method_literal(member)
         add_method shared, info, member, literal
       else
         info.fields.push field_of_member(shared, info, member)
     if info.declaration.satisfies != nil
       add_interface_fields shared, info, seen
+
+# A function called on the type, which sees no `@`.
+add_static := (shared: Shared, info: ObjectInfo, member: MemberDeclaration) ->
+  program := shared.program
+  if modifier := member.modifier
+    fail program, member.position, "a static member cannot be #{modifier}"
+  if member.in_args
+    message := "a static member is no constructor argument: declare it outside 'args'"
+    fail program, member.position, message
+  literal := member.value
+  unless literal is FunctionLiteral
+    message := 'a static member is a function, as in `name := (x: Int) -> ...`'
+    fail program, member.position, message
+  { name } := member.name
+  if name in ['init', 'deinit']
+    fail program, member.name.position, "#{name} runs on an object: it cannot be static"
+  if is_generic_object(info)
+    fail program, member.position, 'a generic class or struct has no static members so far'
+  info.statics[name] = literal
+  shared.static_literals.add literal
+  key := method_key(info.declaration.name.name, name)
+  if literal.type_params.is_empty()
+    add_function shared, key, member.name, literal, nil
+  else
+    named := Identifier(member.name..., name: key)
+    add_generic_function shared, make_generic_function(shared, named, literal, nil)
 
 # The types written in a member: a field's, or a method's parameters' and result's.
 export written_types := (member: MemberDeclaration) ->
