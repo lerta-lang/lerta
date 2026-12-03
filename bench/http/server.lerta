@@ -1,6 +1,12 @@
-# Serves the requests of load.lerta at a free port of 127.0.0.1, which it prints first.
+# Serves the requests of load.lerta at a free port of 127.0.0.1, which it prints first, in as many
+# processes as its argument says: it runs itself again for each but the first, giving each its
+# listener.
+import spawn from 'std:async'
+import Pipe, stdin from 'std:io'
 import Request, Response, serve from 'std:http'
 import encode_json from 'std:json'
+import inherit_socket, Listener, listen_tcp from 'std:net'
+import argv, executable, exit, run from 'std:process'
 
 handle := (request: Request) ->
   { url } := request
@@ -11,5 +17,23 @@ handle := (request: Request) ->
     when url.ends_with('/echo') then Response(body: await request.binary())
     else Response(status: 404)
 
-server := serve(handle)
-print server.port
+# Its stdin ends once the first process ends, however it was stopped, and so does this one.
+serve_given := (listener: Listener) ->
+  serve handle, listener: listener
+  await stdin.read_all()
+  exit 0
+
+given := await inherit_socket()
+if given is Listener
+  await serve_given(given)
+else
+  listener := listen_tcp('127.0.0.1')
+  count := argv.first() else '1'
+  processes := count.parse_int() else 0
+  throw ValueError("not a count of processes: #{count}") if processes < 1
+
+  # Each pipe is never written: only its end, when this process ends, matters.
+  for _ in 1..processes
+    spawn run(executable(), stdin: Pipe().reader, socket: listener)
+  serve handle, listener: listener
+  print listener.port

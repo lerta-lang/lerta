@@ -14,6 +14,8 @@ make bench-http        # the HTTP server's requests per second
 - On Windows, run `make bench` where `vcvars64.bat` has run, as in the x64 Native Tools Command Prompt, so that cl is on the PATH.
 - `run.lerta` (`make bench`) builds them and prints each language's version, their times side by side and each language's geometric mean. Where stdout is colored, the fastest other than C is bold.
 - `http/` holds an HTTP server in Lerta, Go and JavaScript. Its `run.lerta` (`make bench-http`) loads each with `load.lerta` and prints their requests per second.
+  - It runs each server on 1 to 4 cores, as each language spreads a server over them: Lerta's runs itself again in more processes, giving each its listening socket; Go's sets `GOMAXPROCS`; Node.js's forks workers with `cluster`, whose primary process hands them the connections, taking a core more.
+  - The processors left over run the programs of `load.lerta`, at least one, so a machine with few processors measures them rather than the servers.
 - `shared.lerta` holds what both runners use.
 - The run tests build each Lerta source here, and run each benchmark's `main.lerta`, whose stdout must be its `main.out`.
 - The top page of the site, `site/index.md`, copies the table of the results below: update both together.

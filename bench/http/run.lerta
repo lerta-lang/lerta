@@ -1,8 +1,8 @@
 # Builds the HTTP server in Lerta, Go and JavaScript (Node.js) and load.lerta, and for each path
-# that the servers answer, starts each server, loads it for SECONDS from PROCESSES programs of
-# load.lerta at once, each over CONNECTIONS connections, RUNS times, and prints the best number of
-# requests answered per second. Each server runs its handlers on one thread. Go runs only where
-# go is; Node.js must be there.
+# that the servers answer and each count of CORES, starts each server on that many, loads it for
+# SECONDS from as many programs of load.lerta at once as there are processors left, each over
+# CONNECTIONS connections, RUNS times, and prints the best number of requests answered per second.
+# Go runs only where go is; Node.js must be there.
 # Run it from the repository's root, as `make bench-http` does after building bin/lerta; the
 # programs go to build/bench/.
 import all from 'std:async'
@@ -14,12 +14,12 @@ PATHS := ['hello', 'json', 'echo']
 LANGUAGES := ['lerta', 'go', 'node']
 RUNS := 3
 SECONDS := 3.0
-
-# Every processor but the server's loads it; at least one.
-PROCESSES := cpu_count > 1 then cpu_count - 1 else 1
+CORES := [1, 2, 3, 4]
 
 CONNECTIONS := 16
 COLUMN := 10
+PATH_COLUMN := 6
+CORES_COLUMN := 5
 
 # Thrown, rather than an exit, so that the server running is stopped first.
 fail := (message: String) -> throw IOError(message)
@@ -50,10 +50,11 @@ build := (language: String) ->
 LOAD := "#{OUT}/http-load"
 
 # The requests answered per second while the load programs run against the server.
-measure := (label: String, port: String, path: String) ->
+# Every processor but the server's cores loads it; at least one.
+measure := (label: String, port: String, path: String, cores: Int) ->
   args := [port, path, SECONDS.to_string(), CONNECTIONS.to_string()]
   loads := [
-    for _ in 0..PROCESSES
+    for _ in 0..max(cpu_count - cores, 1)
       load_count(label, args)
   ]
   try
@@ -75,15 +76,15 @@ stop := (serving: Promise<Exit>) ->
     return
 
 # The best rate of the runs, each against a server started anew.
-best_rate := (label: String, server: Command, path: String) ->
+best_rate := (label: String, server: Command, path: String, cores: Int) ->
   var best = 0.0
   for _ in 0..RUNS
     output := Pipe()
-    serving := run(server.program, server.args..., stdout: output)
+    serving := run(server.program, server.args..., cores.to_string(), stdout: output)
     var rate = 0.0
     try
       port := await output.reader.read_line() else fail("#{label}: the server printed no port")
-      rate = await measure(label, port.trim(), path)
+      rate = await measure(label, port.trim(), path, cores)
     finally
       await stop(serving)
     best = max(best, rate)
@@ -92,17 +93,20 @@ best_rate := (label: String, server: Command, path: String) ->
 make_dir OUT
 build_load := ['build', 'bench/http/load.lerta', '-O', '-o', LOAD]
 await run_checked('building load.lerta', { program: 'bin/lerta', args: build_load })
-print "#{PROCESSES} load programs of #{CONNECTIONS} connections each, #{SECONDS} seconds"
+print
+  "#{cpu_count} processors; load programs of #{CONNECTIONS} connections each, #{SECONDS} seconds"
 print 'requests per second'
-print_row 'path', LANGUAGES, COLUMN
+print_row "#{'path'.pad_end(PATH_COLUMN)}cores", LANGUAGES, COLUMN
 servers := [await build(language) for language in LANGUAGES]
 for path in PATHS
-  cells := [
-    for (language, server) in LANGUAGES.zip(servers)
-      if server
-        rate := await best_rate("#{path} in #{language}", server, path)
-        rate.to_fixed(0)
-      else
-        '-'
-  ]
-  print_row path, cells, COLUMN
+  for cores in CORES
+    cells := [
+      for (language, server) in LANGUAGES.zip(servers)
+        if server
+          rate := await best_rate("#{path} on #{cores} in #{language}", server, path, cores)
+          rate.to_fixed(0)
+        else
+          '-'
+    ]
+    name := "#{path.pad_end(PATH_COLUMN)}#{cores.to_string().pad_start(CORES_COLUMN)}"
+    print_row name, cells, COLUMN
