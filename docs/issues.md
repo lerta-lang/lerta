@@ -52,23 +52,6 @@ spread := total
 
 The cause is not found.
 
-## fmt faults on a call after `->` whose argument is on lines
-
-Taking the parentheses off a call after `->` (Calls without parentheses) where its argument is on lines and a postfix form or a comprehension's `for` follows gives `its rewrites would not parse: ... expected end of line, found 'if'`, or `found 'for'`:
-
-```lerta
-run := (f: () -> void) -> f()
-log := [1]
-run -> print(
-  'four'
-) if log.length == 1
-printers := [-> print(
-  x
-) for x in [7, 8]]
-```
-
-The cause is not found.
-
 ## fmt faults on `is` tests of a union in parentheses on lines
 
 Writing `v is A or v is B` as `v is A | B` (Union is tests) where the parentheses around it are on lines gives `its rewrites would make the program fail to check`; on one line, `(v is A or v is B) or v is C`, it is rewritten.
