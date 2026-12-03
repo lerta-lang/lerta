@@ -52,18 +52,6 @@ spread := total
 
 The cause is not found.
 
-## fmt faults on a default separator on a line of its own
-
-Leaving out `''` of `join` (Default separators) where it is on a line of its own gives `its rewrites would not parse: ... expected expression, found end of line`:
-
-```lerta
-text := ['a', 'b'].join(
-  ''
-)
-```
-
-The other rewrites that take out an argument, as that of `sorted`, write it right. The cause is not found. Fix: take out the lines of the argument with it.
-
 ## fmt faults on a call after `->` whose argument is on lines
 
 Taking the parentheses off a call after `->` (Calls without parentheses) where its argument is on lines and a postfix form or a comprehension's `for` follows gives `its rewrites would not parse: ... expected end of line, found 'if'`, or `found 'for'`:
