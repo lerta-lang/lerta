@@ -216,7 +216,7 @@ A struct, exported, of a `writer` and a `reader`, a `Reader` that reads what the
 - **Closed streams.** On POSIX systems, a stdout or stderr closed when the program starts is opened read-only on `/dev/null`, so writes to it fail.
 - **end** only flushes, and so is rejected as a flush is, and leaves the stream open: the program writes on to them after a `run` that is given one, which ends it, and their reader does not read its end.
 - On Windows, a console is set at start to show the escape sequences of colors, and left so at exit.
-- Their type, `StandardOutput`, is not exported, so that no other is made: code that flushes names `stdout` or `stderr` itself.
+- Their type, `StandardOutput`, is a class that is not exported, so that no other is made, not even by a literal: code that flushes names `stdout` or `stderr` itself.
 
 ### stdin
 
