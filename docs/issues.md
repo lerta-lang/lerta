@@ -14,18 +14,3 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 ## serve_files of a drive-relative root on Windows
 
 `serve_files('C:')` of `std/internal/http_files.lerta` serves the current directory of the drive at `/`, as `real_path` and `stat` take the root as it is, but `C:\a.txt` at `/a.txt`, as `below` joins the names after a `/`: with `outside_links`, a file from another directory than the root's; without it, 404 for each file. *Unverified.* Fix: resolve the root once as `serve_files` starts, or refuse a drive-relative one.
-
-## fmt faults on a spread on a line of its own after arguments in a block
-
-`lerta fmt` gives `its layout would change the program` for an argument in a block of arguments that has a block of arguments of its own, where its `...` is on a line of its own, as `tests/call/block_arguments.lerta` without its `# fmt: off`:
-
-```lerta
-total := (xs: Int...) -> xs.length
-pair_of := (a: Int, b: Int) -> [a, b]
-spread := total
-  pair_of
-    3, 4
-  ...
-```
-
-The cause is not found.
