@@ -167,6 +167,18 @@ calls_across_yields := (n: Int) ->
   scale := (x: Int) -> x * n
   yield scale(i) for i in 0..3
 
+calls_in_each_round := (n: Int) ->
+  for i in 0..3
+    scale := (x: Int) -> x * n
+    yield scale(i)
+
+# Uses the stack deeply, as the calls between two of an Iter's items may.
+deep_sum := (depth: Int, junk: Int): Int ->
+  return junk if depth == 0
+  a := junk % 1000 * 7 + 1
+  b := a * 3 + depth
+  deep_sum(depth - 1, a + b) % 1000 + a - b
+
 calls_across_awaits := (n: Int) ->
   add := (x: Int) -> x + n
   first := add(1)
@@ -419,6 +431,20 @@ describe 'a local function literal', ->
     assert await awaits_later(1) == 2
     assert [x for x in calls_across_yields(3)] == [0, 3, 6]
     assert await calls_across_awaits(10) == 23
+
+  test 'that a function that yields calls is called by each item, the stack used in between', ->
+    items := calls_across_yields(3)
+
+    # The sums are checked, so that no optimization leaves their calls out.
+    assert items.next() == 0
+    assert deep_sum(50, 12345) == -5644
+    assert items.next() == 3
+    assert deep_sum(80, 999) == -14671
+    assert items.next() == 6
+    rounds := calls_in_each_round(2)
+    assert rounds.next() == 0
+    assert deep_sum(50, 12345) == -5644
+    assert rounds.next() == 2
 
   test 'captures a weak local and @ weakly', ->
     assert captures_a_weak_local() == 'weakly held'

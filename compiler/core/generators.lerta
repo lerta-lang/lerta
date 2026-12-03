@@ -9,12 +9,15 @@
 #   and the parameters, last.
 # - A yield at the end of a round sets RESUMING and gives its item; a `return`, before the loop or
 #   in it, and the end of the loop set PHASE_DONE.
-# Another function that yields is left to codegen's coroutines, as are one with captures and
-# one whose variable a closure shares.
+# Another function that yields is left to codegen's coroutines, as are one with captures, one
+# whose variable a closure shares, and one that makes a closure on the stack: the state would hold
+# it past the next whose frame holds it, while a coroutine's frame lives as long as the Iter. Making
+# such a closure on the heap instead would keep this kind for it, at the cost of a pass over the
+# closures, for a form of function that few are.
 import ProgramWide from '../checker/shared'
 import
-  Assign, Block, Constant, Discard, Do, Expr, For, Function, If, Inlined, Jump, Let, Operate, Read,
-  Return, Statement, Try, Var, While, Yield
+  Assign, Block, Closure, Constant, Discard, Do, Expr, For, Function, If, Inlined, Jump, Let,
+  Operate, Read, Return, Statement, Try, Var, While, Yield
 from './core'
 import rewritten_loop from './loops'
 import any_in, any_in_block, map_all_in_block from './walk'
@@ -29,7 +32,7 @@ RESUMING := 2
 export generator_kind := (program: ProgramWide, function: Function, key: String): IterKindCode? ->
   { this, itself, captures, body } := function
   return nil if itself or not captures.is_empty() or body.value
-  return nil if any_in_block(body, (each) -> each is Try | Inlined)
+  return nil if any_in_block(body, (each) -> each is Try | Inlined or is_on_stack(each))
   statements := body.statements
   return nil if statements.is_empty()
   last := statements.last()!
@@ -165,6 +168,8 @@ owned := (variable: Var, value: Expr) ->
     read.borrowed = false if read := expression as Read?
     expression
   map_all_in_block block([], value), unborrow
+
+is_on_stack := (expression: Expr) -> (expression as Closure?)?.on_stack == true
 
 holds_yield := (statement: Statement) -> any_in_block(block([statement]), (each) -> each is Yield)
 
