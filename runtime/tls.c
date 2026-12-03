@@ -56,7 +56,10 @@ static Session *session_of(int64_t pointer) {
   return (Session *)(intptr_t)pointer;
 }
 
+// A buffer's bytes are NULL until it first takes some, and memcpy and pointer arithmetic must not be
+// given NULL, so an empty append does nothing.
 static void append(Bytes *buffer, const uint8_t *bytes, size_t length) {
+  if (length == 0) return;
   if (buffer->start == buffer->length) buffer->start = buffer->length = 0;
   if (buffer->length + length > buffer->capacity) {
     size_t capacity = buffer->capacity * 2 > buffer->length + length ? buffer->capacity * 2
@@ -204,6 +207,7 @@ void lerta_tls_take(int64_t pointer, const LertaString *bytes) {
 
 LertaString *lerta_tls_give(int64_t pointer) {
   Bytes *outgoing = &session_of(pointer)->outgoing;
+  if (outgoing->start == outgoing->length) return lerta_string_new(0);
   LertaString *bytes = lerta_string_from_bytes(outgoing->bytes + outgoing->start,
                                                (int64_t)(outgoing->length - outgoing->start));
   outgoing->start = outgoing->length = 0;
