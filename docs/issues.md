@@ -184,3 +184,7 @@ await out.write('x')
 ```
 
 Fix: make it a class whose `fd` is private, which no literal makes; or have the runtime refuse a descriptor other than stdout's and stderr's.
+
+## remove_tree frees the names of a level twice after a failed listing
+
+`list_names` of `runtime/platform_posix.c` frees the names it has read when `readdir` or `realloc` fails partway, but leaves their pointer in `*names`. Where `remove_at` lists a level again, the level then holds that pointer, and the loop at the end of `remove_at` frees it again. *Unverified*: found by clang's static analyzer; a listing that fails after it has read a name is rare. Fix: set `names->names` to NULL after freeing it in `list_names`.
