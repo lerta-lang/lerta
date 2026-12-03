@@ -2,6 +2,7 @@
 # Union is tests).
 import BinaryOperation, Expression, IsTest, UnaryOperation from '../ast'
 import runs_no_code from './expressions'
+import depth_change from '../lexer/tokens'
 import Edit from './edits'
 import UNION_IS_TESTS from './rules'
 import Tokens from './tokens'
@@ -70,13 +71,17 @@ runs_of := (tokens: Tokens, placed: PlacedTest?[]) ->
 follows := (tokens: Tokens, before: PlacedTest, test: PlacedTest) ->
   is_junction := tokens.is_kind(test.first - 1, 'or') or tokens.is_kind(test.first - 1, 'and')
   is_junction and
-    not is_wrapped(tokens, before, test) and
+    not closes_before(tokens, before.type, test.first - 2) and
     subject_of(tokens, before) == subject_of(tokens, test)
 
-# Whether the test is in parentheses, which end before the junction that the next test follows.
-is_wrapped := (tokens: Tokens, test: PlacedTest, next: PlacedTest) ->
-  open := test.first - 1
-  tokens.is_kind(open, '(') and tokens.matching(open) == next.first - 2
+# Whether a bracket opened before `first` closes by `last`, so that the earlier test is inside
+# brackets that the next test is not in.
+closes_before := (tokens: Tokens, first: Int, last: Int) ->
+  var depth = 0
+  for at in first..=last
+    depth += depth_change(tokens.code[at].kind)
+    return true if depth < 0
+  false
 
 subject_of := (tokens: Tokens, test: PlacedTest) -> tokens.joined(test.first, test.word - 1)
 

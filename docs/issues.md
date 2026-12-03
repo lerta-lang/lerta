@@ -30,25 +30,6 @@ spread := total
 
 The cause is not found.
 
-## fmt faults on `is` tests of a union in parentheses on lines
-
-Writing `v is A or v is B` as `v is A | B` (Union is tests) where the parentheses around it are on lines gives `its rewrites would make the program fail to check`; on one line, `(v is A or v is B) or v is C`, it is rewritten.
-
-```lerta
-struct A
-  a: Int
-struct B
-  b: Int
-struct C
-  c: Int
-v: A | B | C = A(1)
-print (
-  v is A or v is B
-) or v is C
-```
-
-The cause is not found.
-
 ## fmt faults on a literal under its name whose member call has its arguments on lines
 
 A long array literal on the line below its declaration's name, with a member call whose argument is on lines, gives `its rewrites would not parse: ... indentation does not match any outer block`; with `.join(', ')` on one line it is written in a block without brackets (Multi-line literals).
