@@ -225,7 +225,7 @@ These methods of an Iterable go through its items and give a result:
 - `find`, `min`, `max`, `min_by` and `max_by` give a `T?`, so for items of an optional type, nil for a nil item as for none (see [optional type arguments](functions.md#optional-type-arguments)). The last four give the first of equal items, and nil for no items.
 - `sum` takes items whose `+` gives their own type ([`Add<T, T>`](builtins.md#operators)): `[1, 2, 3].sum()` is 6, `[0.5, 1.0].sum()` 1.5. Items of other types give their zero, as 0 is none of theirs: `['a', 'b'].sum('')` (see [defaults](functions.md)). It throws as `+` does, so `integer overflow` for a sum beyond its type.
 - `count` counts as `for` goes through the items:
-  - of a `String`, its `Char`s, which no `length` gives: `'héllo'.count()` is 5. These are code points, not what a reader takes for one character: `'e\u{301}'.count()` is 2.
+  - of a `String`, its `Char`s, which no `length` gives: `'héllo'.count()` is 5. These are code points, not what a reader takes for one character: `"e\u{301}".count()` is 2.
   - of an array, as many as its `length`, which gives the number without going through the items.
 
 ### Traversing once

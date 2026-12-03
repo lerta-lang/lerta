@@ -149,8 +149,3 @@ text :=
 ```
 
 The cause is not found.
-
-
-## A sample of count writes an escape in single quotes
-
-[Consuming methods](reference/collections.md#consuming-methods) says `'e\u{301}'.count()` is 2, but `'...'` has no escapes, so it is 8. Fix: write it `"e\u{301}".count()`.
