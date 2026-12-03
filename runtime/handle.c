@@ -327,8 +327,7 @@ static void end_inherit(uv_stream_t *channel, ssize_t count, const uv_buf_t *buf
   bool takes = socket->stream != NULL && (kind == 'L' || kind == 'S');
   int64_t port = takes ? take_socket(channel, socket, kind == 'L') : -2;
   if (port != -2) {
-    *(int64_t *)lerta_promise_slot(inheriting->promise) = port;
-    lerta_promise_resolve(inheriting->promise);
+    lerta_promise_resolve_with(inheriting->promise, &port, sizeof port);
   } else {
     fail_inherit(inheriting->promise);
   }
@@ -497,16 +496,13 @@ static void allocate_chunk(uv_handle_t *stream, size_t suggested_size, uv_buf_t 
   *buffer = uv_buf_init(lerta_checked_malloc(suggested_size), (unsigned int)suggested_size);
 }
 
-// The read gives the bytes, or nil at the end, or fails, by the count that libuv gave.
+// The read gives the bytes, or nil at the end, or fails, by the count that libuv gave; the bytes
+// are NULL for a negative count.
 static void settle_read(Handle *socket, LertaPromise *promise, ssize_t count, LertaString *bytes) {
-  if (count == UV_EOF) {
-    *(LertaString **)lerta_promise_slot(promise) = NULL;
-    lerta_promise_resolve(promise);
-  } else if (count < 0) {
+  if (count < 0 && count != UV_EOF) {
     lerta_promise_reject_io(promise, LERTA_STR(cannot_read), socket->address);
   } else {
-    *(LertaString **)lerta_promise_slot(promise) = bytes;
-    lerta_promise_resolve(promise);
+    lerta_promise_resolve_with(promise, &bytes, sizeof bytes);
   }
 }
 

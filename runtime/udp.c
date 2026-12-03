@@ -169,8 +169,8 @@ static void receive_datagram(uv_udp_t *handle, ssize_t count, const uv_buf_t *bu
     lerta_promise_reject_io(promise, LERTA_STR(cannot_receive), socket->address);
   } else {
     take_sender(socket, sender);
-    *(LertaString **)lerta_promise_slot(promise) = lerta_string_from_bytes(buffer->base, count);
-    lerta_promise_resolve(promise);
+    LertaString *datagram = lerta_string_from_bytes(buffer->base, count);
+    lerta_promise_resolve_with(promise, &datagram, sizeof datagram);
   }
   lerta_release(promise);
 }

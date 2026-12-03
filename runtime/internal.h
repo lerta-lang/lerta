@@ -142,6 +142,11 @@ void lerta_array_append(LertaArray *array, const void *item);
 typedef void (*LertaCancel)(void *context);
 void lerta_promise_on_cancel(LertaPromise *promise, LertaCancel cancel, void *context);
 void lerta_promise_reject_cancelled(LertaPromise *promise);
+// Resolves the promise with the `size` bytes at `value`, which it takes, as the first bytes of its
+// item, which the generated code reads as the promise's value type: a reference, an int64_t, or a
+// bool in the first byte. They are copied as memcpy moves items (see LertaItemKind), never stored
+// as a C type.
+void lerta_promise_resolve_with(LertaPromise *promise, const void *value, size_t size);
 // Rejects the promise with an IOError, its message made as by lerta_raise_with.
 void lerta_promise_reject_io(LertaPromise *promise, const LertaString *prefix,
                              const LertaString *detail);

@@ -65,8 +65,7 @@ static void settle_stdin_read(LertaPromise *promise, uint8_t *bytes, int64_t len
     lerta_promise_reject(promise);
   } else {
     LertaString *chunk = length == 0 ? NULL : lerta_string_from_bytes(bytes, length);
-    *(LertaString **)lerta_promise_slot(promise) = chunk;
-    lerta_promise_resolve(promise);
+    lerta_promise_resolve_with(promise, &chunk, sizeof chunk);
   }
   lerta_release(promise);
   free(bytes);

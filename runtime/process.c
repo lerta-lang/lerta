@@ -99,8 +99,7 @@ static void settle_wait(Program *program) {
   if (program->cancelled) {
     lerta_promise_reject_cancelled(promise);
   } else {
-    *(int64_t *)lerta_promise_slot(promise) = program->status;
-    lerta_promise_resolve(promise);
+    lerta_promise_resolve_with(promise, &program->status, sizeof program->status);
   }
   lerta_release(promise);
 }

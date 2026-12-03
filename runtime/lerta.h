@@ -269,6 +269,7 @@ void lerta_raise_iter_running(void);
 typedef struct LertaPromise LertaPromise;
 LertaPromise *lerta_promise_new(LertaItemKind kind);
 // Where the value goes, before lerta_promise_resolve; where it is read once the promise is settled.
+// For the generated code: the runtime's C resolves with lerta_promise_resolve_with.
 void *lerta_promise_slot(LertaPromise *promise);
 void lerta_promise_resolve(LertaPromise *promise);
 void lerta_promise_reject(LertaPromise *promise);

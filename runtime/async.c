@@ -150,6 +150,12 @@ void lerta_promise_resolve(LertaPromise *promise) {
   settle(promise, RESOLVED);
 }
 
+void lerta_promise_resolve_with(LertaPromise *promise, const void *value, size_t size) {
+  if (size > sizeof promise->value) lerta_panic("a promise's value larger than an item");
+  memcpy(promise->value, value, size);
+  settle(promise, RESOLVED);
+}
+
 void lerta_promise_reject(LertaPromise *promise) {
   promise->exception = lerta_exception;
   promise->trace = lerta_trace_save();

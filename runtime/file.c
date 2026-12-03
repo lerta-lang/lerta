@@ -101,14 +101,11 @@ static void end_task(void *data) {
   if (task->length == LERTA_OUT_OF_MEMORY) lerta_panic("out of memory");
   if (task->cancelled) {
     free(task->bytes);
+  } else if (task->reads) {
+    LertaString *read = string_of_bytes(task->bytes, task->length);
+    lerta_promise_resolve_with(task->promise, &read, sizeof read);
   } else {
-    void *slot = lerta_promise_slot(task->promise);
-    if (task->reads) {
-      *(LertaString **)slot = string_of_bytes(task->bytes, task->length);
-    } else {
-      *(bool *)slot = task->succeeded;
-    }
-    lerta_promise_resolve(task->promise);
+    lerta_promise_resolve_with(task->promise, &task->succeeded, sizeof task->succeeded);
   }
   lerta_release(task->promise);
   if (task->data != NULL) lerta_release(task->data);
@@ -353,8 +350,7 @@ static void end_file_read(void *data) {
       chunk = lerta_string_from_bytes(read->bytes, read->length);
       open->position += read->length;
     }
-    *(LertaString **)lerta_promise_slot(read->promise) = chunk;
-    lerta_promise_resolve(read->promise);
+    lerta_promise_resolve_with(read->promise, &chunk, sizeof chunk);
   }
   free(read->bytes);
   lerta_release(read->promise);
@@ -368,8 +364,8 @@ LertaPromise *lerta_reader_read(int64_t pointer, int64_t size) {
   ReadFile *open = read_file_of(pointer);
   LertaPromise *promise = lerta_promise_new(LERTA_REFERENCE_ITEMS);
   if (open->closed || open->failed) {
-    *(LertaString **)lerta_promise_slot(promise) = NULL;
-    lerta_promise_resolve(promise);
+    LertaString *none = NULL;
+    lerta_promise_resolve_with(promise, &none, sizeof none);
     return promise;
   }
   FileRead *read = lerta_checked_calloc(1, sizeof(FileRead));
