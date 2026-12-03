@@ -7,7 +7,11 @@
 # `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256` (rsa.pem by `-newkey rsa:2048`)
 # `-nodes -days 36500 -addext subjectAltName=...`, expired.pem with `-not_before 20000101000000Z
 # -not_after 20010101000000Z` and future.pem with `-not_before 21000101000000Z -not_after
-# 21010101000000Z`.
+# 21010101000000Z`. chained.pem is a certificate of localhost, 127.0.0.1 and ::1 followed by the
+# intermediate that signs it, which chain_root.pem, a root of its own, signs.
+import './data/chain_root.pem' as CHAIN_ROOT: String
+import './data/chained.key' as CHAINED_KEY: String
+import './data/chained.pem' as CHAINED: String
 import './data/expired.key' as EXPIRED_KEY: String
 import './data/expired.pem' as EXPIRED: String
 import './data/future.key' as FUTURE_KEY: String
@@ -120,6 +124,24 @@ describe 'a client', ->
   test 'trusts the certificates of the system without its own', ->
     (client_failure, _) := await rejected(LOCALHOST, LOCALHOST_KEY, nil)
     assert client_failure == UNTRUSTED
+
+  test 'trusts a chain through its intermediate to the root that it trusts', ->
+    (client_failure, _) := await rejected(CHAINED, CHAINED_KEY, CHAIN_ROOT)
+    assert client_failure == 'no failure'
+
+  # The root of the chain, above the server's certificate, is neither the system's nor one that
+  # Windows trusts.
+  test "fails for the system's certificates at a chain whose root it does not trust", ->
+    (client_failure, _) := await rejected(CHAINED, CHAINED_KEY, nil)
+    assert client_failure == UNTRUSTED
+
+  # Where the system does not sign the certificate either, which it asks of Windows.
+  test "fails for the system's certificates at what else the certificate fails", ->
+    (other_host, _) := await rejected(OTHER, OTHER_KEY, nil)
+    assert
+      other_host == 'cannot connect to 127.0.0.1:PORT by TLS: the certificate is not of the host'
+    (expired, _) := await rejected(EXPIRED, EXPIRED_KEY, nil)
+    assert expired == 'cannot connect to 127.0.0.1:PORT by TLS: the certificate has expired'
 
   test 'fails at the connect for a certificate of another host', ->
     (client_failure, _) := await rejected(OTHER, OTHER_KEY, OTHER)

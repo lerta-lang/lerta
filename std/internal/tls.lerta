@@ -17,6 +17,7 @@ extern lerta_tls_read: (Int) -> Binary?
 extern lerta_tls_write: (Int, Binary) -> void
 extern lerta_tls_close_notify: (Int) -> void
 extern lerta_tls_system_roots: () -> String?
+extern lerta_tls_trust_system: (Int) -> void
 
 # The runtime's configuration, freed once nothing holds it: a session holds its own.
 export class TLSConfig
@@ -51,13 +52,17 @@ export server_config := (certificates: String, key: String) ->
     lerta_tls_server_config(without_nul(certificates, 'certificates'), without_nul(key, 'key'))
   )
 
-# The system's certificates, none of which parses as none at all.
+# The system's certificates, none of which parses as none at all, and the system's check of a chain
+# that they do not root, as Windows keeps only some of the roots that it trusts.
 system_client_config := ->
   roots := await system_roots()
-  try
-    TLSConfig(lerta_tls_client_config(roots))
-  catch _: ValueError
-    throw IOError(NO_ROOTS)
+  pointer :=
+    try
+      lerta_tls_client_config(roots)
+    catch _: ValueError
+      throw IOError(NO_ROOTS)
+  lerta_tls_trust_system pointer
+  TLSConfig(pointer)
 
 NO_ROOTS := 'no trusted certificates on the system'
 

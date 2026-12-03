@@ -31,6 +31,8 @@ typedef struct {
   mbedtls_x509_crt certificates;
   // A server's key.
   mbedtls_pk_context key;
+  // Whether a client's certificates are the system's (see verify_by_system).
+  bool system;
 } Config;
 
 // Bytes in a buffer of malloc's, read from `start`.
@@ -46,6 +48,8 @@ typedef struct {
   // What has come from the peer and the session has not read yet, and what is to go to it.
   Bytes incoming;
   Bytes outgoing;
+  // What Mbed TLS found of the certificates of the chain above the server's (see verify_by_system).
+  uint32_t chain_flags;
 } Session;
 
 static Config *config_of(int64_t pointer) {
@@ -98,6 +102,7 @@ static Config *new_config(int endpoint) {
   mbedtls_ssl_config_init(&config->ssl);
   mbedtls_x509_crt_init(&config->certificates);
   mbedtls_pk_init(&config->key);
+  config->system = false;
   int status = mbedtls_ssl_config_defaults(&config->ssl, endpoint, MBEDTLS_SSL_TRANSPORT_STREAM,
                                            MBEDTLS_SSL_PRESET_DEFAULT);
   if (status != 0) lerta_panic("cannot configure TLS");
@@ -134,6 +139,10 @@ int64_t lerta_tls_client_config(const LertaString *trusted) {
   mbedtls_ssl_conf_ca_chain(&config->ssl, &config->certificates, NULL);
   mbedtls_ssl_conf_authmode(&config->ssl, MBEDTLS_SSL_VERIFY_REQUIRED);
   return (int64_t)(intptr_t)config;
+}
+
+void lerta_tls_trust_system(int64_t config_pointer) {
+  config_of(config_pointer)->system = true;
 }
 
 int64_t lerta_tls_server_config(const LertaString *certificates, const LertaString *key) {
@@ -175,6 +184,55 @@ static int receive_bytes(void *context, unsigned char *bytes, size_t length) {
   return (int)count;
 }
 
+// Whether the system trusts the chain that starts at the server's certificate.
+static bool system_trusts(const mbedtls_x509_crt *server) {
+  size_t count = 0;
+  for (const mbedtls_x509_crt *certificate = server; certificate != NULL;
+       certificate = certificate->next) {
+    count++;
+  }
+  const uint8_t **certificates = lerta_checked_malloc(count * sizeof(uint8_t *));
+  size_t *lengths = lerta_checked_malloc(count * sizeof(size_t));
+  size_t i = 0;
+  for (const mbedtls_x509_crt *certificate = server; certificate != NULL;
+       certificate = certificate->next) {
+    certificates[i] = certificate->raw.p;
+    lengths[i] = certificate->raw.len;
+    i++;
+  }
+  bool trusted = lerta_os_trusts_chain(certificates, lengths, count);
+  free(certificates);
+  free(lengths);
+  return trusted;
+}
+
+// A chain that the system's certificates do not root is asked of the system, as Windows keeps only
+// the roots that it has fetched (see lerta_os_trusts_chain). Mbed TLS calls this for each
+// certificate of the chain that it built, from its top down to the server's own, at depth 0, which
+// the presented chain follows. What it found above the server's certificate waits until then: where
+// no trusted root was found and the system trusts a chain of its own, as through a root that it
+// fetches, what Mbed TLS found of its chain goes, and what it found of the server's certificate
+// alone stays, as that it has expired.
+static int verify_by_system(void *context, mbedtls_x509_crt *certificate, int depth,
+                            uint32_t *flags) {
+  Session *session = context;
+  if (depth > 0) {
+    session->chain_flags |= *flags;
+    *flags = 0;
+    return 0;
+  }
+  uint32_t found = *flags | session->chain_flags;
+  session->chain_flags = 0;
+  // Asked only where nothing else fails the server's certificate, as only then can the system's
+  // answer change what the handshake does.
+  bool only_untrusted = (*flags & ~(uint32_t)MBEDTLS_X509_BADCERT_NOT_TRUSTED) == 0;
+  if ((found & MBEDTLS_X509_BADCERT_NOT_TRUSTED) && only_untrusted && system_trusts(certificate)) {
+    found = *flags & ~(uint32_t)MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+  }
+  *flags = found;
+  return 0;
+}
+
 // A client's session checks that the server's certificate names the host, which it also sends,
 // as servers that serve several names need; a server's takes an empty host.
 int64_t lerta_tls_session(int64_t config_pointer, const LertaString *host) {
@@ -188,6 +246,9 @@ int64_t lerta_tls_session(int64_t config_pointer, const LertaString *host) {
     int status = mbedtls_ssl_set_hostname(&session->ssl, name);
     free(name);
     if (status != 0) lerta_panic("cannot set the host of a TLS session");
+  }
+  if (config_of(config_pointer)->system) {
+    mbedtls_ssl_set_verify(&session->ssl, verify_by_system, session);
   }
   mbedtls_ssl_set_bio(&session->ssl, session, send_bytes, receive_bytes, NULL);
   return (int64_t)(intptr_t)session;
