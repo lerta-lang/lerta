@@ -58,7 +58,7 @@ The tests run on Linux, macOS and Windows. A check of what only POSIX systems ha
 make test              # builds bin/lerta, then runs the tests, the bootstrap's among them, on the host only
 make test-targets      # the tests of the targets that test-targets.llit names, each where it says (see below)
 make test-target TARGET=<target>  # the tests of that target here, as test-targets runs them
-make check             # checks that the code is in the style (lerta fmt)
+make check             # checks that the code is in the style (lerta fmt), and that the charts of the site are drawn from the results
 make format            # lays out the .lerta files in the style (lerta fmt --fix); the samples of the documents are left to fix by hand
 ```
 
@@ -150,11 +150,12 @@ make site              # build/site, the website
 make site-serve        # serves it at http://127.0.0.1:8000/ to look at
 ```
 
-- `site/site.lerta` writes the pages that `site/pages.lerta` lists: `site/index.md`, the top page, whose links are written as if the file were in `docs/`; `docs/philosophy.md`; and the pages of `docs/tour/`, `docs/reference/` and `docs/internals/`. Each is written at its path in `docs/`, so that their links work as on GitHub. A link to what is not on the site goes to GitHub (`site/links.lerta`).
+- `site/site.lerta` writes the pages that `site/pages.lerta` lists: `site/index.md`, the top page, whose links are written as if the file were in `docs/`; `docs/philosophy.md`; and the pages of `docs/tour/`, `docs/reference/` and `docs/internals/`. Each is written at its path in `docs/`, so that their links work as on GitHub. A link to a file of `site/` that the site serves goes there, and one to what is not on the site goes to GitHub (`site/links.lerta`).
 - The site is served at the root of its domain, [lerta.org](https://lerta.org/): its links start with `/`. GitHub Pages serves it, as GitHub Actions builds it on each push to `main` (`.github/workflows/site.yml`); the repository's Pages settings take GitHub Actions as the source and hold the domain.
 - `site/template.html` is the template that wraps each document. `site/layout.lerta` fills it in: the title, URL and description that search engines and link previews show, the navigation, the sidebar for the document's section, and the links to the previous and next pages of that section.
 - The images are copied as they are. `site/images.sh` renders `og.png`, the preview image shown when the site is linked, from `og.svg`, and `favicon.ico` and `apple-touch-icon.png` from `favicon.svg`: run it by hand after changing an SVG.
-- `site/markdown.lerta` takes only the Markdown that `docs/` writes: headings, paragraphs, lists, tables and fenced code; and code spans, emphasis and links, which `site/inline.lerta` takes. Anything else fails the build with its line.
+- The charts of the top page, `site/bench.svg` and `site/bench-http.svg`, are drawn from the results in `bench/README.md` (`site/charts.lerta`). `make site` writes them into `site/`, where they are kept so that GitHub shows them too, and `make check` fails while one differs from what it would write.
+- `site/markdown.lerta` takes only the Markdown that `docs/` writes: headings, paragraphs, lists, tables and fenced code; and code spans, emphasis, links and images, which `site/inline.lerta` takes. Anything else fails the build with its line.
 - A ```` ```lerta ```` block followed by an ```` ```output ```` block, blank lines between them allowed, is a sample, which must print the output and nothing else, and succeed: the run tests run those of README.md and of the site's pages. An output block after anything else fails the build. README.md is read for its samples as `docs/` is, so it keeps to the same Markdown. `make check` checks that the samples are in the style, as `lerta fmt` does, and reports each place in its document.
 - A ```` ```lerta ```` block is colored by the compiler's lexer (`site/highlight.lerta`); one that the lexer rejects, such as code of a planned feature, is shown without colors, with a warning.
 - The run tests write the site, which must give no warning, and the tests in `tests/site/` check the Markdown and the colors.

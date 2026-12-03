@@ -102,32 +102,13 @@ Reference counting does not free objects that refer to each other in a cycle, an
 
 Generics are monomorphized, and exceptions compile to ordinary return values. In most of [the benchmarks](../bench/README.md), Lerta is as fast as Go, Swift and Node.js, or faster. The times in seconds, lower is better, measured on Linux x86-64 on 2026-12-02:
 
-| Benchmark | Lerta | Swift | Go | Node.js | C |
-|---|---|---|---|---|---|
-| binary_trees | 0.13 | 0.29 | 0.21 | 0.13 | 0.13 |
-| expr | 0.30 | 0.39 | 0.36 | 1.00 | 0.36 |
-| fib | 0.32 | 0.35 | 0.35 | 0.63 | 0.10 |
-| iter | 0.19 | 0.19 | 0.19 | 1.58 | 0.25 |
-| json | 0.46 | 0.99 | 0.42 | 0.72 | 0.52 |
-| mandelbrot | 0.32 | 0.32 | 0.34 | 0.35 | 0.32 |
-| nbody | 0.33 | 0.32 | 0.53 | 0.49 | 0.34 |
-| regex | 0.24 | 4.21 | 0.75 | 0.32 | – |
-| sieve | 0.24 | 0.25 | 0.23 | 0.31 | 0.23 |
-| tokens | 0.18 | 0.31 | 0.22 | 0.45 | 0.14 |
-| word_count | 0.64 | 1.84 | 0.56 | 0.86 | 0.52 |
+![The time of each benchmark in Lerta, Go, Swift and Node.js](../site/bench.svg)
 
-C is included as a baseline. The benchmarks are small programs that were written for this project, in each language, and Lerta has been tuned on them. [Method](../bench/README.md#method) explains how they are built and timed, and what to keep in mind when reading the results.
+The benchmarks are small programs that were written for this project, in each language, and Lerta has been tuned on them. [Method](../bench/README.md#method) explains how they are built and timed, and what to keep in mind when reading the results, which also give the times in C, as a baseline.
 
 Lerta's HTTP server, in [std:http](reference/std-net.md#stdhttp), answers about as many requests as Go's and Node.js's, or more, on one core and spread over several. The requests per second, higher is better, measured on the same machine on 2026-12-03 ([all the results](../bench/README.md#http)):
 
-| Path | Cores | Lerta | Go | Node.js |
-|---|---|---|---|---|
-| hello | 1 | 177,765 | 158,940 | 163,024 |
-| hello | 4 | 550,560 | 466,701 | 468,730 |
-| json | 1 | 160,130 | 147,132 | 149,576 |
-| json | 4 | 499,214 | 440,211 | 454,333 |
-| echo | 1 | 141,459 | 125,394 | 112,293 |
-| echo | 4 | 449,011 | 363,892 | 348,898 |
+![The requests per second of the HTTP server in Lerta, Go and Node.js on 1 to 4 cores](../site/bench-http.svg)
 
 ## Status
 

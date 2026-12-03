@@ -14,6 +14,7 @@ import
   make_seed, make_stage2, test_bootstrap
 from './build/stages'
 import write_embedded from './build/embed'
+import check_charts, write_charts from './build/charts'
 import check_samples from './build/samples'
 import BuildError, call, captured, shared_batches, step from './build/steps'
 import test_target, test_targets from './build/targets'
@@ -84,11 +85,13 @@ test := ->
   await make_stage2(bootstrap_for(nil))
   exit await call('nice', HARNESS_PROGRAM)
 
-# The .lerta files and the samples of the documents (see build/samples) are in the style.
+# The .lerta files and the samples of the documents (see build/samples) are in the style, and the
+# charts of the site are those that its results draw (see build/charts).
 check := ->
   unformatted := await unformatted_batches(true)
   samples_passed := await check_samples(HOST_COMPILER)
-  exit unformatted.is_empty() and samples_passed then 0 else 1
+  charts_passed := await check_charts()
+  exit unformatted.is_empty() and samples_passed and charts_passed then 0 else 1
 
 # The .lerta files laid out in the style; the samples of the documents are left to be fixed by hand.
 # A batch is fixed only after the one before it is, as fmt reads the modules that a file imports,
@@ -123,9 +126,11 @@ unformatted_batches := (reported: Bool) ->
 # What a command line of Windows, the shortest, holds, with room for the command.
 COMMAND_LINE_LIMIT := 30000
 
-# The website, written afresh each time, as it is quick to write (see site/site.lerta).
+# The website, written afresh each time, as it is quick to write (see site/site.lerta), and the
+# charts kept in site/ (see build/charts).
 site := ->
   await make_host_compiler()
+  await write_charts()
   await remove_tree('build/site') if is_dir('build/site')
   await step(HOST_COMPILER, 'run', 'site/site.lerta', '--', 'build/site')
 

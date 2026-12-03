@@ -1,0 +1,64 @@
+import CHARTS, table_of from '../../site/charts'
+
+readme := '''
+  # Benchmarks
+
+  ```
+  go: go version
+
+  benchmark       lerta       go    swift        c
+  ------------------------------------------------
+  fib              0.32     0.35     0.35     0.10
+  regex            0.24     0.75        -        -
+  ------------------------------------------------
+  geomean          0.28     0.51     0.35     0.10
+  ```
+
+  ```
+  path  cores       lerta
+  hello     1      177765
+  ```
+  '''
+times := table_of(readme, 'benchmark')
+print times.columns
+print times.rows
+print table_of(readme, 'path').rows
+try
+  table_of readme, 'nothing'
+catch error: ValueError
+  print error.message
+
+# The charts of the tables: a bar a time, and none for one that a language lacks nor for C; and a
+# line a language in each panel, of a point a count of cores.
+rates := '''
+  ```
+  path  cores       lerta         go
+  hello     1      177765     158940
+  hello     2      314745     281993
+  echo      1      141459     125394
+  echo      2      252224     225130
+  ```
+  '''
+count := (text: String, part: String) -> text.split(part).length - 1
+drawn_times := CHARTS[0].draw(readme)
+print "#{count(drawn_times, '<rect')} #{count(drawn_times, '>–<')}"
+drawn_rates := CHARTS[1].draw(rates)
+print "#{count(drawn_rates, '<polyline')} #{count(drawn_rates, '<circle')}"
+
+# A point at its count of cores, in their order, though a row comes out of it and a count is
+# missing: hello's at 4 and echo's at 4 are under the labels 4, at the right of each panel.
+gapped := CHARTS[1].draw("path cores lerta\nhello 4 1\nhello 1 1\nhello 2 1\necho 1 1\necho 4 1")
+labels := /<text x="([0-9.]+)"[^>]*>4<\/text>/.find_all(gapped)
+points := /<circle class="s0" cx="([0-9.]+)"/.find_all(gapped)
+print [label.group(1)! for label in labels]
+print [point.group(1)! for point in points]
+failing :=
+  (0, "benchmark lerta rust\nfib 0.1 0.2")
+  (1, "path cores lerta\nhello 1 5")
+  (0, "benchmark lerta go\nfib 0.1 0.2s")
+  (1, "path cores lerta go\nhello 1 5")
+for (chart, text) in failing
+  try
+    _ := CHARTS[chart].draw(text)
+  catch error: ValueError
+    print error.message

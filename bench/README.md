@@ -18,7 +18,7 @@ make bench-http        # the HTTP server's requests per second
   - The processors left over run the programs of `load.lerta`, at least one, so a machine with few processors measures them rather than the servers.
 - `shared.lerta` holds what both runners use.
 - The run tests build each Lerta source here, and run each benchmark's `main.lerta`, whose stdout must be its `main.out`.
-- The top page of the site, `site/index.md`, copies the tables of the results below: update both together.
+- The top page of the site shows the results below as charts, which `make site` draws from them into `site/`, and `make check` fails while those differ: run `make site` after changing the results, and commit the charts with them.
 
 ## The benchmarks
 
@@ -64,26 +64,26 @@ What to keep in mind when reading the results:
 Seconds, lower is better. Measured on 2026-12-02 with `make bench` on Ubuntu 22.04 with an Intel Core i7-12700KF, on commit c1763a87 with the benchmark programs and the runner as they are here.
 
 ```
-swift: Swift version 6.4.1 (swift-6.4.1-RELEASE)
 go: go version go1.27.4 linux/amd64
+swift: Swift version 6.4.1 (swift-6.4.1-RELEASE)
 node: v24.22.2
 c: cc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0
 
-benchmark       lerta    swift       go     node        c
+benchmark       lerta       go    swift     node        c
 ---------------------------------------------------------
-binary_trees     0.13     0.29     0.21     0.13     0.13
-expr             0.30     0.39     0.36     1.00     0.36
+binary_trees     0.13     0.21     0.29     0.13     0.13
+expr             0.30     0.36     0.39     1.00     0.36
 fib              0.32     0.35     0.35     0.63     0.10
 iter             0.19     0.19     0.19     1.58     0.25
-json             0.46     0.99     0.42     0.72     0.52
-mandelbrot       0.32     0.32     0.34     0.35     0.32
-nbody            0.33     0.32     0.53     0.49     0.34
-regex            0.24     4.21     0.75     0.32        -
-sieve            0.24     0.25     0.23     0.31     0.23
-tokens           0.18     0.31     0.22     0.45     0.14
-word_count       0.64     1.84     0.56     0.86     0.52
+json             0.46     0.42     0.99     0.72     0.52
+mandelbrot       0.32     0.34     0.32     0.35     0.32
+nbody            0.33     0.53     0.32     0.49     0.34
+regex            0.24     0.75     4.21     0.32        -
+sieve            0.24     0.23     0.25     0.31     0.23
+tokens           0.18     0.22     0.31     0.45     0.14
+word_count       0.64     0.56     1.84     0.86     0.52
 ---------------------------------------------------------
-geomean          0.28     0.50     0.34     0.51     0.25
+geomean          0.28     0.34     0.50     0.51     0.25
 ```
 
 ### HTTP

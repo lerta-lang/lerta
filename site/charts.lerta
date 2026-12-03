@@ -1,0 +1,249 @@
+# The charts of the top page, as SVG, drawn from the results in bench/README.md: the times of
+# `make bench` and the requests per second of `make bench-http`. They are kept in site/ beside
+# their sources, so that GitHub shows them too: make site writes them there, and make check fails
+# while one differs from what it would write.
+import read_text from 'std:io'
+import ceil from 'std:math'
+import escape_html from './html'
+
+export BENCH_README := 'bench/README.md'
+
+# A table that a runner prints: the names of its columns, and its rows of cells.
+export struct Table
+  columns: String[]
+  rows: String[][]
+
+# The table of the code block of the text whose header starts with `first`: the lines after the
+# header, but rules of `-` and the row of the geometric means.
+export table_of := (readme: String, first: String) ->
+  lines := readme.lines()
+  start := lines.find_index((line) ->
+    line.split_whitespace().first() == first
+  ) else throw ValueError("#{BENCH_README}: no table whose header starts with `#{first}`")
+  columns := lines[start].split_whitespace()
+  rows: String[][]
+  for line in lines[(start + 1)..]
+    break if line.starts_with('```')
+    cells := line.split_whitespace()
+    continue if cells.is_empty() or line.starts_with('-') or cells[0] == 'geomean'
+    if cells.length != columns.length
+      throw ValueError("#{BENCH_README}: a row of a table but its columns: #{line}")
+    rows.push cells
+  Table(columns, rows)
+
+# A language as the charts show it: its name, and its colors in light and dark.
+struct Series
+  name: String
+  light: String
+  dark: String
+
+# The languages by the names of their columns, in the order of the columns, with colors that keep
+# each apart from the next for color blindness.
+SERIES := Map
+  [
+    ('lerta', Series(name: 'Lerta', light: '#2a78d6', dark: '#3987e5'))
+    ('go', Series(name: 'Go', light: '#1baf7a', dark: '#199e70'))
+    ('swift', Series(name: 'Swift', light: '#6250d6', dark: '#9085e9'))
+    ('node', Series(name: 'Node.js', light: '#eda100', dark: '#c98500'))
+  ]
+
+# The column of the times in C, a baseline that the chart leaves out.
+BASELINE := 'c'
+
+WIDTH := 680
+LEGEND_HEIGHT := 32
+
+# The text colors of the site's page, in light and dark.
+LIGHT := ['text { fill: #1f2328; }', '.muted { fill: #59636e; }', '.grid { stroke: #d1d9e0; }']
+DARK := ['text { fill: #d4d4d4; }', '.muted { fill: #9d9d9d; }', '.grid { stroke: #3c3c3c; }']
+
+# The SVG of the marks under a legend of the series, which follows the system's color scheme.
+svg := (height: Int, title: String, series: Series[], marks: String[]) ->
+  light := LIGHT + [
+    for each at index in series
+      colors(index, each.light)
+  ]
+  dark := DARK + [
+    for each at index in series
+      colors(index, each.dark)
+  ]
+  style := [
+    'text { font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; }'
+    light...
+    "@media (prefers-color-scheme: dark) { #{dark.join(' ')} }"
+  ]
+  size := "width=\"#{WIDTH}\" height=\"#{height}\" viewBox=\"0 0 #{WIDTH} #{height}\""
+  lines := [
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" #{size} role=\"img\">"
+    "<title>#{escape_html(title)}</title>"
+    "<style>#{style.join(' ')}</style>"
+    legend(series)...
+    marks...
+    '</svg>'
+  ]
+  lines.join("\n") + "\n"
+
+# The fill of a series' bars and points, `s<index>`, and the stroke of its lines, `l<index>`.
+colors := (index: Int, color: String) ->
+  ".s#{index} { fill: #{color}; } .l#{index} { stroke: #{color}; }"
+
+# A swatch and the name of each series, in a row at the top.
+legend := (series: Series[]) ->
+  var x = 0.0
+  items: String[]
+  for each at index in series
+    items.push rect("s#{index}", x, 8.0, 12.0, 12.0)
+    items.push text(x + 18.0, 18.0, each.name)
+    x += 32.0 + each.name.count().to_float() * 8.0
+  items
+
+# A text at a point, of the attributes, as ` class="muted"`.
+text := (x: Float, y: Float, content: String, attributes = '') ->
+  "<text x=\"#{at(x)}\" y=\"#{at(y)}\"#{attributes}>#{escape_html(content)}</text>"
+
+rect := (class_name: String, x: Float, y: Float, width: Float, height: Float) ->
+  place := "x=\"#{at(x)}\" y=\"#{at(y)}\" width=\"#{at(width)}\" height=\"#{at(height)}\""
+  "<rect class=\"#{class_name}\" #{place} rx=\"2\"/>"
+
+at := (coordinate: Float) -> coordinate.to_fixed(1)
+
+# The language of each column but the first, which names the rows, or of each but the first two in
+# the table of bench-http, whose second is the cores.
+series_of := (table: Table, first_column: Int): Series[] ->
+  [
+    for column in table.columns[first_column..]
+      SERIES[column] else throw ValueError(
+        "#{BENCH_README}: a column of no known language: #{column}"
+      )
+  ]
+
+# The times of each benchmark as a group of bars, one a language, each group scaled to its slowest,
+# with each time beside its bar, or `–` for a language that lacks it.
+draw_times := (with_baseline: Table) ->
+  table := without_column(with_baseline, BASELINE)
+  series := series_of(table, 1)
+  name_width := 100.0
+  bar := 8.0
+  pitch := 11.0
+  bars_height := series.length.to_float() * pitch - (pitch - bar)
+  group := bars_height + 12.0
+
+  # The room for the label of the longest bar.
+  plot := WIDTH.to_float() - name_width - 40.0
+  marks: String[]
+  for row at index in table.rows
+    top := LEGEND_HEIGHT.to_float() + index.to_float() * group
+    times := [time_of(cell) for cell in row[1..]]
+    slowest := times.fold(0.0, (most, time) -> max(most, time else 0.0))
+    marks.push text(0.0, top + bars_height / 2.0 + 4.0, row[0])
+    for time at column in times
+      y := top + column.to_float() * pitch
+      length :=
+        if time
+          max(1.0, time / slowest * plot)
+        else
+          0.0
+      if time
+        marks.push rect("s#{column}", name_width, y, length, bar)
+      label := time then row[column + 1] else '–'
+      marks.push text(name_width + length + 4.0, y + bar, label, ' class="muted" font-size="10"')
+  height := LEGEND_HEIGHT + (table.rows.length.to_float() * group).to_int()!
+  svg(height, 'Seconds each benchmark takes, lower is better', series, marks)
+
+without_column := (table: Table, name: String) ->
+  index := table.columns.index_of(name) else return table
+  kept := (cells: String[]) -> [cell for cell at at in cells when at != index]
+  Table(columns: kept(table.columns), rows: [kept(row) for row in table.rows])
+
+# The time of a cell, or nil for `-`, which a language that lacks the benchmark has.
+time_of := (cell: String) ->
+  return nil if cell == '-'
+  cell.parse_float() else throw ValueError("#{BENCH_README}: not a time: #{cell}")
+
+# The requests per second against the cores, a panel a path side by side on one scale, a line a
+# language.
+draw_rates := (table: Table) ->
+  series := series_of(table, 2)
+  paths := unique([row[0] for row in table.rows])
+  cores := unique([row[1] for row in table.rows]).sorted_by((count) -> count.parse_int()!)
+  if cores.length < 2
+    throw ValueError("#{BENCH_README}: HTTP results of fewer than two counts of cores")
+  rates := [cell.parse_float()! for row in table.rows for cell in row[2..]]
+  step := tick_step(rates.max()!)
+  top_rate := ceil(rates.max()! / step) * step
+  axis_width := 44.0
+  gap := 24.0
+  panel :=
+    (WIDTH.to_float() - axis_width - gap * (paths.length - 1).to_float()) / paths.length.to_float()
+  top := LEGEND_HEIGHT.to_float() + 20.0
+  plot_height := 160.0
+  bottom := top + plot_height
+  left_of := (index: Int) -> axis_width + index.to_float() * (panel + gap)
+  x_of := (left: Float, index: Int) ->
+    left + 8.0 + index.to_float() * (panel - 16.0) / (cores.length - 1).to_float()
+  y_of := (rate: Float) -> bottom - rate / top_rate * plot_height
+  marks: String[]
+  var tick = 0.0
+  while tick <= top_rate
+    label := tick == 0.0 then '0' else "#{(tick / 1000.0).to_fixed(0)}k"
+    marks.push text(axis_width - 6.0, y_of(tick) + 4.0, label, ' class="muted" text-anchor="end"')
+    for index in 0..paths.length
+      ends := "x1=\"#{at(left_of(index))}\" x2=\"#{at(left_of(index) + panel)}\""
+      marks.push "<line class=\"grid\" #{ends} y1=\"#{at(y_of(tick))}\" y2=\"#{at(y_of(tick))}\"/>"
+    tick += step
+  centered := ' text-anchor="middle"'
+  for path at index in paths
+    left := left_of(index)
+    marks.push text(left + panel / 2.0, top - 8.0, path, centered)
+    for count at place in cores
+      marks.push text(x_of(left, place), bottom + 16.0, count, " class=\"muted\"#{centered}")
+    of_path := [
+      for row in table.rows when row[0] == path
+        row
+    ]
+    rows := of_path.sorted_by((row) -> cores.index_of(row[1])!)
+    for _ at column in series
+      points := [
+        for row in rows
+          (x_of(left, cores.index_of(row[1])!), y_of(row[column + 2].parse_float()!))
+      ]
+      line := ["#{at(x)},#{at(y)}" for (x, y) in points].join(' ')
+      marks.push
+        "<polyline class=\"l#{column}\" points=\"#{line}\" fill=\"none\" stroke-width=\"2\"/>"
+      for (x, y) in points
+        marks.push "<circle class=\"s#{column}\" cx=\"#{at(x)}\" cy=\"#{at(y)}\" r=\"4\"/>"
+  marks.push text(WIDTH.to_float() / 2.0, bottom + 34.0, 'cores', " class=\"muted\"#{centered}")
+  height := (bottom + 42.0).to_int()!
+  range := "#{cores[0]} to #{cores.last()!} cores"
+  title := "Requests per second of the HTTP server on #{range}, higher is better"
+  svg(height, title, series, marks)
+
+# The step between the ticks of an axis up to `most`: 1, 2 or 5 times a power of 10, the least that
+# makes no more than four steps.
+tick_step := (most: Float) ->
+  var power = 1.0
+  power *= 10.0 while power * 10.0 <= most / 4.0
+  [1.0, 2.0, 5.0, 10.0].map((times) -> times * power).find((step) -> step * 4.0 >= most)!
+
+unique := (items: String[]) ->
+  seen: String[]
+  for item in items
+    seen.push item unless item in seen
+  seen
+
+# A chart: its file in site/, and how it is drawn from the text of bench/README.md.
+export struct Chart
+  file: String
+  draw: (String) -> String
+
+export CHARTS: Chart[] =
+  { file: 'bench.svg', draw: (readme) -> draw_times(table_of(readme, 'benchmark')) }
+  { file: 'bench-http.svg', draw: (readme) -> draw_rates(table_of(readme, 'path')) }
+
+# Each chart's file and its SVG.
+export draw_charts := ->
+  readme := await read_text(BENCH_README) else throw ValueError("not UTF-8: #{BENCH_README}")
+  [
+    for chart in CHARTS
+      (chart.file, chart.draw(readme))
+  ]

@@ -1,5 +1,5 @@
-# The inline Markdown of a block: code spans, emphasis and links; and escapes, as `\*`. Other
-# inline Markdown throws an InlineError rather than being guessed at.
+# The inline Markdown of a block: code spans, emphasis, links and images; and escapes, as `\*`.
+# Other inline Markdown throws an InlineError rather than being guessed at.
 import escape_html from './html'
 
 # Markdown inside a block that is not rendered.
@@ -57,6 +57,7 @@ export class Inline
           (bytes.text(at, end)!, end)
         when b'*' then @emphasis(bytes, at)
         when b'[' then @link(bytes, at)
+        when b'!' then @image(bytes, at)
         else
           unsupported := unsupported_inline(bytes, at, not @in_link_text) else return nil
           throw InlineError(unsupported)
@@ -78,6 +79,23 @@ export class Inline
 
     # A link, `[text](target)`.
     link := (bytes: Binary, at: Int): (String, Int)? ->
+      (text, href, end) := @linked(bytes, at) else return nil
+      outer := @in_link_text
+      @in_link_text = true
+      html := @render(text)
+      @in_link_text = outer
+      ("<a href=\"#{escape_html(href)}\">#{html}</a>", end)
+
+    # An image, `![text](target)`, whose text is its alternative text, which takes no Markdown.
+    image := (bytes: Binary, at: Int) ->
+      return nil unless bytes.occurs_at(at + 1, b'[')
+      (text, src, end) := @linked(bytes, at + 1) else throw InlineError('an image without a target')
+      throw InlineError('Markdown in the text of an image') if /[\\*`\[\]]/.test(text)
+      ("<img src=\"#{escape_html(src)}\" alt=\"#{escape_html(text)}\">", end)
+
+    # The text of the brackets at `at` and the target of the parentheses after them, rewritten, and
+    # the offset after those; or nil if they are not a link.
+    linked := (bytes: Binary, at: Int) ->
       text_end := closing_bracket(bytes, at + 1) else return nil
       throw InlineError('a reference link') if bytes.occurs_at(text_end + 1, b'[')
       return nil unless bytes.occurs_at(text_end + 1, b'(')
@@ -86,23 +104,17 @@ export class Inline
       throw InlineError('a link target with parentheses') if '(' in target
       throw InlineError('a link title') if ' ' in target
       @links.push target
-      outer := @in_link_text
-      @in_link_text = true
-      text := @render(bytes.text(at + 1, text_end)!)
-      @in_link_text = outer
-      href :=
+      rewritten :=
         try
           @rewrite(target)
         catch error: ValueError
           throw InlineError(error.message)
-      ("<a href=\"#{escape_html(href)}\">#{text}</a>", target_end + 1)
+      (bytes.text(at + 1, text_end)!, rewritten, target_end + 1)
 
 # Why the text at `at` is Markdown that is not rendered, or nil.
 unsupported_inline := (bytes: Binary, at: Int, autolinks: Bool) ->
   next := bytes.get(at + 1) else return nil
   case bytes[at]
-    when b'!'
-      next == b'[' then 'an image'
     when b'~'
       if next not in [b' ', b"\n"] and is_struck(bytes, at)
         'strikethrough'
