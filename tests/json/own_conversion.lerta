@@ -2,7 +2,7 @@
 # wherever they are parts, of unions too, with the errors of deserialize at their paths, generic
 # ones, and ones whose fields are private or no data.
 import decode_json, encode_json, JSONError from 'std:json'
-import DateTime from 'std:time'
+import LocalDateTime, UTCDateTime from 'std:time'
 import URL from 'std:url'
 import assert_throws, describe, run_tests, test from '../lib/test'
 
@@ -80,18 +80,25 @@ describe 'an object of its own conversion', ->
     assert encode_json(Bag(['a', 'b'])) == '["a","b"]'
     assert decode_json<Bag<Int>>('[1, 2]').items == [1, 2]
 
-describe 'a DateTime and a URL', ->
+describe 'a UTCDateTime and a URL', ->
   test 'are written and read as their text', ->
-    at := DateTime.of(2026, 12, 1, hour: 10, offset: 9 * 3600)!
+    at := UTCDateTime.of(2026, 12, 1, hour: 10)!
     text := encode_json({ at, url: URL.parse('https://lerta.org/a?b')! })
-    assert text == '{"at":"2026-12-01T10:00:00+09:00","url":"https://lerta.org/a?b"}'
-    read := decode_json<{ at: DateTime, url: URL }>(text)
+    assert text == '{"at":"2026-12-01T10:00:00Z","url":"https://lerta.org/a?b"}'
+    read := decode_json<{ at: UTCDateTime, url: URL }>(text)
     assert read.at == at
     assert read.url.host == 'lerta.org'
+    assert decode_json<UTCDateTime>('"2026-12-01T19:00+09:00"') == at
+
+  test 'are, of local time, written and read as its text', ->
+    at := LocalDateTime.of(2026, 12, 1, hour: 10)!
+    assert decode_json<LocalDateTime>(encode_json(at)) == at
+    assert_throws JSONError('$: not a date and time of ISO 8601: soon'), ->
+      decode_json<LocalDateTime>('"soon"')
 
   test 'read text that is none as a JSONError', ->
     assert_throws JSONError('$[0]: not a date and time of ISO 8601: 2026-13-01'), ->
-      decode_json<DateTime[]>('["2026-13-01"]')
+      decode_json<UTCDateTime[]>('["2026-13-01"]')
     assert_throws JSONError('$: not a URL: lerta.org'), -> decode_json<URL>('"lerta.org"')
 
 await run_tests()

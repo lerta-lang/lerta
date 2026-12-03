@@ -44,7 +44,7 @@ class Celsius
   - These are errors at the call that asks Serializable of the type, as the others are.
 - As a member of a union, it is of the kind of `J`.
 - An error that `deserialize` throws is the deserializer's `fail_value`: for std:json, a `JSONError` at the path of the value, `$.at: not Celsius: 3F`.
-- Every format converts it so, as std:args does: `DateTime` and `URL` are written and read as their text.
+- Every format converts it so, as std:args does: `LocalDateTime`, `UTCDateTime` and `URL` are written and read as their text.
 
 ### Serializer
 

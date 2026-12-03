@@ -1,77 +1,69 @@
-# Times in the calendar of UTC, and back; local time follows TZ, which local_time_tz tests.
-import INFINITY from 'std:math'
-import Clock, DateTime, HOUR, MINUTE from 'std:time'
+# Times in the calendars of UTC and of local time, and back; local time follows TZ, which
+# local_time_tz and day_starts_tz test.
+import INFINITY, abs from 'std:math'
+import Clock, HOUR, LocalDateTime, MINUTE, UTCDateTime from 'std:time'
 import assert_throws, describe, run_tests, test from '../lib/test'
 
 utc := (year: Int, month: Int, day: Int, hour = 0, minute = 0, second = 0.0) ->
-  DateTime(year, month, day, hour, minute, second, offset: 0)
+  UTCDateTime(year, month, day, hour, minute, second)
 
-# The same date and time of day at the offset.
-at_offset := (t: DateTime, offset: Int) -> DateTime(t..., offset)
+# The same date and time of day, as local time at the offset.
+at_offset := (t: UTCDateTime, offset: Int) ->
+  { year, month, day, hour, minute, second } := t
+  LocalDateTime(year, month, day, hour, minute, second, offset)
 
 # The time that ISO 8601 text tells, in seconds since the epoch.
-parsed := (text: String) -> DateTime.parse(text)!.time()
+parsed := (text: String) -> UTCDateTime.parse(text)!.time()
 
-describe 'DateTime.utc', ->
+describe 'UTCDateTime.at', ->
   test 'gives the date and time of day', ->
-    assert DateTime.utc(0) == utc(1970, 1, 1)
-    assert DateTime.utc(1767225600.25) == utc(2026, 1, 1, 0, 0, 0.25)
-    assert DateTime.utc(784111777) == utc(1994, 11, 6, 8, 49, 37.0)
+    assert UTCDateTime.at(0) == utc(1970, 1, 1)
+    assert UTCDateTime.at(1767225600.25) == utc(2026, 1, 1, 0, 0, 0.25)
+    assert UTCDateTime.at(784111777) == utc(1994, 11, 6, 8, 49, 37.0)
 
   test 'goes down before the epoch', ->
-    assert DateTime.utc(-0.5) == utc(1969, 12, 31, 23, 59, 59.5)
-    assert DateTime.utc(-62167219200) == utc(0, 1, 1)
+    assert UTCDateTime.at(-0.5) == utc(1969, 12, 31, 23, 59, 59.5)
+    assert UTCDateTime.at(-62167219200) == utc(0, 1, 1)
 
   test 'gives the next second for a time that rounds up to it', ->
-    assert DateTime.utc(-1.0e-17) == utc(1970, 1, 1)
-    assert DateTime.utc(-86400.25) == utc(1969, 12, 30, 23, 59, 59.75)
+    assert UTCDateTime.at(-1.0e-17) == utc(1970, 1, 1)
+    assert UTCDateTime.at(-86400.25) == utc(1969, 12, 30, 23, 59, 59.75)
 
   test 'throws for a time that has no Int of seconds', ->
     for at in [INFINITY, -INFINITY, 1e300]
-      assert_throws ValueError("no date for the time #{at}"), -> DateTime.utc(at)
+      assert_throws ValueError("no date for the time #{at}"), -> UTCDateTime.at(at)
 
   test 'gives leap days', ->
-    assert DateTime.utc(951782400) == utc(2000, 2, 29)
-    assert DateTime.utc(1709164800) == utc(2024, 2, 29)
-    assert DateTime.utc(-2203891200) == utc(1900, 3, 1)
+    assert UTCDateTime.at(951782400) == utc(2000, 2, 29)
+    assert UTCDateTime.at(1709164800) == utc(2024, 2, 29)
+    assert UTCDateTime.at(-2203891200) == utc(1900, 3, 1)
 
 # The time of the date and time of day in UTC.
 utc_seconds := (year: Int, month: Int, day: Int, clock: Clock) ->
-  DateTime.of(year, month, day, { clock..., offset: 0 })?.time()
+  UTCDateTime.of(year, month, day, clock)?.time()
 
-test 'DateTime.local throws for a time the system cannot convert', ->
-  assert_throws ValueError('no UTC offset for the time 1e+300'), -> DateTime.local(1e300)
+test 'LocalDateTime.at throws for a time the system cannot convert', ->
+  assert_throws ValueError('no UTC offset for the time 1e+300'), -> LocalDateTime.at(1e300)
 
-describe 'DateTime.of', ->
-  test 'is the inverse of DateTime.utc', ->
+test 'now is the time now', ->
+  assert abs(UTCDateTime.now().time() - LocalDateTime.now().time()) < 1
+
+describe 'of', ->
+  test 'is the inverse of UTCDateTime.at', ->
     for at in [0.0, -0.5, 784111777.0, 951782400.0, -62167219200.0, 253402300799.0]
-      t := DateTime.utc(at)
+      t := UTCDateTime.at(at)
       { year, month, day, hour, minute, second } := t
-      assert DateTime.of(year, month, day, { hour, minute, second, offset: 0 }) == t
+      assert UTCDateTime.of(year, month, day, { hour, minute, second }) == t
 
-  test 'takes the offset', ->
-    tokyo := DateTime.of(2026, 12, 1, hour: 10, offset: 9 * HOUR)!
-    assert tokyo == at_offset(utc(2026, 12, 1, 10), 9 * HOUR)
-    assert tokyo.time() == utc(2026, 12, 1, 1).time()
-
-  test 'takes a time without an offset as local', ->
-    t := DateTime.of(2026, 12, 1, hour: 10, minute: 30)!
+  test 'of LocalDateTime takes the time of day in local time', ->
+    t := LocalDateTime.of(2026, 12, 1, hour: 10, minute: 30)!
     assert (t.hour, t.minute) == (10, 30)
-    assert t.offset == DateTime.local(t.time()).offset
-
-  test 'takes an offset up to a day', ->
-    assert DateTime.of(2026, 1, 1, offset: 24 * HOUR - 1)!.offset == 24 * HOUR - 1
-
-  test 'takes a leap second at an offset as the next minute', ->
-    assert
-      DateTime.of(2026, 12, 31, hour: 23, minute: 59, second: 60.0, offset: 9 * HOUR) ==
-        at_offset(utc(2027, 1, 1), 9 * HOUR)
+    assert t.offset == LocalDateTime.at(t.time()).offset
 
   test 'takes a leap second as the next minute', ->
-    assert
-      DateTime.of(2016, 12, 31, hour: 23, minute: 59, second: 60.0, offset: 0) == utc(2017, 1, 1)
+    assert UTCDateTime.of(2016, 12, 31, hour: 23, minute: 59, second: 60.0) == utc(2017, 1, 1)
 
-  test 'is nil for a date, a time of day or an offset that is none', ->
+  test 'is nil for a date or a time of day that is none', ->
     assert utc_seconds(2026, 2, 29) == nil
     assert utc_seconds(1900, 2, 29) == nil
     assert utc_seconds(2026, 4, 31) == nil
@@ -82,23 +74,22 @@ describe 'DateTime.of', ->
     assert utc_seconds(2026, 1, 1, minute: 60) == nil
     assert utc_seconds(2026, 1, 1, second: 61.0) == nil
     assert utc_seconds(2026, 1, 1, second: -0.5) == nil
-    assert DateTime.of(2026, 2, 29) == nil
-    assert DateTime.of(2026, 1, 1, offset: 24 * HOUR) == nil
-    assert DateTime.of(2026, 1, 1, offset: -24 * HOUR) == nil
+    assert LocalDateTime.of(2026, 2, 29) == nil
 
-describe 'a DateTime', ->
+describe 'a time in the calendar', ->
   test 'has its weekday from Sunday', ->
     assert utc(1970, 1, 1).weekday() == 4
     assert utc(2026, 11, 29).weekday() == 0
     assert utc(1969, 12, 27).weekday() == 6
     assert utc(-1, 12, 31).weekday() == 5
+    assert at_offset(utc(2026, 11, 29), 9 * HOUR).weekday() == 0
 
   test 'gives its time by its offset', ->
     assert utc(1970, 1, 1, 9).time() == 9.0 * HOUR.to_float()
     nine := utc(1970, 1, 1, 9)
-    assert DateTime(nine..., offset: 9 * HOUR).time() == 0
+    assert at_offset(nine, 9 * HOUR).time() == 0
     assert utc(1969, 12, 31, 23, 59, 59.5).time() == -0.5
-    assert DateTime(nine..., offset: -5 * HOUR).time() == 14.0 * HOUR.to_float()
+    assert at_offset(nine, -5 * HOUR).time() == 14.0 * HOUR.to_float()
 
   test 'adds days across months and years', ->
     assert utc(2026, 12, 31, 10, 30).add_day(1) == utc(2027, 1, 1, 10, 30)
@@ -124,24 +115,42 @@ describe 'a DateTime', ->
     assert utc(2000, 2, 1).days_in_month() == 29
     assert utc(1900, 2, 1).days_in_month() == 28
 
-  test 'keeps its offset', ->
-    last_day := utc(2026, 1, 31)
-    tokyo := DateTime(last_day..., offset: 9 * HOUR)
-    assert tokyo.add_day(1).offset == 9 * HOUR
-    assert tokyo.add_month(1).offset == 9 * HOUR
+  test 'of local time takes the offset of the new date', ->
+    t := LocalDateTime.of(2026, 7, 15, hour: 10)!
+    for moved in [t.add_day(180), t.add_month(-6), t.add_month(6)]
+      assert (moved.hour, moved.minute) == (10, 0)
+      assert moved.offset == LocalDateTime.at(moved.time()).offset
+
+  test 'of UTC keeps the fields of its time of day', ->
+    assert utc(2026, 1, 1, 0, 0, 0.1).add_day(1).second == 0.1
+    assert utc(2026, 1, 31, 0, 0, 0.1).add_month(1).second == 0.1
+
+  test 'of local time throws for fields of no time of day', ->
+    late := at_offset(utc(2026, 1, 1, 24), 0)
+    assert_throws ValueError('no date: 2026-01-01T24:00:00Z'), -> late.add_day(1)
+    assert_throws ValueError('no date: 2026-01-01T24:00:00Z'), -> late.add_month(1)
+
+  test 'converts to the other calendar', ->
+    t := utc(2026, 12, 1, 10)
+    assert t.to_local().time() == t.time()
+    assert t.to_local().to_utc() == t
+    assert t.clock() == { hour: 10, minute: 0, second: 0.0 }
+    assert at_offset(t, 0).clock() == t.clock()
+    assert at_offset(t, 9 * HOUR).to_utc() == utc(2026, 12, 1, 1)
 
 describe 'to_string', ->
   test 'writes ISO 8601, with Z for UTC', ->
     assert utc(2026, 12, 1, 10, 5, 9.0).to_string() == '2026-12-01T10:05:09Z'
     assert "#{utc(1970, 1, 1)}" == '1970-01-01T00:00:00Z'
+    assert at_offset(utc(1970, 1, 1), 0).to_string() == '1970-01-01T00:00:00Z'
 
   test 'writes the offset with its sign, and its seconds only if any', ->
     nine := utc(2026, 12, 1, 10)
-    assert DateTime(nine..., offset: 9 * HOUR).to_string() == '2026-12-01T10:00:00+09:00'
-    west := DateTime(nine..., offset: -(3 * HOUR + 30 * MINUTE))
+    assert at_offset(nine, 9 * HOUR).to_string() == '2026-12-01T10:00:00+09:00'
+    west := at_offset(nine, -(3 * HOUR + 30 * MINUTE))
     assert west.to_string() == '2026-12-01T10:00:00-03:30'
-    assert DateTime(nine..., offset: 1234).to_string() == '2026-12-01T10:00:00+00:20:34'
-    assert DateTime(nine..., offset: -1234).to_string() == '2026-12-01T10:00:00-00:20:34'
+    assert at_offset(nine, 1234).to_string() == '2026-12-01T10:00:00+00:20:34'
+    assert at_offset(nine, -1234).to_string() == '2026-12-01T10:00:00-00:20:34'
 
   test 'writes milliseconds, cut, only if not 0', ->
     assert utc(2026, 1, 1, 0, 0, 1.25).to_string() == '2026-01-01T00:00:01.250Z'
@@ -150,28 +159,26 @@ describe 'to_string', ->
     assert utc(2026, 1, 1, 0, 0, 59.9999999).to_string() == '2026-01-01T00:00:59.999Z'
 
   test 'writes the milliseconds of a decimal fraction of a time from the epoch', ->
-    assert DateTime.utc(1796119200.123).to_string() == '2026-12-01T10:00:00.123Z'
-    assert DateTime.utc(1.001).to_string() == '1970-01-01T00:00:01.001Z'
-    assert DateTime.utc(-0.0004).to_string() == '1969-12-31T23:59:59.999Z'
+    assert UTCDateTime.at(1796119200.123).to_string() == '2026-12-01T10:00:00.123Z'
+    assert UTCDateTime.at(1.001).to_string() == '1970-01-01T00:00:01.001Z'
+    assert UTCDateTime.at(-0.0004).to_string() == '1969-12-31T23:59:59.999Z'
 
   test 'writes a year outside 0 to 9999 in six digits with its sign', ->
     assert utc(5, 1, 1).to_string() == '0005-01-01T00:00:00Z'
     assert utc(-1, 1, 1).to_string() == '-000001-01-01T00:00:00Z'
     assert utc(10000, 1, 1).to_string() == '+010000-01-01T00:00:00Z'
 
-describe 'DateTime.parse', ->
+describe 'parse', ->
   test 'reads what to_string writes', ->
     for at in [
       0.0, 784111777.25, -0.5, -62167219201.0, -62198755200.0, -31619087596800.0, 253402300800.0,
       1796119200.125
     ]
-      assert DateTime.parse(DateTime.utc(at).to_string()) == DateTime.utc(at)
+      assert UTCDateTime.parse(UTCDateTime.at(at).to_string()) == UTCDateTime.at(at)
+    for at in [0.0, 784111777.25, 1796119200.125]
+      assert LocalDateTime.parse(LocalDateTime.at(at).to_string()) == LocalDateTime.at(at)
     text := '2026-12-01T10:00:00.123Z'
-    assert DateTime.parse(text)!.to_string() == text
-    ten := utc(2026, 12, 1, 10)
-    for offset in [9 * HOUR, -1234]
-      t := DateTime(ten..., offset)
-      assert DateTime.parse(t.to_string()) == t
+    assert UTCDateTime.parse(text)!.to_string() == text
 
   test 'reads a time without seconds, and a fraction of any length', ->
     assert parsed('1970-01-01T01:02Z') == 3720
@@ -185,21 +192,22 @@ describe 'DateTime.parse', ->
     assert parsed('+001970-01-01T00:00Z') == 0
     assert parsed('-000001-01-01T00:00Z') == utc(-1, 1, 1).time()
 
-  test 'keeps the offset', ->
-    assert DateTime.parse('2026-12-01T10:00+09:00')!.offset == 9 * HOUR
-    assert DateTime.parse('2026-12-01T10:00-00:20:34')!.offset == -1234
-    assert DateTime.parse('2026-12-01T10:00:00+09:00')!.to_string() == '2026-12-01T10:00:00+09:00'
+  test 'takes a time at another offset into its calendar', ->
+    assert UTCDateTime.parse('2026-12-01T10:00+09:00') == utc(2026, 12, 1, 1)
+    assert LocalDateTime.parse('2026-12-01T10:00+09:00') == utc(2026, 12, 1, 1).to_local()
 
   test 'reads a second of 60 as the next minute', ->
-    assert DateTime.parse('2026-12-01T23:59:60Z') == utc(2026, 12, 2)
+    assert UTCDateTime.parse('2026-12-01T23:59:60Z') == utc(2026, 12, 2)
     assert parsed('2026-12-01T08:59:60.5+09:00') == parsed('2026-12-01T00:00:00.5Z')
     assert parsed('2026-12-01T23:59:60') == parsed('2026-12-02T00:00')
 
-  test 'reads a time without an offset as local', ->
-    assert DateTime.parse('2026-12-01') == DateTime.of(2026, 12, 1)
+  test 'reads a time without an offset in its calendar', ->
+    assert UTCDateTime.parse('2026-12-01') == utc(2026, 12, 1)
+    assert UTCDateTime.parse('2026-12-01T10:30:15.5') == utc(2026, 12, 1, 10, 30, 15.5)
+    assert LocalDateTime.parse('2026-12-01') == LocalDateTime.of(2026, 12, 1)
     assert
-      DateTime.parse('2026-12-01T10:30:15.5') ==
-        DateTime.of(2026, 12, 1, hour: 10, minute: 30, second: 15.5)
+      LocalDateTime.parse('2026-12-01T10:30:15.5') ==
+        LocalDateTime.of(2026, 12, 1, hour: 10, minute: 30, second: 15.5)
 
   test 'is nil for other text, or a time that is none', ->
     texts :=
@@ -231,67 +239,62 @@ describe 'DateTime.parse', ->
       '2026-12-01T10:00+09:60'
       '２０２６-12-01'
     for text in texts
-      assert DateTime.parse(text) == nil
+      assert UTCDateTime.parse(text) == nil
+      assert LocalDateTime.parse(text) == nil
 
 describe 'start_of_day and start_of_month', ->
-  test 'are of its date in local time', ->
-    t := DateTime.of(2026, 1, 31, hour: 12, minute: 30, second: 15.5)!
-    assert t.start_of_day() == DateTime.of(2026, 1, 31)
-    assert t.start_of_month() == DateTime.of(2026, 1, 1)
+  test 'are of its date in its calendar', ->
+    t := LocalDateTime.of(2026, 1, 31, hour: 12, minute: 30, second: 15.5)!
+    assert t.start_of_day() == LocalDateTime.of(2026, 1, 31)
+    assert t.start_of_month() == LocalDateTime.of(2026, 1, 1)
+    assert utc(2026, 1, 31, 23, 30).start_of_day() == utc(2026, 1, 31)
+    assert utc(2026, 1, 31, 23, 30).start_of_month() == utc(2026, 1, 1)
 
   test 'move by days and months with add_day and add_month', ->
-    t := DateTime.of(2026, 1, 31, hour: 12)!
-    assert t.add_day(1).start_of_day() == DateTime.of(2026, 2, 1)
-    assert t.add_day(-31).start_of_day() == DateTime.of(2025, 12, 31)
-    assert t.add_month(1).start_of_month() == DateTime.of(2026, 2, 1)
-    assert t.add_month(-1).start_of_month() == DateTime.of(2025, 12, 1)
-    assert t.add_month(13).start_of_month() == DateTime.of(2027, 2, 1)
+    t := LocalDateTime.of(2026, 1, 31, hour: 12)!
+    assert t.add_day(1).start_of_day() == LocalDateTime.of(2026, 2, 1)
+    assert t.add_day(-31).start_of_day() == LocalDateTime.of(2025, 12, 31)
+    assert t.add_month(1).start_of_month() == LocalDateTime.of(2026, 2, 1)
+    assert t.add_month(-1).start_of_month() == LocalDateTime.of(2025, 12, 1)
+    assert t.add_month(13).start_of_month() == LocalDateTime.of(2027, 2, 1)
 
   test 'are 00:00 of local time', ->
     for days in [-400, -1, 0, 1, 400]
-      t := DateTime.local().add_day(days).start_of_day()
+      t := LocalDateTime.now().add_day(days).start_of_day()
       assert (t.hour, t.minute, t.second) == (0, 0, 0.0)
-      assert t.offset == DateTime.local(t.time()).offset
+      assert t.offset == LocalDateTime.at(t.time()).offset
     for months in [-13, -1, 0, 1, 13]
-      t := DateTime.local().add_month(months).start_of_month()
+      t := LocalDateTime.now().add_month(months).start_of_month()
       assert (t.day, t.hour, t.minute, t.second) == (1, 0, 0, 0.0)
-      assert t.offset == DateTime.local(t.time()).offset
+      assert t.offset == LocalDateTime.at(t.time()).offset
 
   test 'throw for fields of no date', ->
     february_28 := utc(2026, 2, 28)
-    february_30 := DateTime(february_28..., day: 30)
+    february_30 := UTCDateTime(february_28..., day: 30)
     error := ValueError('no date: 2026-02-30T00:00:00Z')
     assert_throws error, -> february_30.start_of_day()
-    month_13 := DateTime(february_28..., month: 13)
+    month_13 := UTCDateTime(february_28..., month: 13)
     assert_throws ValueError('no date: 2026-13-28T00:00:00Z'), -> month_13.start_of_month()
-
-  test 'take the date of a time at another offset', ->
-    assert at_offset(utc(2026, 1, 31, 23), 9 * HOUR).start_of_day() == DateTime.of(2026, 1, 31)
+    assert_throws error, -> at_offset(february_30, 0).start_of_day()
 
 describe 'compare', ->
   test 'orders times as they pass', ->
-    tokyo := at_offset(utc(2026, 12, 1, 10), 9 * HOUR)
-    assert utc(2026, 12, 1, 0) < tokyo
-    assert tokyo < utc(2026, 12, 1, 2)
+    assert utc(2026, 12, 1, 0) < utc(2026, 12, 1, 1)
     assert
-      [utc(2026, 1, 2), utc(2025, 1, 1), tokyo].sorted() ==
-        [utc(2025, 1, 1), utc(2026, 1, 2), tokyo]
-
-  test 'orders one time by its offsets', ->
-    one := utc(2026, 12, 1, 1)
+      [utc(2026, 1, 2), utc(2025, 1, 1), utc(2026, 1, 1, 1)].sorted() ==
+        [utc(2025, 1, 1), utc(2026, 1, 1, 1), utc(2026, 1, 2)]
     tokyo := at_offset(utc(2026, 12, 1, 10), 9 * HOUR)
-    assert one.time() == tokyo.time()
-    assert one < tokyo
-    assert one != tokyo
+    assert at_offset(utc(2026, 12, 1, 0), 0) < tokyo
+    assert tokyo < at_offset(utc(2026, 12, 1, 2), 0)
 
-  test 'takes fields of one time at one offset as equal', ->
+  test 'takes fields of one time as equal', ->
     assert utc(2026, 12, 1, 23, 59, 60.0) == utc(2026, 12, 2)
 
   test 'tells whether a time is in a month', ->
-    now := DateTime.of(2026, 12, 15)!
+    now := LocalDateTime.of(2026, 12, 15)!
     (start, end) := (now.start_of_month(), now.add_month(1).start_of_month())
     assert start <= now and now < end
-    next := DateTime.of(2027, 1, 1)!
+    next := LocalDateTime.of(2027, 1, 1)!
     assert not (start <= next and next < end)
 
 test 'a minute and an hour are in seconds', ->
