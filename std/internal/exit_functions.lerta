@@ -1,0 +1,44 @@
+# The functions that the program awaits as it ends (see at_exit of std:process): the last one added
+# first, after the one that a standard module adds to run before them, as std:test does its tests,
+# so that a function that a program adds wherever it does runs after its tests.
+
+extern lerta_promise_pending: () -> Promise
+extern lerta_on_program_end: (Promise, Promise) -> void
+extern lerta_run_until: (Promise) -> void
+
+added: (() -> Promise)[]
+var first: (() -> Promise)?
+var watching_end = false
+var runs_started = 0
+
+export add_exit_function := (f: () -> Promise) ->
+  watch_program_end() unless watching_end
+  added.push f
+
+# The function that runs before those added; there is one, as only std:test adds it.
+export add_first_exit_function := (f: () -> Promise) ->
+  watch_program_end() unless watching_end
+  first = f
+
+# Runs the functions that have not run yet, until they end.
+export run_exit_functions_now := ->
+  lerta_run_until run_exit_functions() if first != nil or not added.is_empty()
+
+watch_program_end := ->
+  watching_end = true
+  ended := lerta_promise_pending()
+  lerta_on_program_end ended, run_at_end(ended)
+
+run_at_end := (ended: Promise) ->
+  await ended
+  await run_exit_functions()
+
+# Each is taken out before it runs, so that an `exit` in it runs only the others. A run that
+# `exit` starts takes over from one under way, which then takes out no more.
+run_exit_functions := ->
+  runs_started += 1
+  run := runs_started
+  if f := first
+    first = nil
+    await f()
+  await added.pop()() while not added.is_empty() and runs_started == run

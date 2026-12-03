@@ -221,14 +221,15 @@ print "#{name}: #{scanner.rest()}"
 
 ## std:test
 
-- Tests of values: `test` adds a test, `describe` puts the tests that its body adds in a group, and `await run_tests()`, at the end of the program, runs them in the order they were added, each after the one before has ended.
+- Tests of values: `test` adds a test, and `describe` puts the tests that its body adds in a group. The tests run as the program ends, before the functions of [`at_exit`](std-io.md#at_exit), wherever those are added, in the order they were added, each after the one before has ended.
 - A test fails when it throws, as an `assert` that does not hold does. It is reported on stderr, under the names of its groups and its own, with the trace of the error; the tests after it still run, and the program then exits with 1.
   - A `CancelledError`, as of Ctrl-C, is no failure of the test: it ends the run (see [try and catch](errors.md#try-and-catch)).
   - Under [`--panic-on-assert`](compiler.md#--panic-on-assert), an `assert` that does not hold panics, which ends the run there.
-- A use that would test less than it seems ends the program with a message and the exit code 1: tests added but not run, a test added after `run_tests`, and `run_tests` called again.
+- A program that calls `exit` runs the tests that it has added first, as `exit` runs the functions of `at_exit`, and ends with 1 if one fails.
+- A test added as the tests run, which would not run, ends the program with a message and the exit code 1.
 
 ```lerta
-import assert_throws, describe, run_tests, test from 'std:test'
+import assert_throws, describe, test from 'std:test'
 
 describe 'an array', ->
   numbers := -> [1, 2, 3]
@@ -237,15 +238,12 @@ describe 'an array', ->
 
   test 'throws for an index out of range', ->
     assert_throws IndexError('index out of range'), -> numbers()[5]
-
-await run_tests()
 ```
 
 | Name | |
 |---|---|
-| `test(name: String, body: () -> Promise)` | Adds a test. Its body may await. |
+| `test(name: String, body: () -> Promise)` | Adds a test, as above. Its body may await. |
 | `describe(name: String, body: () -> void)` | Adds the tests that the body adds in a group of that name, which their names start with, as `an array > has its length`. |
-| `run_tests()` | Runs the tests, as above. |
 | `assert_throws<E: Error, T>(expected: E, body: () -> T)` | Passes if the body throws an error of the type of `expected`, which is to be a type of error rather than `Error`, with its message; fails, after the trace of what was thrown, if it throws another, or none. |
 | `assert_rejects<E: Error, T>(expected: E, promise: Promise<T>)` | Likewise, if the promise is rejected so. |
 

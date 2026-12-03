@@ -3,7 +3,8 @@
 # links.
 import fetch, Headers, serve, serve_files from 'std:http'
 import make_dir, make_link, remove_tree, write_file from 'std:io'
-import describe, run_tests, test from 'std:test'
+import at_exit from 'std:process'
+import describe, test from 'std:test'
 import new_dir from '../../lib/dirs'
 
 dir := new_dir()
@@ -56,6 +57,15 @@ shown := (port: Int, path: String) ->
   response := await fetch("http://127.0.0.1:#{port}#{path}", follow_redirects: false)
   "#{response.status} #{(await response.text())!}"
 
+# Closed once the tests, added after, have run.
+at_exit ->
+  await guarded.close()
+  await open.close()
+  await slashed.close()
+  await linked_root.close()
+  await hidden_root.close()
+  await remove_tree(dir)
+
 describe 'serve_files, of a symbolic link,', ->
   test 'gives what it names under the root', ->
     assert await shown(guarded.port, '/in.txt') == '200 inside'
@@ -106,11 +116,3 @@ describe 'serve_files, of a symbolic link,', ->
   test 'gives what it names hidden with outside_links, but not what names nothing', ->
     assert await shown(open.port, '/config.txt') == '200 secret'
     assert await shown(open.port, '/dangling.txt') == '404 not found'
-
-await run_tests()
-await guarded.close()
-await open.close()
-await slashed.close()
-await linked_root.close()
-await hidden_root.close()
-await remove_tree(dir)

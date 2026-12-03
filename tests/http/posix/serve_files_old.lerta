@@ -2,8 +2,8 @@
 # tag, and 304 for a copy of that date or after, or of its tag.
 import fetch, Headers, serve, serve_files from 'std:http'
 import remove_tree, write_file from 'std:io'
-import run from 'std:process'
-import describe, run_tests, test from 'std:test'
+import at_exit, run from 'std:process'
+import describe, test from 'std:test'
 import new_dir from '../../lib/dirs'
 
 root := new_dir()
@@ -20,6 +20,11 @@ status_with := (name: String, value: String) ->
   headers.set name, value
   (await fetch(url, headers: headers)).status
 
+# Closed once the tests, added after, have run.
+at_exit ->
+  await server.close()
+  await remove_tree(root)
+
 describe 'serve_files, of a file modified before 1970,', ->
   test 'gives the date it was, and the bits of its time in its tag', ->
     response := await fetch(url)
@@ -34,7 +39,3 @@ describe 'serve_files, of a file modified before 1970,', ->
     assert await status_with('if-modified-since', 'Sun, 20 Jul 1969 20:17:00 GMT') == 304
     assert await status_with('if-modified-since', 'Sun, 20 Jul 1969 20:16:59 GMT') == 200
     assert await status_with('if-none-match', '"ffffffffff2795bc-3"') == 304
-
-await run_tests()
-await server.close()
-await remove_tree(root)

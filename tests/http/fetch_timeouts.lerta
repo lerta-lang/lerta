@@ -5,7 +5,8 @@ import Client, fetch, Request, serve from 'std:http'
 import Reader from 'std:io'
 import listen_tcp, Socket from 'std:net'
 import monotonic, sleep from 'std:time'
-import assert_rejects, describe, run_tests, test from 'std:test'
+import at_exit from 'std:process'
+import assert_rejects, describe, test from 'std:test'
 
 # A server that answers a request at /ok whole; gives the head and half the body at /half, and at
 # /half-closed, after which it closes the connection; stops reading at /deaf, and after it answers
@@ -80,6 +81,11 @@ slow := ->
     chunks <= 10 then b'abc'
   )
 
+# Closed once the tests, added after, have run.
+at_exit ->
+  listener.close()
+  socket.close() for socket in deaf
+
 describe 'a fetch', ->
   test 'fails once the head of the response does not come in its timeout', ->
     await fails_in_time('a response timed out', -> await fetch(url('/silent'), timeout: 0.3))
@@ -141,7 +147,3 @@ describe 'a fetch', ->
   # Its timeout, longer than the harness waits for the test, would fail it if it kept the program.
   test 'whose body is left unread leaves the program to end', ->
     assert (await fetch(url('/half-closed'), timeout: 1000.0)).status == 200
-
-await run_tests()
-listener.close()
-socket.close() for socket in deaf

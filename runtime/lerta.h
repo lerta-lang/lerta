@@ -286,8 +286,17 @@ void lerta_promise_cancel(LertaPromise *promise);
 // A promise without a value that lerta_promise_fire resolves, unless it is settled already.
 LertaPromise *lerta_promise_pending(void);
 void lerta_promise_fire(LertaPromise *promise);
-// Runs the loop; `resume` resumes a coroutine, which only the generated code can do.
+// What resumes a coroutine, which only the generated code can do; the program gives it as it starts.
+void lerta_register_resume(void (*resume)(void *coroutine));
+// Runs the loop, until it has nothing left to do.
 void lerta_loop_run(void (*resume)(void *coroutine));
+// Fires `ended`, of lerta_promise_pending, once the top-level code has ended without an error, and
+// then watches `run`, which awaits it, as it does that code (see at_exit of std:process).
+void lerta_on_program_end(LertaPromise *ended, LertaPromise *run);
+// Runs the loop until the promise is settled, from within the code that the loop runs; its
+// exception ends the program, and so does a loop with nothing left to do before (see exit of
+// std:process).
+void lerta_run_until(LertaPromise *promise);
 // Before the loop, the program's top-level code, a coroutine that awaits, whose exception ends the
 // program as soon as it throws.
 void lerta_watch_top_level(LertaPromise *promise);

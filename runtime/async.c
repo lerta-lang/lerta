@@ -115,8 +115,13 @@ bool lerta_promise_wait_in(LertaPromise *promise, void *coroutine, LertaPromise 
   return true;
 }
 
-// The program's top-level code, once it awaits (see lerta_watch_top_level).
+// The program's top-level code, once it awaits (see lerta_watch_top_level), then the run of the
+// functions of at_exit, which signals cancel as they do it (see fire_program_end).
 static LertaPromise *top_level = NULL;
+
+// What fires once the top-level code has ended without an error, and the run that awaits it.
+static LertaPromise *program_end = NULL;
+static LertaPromise *exit_run = NULL;
 
 // Once a signal has cancelled the top-level code, the program ends by the signal as soon as the code
 // is settled, without waiting for the loop, unless an error other than the cancel rejects it.
@@ -124,7 +129,9 @@ static LertaPromise *top_level = NULL;
 static void end_if_interrupted(LertaPromise *promise) {
   if (promise != top_level) return;
   if (lerta_signal_received() == 0) {
-    lerta_signals_unwatch();
+    // The run of the functions of at_exit takes the signals over, still watched (see
+    // fire_program_end).
+    if (promise->state != RESOLVED || program_end == NULL) lerta_signals_unwatch();
     return;
   }
   if (promise->state == REJECTED && !is_given_up(promise)) return;
@@ -240,16 +247,90 @@ void lerta_promise_cancel(LertaPromise *promise) {
   cancel(end->cancel_context);
 }
 
-void lerta_loop_run(void (*resume)(void *coroutine)) {
-  for (;;) {
-    void **next;
-    while ((next = lerta_queue_front(&ready, sizeof(void *))) != NULL) {
-      void *coroutine = *next;
-      lerta_queue_shift(&ready);
-      resume(coroutine);
-    }
-    if (!lerta_loop_wait() && !lerta_end_unheld_sleeps()) break;
+static void (*resume_coroutine)(void *coroutine) = NULL;
+
+void lerta_register_resume(void (*resume)(void *coroutine)) {
+  resume_coroutine = resume;
+}
+
+static void resume_ready(void) {
+  void **next;
+  while ((next = lerta_queue_front(&ready, sizeof(void *))) != NULL) {
+    void *coroutine = *next;
+    lerta_queue_shift(&ready);
+    resume_coroutine(coroutine);
   }
+}
+
+// Whether the loop is to wait on, for work of its own or for sleeps that it ends.
+static bool waits(void) {
+  return lerta_loop_wait() || lerta_end_unheld_sleeps();
+}
+
+// Fires program_end once the top-level code has ended without an error: at once if it did not
+// await, as the loop starts after it then. The run then stands for the top-level code: a signal
+// cancels it, and its error ends the program at once.
+static void fire_program_end(void) {
+  if (program_end == NULL) return;
+  if (top_level != NULL && top_level->state != RESOLVED) return;
+  LertaPromise *fired = program_end;
+  program_end = NULL;
+  lerta_promise_fire(fired);
+  lerta_release(fired);
+  lerta_watch_top_level(exit_run);
+}
+
+// Reached only through lerta_on_program_end, so that a program without functions of at_exit links
+// nothing of the signals, which use libuv's loop.
+static void (*check_program_end)(void) = NULL;
+static void (*watch_run)(LertaPromise *run) = NULL;
+
+void lerta_on_program_end(LertaPromise *ended, LertaPromise *run) {
+  lerta_retain(ended);
+  lerta_retain(run);
+  program_end = ended;
+  exit_run = run;
+  check_program_end = fire_program_end;
+  watch_run = lerta_watch_top_level;
+}
+
+LERTA_STATIC_STRING(exit_never_settled, "a function of at_exit awaits a promise that is never settled");
+
+// The run, which the top-level code's end leaves for the loop to finish, is released after it; one
+// that still waits then is reported, as by lerta_run_until.
+static void release_exit_run(void) {
+  if (exit_run == NULL) return;
+  if (program_end == NULL && exit_run->state == PENDING) {
+    lerta_exit_with_error(LERTA_STR(exit_never_settled));
+  }
+  if (top_level == exit_run) top_level = NULL;
+  lerta_release(exit_run);
+  exit_run = NULL;
+}
+
+// `resume` is the one registered: it is taken here too for the programs that the seed's compiler
+// builds, which register none, until a refresh of the seed lets it go.
+void lerta_loop_run(void (*resume)(void *coroutine)) {
+  resume_coroutine = resume;
+  for (;;) {
+    if (check_program_end != NULL) check_program_end();
+    resume_ready();
+    if (check_program_end != NULL) check_program_end();
+    if (lerta_queue_front(&ready, sizeof(void *)) == NULL && !waits()) break;
+  }
+  release_exit_run();
+}
+
+// The run stands for the top-level code, as one from the top-level code's end does, so that a signal
+// cancels it rather than the code that called exit, which no longer runs.
+void lerta_run_until(LertaPromise *promise) {
+  if (watch_run != NULL) watch_run(promise);
+  for (;;) {
+    resume_ready();
+    if (promise->state != PENDING) break;
+    if (!waits()) lerta_exit_with_error(LERTA_STR(exit_never_settled));
+  }
+  if (promise->state == REJECTED) exit_with_rejection(promise);
 }
 
 // The program's top-level code that throws ends the program at once, though the loop would still

@@ -233,7 +233,8 @@ A struct, exported, of a `writer` and a `reader`, a `Reader` that reads what the
 | `argv: String[]` | The command-line arguments, without the program name, read when the module runs. A program that imports `std:process` throws at its start if an argument is not valid UTF-8. |
 | `program: String` | The last name of the path that the program was started by, as a usage message names the program: `tool` for `/usr/bin/tool`, and on Windows, where `\` separates names too, without `.exe`. Empty if the program was started without one. It throws at the start as `argv` does if not valid UTF-8. |
 | `executable(): String` | The absolute path of the program's executable file, as the system tells it: what the program runs to run itself again, as `run(executable(), 'worker')`. Throws an `IOError`, `cannot read the path of the program`, if the system does not tell it, or if it is not valid UTF-8. |
-| `exit(code: Int): never` | Writes out the buffer of `stdout` and `stderr` and ends the program with the exit code, from 0 to 255; another code throws a `ValueError`. A failed write to `stdout` turns 0 into 1 (see [stdout and stderr](#stdout-and-stderr)). |
+| `exit(code: Int): never` | Runs the functions of `at_exit` that have not run yet, writes out the buffer of `stdout` and `stderr` and ends the program with the exit code, from 0 to 255; another code throws a `ValueError`. A failed write to `stdout` turns 0 into 1 (see [stdout and stderr](#stdout-and-stderr)). |
+| `at_exit(f: () -> Promise)` | Adds a function that the program awaits as it ends (below). |
 | `run(command: String, args: String..., options: RunOptions): Promise<Exit>` | Runs a program with the arguments (below). |
 | `RunOptions` | A struct of the options of `run` (below). |
 | `Output` | An enum of where `run` sends a program's output or errors besides a `Writer` or a `Pipe`: `DISCARD` and `STDOUT` (see [RunOptions](#runoptions)). |
@@ -246,6 +247,22 @@ A struct, exported, of a `writer` and a `reader`, a `Reader` that reads what the
 | `cpu_count: Int` | The number of CPUs that the program may run on when the module runs, at least 1. |
 | `process_id: Int` | The ID of the program's process. |
 | `is_running(id: Int): Bool` | Whether a process with the ID is running, including one that the program may not signal. An ID of 0 or below, or beyond those the system gives, is not. |
+
+### at_exit
+
+- The functions that `at_exit` adds run as the program ends: once its top-level code has ended, or as `exit` is called.
+- The last one added runs first, as each undoes what was set up before it, and each after the one before has ended. One added as they run runs too; one added after they have all run, as by work left going on, does not.
+- One that calls `exit` ends there; the others still run, and the program then ends with the code that it gave.
+- A program that an uncaught error or a signal ends runs none. An error that one of them throws ends the program as an uncaught error does.
+- A signal, as Ctrl-C, cancels the one that runs, as it does the top-level code (see [signals](functions.md#signals)), whether the end of that code or `exit` runs them.
+- Meanwhile the work that the program left going on, as that of `spawn`, goes on too. Such work that calls `exit` as they run as the top-level code ends runs the rest at once, while the one under way still runs; and one that calls `exit` while the top-level code still waits ends the program by it, though that code throws meanwhile.
+
+```lerta
+import at_exit from 'std:process'
+
+at_exit -> print 'cleaned up'
+print 'working'
+```
 
 ### run
 

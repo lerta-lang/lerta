@@ -70,10 +70,18 @@ emit_await := (g: Generator, promise: String, value: Type) ->
 # Runs the event loop, which resumes the coroutines through a function defined here, the only code
 # that can resume one.
 export emit_loop_run := (ir: IRBuilder) ->
+  call_void_runtime ir, 'void @lerta_loop_run(ptr)', "ptr #{resume_function(ir)}"
+
+# Gives the runtime that function as the program starts, for a loop run before the main one, as
+# from `exit` (see lerta_run_until).
+export emit_register_resume := (ir: IRBuilder) ->
+  call_void_runtime ir, 'void @lerta_register_resume(ptr)', "ptr #{resume_function(ir)}"
+
+resume_function := (ir: IRBuilder) ->
   resume := '@lerta.resume'
   define := (module: IRModule) ->
     body := ['  call void @llvm.coro.resume(ptr %coroutine)', '  ret void']
     module.define_function "private void #{resume}(ptr %coroutine)", body
     module.declare 'llvm.coro.resume', 'declare void @llvm.coro.resume(ptr)'
   ir.module.define_once resume, define
-  call_void_runtime ir, 'void @lerta_loop_run(ptr)', "ptr #{resume}"
+  resume

@@ -3,12 +3,26 @@
 import Buffer from 'std:io'
 import is_absolute from 'std:path'
 import argv, cpu_count, env, executable, exit, is_running, process_id, run from 'std:process'
-import assert_throws, describe, run_tests, test from 'std:test'
+import assert_throws, describe, test from 'std:test'
 
 # Run again by the test of executable.
 if argv == ['again']
   print 'run again'
   exit 0
+
+# How the program of tests/bin ends when run with the argument.
+ran_exiting := (argument: String) ->
+  output := Buffer()
+  ended := await run('run_exit_functions', argument, stdout: output, stderr: Buffer())
+  { code: ended.code, output: output.text() }
+
+# Likewise, for one that fails: its code, and the first line of its errors.
+failed_exiting := (argument: String) ->
+  errors := Buffer()
+  ended := await run('run_exit_functions', argument, stderr: errors)
+  { code: ended.code, error: errors.text()!.split("\n")[0] }
+
+NEVER_SETTLED := 'a function of at_exit awaits a promise that is never settled'
 
 describe 'env', ->
   test 'gives a variable that is set', -> assert env('PATH') != nil
@@ -55,4 +69,34 @@ describe 'exit', ->
     assert_throws out_of_range, -> exit 256
     assert_throws out_of_range, -> exit -1
 
-await run_tests()
+describe 'at_exit', ->
+  test 'runs the last added first, as the top-level code ends, and on after one calls exit', ->
+    lines := ['top-level code ended', 'third added', 'second added, after a wait']
+    added := ['added as they run', 'first added']
+    assert
+      await ran_exiting('as it ends') == { code: 3, output: [lines..., added..., ''].join("\n") }
+
+  test 'runs them though work is left going on', ->
+    assert await ran_exiting('listening') == { code: 0, output: "closed\n" }
+
+  test 'runs them as exit is called', ->
+    assert await ran_exiting('exit') == { code: 2, output: "run by exit\nadded first\n" }
+
+  test 'runs one added by work that goes on after the top-level code', ->
+    assert await ran_exiting('added late') == { code: 0, output: "added by work\n" }
+
+  test 'runs them after the tests of std:test', ->
+    assert await ran_exiting('with tests') == { code: 0, output: "test ran\ncleaned up\n" }
+
+  test 'runs none when an uncaught error ends the program', ->
+    assert await ran_exiting('uncaught') == { code: 1, output: '' }
+    assert await ran_exiting('awaited, uncaught') == { code: 1, output: '' }
+
+  test 'ends the program by the error that one throws, and runs no more', ->
+    assert await ran_exiting('throws') == { code: 1, output: '' }
+    assert await failed_exiting('throws') == { code: 1, error: 'thrown at exit' }
+
+  test 'ends the program when one awaits a promise that is never settled, and runs no more', ->
+    assert await failed_exiting('never settled') == { code: 1, error: NEVER_SETTLED }
+    assert await failed_exiting('never settled at the end') == { code: 1, error: NEVER_SETTLED }
+    assert (await ran_exiting('never settled at the end')).output == ''

@@ -36,10 +36,18 @@ static void on_ending_signal(uv_signal_t *handle, int signal_number) {
   lerta_promise_cancel(watched_promise);
 }
 
+static bool watching(void) {
+  for (int i = 0; i < ENDING_SIGNAL_COUNT; i++) {
+    if (watched[i]) return true;
+  }
+  return false;
+}
+
 // A signal that the parent ignores, as nohup does SIGHUP, stays ignored. The handles do not keep
-// the loop running.
+// the loop running. Once watching, the handles stay, and cancel the promise given last.
 void lerta_signals_watch(LertaPromise *top_level) {
   watched_promise = top_level;
+  if (watching()) return;
   uv_loop_t *loop = lerta_loop();
   for (int i = 0; i < ENDING_SIGNAL_COUNT; i++) {
     if (lerta_os_signal_ignored(ending_signals[i])) continue;

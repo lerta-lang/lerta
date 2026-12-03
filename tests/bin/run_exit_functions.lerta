@@ -1,0 +1,63 @@
+# Runs the functions of at_exit as the argument says, for the tests of std:process.
+import Deferred from 'std:async'
+import listen_tcp from 'std:net'
+import argv, at_exit, exit from 'std:process'
+import spawn from 'std:async'
+import test from 'std:test'
+import sleep from 'std:time'
+
+if argv == ['as it ends']
+  at_exit -> print 'first added'
+  at_exit ->
+    await sleep(0.01)
+    print 'second added, after a wait'
+    at_exit -> print 'added as they run'
+    exit 3
+  at_exit -> print 'third added'
+  await sleep(0.01)
+  print 'top-level code ended'
+
+# A listener keeps the loop going until the function closes it.
+if argv == ['listening']
+  listener := listen_tcp('127.0.0.1')
+  at_exit ->
+    listener.close()
+    print 'closed'
+
+if argv == ['exit']
+  at_exit -> print 'added first'
+  at_exit -> print 'run by exit'
+  exit 2
+
+# The tests run before the functions, wherever these are added.
+if argv == ['with tests']
+  test 'prints', -> print 'test ran'
+  at_exit -> print 'cleaned up'
+
+# Work that goes on adds the first function after the top-level code has ended.
+if argv == ['added late']
+  added_late := ->
+    await sleep(0.01)
+    at_exit -> print 'added by work'
+  spawn added_late()
+
+if argv == ['throws']
+  at_exit -> print 'never run'
+  at_exit -> throw ValueError('thrown at exit')
+
+if argv == ['never settled']
+  at_exit -> await Deferred<Int>().promise()
+  exit 0
+
+if argv == ['never settled at the end']
+  at_exit -> print 'never run'
+  at_exit -> await Deferred<Int>().promise()
+
+if argv == ['awaited, uncaught']
+  at_exit -> print 'never run'
+  await sleep(0.01)
+  throw ValueError('uncaught')
+
+if argv == ['uncaught']
+  at_exit -> print 'never run'
+  throw ValueError('uncaught')
