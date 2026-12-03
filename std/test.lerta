@@ -1,5 +1,5 @@
 # Tests of values (see docs/reference/std.md#stdtest).
-import exit from 'std:process'
+import env, exit from 'std:process'
 import add_first_exit_function from './internal/exit_functions'
 
 struct Test
@@ -34,15 +34,22 @@ export describe := (name: String, body: () -> void) ->
 ## Adds a test. The tests run as the program ends, before the functions of `at_exit` of
 ## std:process, in the order they were added, each after the one before has ended. One that throws
 ## is reported on stderr, under the names of its groups and its own, and the tests after it still
-## run; the program then exits with 1.
+## run; the program then exits with 1. With the environment variable LERTA_TEST_FILTER, as
+## `lerta test -k` sets, only the tests whose names hold one of its lines run.
 export test := (name: String, body: () -> Promise) ->
   stop 'a test was added as the tests ran, which would not run it' if registry.ran
   add_first_exit_function run_tests if registry.tests.is_empty()
   registry.tests.push { body, name: [registry.groups..., name].join(' > ') }
 
+# The texts of LERTA_TEST_FILTER, one of which a test's name must hold to run, if set.
+FILTER := env['LERTA_TEST_FILTER']?.split("\n")
+
+is_selected := (name: String) -> FILTER?.any((text) -> text in name) else true
+
 run_tests := ->
   registry.ran = true
   for added in registry.tests
+    continue unless is_selected(added.name)
     registry.running = added.name
     registry.running_failed = false
     try

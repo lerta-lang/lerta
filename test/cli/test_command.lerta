@@ -1,0 +1,224 @@
+# lerta test: which files it finds, how it reports them, and its options, on the files of
+# tests/test/lib/test_command and tests/test/lib/test_command_other.
+import Check from '../lib/report'
+import compare_text, expect_status, lines from '../lib/expect'
+import compiler, root_dir from '../lib/lerta'
+import new_cli_dir, run_command from '../lib/cli'
+
+FILES := "#{root_dir}/tests/test/lib/test_command"
+OTHER_FILES := "#{root_dir}/tests/test/lib/test_command_other"
+
+# What lerta test prints, without what varies: the times, and the lines of places in std.
+steady := (output: String) ->
+  untimed := output.replace(/  \d+ms\n/, "\n").replace(/ in \d+\.\ds\n/, "\n")
+  untimed.replace(/\(std:test:\d+:\d+\)/, '(std:test:XX)')
+
+# Its lines that tell how each file went, and the summary, without the output under them.
+status_lines := (output: String) ->
+  lines(
+    [line for line in steady(output).split("\n") when not line.starts_with(' ')]
+  ).without_suffix("\n")!
+
+# The check that lerta test, run in `cwd` with the arguments and the environment, exits with the
+# status and prints the lines that `shown` keeps of its output.
+test_check := (
+  name: String
+  args: String[]
+  status: Int
+  output: String[]
+  cwd: String = FILES
+  env: Map<String, String> = Map()
+  shown: (String) -> String = steady
+) ->
+  Check(name: "lerta test #{name}", run: ->
+    ran := await run_command(compiler, ['test', args...], cwd, b'', env)
+    [
+      expect_status(status, ran.status)...
+      compare_text('stdout', lines(output), shown(ran.stdout_text()))...
+    ]
+  )
+
+# The retries of a file that passes on its run of `runs_to_pass`, counted in a new directory.
+flaky_check := (name: String, retries: Int, runs_to_pass: Int, status: Int, output: String[]) ->
+  runs := new_cli_dir("test-runs-#{runs_to_pass}-#{retries}")
+  env := { 'LERTA_RUNS_DIR': runs, 'LERTA_RUNS_TO_PASS': runs_to_pass.to_string() }
+  args := ['--retry', retries.to_string(), 'flaky.test.lerta']
+  test_check(name, args, status, output, OTHER_FILES, env, status_lines)
+
+export checks: Check[] =
+  test_check(
+    'runs the test files under the current directory, and reports a failure with its output'
+    ['--retry', '0']
+    1
+    [
+      'ok    passes.test.lerta'
+      'FAIL  sub/fails.test.lerta'
+      '      fails:'
+      '      sub/fails.test.lerta:4:18: assert 1 == 2'
+      '        at <top level>.<anonymous> (sub/fails.test.lerta:4:18)'
+      '        at run_tests (std:test:XX)'
+      ''
+      '1 passed, 1 failed'
+    ]
+  )
+  test_check(
+    'takes a file as it is'
+    ['passes.test.lerta']
+    0
+    ['ok    passes.test.lerta', '', '1 passed, 0 failed']
+  )
+  test_check(
+    'runs only the tests whose names hold a text of -k'
+    ['-k', 'pass', '-k', 'add', 'sub']
+    0
+    ['ok    sub/fails.test.lerta', '', '1 passed, 0 failed']
+  )
+  test_check(
+    'builds optimized with -O'
+    ['-O', 'passes.test.lerta']
+    0
+    ['ok    passes.test.lerta (-O)', '', '1 passed, 0 failed']
+  )
+  test_check(
+    'builds both ways with --optimize=both'
+    ['--optimize=both', 'passes.test.lerta']
+    0
+    ['ok    passes.test.lerta', 'ok    passes.test.lerta (-O)', '', '2 passed, 0 failed']
+  )
+  test_check(
+    'reports a file that does not compile'
+    ['--retry', '0', 'does_not_compile.test.lerta']
+    1
+    [
+      'FAIL  does_not_compile.test.lerta'
+      '      does_not_compile.test.lerta:3:10: expected Int, got String'
+      ''
+      '0 passed, 1 failed'
+    ]
+    OTHER_FILES
+  )
+  test_check(
+    'reports a path that names no file'
+    ['--retry', '0', 'missing.test.lerta']
+    1
+    [
+      'FAIL  missing.test.lerta'
+      "      'missing.test.lerta' is not a file"
+      ''
+      '0 passed, 1 failed'
+    ]
+  )
+  test_check(
+    'takes a file found twice once'
+    ['.', 'passes.test.lerta', '--retry', '0']
+    1
+    ['ok    passes.test.lerta', 'FAIL  sub/fails.test.lerta', '', '1 passed, 1 failed']
+    FILES
+    Map()
+    status_lines
+  )
+  test_check(
+    'runs one file at a time with -j 1'
+    ['-j', '1', '--retry', '0']
+    1
+    ['ok    passes.test.lerta', 'FAIL  sub/fails.test.lerta', '', '1 passed, 1 failed']
+    FILES
+    Map()
+    status_lines
+  )
+  test_check(
+    'labels a failure built optimized'
+    ['--optimize=both', '--retry', '0', 'sub']
+    1
+    ['FAIL  sub/fails.test.lerta', 'FAIL  sub/fails.test.lerta (-O)', '', '0 passed, 2 failed']
+    FILES
+    Map()
+    status_lines
+  )
+  test_check(
+    'runs every test without -k, though LERTA_TEST_FILTER is set'
+    ['--retry', '0', 'sub']
+    1
+    ['FAIL  sub/fails.test.lerta', '', '0 passed, 1 failed']
+    FILES
+    { 'LERTA_TEST_FILTER': 'nothing' }
+    status_lines
+  )
+  test_check(
+    'matches -k against the names of the groups too, and takes -O as its value'
+    ['-k', 'a group', '-k', '-O', 'groups.test.lerta']
+    0
+    ['ok    groups.test.lerta', '', '1 passed, 0 failed']
+    OTHER_FILES
+  )
+  flaky_check(
+    'runs a failed file again, and reports it as flaky if it passes then'
+    1
+    2
+    0
+    ['FAIL  flaky.test.lerta', 'flaky flaky.test.lerta', '', '1 passed, 0 failed, 1 flaky']
+  )
+  flaky_check(
+    'runs a failed file again as many times as --retry says'
+    2
+    3
+    0
+    ['FAIL  flaky.test.lerta', 'flaky flaky.test.lerta', '', '1 passed, 0 failed, 1 flaky']
+  )
+  flaky_check(
+    'reports a file that fails each time it runs again'
+    1
+    3
+    1
+    ['FAIL  flaky.test.lerta', '', '0 passed, 1 failed']
+  )
+  test_check(
+    'shows what a file that passes writes'
+    ['prints.test.lerta']
+    0
+    ['ok    prints.test.lerta', '      printed', '', '1 passed, 0 failed']
+    OTHER_FILES
+  )
+  test_check(
+    'takes -O as the value of -j, which then does not read it'
+    ['-j', '-O', 'passes.test.lerta']
+    2
+    []
+  )
+  test_check(
+    'runs a file that it is given, whatever its name'
+    ['--retry', '0', 'not_a_test.lerta']
+    1
+    ['FAIL  not_a_test.lerta', '', '0 passed, 1 failed']
+    FILES
+    Map()
+    status_lines
+  )
+  test_check(
+    'gives each file an empty input'
+    ['reads_stdin.test.lerta']
+    0
+    ['ok    reads_stdin.test.lerta', '', '1 passed, 0 failed']
+    OTHER_FILES
+  )
+  test_check(
+    'fails a file that writes what is not UTF-8'
+    ['--retry', '0', 'not_utf8.test.lerta']
+    1
+    [
+      'FAIL  not_utf8.test.lerta'
+      '      what it wrote is not valid UTF-8'
+      ''
+      '0 passed, 1 failed'
+    ]
+    OTHER_FILES
+  )
+  test_check(
+    'enters a directory whose name starts with `.` when it is given'
+    ['--retry', '0', '.hidden']
+    1
+    ['FAIL  .hidden/skipped.test.lerta', '', '0 passed, 1 failed']
+    FILES
+    Map()
+    status_lines
+  )

@@ -225,6 +225,7 @@ print "#{name}: #{scanner.rest()}"
 - A test fails when it throws, as an `assert` that does not hold does. It is reported on stderr, under the names of its groups and its own, with the trace of the error; the tests after it still run, and the program then exits with 1.
   - A `CancelledError`, as of Ctrl-C, is no failure of the test: it ends the run (see [try and catch](errors.md#try-and-catch)).
   - Under [`--panic-on-assert`](compiler.md#--panic-on-assert), an `assert` that does not hold panics, which ends the run there.
+- [`lerta test`](compiler.md#test) builds and runs the test files, whose names end in `.test.lerta`, and its `-k` runs only the tests whose names hold a text, which it gives in the environment variable `LERTA_TEST_FILTER`, one text a line.
 - A program that calls `exit` runs the tests that it has added first, as `exit` runs the functions of `at_exit`, and ends with 1 if one fails.
 - A test added as the tests run, which would not run, ends the program with a message and the exit code 1.
 

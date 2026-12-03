@@ -1,0 +1,169 @@
+# `lerta test` (see docs/reference/compiler.md#test): builds each test file with this compiler, runs
+# it in an empty directory of its own, as many at once as the jobs say, and reports each as it ends;
+# a file that fails runs again alone, as many times as the retries say.
+import all from 'std:async'
+import Buffer, is_dir, list_tree, make_temp_dir, remove_tree from 'std:io'
+import executable, exit, run from 'std:process'
+import monotonic from 'std:time'
+import join from 'std:path'
+
+export TEST_SUFFIX := '.test.lerta'
+
+export enum Optimization
+  off
+  on
+  both
+
+# How the files are built, beside the optimization: the options of build that pass through.
+export struct TestRequest
+  paths: String[]
+  optimize: Optimization
+  jobs: Int
+  retries: Int
+  filters: String[]
+  build_options: String[]
+
+# A test file, built optimized or not.
+struct Case
+  path: String
+  optimized: Bool
+
+# How a case ended: whether it passed, and what it wrote that the report shows.
+struct Outcome
+  passed: Bool
+  output: String
+
+# Builds and runs the test files of the paths, reports them, and exits with 1 if any failed.
+export test_command := (request: TestRequest) ->
+  started := monotonic()
+  cases := cases_of(request)
+  failed: Case[]
+  report := (each: Case, outcome: Outcome, ms: Int) ->
+    print_result outcome.passed then 'ok' else 'FAIL', each, outcome, ms
+    failed.push each unless outcome.passed
+  run_case := (each: Case) ->
+    case_started := monotonic()
+    outcome := await test_case(each, request)
+    report each, outcome, elapsed_ms(case_started)
+
+  # The first of each optimization runs alone, so that the others find its runtime in the cache
+  # rather than each compile it at once.
+  first_cases: Case[]
+  for optimized in [false, true]
+    first_cases.push first if first := cases.find((each) -> each.optimized == optimized)
+  await run_case(each) for each in first_cases
+  rest := [each for each in cases when each not in first_cases]
+  await in_parallel(rest, request.jobs, run_case)
+
+  flaky := await retried(failed, request)
+  still_failed := [each for each in failed when each not in flaky]
+  passed := cases.length - still_failed.length
+  summary := ["#{passed} passed", "#{still_failed.length} failed"]
+  summary.push "#{flaky.length} flaky" unless flaky.is_empty()
+  seconds := (monotonic() - started).to_fixed(1)
+  print "\n#{summary.join(', ')} in #{seconds}s"
+  exit still_failed.is_empty() then 0 else 1
+
+# The cases of the test files under the paths, in the order found, each built as the optimization
+# says.
+cases_of := (request: TestRequest) ->
+  optimizations :=
+    case request.optimize
+      when off then [false]
+      when on then [true]
+      when both then [false, true]
+  [
+    for path in test_files(request.paths)
+      for optimized in optimizations
+        Case(path, optimized)
+  ]
+
+# A directory gives the files under it that end in TEST_SUFFIX, outside the directories whose
+# names start with `.`, as `.git`; a file is taken as it is. A file found twice is taken once.
+test_files := (paths: String[]) ->
+  found: String[]
+  for path in paths
+    if is_dir(path)
+      found.append [
+        for file in list_tree(path, is_entered) when file.ends_with(TEST_SUFFIX)
+          join(path, file)
+      ]
+    else
+      found.push path
+  Set(found).to_array()
+
+is_entered := (name: String) -> not name.starts_with('.')
+
+# Runs `work` on each item, as many at once as `jobs`.
+in_parallel := <T>(items: T[], jobs: Int, work: (T) -> Promise) ->
+  var next = 0
+  worker := ->
+    while next < items.length
+      item := items[next]
+      next += 1
+      await work(item)
+  await all([worker() for _ in 0..max(min(jobs, items.length), 1)])
+
+# The failed cases that pass when run again alone, within the retries.
+retried := (failed: Case[], request: TestRequest) ->
+  flaky: Case[]
+  for each in failed
+    for _ in 0..request.retries
+      started := monotonic()
+      outcome := await test_case(each, request)
+      continue unless outcome.passed
+      print_result 'flaky', each, outcome, elapsed_ms(started)
+      flaky.push each
+      break
+  flaky
+
+# Builds the case's file into a directory of its own, where it then runs.
+test_case := (each: Case, request: TestRequest) ->
+  dir := make_temp_dir()
+  try
+    await built_and_run(each, request, dir)
+  finally
+    await remove_tree(dir)
+
+built_and_run := (each: Case, request: TestRequest, dir: String) ->
+  executable_path := join(dir, 'test')
+  optimize: String[] = each.optimized then ['-O'] else []
+  build_args := [each.path, '-o', executable_path, optimize..., request.build_options...]
+  build_output := Buffer()
+  built :=
+    await run(executable(), 'build', build_args..., stdout: build_output, stderr: build_output)
+  if built.code != 0
+    return Outcome(passed: false, output: shown(build_output))
+  output := Buffer()
+  ran := await run(
+    executable_path
+    stdin: b''
+    cwd: dir
+    env: filter_env(request)
+    unset_env: request.filters.is_empty() then [FILTER_VARIABLE] else []
+    stdout: output
+    stderr: output
+  )
+  passed := ran.code == 0 and output.text() != nil
+  Outcome(passed, output: shown(build_output) + shown(output))
+
+FILTER_VARIABLE := 'LERTA_TEST_FILTER'
+
+# The filters, for std:test; without them, it runs every test, as one that this program was given
+# is not passed on either.
+filter_env := (request: TestRequest) ->
+  filters: Map<String, String>
+  unless request.filters.is_empty()
+    filters[FILTER_VARIABLE] = request.filters.join("\n")
+  filters
+
+# What a build or a run wrote, which fails the run where it is not text.
+shown := (output: Buffer) -> output.text() else "what it wrote is not valid UTF-8\n"
+
+print_result := (status: String, each: Case, outcome: Outcome, ms: Int) ->
+  label := each.optimized then "#{each.path} (-O)" else each.path
+  print "#{status.pad_end(6)}#{label}  #{ms}ms"
+  for line in outcome.output.split("\n")
+    print "      #{line}" unless line.is_empty()
+
+elapsed_ms := (started: Float) -> ((monotonic() - started) * 1000.0).to_int()!

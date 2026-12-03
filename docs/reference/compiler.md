@@ -48,6 +48,7 @@ lerta --version
 |---|---|
 | [`build`](#build) | Builds an executable. |
 | [`run`](#run) | Builds and runs a program. |
+| [`test`](#test) | Builds and runs the test files. |
 | [`fmt`](#fmt) | Checks or fixes the [style](style.md). |
 | [`lsp`](#lsp) | Runs a language server. |
 | [`cflags`](#cflags) | Prints the flag that finds the runtime's header. |
@@ -240,6 +241,23 @@ lerta run <source> [<file>...] [-O] [--memory-checks] [--werror] [--no-trace] [-
 - It exits with the program's exit code, or, if a signal ended it, 128 plus the signal number (see `run` in [std:process](std-io.md#stdprocess)). An exit code outside 0 to 255, as the NTSTATUS of a Windows program that crashes, becomes 255.
 - Usage errors: those of `build`, and `-o` and `--target`, which it does not take.
 - A compile error or a failure of clang is reported as by `build`, and nothing runs.
+
+### test
+
+```
+lerta test [<path>...] [--optimize off|on|both] [-O] [-j <jobs>] [--retry <count>] [-k <text>...]
+           [--memory-checks] [--werror] [--no-trace] [--source-lines] [--eager-nan-checks]
+           [--panic-on-assert] [--linker-flag <flag>...]
+```
+
+- It runs the test files, programs of [std:test](std.md#stdtest): those of the paths, a directory giving the files under it whose names end in `.test.lerta`, at any depth but in the directories whose names start with `.`, as `.git`, and a file itself, which fails as one that does not build if it names none. Without a path, the current directory is taken. A file found twice runs once.
+- It builds each file as [`build`](#build) does, for the host, with the options of `build` that it takes, and runs it in an empty temporary directory of its own, which it then removes, with an empty standard input.
+  - `--optimize` builds without optimization (`off`, the default), with it (`on`, which `-O` stands for), or both ways (`both`), each file then running twice.
+  - The first file of each way runs alone, so that the others find its runtime in the [cache](#cache); the others then run as many at once as `-j` says, by default the number of CPUs that [`cpu_count`](std-io.md#stdprocess) gives.
+- It writes a line for each file as it ends, `ok` or `FAIL` and the time it took, followed by what its build and its run wrote, indented, such as warnings; ` (-O)` follows the path of a file built optimized. A run that writes what is not valid UTF-8 fails.
+- A file that fails runs again alone after the others, up to `--retry` times, by default once. One that passes then is written again as `flaky`, and counts as passed.
+- `-k` runs only the tests whose names, with their groups', hold the text, or one of the texts if it is given more than once. It goes to std:test as the environment variable `LERTA_TEST_FILTER`, a text a line, so that a text that holds a line end is taken as two. Without `-k`, the test files are not given that variable, even where `lerta test` is. `-O` given as the value of an option, as `-k -O`, is that value.
+- It ends with the numbers of the files passed, failed and flaky, and the time, and exits with 1 if any failed, or else with 0.
 
 ### fmt
 

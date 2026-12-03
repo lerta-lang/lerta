@@ -1,7 +1,7 @@
 # The command line of the compiler (see docs/reference/compiler.md#commands).
 import parse_args, parse_command, usage from 'std:args'
 import stdin, stdout from 'std:io'
-import argv, exit, program from 'std:process'
+import argv, cpu_count, exit, program from 'std:process'
 import build, build_and_run, BuildRequest from './build'
 import build_target, executable_suffix from './clang'
 import check_program, generate_ir, write_ir from './compile'
@@ -10,6 +10,7 @@ import dump_core from './core/dump'
 import CompileError from './errors'
 import format_command from './format/command'
 import tokenize from './lexer/tokens'
+import Optimization, test_command, TestRequest from './test_command'
 import NOTICES from './license'
 import lsp_command from './lsp/server'
 import parse from './parser/statement'
@@ -21,6 +22,7 @@ import VERSION from './version'
 enum Command
   build
   run
+  test
   fmt
   lsp
   cflags
@@ -36,6 +38,7 @@ enum Command
 COMMAND_SPEC :=
   build: { help: 'build an executable of the source' }
   run: { help: 'build the source and run it' }
+  test: { help: 'build the test files and run them, as many at once as there are CPUs' }
   fmt: { help: 'check the style of the files, or fix it' }
   lsp: { help: 'serve the language server protocol on standard input and output' }
   cflags: { help: 'print the flags that C code of externs is compiled with' }
@@ -99,6 +102,43 @@ RUN_SPEC :=
   source: { positional: true }
   linked_files: { positional: true, value: 'file' }
   program_args: { after_dashes: true, value: 'argument' }
+
+struct Test
+  paths: String[] = []
+  optimize: Optimization = off
+  jobs: Int?
+  retry := 1
+  filter: String[] = []
+  memory_checks: Bool
+  werror: Bool
+  no_trace: Bool
+  source_lines: Bool
+  eager_nan_checks: Bool
+  panic_on_assert: Bool
+  linker_flag: String[] = []
+
+# The options of build that pass through, besides the optimization, which test takes as a value.
+TEST_SPEC :=
+  memory_checks: OPTIONS_SPEC.memory_checks
+  werror: OPTIONS_SPEC.werror
+  no_trace: OPTIONS_SPEC.no_trace
+  source_lines: OPTIONS_SPEC.source_lines
+  eager_nan_checks: OPTIONS_SPEC.eager_nan_checks
+  panic_on_assert: OPTIONS_SPEC.panic_on_assert
+  linker_flag: OPTIONS_SPEC.linker_flag
+  paths: { positional: true, value: 'path' }
+  optimize:
+    value: 'off|on|both'
+    help: 'build without optimization, with it, or both ways; -O for on'
+  jobs: { short: 'j', help: 'run this many at once (default: the CPUs)' }
+  retry: { help: 'run a failed file again alone, up to this many times' }
+  filter:
+    short: 'k'
+    value: 'text'
+    help: 'run only the tests whose names hold the text, or one of them'
+
+# The options of test that take the next argument as their value.
+TEST_VALUE_OPTIONS := ['--optimize', '-j', '--jobs', '--retry', '-k', '--filter', '--linker-flag']
 
 struct Fmt
   fix: Bool
@@ -203,6 +243,33 @@ default_output := (source: String, target: String?, usage_text: String) ->
   no_name() if stem.is_empty()
   "#{stem}#{executable_suffix(target)}"
 
+# `-O` stands for `--optimize=on`, as std:args gives a short option no value of its own, unless it
+# is the value of an option.
+run_test_command := (args: String[]) ->
+  given := [
+    for arg at i in args
+      takes_on := arg == '-O' and (i == 0 or args[i - 1] not in TEST_VALUE_OPTIONS)
+      takes_on then '--optimize=on' else arg
+  ]
+  arguments := parse_args<Test>(given, TEST_SPEC, 'test')
+  switches :=
+    '--memory-checks': arguments.memory_checks
+    '--werror': arguments.werror
+    '--no-trace': arguments.no_trace
+    '--source-lines': arguments.source_lines
+    '--eager-nan-checks': arguments.eager_nan_checks
+    '--panic-on-assert': arguments.panic_on_assert
+  build_options := [switch for (switch, set) in switches when set]
+  build_options.append ["--linker-flag=#{flag}" for flag in arguments.linker_flag]
+  request := TestRequest
+    build_options
+    paths: arguments.paths.is_empty() then ['.'] else arguments.paths
+    optimize: arguments.optimize
+    jobs: arguments.jobs else cpu_count
+    retries: arguments.retry
+    filters: arguments.filter
+  await test_command(request)
+
 fmt_command := (args: String[]) ->
   { paths, fix } := parse_args<Fmt>(args, FMT_SPEC, 'fmt')
   exit await format_command(paths, fix)
@@ -240,6 +307,7 @@ try
   case command
     when Command.build then await build_command(args)
     when run then await run_command(args)
+    when test then await run_test_command(args)
     when fmt then await fmt_command(args)
     when lsp
       no_arguments()
