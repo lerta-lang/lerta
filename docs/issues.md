@@ -15,20 +15,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 
 `serve_files('C:')` of `std/internal/http_files.lerta` serves the current directory of the drive at `/`, as `real_path` and `stat` take the root as it is, but `C:\a.txt` at `/a.txt`, as `below` joins the names after a `/`: with `outside_links`, a file from another directory than the root's; without it, 404 for each file. *Unverified.* Fix: resolve the root once as `serve_files` starts, or refuse a drive-relative one.
 
-## Completion of a struct whose field does not check is an InternalError
-
-`completion_items` of `compiler/lsp/complete.lerta` asks the checker, after the check and outside any `check_part`, for the builtin `equals` and `hash` of the type before the `.`, which read the types of a struct's fields: for a field whose initializer did not check, `field_type` of `compiler/checker/object_types.lerta` aborts the part, and the `CheckAborted` leaves the request as `InternalError`, `the checking of a part of the program ended with an error`. A class gives its items.
-
-```lerta
-struct Box
-  size := missing
-
-show := (box: Box) ->
-  print box.size
-```
-
-Completion after `box.` gives the error. Fix: ask for the items in a `check_part`, and leave out the members that abort it.
-
 ## fmt writes `==` for a case of an alias of a union on a narrowed subject
 
 `branches_on_types` of `compiler/format/union_cases.lerta` tells patterns of types by the subject's type, which narrowing has made one member of the union, so `condition_of` of `single_arm_cases.lerta` takes the alias for a value and writes `shape == PointOrLabel`: `its rewrites would make the program fail to check, which is a fault of the formatter`. `tests/core/optional.lerta` keeps the form under `# fmt: off`.

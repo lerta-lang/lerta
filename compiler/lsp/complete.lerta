@@ -5,6 +5,7 @@
 import scan from 'std:scanner'
 import builtin_method from '../checker/builtins'
 import COMPLETION_NAME, CompletionProbe from '../checker/completion_probe'
+import check_part from '../checker/diagnostics'
 import export_of, export_ref, ExportRef, ExternExport, IntrinsicExport from '../checker/imports'
 import find_extension from '../checker/extensions'
 import members_for from '../checker/interfaces'
@@ -142,10 +143,13 @@ member_items := (program: ProgramWide, shared: Shared, probe: CompletionProbe, r
       kind := member.type is FunctionType then METHOD else PROPERTY
       add member.name, kind, format_type(member.type)
   for name in BUILTIN_MEMBER_NAMES
-    if property := builtin_property(type, name)
-      add name, PROPERTY, format_type(property.type)
-    else if method := builtin_method(program, type, name)
-      add name, METHOD, format_type(method.type)
+    # A builtin of a struct reads the types of its fields, which abort the part if one does not
+    # check: the member is left out then.
+    check_part program, ->
+      if property := builtin_property(type, name)
+        add name, PROPERTY, format_type(property.type)
+      else if method := builtin_method(program, type, name)
+        add name, METHOD, format_type(method.type)
   extensions := probe.extensions
   for method in extensions.in_effect
     name := method.name.name
