@@ -1,0 +1,377 @@
+# The process itself: its id, its environment, its executable, the processors it may use, and its
+# exit; and what each system has of the programs that run starts: on POSIX systems, signals, a
+# cancel that stops a program with SIGTERM and kills it after kill_after, and the streams of
+# programs that a shell scripts; on Windows, the name a program is started by, batch files that
+# run refuses, and the variables of the environment, which are one in any case.
+import INFINITY from 'std:math'
+import Buffer, is_file, make_dir, read_file, Reader, write_file from 'std:io'
+import is_absolute from 'std:path'
+import
+  argv, cpu_count, env, executable, exit, is_running, platform, process_id, run
+from 'std:process'
+import monotonic, sleep from 'std:time'
+import assert_rejects, assert_throws, describe, test from 'std:test'
+import new_dir from '../lib/dirs'
+
+# Run again by the test of executable.
+if argv == ['again']
+  print 'run again'
+  exit 0
+
+# How the program of tests/bin ends when run with the argument.
+ran_exiting := (argument: String) ->
+  output := Buffer()
+  ended := await run('run_exit_functions', argument, stdout: output, stderr: Buffer())
+  { code: ended.code, output: output.text() }
+
+# Likewise, for one that fails: its code, and the first line of its errors.
+failed_exiting := (argument: String) ->
+  errors := Buffer()
+  ended := await run('run_exit_functions', argument, stderr: errors)
+  { code: ended.code, error: errors.text()!.split("\n")[0] }
+
+NEVER_SETTLED := 'a function of at_exit awaits a promise that is never settled'
+
+describe 'env', ->
+  test 'gives a variable that is set', -> assert env['PATH'] != nil
+
+  test 'is nil for a variable that is not set, and for a name that is none', ->
+    assert env['LERTA_TEST_SURELY_UNSET'] == nil
+    assert env["PA\0TH"] == nil
+    assert env[''] == nil
+    assert env['PATH='] == nil
+
+  test 'gives a long value whole', ->
+    value := 'v'.repeat(1000)
+    printed := Buffer()
+    await run('print_place', 'LERTA_TEST_LONG', env: { 'LERTA_TEST_LONG': value }, stdout: printed)
+    assert printed.text() == "LERTA_TEST_LONG=#{value}\n"
+
+  test 'gives the programs that run runs a variable set or removed in it', ->
+    env['LERTA_TEST_SET'] = 'a value'
+    set := Buffer()
+    await run('print_place', 'LERTA_TEST_SET', stdout: set)
+    env.remove 'LERTA_TEST_SET'
+    removed := Buffer()
+    await run('print_place', 'LERTA_TEST_SET', stdout: removed)
+    assert set.text() == "LERTA_TEST_SET=a value\n"
+    assert removed.text() == "LERTA_TEST_SET=unset\n"
+
+  test 'gives way to the env and unset_env of run', ->
+    env['LERTA_TEST_SET'] = 'from env'
+    env['LERTA_TEST_REMOVED'] = 'from env'
+    printed := Buffer()
+    await run(
+      'print_place'
+      'LERTA_TEST_SET'
+      'LERTA_TEST_REMOVED'
+      env: { 'LERTA_TEST_SET': 'from run' }
+      unset_env: ['LERTA_TEST_REMOVED']
+      stdout: printed
+    )
+    env.remove 'LERTA_TEST_SET'
+    env.remove 'LERTA_TEST_REMOVED'
+    assert printed.text() == "LERTA_TEST_SET=from run\nLERTA_TEST_REMOVED=unset\n"
+
+describe 'executable', ->
+  test 'is absolute', -> assert is_absolute(executable())
+
+  test 'can be run again from another directory', ->
+    output := Buffer()
+    again := await run(executable(), 'again', cwd: '..', stdout: output)
+    assert again.code == 0
+    assert output.text() == "run again\n"
+
+describe 'process_id', ->
+  test 'is that of a process that is running', ->
+    assert process_id > 0
+    assert is_running(process_id)
+
+describe 'is_running', ->
+  test 'is false for 0, a negative id, and ids past an Int32 and a UInt32', ->
+    assert not is_running(0)
+    assert not is_running(-1)
+    assert not is_running(2147483648)
+    assert not is_running(4294967296)
+
+describe 'cpu_count', -> test('is at least 1', -> assert(cpu_count >= 1))
+
+describe 'exit', ->
+  test 'refuses a code out of 0 to 255', ->
+    out_of_range := ValueError('exit code out of range (0 to 255)')
+    assert_throws out_of_range, -> exit 256
+    assert_throws out_of_range, -> exit -1
+
+describe 'at_exit', ->
+  test 'runs the last added first, as the top-level code ends, and on after one calls exit', ->
+    lines := ['top-level code ended', 'third added', 'second added, after a wait']
+    added := ['added as they run', 'first added']
+    assert
+      await ran_exiting('as it ends') == { code: 3, output: [lines..., added..., ''].join("\n") }
+
+  test 'runs them though work is left going on', ->
+    assert await ran_exiting('listening') == { code: 0, output: "closed\n" }
+
+  test 'runs them as exit is called', ->
+    assert await ran_exiting('exit') == { code: 2, output: "run by exit\nadded first\n" }
+
+  test 'runs one added by work that goes on after the top-level code', ->
+    assert await ran_exiting('added late') == { code: 0, output: "added by work\n" }
+
+  test 'runs them after the tests of std:test', ->
+    assert await ran_exiting('with tests') == { code: 0, output: "test ran\ncleaned up\n" }
+
+  test 'runs none when an uncaught error ends the program', ->
+    assert await ran_exiting('uncaught') == { code: 1, output: '' }
+    assert await ran_exiting('awaited, uncaught') == { code: 1, output: '' }
+
+  test 'ends the program by the error that one throws, and runs no more', ->
+    assert await ran_exiting('throws') == { code: 1, output: '' }
+    assert await failed_exiting('throws') == { code: 1, error: 'thrown at exit' }
+
+  test 'ends the program when one awaits a promise that is never settled, and runs no more', ->
+    assert await failed_exiting('never settled') == { code: 1, error: NEVER_SETTLED }
+    assert await failed_exiting('never settled at the end') == { code: 1, error: NEVER_SETTLED }
+    assert (await ran_exiting('never settled at the end')).output == ''
+
+CANCELLED := CancelledError('cancelled')
+
+SIGKILL := 9
+
+SIGPIPE := 13
+
+SIGTERM := 15
+
+# Writes down what it gets, its ends, and the writes after one.
+class Recorded
+  var written = b''
+  var ends = 0
+  var late_writes = 0
+
+  write := (data: String | Binary): Promise ->
+    @late_writes += 1 if @ends > 0
+    @written += data is String then data.binary else data
+
+  end := (): Promise -> @ends += 1
+
+# Until the program has written that it is ready, as one does once it has set its trap of SIGTERM:
+# a fixed wait may end before a program started under load has run as far. One that never does
+# fails after 4 seconds.
+ready := (output: Buffer) ->
+  deadline := monotonic() + 4
+  while true
+    written := output.text() else ''
+    return if 'ready' in written
+    assert monotonic() < deadline
+    await sleep(0.01)
+
+# What the command prints when it is run.
+printed_by := (command: String, args: String...) ->
+  output := Buffer()
+  await run(command, args..., stdout: output)
+  output.text()
+
+# What only POSIX systems have.
+unless platform == 'windows'
+  describe 'platform', -> test('is linux or macos', -> assert(platform in ['linux', 'macos']))
+
+  describe 'a program that a signal ends', ->
+    test 'has the signal, and 128 more than it for its code', ->
+      killed := await run('sh', '-c', 'kill -9 $$')
+      assert killed.code == 128 + SIGKILL
+      assert killed.signal == SIGKILL
+      terminated := await run('sh', '-c', 'kill -TERM $$')
+      assert terminated.code == 128 + SIGTERM
+      assert terminated.signal == SIGTERM
+
+    test 'still gives what it wrote before', ->
+      output := Buffer()
+      ended := await run('sh', '-c', 'echo before; kill -9 $$', stdout: output)
+      assert ended.code == 128 + SIGKILL
+      assert output.text() == "before\n"
+
+    # Though the test program itself ignores SIGPIPE, so that a write to a socket fails.
+    test 'takes SIGPIPE with its default action, which ends it', ->
+      assert (await run('sh', '-c', 'kill -PIPE $$; echo alive')).signal == SIGPIPE
+
+  describe 'a cancel of a run', ->
+    # The programs that the cancels below stop would take 5 seconds.
+    test 'stops the program with SIGTERM', ->
+      started := monotonic()
+      stopped := run('sh', '-c', 'exec sleep 5')
+      stopped.cancel()
+      await assert_rejects(CANCELLED, stopped)
+      assert monotonic() - started < 4
+
+    # Once it ignores SIGTERM.
+    test 'kills a program that ignores SIGTERM once kill_after has passed', ->
+      told := Buffer()
+      kept :=
+        run('sh', '-c', 'trap "" TERM; echo ready; exec sleep 5', stdout: told, kill_after: 0.2)
+      await ready(told)
+      started := monotonic()
+      kept.cancel()
+      await assert_rejects(CANCELLED, kept)
+      waited := monotonic() - started
+
+      # The timer of kill_after counts from the event loop's time, in whole milliseconds, which may
+      # be up to one behind.
+      assert waited >= 0.199
+      assert waited < 4
+
+    test 'with kill_after of 0 kills at once', ->
+      started := monotonic()
+      script := 'echo out; echo err >&2; trap "" TERM; exec sleep 5'
+      killed := run('sh', '-c', script, stdout: Buffer(), stderr: Buffer(), kill_after: 0.0)
+      await sleep(0.3)
+      killed.cancel()
+      await assert_rejects(CANCELLED, killed)
+      assert monotonic() - started < 4
+
+    # Though a program that it started holds its output open.
+    test 'after the program has exited ends the wait at once', ->
+      started := monotonic()
+      exited := run('sh', '-c', 'sleep 5 2> /dev/null & exit 0', stdout: Buffer())
+      await sleep(0.3)
+      exited.cancel()
+      await assert_rejects(CANCELLED, exited)
+      assert monotonic() - started < 4
+
+    # So it is for one that was given input; it tells the SIGTERM that stops it.
+    test 'of a program that ends by itself with code 0 as it is stopped is still a cancel', ->
+      started := monotonic()
+      told := Buffer()
+      script := 'trap "echo term; exit 0" TERM; echo ready; sleep 5 > /dev/null & wait'
+      ending := run('sh', '-c', script, stdin: b'input', stdout: told)
+      await ready(told)
+      ending.cancel()
+      await assert_rejects(CANCELLED, ending)
+      assert monotonic() - started < 4
+      assert told.text() == "ready\nterm\n"
+
+    # The program ignores SIGTERM before the cancel, and the wait ends once it ends by itself.
+    test 'with a kill_after longer than an Int of milliseconds holds kills no program', ->
+      for kill_after in [INFINITY, 1e300]
+        started := monotonic()
+        told := Buffer()
+        script := 'trap "" TERM; echo ready; sleep 1'
+        kept := run('sh', '-c', script, stdout: told, kill_after: kill_after)
+        await ready(told)
+        kept.cancel()
+        await assert_rejects(CANCELLED, kept)
+        assert monotonic() - started >= 1.0
+
+  describe 'a program past the limit of its output', ->
+    test 'that ignores SIGTERM is killed after kill_after', ->
+      started := monotonic()
+      await assert_rejects(
+        IOError('more than 10 bytes written to a buffer')
+        run(
+          'sh'
+          '-c'
+          'trap "" TERM; yes 2> /dev/null'
+          stdout: Buffer(limit: 10)
+          kill_after: 0.5
+        )
+      )
+      assert monotonic() - started < 2
+
+  describe 'the streams of a program that a shell scripts', ->
+    # As `2>&1` does, so the output that ends later is not cut short.
+    test 'may both go to one Writer, which is ended once both have ended', ->
+      merged := Recorded()
+      script := 'echo first >&2; exec 2>&-; sleep 0.3; echo second'
+      await run('sh', '-c', script, stdout: merged, stderr: merged)
+      assert merged.written.text() == "first\nsecond\n"
+      assert merged.ends == 2
+      assert merged.late_writes == 0
+
+    # Which would go on with an input that seems whole though it is cut short.
+    test 'stop the program when a Reader fails after it has given some of the input', ->
+      var parts = 1
+      cut := Reader(->
+        throw IOError('the input is cut short') if parts == 0
+        parts -= 1
+        b'a part'
+      )
+      went_on := Recorded()
+      await assert_rejects(
+        IOError('the input is cut short')
+        run('sh', '-c', 'cat > /dev/null; sleep 1; echo went on', stdin: cut, stdout: went_on)
+      )
+      assert went_on.written.is_empty()
+      assert went_on.ends == 1
+
+    test
+      'are read to their end when a program that the program started writes after it has ended'
+      ->
+        late := Buffer()
+        await run('sh', '-c', '(sleep 0.3; echo written late) &', stdout: late)
+        assert late.text() == "written late\n"
+
+    test 'end the Writer of a run cancelled while a program that the program started writes', ->
+      still := Recorded()
+      going_on := run('sh', '-c', 'echo before; (sleep 2; echo after) &', stdout: still)
+      await sleep(0.5)
+      going_on.cancel()
+      await assert_rejects(CANCELLED, going_on)
+      assert still.written.text() == "before\n"
+      assert still.ends == 1
+
+# What only Windows has.
+if platform == 'windows'
+  describe 'platform', -> test('is windows', -> assert(platform == 'windows'))
+
+  describe 'program', ->
+    # print_program of tests/bin, found on PATH, is copied to start it by other paths.
+    test 'is the last name of the path that starts it, by \ or /, without .exe in any case', ->
+      found := env['PATH']!.split(';').find((each) -> is_file("#{each}\\print_program.exe"))!
+      dir := new_dir()
+      make_dir "#{dir}\\sub"
+      await write_file("#{dir}\\sub\\Tool.EXE", await read_file("#{found}\\print_program.exe"))
+      assert await printed_by('print_program') == "print_program\n"
+      assert await printed_by(".\\#{dir}\\sub\\Tool.EXE") == "Tool\n"
+      assert await printed_by("./#{dir}\\sub\\Tool.exe") == "Tool\n"
+      assert await printed_by("#{dir}/sub/Tool") == "Tool\n"
+
+  describe 'run', ->
+    # As cmd.exe would parse its arguments again (see std:process in std.md). Each names a file that
+    # is there, so that its refusal is not that of a command that is not.
+    test 'refuses a batch file, whatever its case and the dots and spaces after its name', ->
+      dir := new_dir()
+      await write_file("#{dir}\\t.bat", b'@echo ran %1')
+      await write_file("#{dir}\\T.CMD", b'@echo ran %1')
+      commands := ["./#{dir}/t.bat", "./#{dir}/T.CMD", "./#{dir}/t.bat. ", ".\\#{dir}\\t.bat"]
+      for command in commands
+        assert is_file(command)
+        await assert_rejects(IOError("cannot run: #{command}"), run(command, 'a&echo injected'))
+
+    # As Windows takes them for one: set lists the variables whose names start with its argument, in
+    # any case, as they are kept, and no other starts with LERTA_CASE.
+    test 'replaces an inherited variable by one set in another case', ->
+      chain := ['LERTA_CASE=old', 'with_env', 'Lerta_Case=new', 'cmd', '/c', 'set', 'LERTA_CASE']
+      assert await printed_by('with_env', chain...) == "Lerta_Case=new\r\n"
+
+    test 'upper-cases the names of env, which print_place reads', ->
+      chain := ['Lerta_Case=a value', 'print_place', 'LERTA_CASE']
+      assert await printed_by('with_env', chain...) == "LERTA_CASE=a value\n"
+
+    test 'gives a variable of env set in another case once, with its last value', ->
+      env['LERTA_CASE'] = 'old'
+      env['Lerta_Case'] = 'new'
+      printed := await printed_by('cmd', '/c', 'set', 'LERTA_CASE')
+      env.remove 'LERTA_CASE'
+      env.remove 'Lerta_Case'
+      assert printed == "Lerta_Case=new\r\n"
+
+    test 'refuses a variable set and removed in other cases', ->
+      await assert_rejects(
+        ValueError('the environment variable Lerta_Test is both set and removed')
+        run('exit_with', '0', env: { 'LERTA_TEST': 'a' }, unset_env: ['Lerta_Test'])
+      )
+
+    test 'refuses a variable set twice in other cases', ->
+      await assert_rejects(
+        ValueError('the environment variable Lerta_Test is set twice')
+        run('exit_with', '0', env: { 'LERTA_TEST': 'a', 'Lerta_Test': 'b' })
+      )

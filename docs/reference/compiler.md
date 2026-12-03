@@ -251,7 +251,7 @@ lerta test [<path>...] [--optimize off|on|both] [-O] [-j <jobs>] [--retry <count
 ```
 
 - It runs the test files, programs of [std:test](std.md#stdtest): those of the paths, a directory giving the files under it whose names end in `.test.lerta`, at any depth but in the directories whose names start with `.`, as `.git`, and a file itself, which fails as one that does not build if it names none. Without a path, the current directory is taken. A file found twice runs once.
-- It builds each file as [`build`](#build) does, for the host, with the options of `build` that it takes, and runs it in an empty temporary directory of its own, which it then removes, with an empty standard input.
+- It builds each file as [`build`](#build) does, for the host, with the options of `build` that it takes, and runs it in an empty temporary directory of its own, which it then removes, with an empty standard input. A file passes if it builds and its run exits with 0, as one that adds no test does, which may test by other means.
   - `--optimize` builds without optimization (`off`, the default), with it (`on`, which `-O` stands for), or both ways (`both`), each file then running twice.
   - The first file of each way runs alone, so that the others find its runtime in the [cache](#cache); the others then run as many at once as `-j` says, by default the number of CPUs that [`cpu_count`](std-io.md#stdprocess) gives.
 - It writes a line for each file as it ends, `ok` or `FAIL` and the time it took, followed by what its build and its run wrote, indented, such as warnings; ` (-O)` follows the path of a file built optimized. A run that writes what is not valid UTF-8 fails.

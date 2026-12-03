@@ -1,0 +1,392 @@
+# Files read and written whole, as bytes or text, copied, told the status of and removed, and the
+# errors of each; and what each system has of them: on POSIX systems, permissions, FIFOs and
+# devices, names that are not UTF-8, trees deeper than a path may be long, and SIGPIPE; on Windows,
+# drives, backslashes, devices and names it does not take.
+import
+  Buffer, copy_file, is_dir, is_file, list_dir, list_tree, make_dir, make_link, Pipe, read_file,
+  read_text, real_path, remove_file, remove_tree, rename, stat, write_file
+from 'std:io'
+import platform, run from 'std:process'
+import time from 'std:time'
+import assert_rejects, assert_throws, describe, test from 'std:test'
+import new_dir from '../lib/dirs'
+
+describe 'read_file and write_file', ->
+  test 'read what is written, and an empty file', ->
+    path := "#{new_dir()}/files.txt"
+    await write_file(path, b"first line\nsecond\n")
+    text := (await read_file(path)).text()!
+    assert text.binary.length == 18
+    assert text == "first line\nsecond\n"
+    await write_file(path, b'')
+    assert (await read_file(path)).is_empty()
+
+  test 'write a String as its UTF-8, as well as a Binary', ->
+    path := "#{new_dir()}/out.txt"
+    await write_file(path, "caf\u{e9}\n")
+    assert await read_file(path) == b"caf\xC3\xA9\n"
+    await write_file(path, '')
+    assert (await read_file(path)).is_empty()
+    await write_file(path, b'ab')
+    assert await read_file(path) == b'ab'
+
+  # Files are read and written on the event loop, so many can be under way at once.
+  test 'are under way at once, many of them', ->
+    dir := new_dir()
+    names := ["#{dir}/#{i}.txt" for i in 0..50]
+    writes := [
+      for name in names
+        write_file(name, name.binary)
+    ]
+    await write for write in writes
+    reads := [read_file(name) for name in names]
+    var same = 0
+    for read at i in reads
+      same += 1 if (await read).text()! == names[i]
+    assert same == 50
+
+  # Each path that holds a NUL byte is in the test's directory, and one that is read names a file
+  # before the NUL, so that only the NUL fails it, and a write cut there stays in the directory.
+  test 'fail for a missing file, a directory and a path that holds a NUL byte', ->
+    path := "#{new_dir()}/a.txt"
+    await write_file(path, b'a')
+    missing := IOError('cannot read file: /nonexistent/lerta')
+    await assert_rejects(missing, read_file('/nonexistent/lerta'))
+    await assert_rejects(IOError('cannot read file: .'), read_file('.'))
+    await assert_rejects(IOError("cannot read file: #{path}\0x"), read_file("#{path}\0x"))
+    await assert_rejects(IOError('cannot write file: .'), write_file('.', b'x'))
+    await assert_rejects(IOError("cannot write file: #{path}\0x"), write_file("#{path}\0x", b'x'))
+
+describe 'read_text', ->
+  test 'reads UTF-8, nil for other bytes, and an empty file', ->
+    path := "#{new_dir()}/read_text.txt"
+    await write_file(path, b"héllo\n")
+    assert await read_text(path) == "héllo\n"
+    await write_file(path, b"\xFF")
+    assert await read_text(path) == nil
+    await write_file(path, b'')
+    assert (await read_text(path))!.is_empty()
+
+  test 'fails for a missing file', ->
+    await assert_rejects(
+      IOError('cannot read file: /nonexistent/lerta')
+      read_text('/nonexistent/lerta')
+    )
+
+describe 'copy_file', ->
+  test 'replaces a file there, and keeps the contents', ->
+    dir := new_dir()
+    await write_file("#{dir}/a.txt", b'hello')
+    await write_file("#{dir}/b.txt", b'old contents')
+    await copy_file("#{dir}/a.txt", "#{dir}/b.txt")
+    assert await read_file("#{dir}/b.txt") == b'hello'
+
+  test 'keeps the bytes of a file larger than a chunk', ->
+    dir := new_dir()
+    large := 'abcdefghij'.repeat(20000).binary
+    await write_file("#{dir}/large.txt", large)
+    await copy_file("#{dir}/large.txt", "#{dir}/large_copy.txt")
+    assert await read_file("#{dir}/large_copy.txt") == large
+
+  test 'empties what it replaces with an empty file', ->
+    dir := new_dir()
+    await write_file("#{dir}/empty.txt", b'')
+    await write_file("#{dir}/b.txt", b'old contents')
+    await copy_file("#{dir}/empty.txt", "#{dir}/b.txt")
+    assert stat("#{dir}/empty.txt")!.size == 0
+    assert stat("#{dir}/b.txt")!.size == 0
+
+  test 'of a directory fails, and leaves the file at its destination as it was', ->
+    dir := new_dir()
+    make_dir "#{dir}/dir"
+    await write_file("#{dir}/kept.txt", b'kept')
+    copying := IOError("cannot copy file: #{dir}/dir")
+    await assert_rejects(copying, copy_file("#{dir}/dir", "#{dir}/kept.txt"))
+    assert stat("#{dir}/kept.txt")!.size == 4
+    await assert_rejects(copying, copy_file("#{dir}/dir", "#{dir}/new.txt"))
+    assert stat("#{dir}/new.txt") == nil
+
+  test 'onto the file itself fails, and leaves the file as it was', ->
+    path := "#{new_dir()}/a.txt"
+    await write_file(path, b'hello')
+    await assert_rejects(IOError("cannot copy file: #{path}"), copy_file(path, path))
+    assert stat(path)!.size == 5
+
+  # Each path that holds a NUL byte is in the test's directory, and one that is read names a file
+  # before the NUL, so that only the NUL fails it, and a write cut there stays in the directory.
+  test 'fails for a missing file, a missing directory and a path that holds a NUL byte', ->
+    dir := new_dir()
+    path := "#{dir}/a.txt"
+    await write_file(path, b'hello')
+    await assert_rejects(IOError('cannot copy file: missing'), copy_file('missing', "#{dir}/b.txt"))
+    await assert_rejects(IOError("cannot copy file: #{path}"), copy_file(path, 'missing/b.txt'))
+    await assert_rejects(
+      IOError("cannot copy file: #{path}\0")
+      copy_file("#{path}\0", "#{dir}/b.txt")
+    )
+    await assert_rejects(IOError("cannot copy file: #{path}"), copy_file(path, "#{path}.copy\0"))
+
+describe 'stat', ->
+  test 'tells the kind, the size and the time of a file, as time of std:time tells it', ->
+    path := "#{new_dir()}/a.txt"
+    await write_file(path, b'hello')
+    file := stat(path)!
+    assert file.kind == FILE
+    assert file.size == 5
+    age := time() - file.modified_time
+    assert age > -1.0 and age < 60.0
+
+  test 'tells the kind of a directory', ->
+    dir := new_dir()
+    assert stat(dir)!.kind == DIR
+
+  # The path that holds a NUL byte names a file before it.
+  test 'is nil for nothing, below nothing, and a path that holds a NUL byte', ->
+    path := "#{new_dir()}/a.txt"
+    await write_file(path, b'a')
+    assert stat('missing') == nil
+    assert stat('missing/below') == nil
+    assert stat("#{path}\0b") == nil
+
+describe 'remove_file', ->
+  test 'removes a file', ->
+    path := "#{new_dir()}/f.txt"
+    await write_file(path, b'f')
+    remove_file path
+    assert not is_file(path)
+
+  # The path that holds a NUL byte names a file before it.
+  test 'refuses a directory, which stays, nothing, an empty path and a NUL byte', ->
+    dir := new_dir()
+    file := "#{dir}/f.txt"
+    await write_file(file, b'f')
+    assert_throws IOError("cannot remove file: #{dir}"), -> remove_file dir
+    assert is_dir(dir)
+    assert_throws IOError('cannot remove file: missing'), -> remove_file 'missing'
+    assert_throws IOError("cannot remove file: #{file}\0y"), -> remove_file "#{file}\0y"
+    assert is_file(file)
+    assert_throws IOError('cannot remove file: '), -> remove_file ''
+
+SIGPIPE := 13
+
+# The type and permissions of the file, as ls shows them, without the mark that macOS may add.
+mode_of := (path: String) ->
+  listing := Buffer()
+  await run('ls', '-l', path, stdout: listing)
+  listing.text()!.take(10).join()
+
+# The drive that the path is on, as `C:`, as the tests run on a drive letter.
+drive_of := (path: String) -> real_path(path).binary.text(0, 2)!
+
+# What only POSIX systems have.
+unless platform == 'windows'
+  describe 'copy_file', ->
+    # The umask is the one the tests run with, which tells the copy from one that ignores it unless
+    # it is 0.
+    test 'gives a new copy the permissions of the file less the umask, as touch does', ->
+      dir := new_dir()
+      await write_file("#{dir}/a.txt", b'hello')
+      await run('chmod', '666', "#{dir}/a.txt")
+      await copy_file("#{dir}/a.txt", "#{dir}/new.txt")
+      await run('touch', "#{dir}/made.txt")
+      assert await mode_of("#{dir}/new.txt") == await mode_of("#{dir}/made.txt")
+
+    # Whatever the umask, which only takes permissions away.
+    test 'gives a new copy no permission that the file lacks', ->
+      dir := new_dir()
+      await write_file("#{dir}/private.txt", b'private')
+      await run('chmod', '600', "#{dir}/private.txt")
+      await copy_file("#{dir}/private.txt", "#{dir}/new.txt")
+      assert await mode_of("#{dir}/new.txt") == '-rw-------'
+
+    test 'onto a file leaves it only the permissions that both files have', ->
+      dir := new_dir()
+      await write_file("#{dir}/group.txt", b'group')
+      await write_file("#{dir}/others.txt", b'')
+      await run('chmod', '640', "#{dir}/group.txt")
+      await run('chmod', '604', "#{dir}/others.txt")
+      await copy_file("#{dir}/group.txt", "#{dir}/others.txt")
+      assert await mode_of("#{dir}/others.txt") == '-rw-------'
+      assert stat("#{dir}/others.txt")!.size == 5
+
+    test 'gives a new copy no setuid bit', ->
+      dir := new_dir()
+      await write_file("#{dir}/a", b'')
+      await run('chmod', '4755', "#{dir}/a")
+      assert await mode_of("#{dir}/a") == '-rwsr-xr-x'
+      await copy_file("#{dir}/a", "#{dir}/copy")
+      assert not (await mode_of("#{dir}/copy")).contains('s')
+
+    test 'of a program keeps it runnable', ->
+      dir := new_dir()
+      await write_file("#{dir}/script", b"#!/bin/sh\necho ran\n")
+      await run('chmod', '+x', "#{dir}/script")
+      await copy_file("#{dir}/script", "#{dir}/copied")
+      output := Buffer()
+      await run("#{dir}/copied", stdout: output)
+      assert output.text() == "ran\n"
+
+    test 'onto the file itself through a link or a hard link fails, and leaves it', ->
+      dir := new_dir()
+      await write_file("#{dir}/a.txt", b'hello')
+      make_link 'a.txt', "#{dir}/link"
+      await run('ln', "#{dir}/a.txt", "#{dir}/hard")
+      copy_failed := IOError("cannot copy file: #{dir}/a.txt")
+      await assert_rejects(copy_failed, copy_file("#{dir}/a.txt", "#{dir}/link"))
+      await assert_rejects(copy_failed, copy_file("#{dir}/a.txt", "#{dir}/hard"))
+      assert (await read_file("#{dir}/a.txt")).text() == 'hello'
+
+    # Rather than block on a FIFO without another end, or copy a device without an end.
+    test 'from or to a FIFO, or to a device, fails at once', ->
+      dir := new_dir()
+      await write_file("#{dir}/a.txt", b'hello')
+      await run('mkfifo', "#{dir}/fifo")
+      await assert_rejects(
+        IOError("cannot copy file: #{dir}/fifo")
+        copy_file("#{dir}/fifo", "#{dir}/b.txt")
+      )
+      assert stat("#{dir}/b.txt") == nil
+      copy_failed := IOError("cannot copy file: #{dir}/a.txt")
+      await assert_rejects(copy_failed, copy_file("#{dir}/a.txt", "#{dir}/fifo"))
+      await assert_rejects(copy_failed, copy_file("#{dir}/a.txt", '/dev/null'))
+
+  describe 'read_file', ->
+    # Rather than block on a FIFO without a writer, or fill the memory from a device without an end.
+    test 'fails at once on a FIFO and a device, through a link too, and on a directory', ->
+      dir := new_dir()
+      await run('mkfifo', "#{dir}/fifo")
+      make_link '/dev/zero', "#{dir}/zero"
+      for path in ["#{dir}/fifo", '/dev/zero', "#{dir}/zero", dir]
+        await assert_rejects(IOError("cannot read file: #{path}"), read_file(path))
+
+  describe 'stat', ->
+    test 'tells a device as neither a file nor a directory', ->
+      assert stat('/dev/null')!.kind == OTHER
+
+  describe 'rename', ->
+    # Windows fails instead.
+    test 'puts a directory in place of an empty one', ->
+      dir := new_dir()
+      make_dir "#{dir}/from"
+      await write_file("#{dir}/from/f.txt", b'f')
+      make_dir "#{dir}/to"
+      rename "#{dir}/from", "#{dir}/to"
+      assert is_file("#{dir}/to/f.txt")
+
+  describe 'the names in a directory', ->
+    # Wine, which runs the Windows tests, cannot make a file of such a name.
+    test 'are UTF-8, listed in the order of their bytes', ->
+      dir := new_dir()
+      await write_file("#{dir}/#{name}", b'') for name in ['名前.txt', 'z.txt', 'é.txt']
+      assert list_dir(dir) == ['z.txt', 'é.txt', '名前.txt']
+
+    # macOS cannot make a name that is not UTF-8, so there the test checks nothing.
+    test 'fail the listings of the directory and of a tree that holds it if one is not UTF-8', ->
+      dir := new_dir()
+      bad := "#{dir}/bad"
+      make_dir bad
+      touch := "touch \"#{bad}/$(printf 'a\\377')\" 2> /dev/null"
+      if (await run('sh', '-c', touch)).code == 0
+        not_utf8 := ValueError("a name is not valid UTF-8 in the directory: #{bad}")
+        assert_throws not_utf8, -> list_dir(bad)
+        assert_throws not_utf8, -> list_tree(dir)
+
+  describe 'remove_tree', ->
+    # As it keeps a few descriptors open whatever the depth.
+    test 'removes a tree deeper than the descriptors a program may open and a path may be long', ->
+      deep := "#{new_dir()}/deep"
+
+      # 400 levels at a time, as a path a shell takes is shorter than the tree.
+      levels := 'x/'.repeat(400)
+      make :=
+        "mkdir #{deep} && cd #{deep} && for i in 1 2 3; do mkdir -p #{levels} && cd #{levels}; done"
+      await run('sh', '-c', make)
+      await remove_tree(deep)
+      assert not is_dir(deep)
+
+    test 'removes a directory of more names than the first block for them holds', ->
+      wide := "#{new_dir()}/wide"
+      make_dir "#{wide}/inner"
+      await write_file("#{wide}/#{i}.txt", b'') for i in 0..500
+      await remove_tree(wide)
+      assert not is_dir(wide)
+
+    test 'removes a tree in a directory that can be written and searched but not read', ->
+      drop := "#{new_dir()}/drop"
+      make_dir "#{drop}/tree/inner"
+      await run('chmod', '300', drop)
+      await remove_tree("#{drop}/tree")
+      await run('chmod', '700', drop)
+      assert not is_dir("#{drop}/tree")
+
+    # The paths of these two name no directory, as new_dir makes its directories in the current one.
+    test 'fails on a file named with a slash after it, and removes one named without', ->
+      plain := "#{new_dir()}.txt"
+      await write_file(plain, b'')
+      await assert_rejects(IOError("cannot remove: #{plain}/"), remove_tree("#{plain}/"))
+      await remove_tree(plain)
+      assert not is_file(plain)
+
+    test 'removes a directory named with slashes after it', ->
+      slashed := new_dir()
+      make_dir "#{slashed}/inner"
+      await remove_tree("#{slashed}//")
+      assert not is_dir(slashed)
+
+  # As in a shell.
+  describe 'a program that writes to a system pipe', ->
+    test 'is ended by SIGPIPE once the program that reads it has ended', ->
+      pipe := Pipe()
+      writing := run('repeat', '1000000', 'line', stdout: pipe)
+      assert (await run('exit_with', '0', stdin: pipe)).code == 0
+      exit := await writing
+      assert exit.code == 128 + SIGPIPE
+      assert exit.signal == SIGPIPE
+
+    test 'is ended by SIGPIPE once this program closes the reader', ->
+      closed := Pipe()
+      writing := run('repeat', '1000000', 'line', stdout: closed)
+      _first := await closed.reader.read_chunk()
+      closed.reader.close()
+      assert (await writing).signal == SIGPIPE
+
+# What only Windows has.
+if platform == 'windows'
+  describe 'list_dir', ->
+    # new_dir makes the current directory hold an entry, which a listing of nothing would miss; the
+    # tests do not run in the root.
+    test 'of a drive alone lists its current directory, not its root', ->
+      new_dir()
+      drive := drive_of('.')
+      assert list_dir(drive) == list_dir('.')
+      assert list_dir(drive) != list_dir("#{drive}\\")
+
+  describe 'make_dir', ->
+    test 'takes a backslash for a separator', ->
+      dir := new_dir()
+      make_dir "#{dir}\\a\\b\\\\c\\"
+      assert is_dir("#{dir}/a/b/c")
+
+    # Whose root it cannot make.
+    test 'makes the parents of a path that starts with a drive', ->
+      dir := new_dir()
+      make_dir "#{real_path(dir)}\\d\\e"
+      assert is_dir("#{dir}/d/e")
+
+  describe 'stat', ->
+    test 'is nil for a name that Windows does not take', -> assert stat('a*b') == nil
+
+  describe 'read_file', ->
+    test 'fails for a device', ->
+      await assert_rejects(IOError('cannot read file: NUL'), read_file('NUL'))
+
+  describe 'remove_tree', ->
+    # Each before anything is removed: a drive alone names the current directory, which holds the
+    # test's directory, so the last assert would see a removal through any of the paths.
+    test 'rejects a path whose last part is . or .., after a backslash or a drive', ->
+      dir := new_dir()
+      make_dir "#{dir}\\a\\b"
+      drive := drive_of(dir)
+      for path in ["#{dir}\\a\\b\\..", "#{dir}\\a\\.\\", "#{drive}.", "#{drive}.."]
+        await assert_rejects(IOError("cannot remove: #{path}"), remove_tree(path))
+      assert is_dir("#{dir}\\a\\b")

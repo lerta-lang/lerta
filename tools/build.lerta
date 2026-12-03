@@ -7,13 +7,14 @@
 # files, as the build writes build/embedded.lerta, for the tests of it.
 import parse_args, parse_command from 'std:args'
 import all as all_of from 'std:async'
-import is_dir, remove_tree, stat from 'std:io'
-import argv, cpu_count, exit, Output, run from 'std:process'
+import is_dir, list_dir, make_dir, real_path, remove_tree, stat from 'std:io'
+import argv, cpu_count, env, exit, Output, platform, run from 'std:process'
 import
   bootstrap_for, HARNESS_PROGRAM, HOST_COMPILER, make_compiler, make_harness, make_host_compiler,
   make_seed, make_stage2, test_bootstrap
 from './build/stages'
 import write_embedded from './build/embed'
+import HOST_EXE from './build/inputs'
 import check_charts, write_charts from './build/charts'
 import check_samples from './build/samples'
 import BuildError, call, captured, shared_batches, step from './build/steps'
@@ -77,13 +78,40 @@ struct Embed
 
 EMBED_SPEC := { output: { positional: true }, paths: { positional: true, value: 'path' } }
 
-# stage2 is built first, as the leak checks and the bootstrap, a suite of the harness, run it. Under
-# nice, as check does, so that the machine stays usable.
+# stage2 is built first, as the leak checks and the bootstrap, a suite of the harness, run it. The
+# harness checks lerta test too, which then runs the tests of std:test, once the harness has passed.
+# Under nice, as check does, so that the machine stays usable.
 test := ->
   await make_host_compiler()
   await make_harness()
   await make_stage2(bootstrap_for(nil))
-  exit await call('nice', HARNESS_PROGRAM)
+  harness_code := await call('nice', HARNESS_PROGRAM)
+  exit harness_code if harness_code != 0
+  exit await run_test_files()
+
+TESTS_DIR := 'tests'
+COMMANDS_DIR := 'tests/bin'
+BUILT_COMMANDS_DIR := 'build/test-commands'
+
+# The test files of tests/, each built both ways, with the commands of tests/bin on PATH, which
+# some of them run, as the harness has them for its run tests.
+run_test_files := ->
+  await build_commands()
+  delimiter := platform == 'windows' then ';' else ':'
+  path := "#{real_path(BUILT_COMMANDS_DIR)}#{delimiter}#{env['PATH'] else ''}"
+  args := [HOST_COMPILER, 'test', '--optimize=both', TESTS_DIR]
+  print ['nice', args...].join(' ')
+  (await run('nice', args..., env: { 'PATH': path })).code
+
+# Made anew, so that no command that tests/bin has lost is left on PATH.
+build_commands := ->
+  await remove_tree(BUILT_COMMANDS_DIR) if is_dir(BUILT_COMMANDS_DIR)
+  make_dir BUILT_COMMANDS_DIR
+  build := (file: String) ->
+    name := file.without_suffix('.lerta')!
+    output := "#{BUILT_COMMANDS_DIR}/#{name}#{HOST_EXE}"
+    await step(HOST_COMPILER, 'build', "#{COMMANDS_DIR}/#{file}", '-o', output, '-O')
+  await all_of([build(file) for file in list_dir(COMMANDS_DIR) when file.ends_with('.lerta')])
 
 # The .lerta files and the samples of the documents (see build/samples) are in the style, and the
 # charts of the site are those that its results draw (see build/charts).

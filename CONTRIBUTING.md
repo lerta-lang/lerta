@@ -55,7 +55,7 @@ make clean
 The tests run on Linux, macOS and Windows. A check of what only POSIX systems have, such as signals, does not run on Windows; nor do the tests of a `posix/` directory.
 
 ```
-make test              # builds bin/lerta, then runs the tests, the bootstrap's among them, on the host only
+make test              # builds bin/lerta, then runs the tests, the bootstrap's among them, then the test files of std:test, on the host only
 make test-targets      # the tests of the targets that test-targets.llit names, each where it says (see below)
 make test-target TARGET=<target>  # the tests of that target here, as test-targets runs them
 make check             # checks that the code is in the style (lerta fmt), and that the charts of the site are drawn from the results
@@ -63,7 +63,10 @@ make format            # lays out the .lerta files in the style (lerta fmt --fix
 ```
 
 - Every language feature gets run tests in `tests/`: a Lerta source and its expected output, as the top of `test/run.lerta` describes. The programs in `examples/` are run as tests too, and so are the samples of the documents (see [Website](#website)).
-- A test that checks values, rather than what a program prints, uses [std:test](docs/reference/std.md#stdtest), as [tests/test/passes.lerta](tests/test/passes.lerta) does, and needs no expected-output file:
+- A test that checks values, rather than what a program prints, uses [std:test](docs/reference/std.md#stdtest), as [tests/array/items.test.lerta](tests/array/items.test.lerta) does, and needs no expected-output file:
+  - its file is named `<name>.test.lerta`, and is in no `posix/` or `windows/` directory: what only one system has goes under `unless platform == 'windows'` or `if platform == 'windows'`, or, for a whole file, after `exit 0 if platform == 'windows'`, as in `tests/io/files.test.lerta` and `tests/io/links.test.lerta`;
+  - `make test` has [`lerta test`](docs/reference/compiler.md#test) run these files, built both ways, once the harness (see [The driver](#the-driver)) has passed, as the harness checks `lerta test` itself; for another target, the harness runs them as run tests;
+  - `bin/lerta test -k <text> tests/array` runs the tests of a directory whose names hold the text; a test that runs a command of `tests/bin` needs it on `PATH`, where `make test` puts it, built into `build/test-commands`;
   - each `test` checks one thing, with `assert`, or for an exception with `assert_throws` or `await assert_rejects`, which take the exception expected, such as `assert_throws IndexError('index out of range'), -> xs[5]`, and check its type and its message;
   - tests that share a value are grouped by `describe`, in whose body a function makes the value, which each test calls, so that none sees what another changed;
   - a test that writes files does so in a directory of its own, from `new_dir()` of `tests/lib/dirs.lerta`;
@@ -108,7 +111,7 @@ The tests build many programs and run each for the first time. macOS and Windows
 ### The driver
 
 - `test/main.lerta`, the driver, is built by minilerta into `bin/test`, as `tools/build.lerta` is, so that a change to `compiler/` cannot break the harness that tests it.
-- `make test` builds and runs it. It runs all the suites, or those named, with their checks as one list: as many at once as `-j` says, each result shown as it finishes, and each suite's summary at the end. The processes that the suites run to get ready, such as the builds of the runtimes, count toward `-j` too.
+- `make test` builds and runs it, then, if it passes, `lerta test` (see [Testing](#testing)). It runs all the suites, or those named, with their checks as one list: as many at once as `-j` says, each result shown as it finishes, and each suite's summary at the end. The processes that the suites run to get ready, such as the builds of the runtimes, count toward `-j` too.
 - Its options are listed at the top of `test/main.lerta`: `-k <text>` (the checks whose names hold the text, or one of the texts if it is given more than once), `--failed` (those that failed last time), `--target <target>` (the run tests and the runtime checks built for another target), and more.
 - A failed check runs once more, alone, after the others, and passes as flaky if it passes then. `--no-retry` turns that off.
 
