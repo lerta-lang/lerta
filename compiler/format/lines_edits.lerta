@@ -226,8 +226,9 @@ extend Breaker
   # it on the line after the block, as deep as the line of the head: whether its items are where a
   # block can take them, on lines of their own, which they then keep, or on the line of its opening
   # bracket, none spanning lines; and no comment ends the line of that bracket.
-  unbracket := (literal: ListShape, members: Bool) ->
+  unbracket := (literal: ListShape, last: Int) ->
     { open, close, items } := literal
+    members := close < last
     first := items[0]
     on_lines := items.all((item) -> item in @line_starts)
     column := @code[first].column
@@ -252,7 +253,11 @@ extend Breaker
         when members then @line_start(close - 1, close + 1, head)
         when close in @line_starts then @line_left_out(close)
         else @tokens.removed_with_spaces_before(close)
-    @rewrite MULTI_LINE_LITERALS, [opening, closing]
+
+    # The lines of the members below theirs move with them, to the head's depth.
+    shift := head - @source_indentation(close)
+    moved: Change[] = members then @shifted_lines(close + 1, last, shift) else []
+    @rewrite MULTI_LINE_LITERALS, [opening, closing, moved...]
     true
 
   # The line of the code token, which holds it alone, left out, as a comment may end the line before

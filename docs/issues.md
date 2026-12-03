@@ -29,16 +29,3 @@ spread := total
 ```
 
 The cause is not found.
-
-## fmt faults on a literal under its name whose member call has its arguments on lines
-
-A long array literal on the line below its declaration's name, with a member call whose argument is on lines, gives `its rewrites would not parse: ... indentation does not match any outer block`; with `.join(', ')` on one line it is written in a block without brackets (Multi-line literals).
-
-```lerta
-text :=
-  ['the first item of the literal, long enough', 'the second item', 'and the third one'].join(
-    ', '
-  )
-```
-
-The cause is not found.
