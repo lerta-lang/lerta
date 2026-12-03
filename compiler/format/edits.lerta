@@ -16,17 +16,20 @@ export struct Edit
   change: Change?
 
 # The edits that apply together: each that overlaps none before it, in the order of the source, the
-# longer first of those that start together. Those left out apply once the others have, as their
-# rewrites are found again in the source rewritten.
-export applicable := (edits: Edit[]) ->
-  changing := [edit for edit in edits when edit.change != nil]
+# longer first of those that start together. Nor does one that touches an edit of the layout, as a
+# rewrite is written for the lines that the layout moves. Those left out apply once the others
+# have, as their rewrites are found again in the source rewritten.
+export applicable := (edits: Edit[], layout: Edit[] = []) ->
+  changing := [edit for edit in edits + layout when edit.change != nil]
   chosen: Edit[]
-  var end: Position?
+  var before: Edit?
   for edit in changing.sorted(by_start)
-    change := edit.change!
-    continue if end and change.from.compare(end) == LESS
+    if before
+      order := edit.change!.from.compare(before.change!.to)
+      continue if order == LESS
+      continue if order == EQUAL and (edit in layout or before in layout)
     chosen.push edit
-    end = change.to
+    before = edit
   chosen
 
 by_start := (a: Edit, b: Edit) ->

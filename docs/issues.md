@@ -71,20 +71,6 @@ print (
 
 The cause is not found.
 
-## fmt faults on a long two-way value that is an argument on lines
-
-A two-way value of more than six leaves (Branches) that is an argument on a line of its own gives `its rewrites would not parse: ... indentation does not match any outer block`, and two of them `expected end of line, found ','`; on the line of the call, `print(ok then n + n + n + n + 1 else 0)`, it is rewritten.
-
-```lerta
-ok := true
-n := 2
-print(
-  ok then n + n + n + n + 1 else 0
-)
-```
-
-The cause is not found.
-
 ## fmt faults on a line too long whose last call has its arguments on lines
 
 A two-way value over 100 columns whose `else` gives a call with its arguments on lines gives `its layout would not parse: ... expected ')', found integer literal`, as if the arguments were joined without their commas:
