@@ -84,52 +84,6 @@ text :=
 
 The cause is not found.
 
-## A var stays narrowed while a function that yields assigns it
-
-`check_yield` of `compiler/checker/result.lerta` does not end the narrowing of the `var`s declared outside its function literal, as `type_of_await` does (`forget_outer_var_views`), so the code that declares the `var` assigns it while the literal waits at its `yield`, and the literal reads it as the type it tested: a `Box` as a `String` below, which prints `7` and then memory, and a nil `String?` as a `String`, which is a segmentation fault.
-
-```lerta
-class Box
-  args
-    n: Int
-
-main := ->
-  var x: Box | String = "a#{1}"
-  gen := ->
-    if x is String
-      yield 1
-      print x.byte_count()
-      print x
-  it := gen()
-  print it.next()
-  x = Box(7)
-  print it.next()
-main()
-```
-
-A function literal that neither yields nor awaits reads one so too, where the `var` is of a function that yields, which the literal resumes: that function's own assignment is none of a function literal's (`names_literals_assign`), so the `var` is narrowed there.
-
-```lerta
-class Box
-  args
-    n: Int
-
-main := ->
-  var x: Box | String = "a#{1}"
-  check := (resume: () -> void) ->
-    if x is String
-      resume()
-      print x.byte_count()
-  yield check
-  x = Box(7)
-  yield check
-it := main()
-check := it.next()
-check(-> it.next())
-```
-
-Fix: end the narrowing of the outer `var`s at a `yield`, as at an `await`; and narrow in no function literal a `var` of a function that yields.
-
 ## A pop through a union is not recorded as taking an item out
 
 `record_pop` of `compiler/checker/member.lerta` records an array's `pop` only where the method called is the builtin itself, so a `pop` called on a union that holds the array, or through the itab of an interface value that the union converts to (`itab_entry` of `interface_values.lerta`), leaves the array's type among those whose items are never taken out (`are_items_taken`). A loop over such an array, and any other read of its items, then borrows an item that the pop frees: a segmentation fault below.
