@@ -5,7 +5,7 @@
 
   | Page | Modules |
   |---|---|
-  | This one | [`'std:args'`](#stdargs), [`'std:async'`](#stdasync), [`'std:math'`](#stdmath), [`'std:random'`](#stdrandom), [`'std:scanner'`](#stdscanner), [`'std:time'`](#stdtime) |
+  | This one | [`'std:args'`](#stdargs), [`'std:async'`](#stdasync), [`'std:math'`](#stdmath), [`'std:random'`](#stdrandom), [`'std:scanner'`](#stdscanner), [`'std:test'`](#stdtest), [`'std:time'`](#stdtime) |
   | [Data](std-data.md) | [`'std:serialize'`](std-data.md#stdserialize), [`'std:enums'`](std-data.md#stdenums), [`'std:json'`](std-data.md#stdjson) |
   | [Input and output](std-io.md) | [`'std:io'`](std-io.md#stdio), [`'std:path'`](std-io.md#stdpath), [`'std:process'`](std-io.md#stdprocess) |
   | [The network](std-net.md) | [`'std:http'`](std-net.md#stdhttp), [`'std:net'`](std-net.md#stdnet), [`'std:url'`](std-net.md#stdurl) |
@@ -218,6 +218,36 @@ print "#{name}: #{scanner.rest()}"
 | `s.take_while(test: (Char) -> Bool): String` | Likewise, and gives what it passed over, `''` if nothing. |
 | `s.mark(): () -> String` | A function that gives what it has passed over since the mark, up to where it stands each time the function is called, so after `rest()` up to the end. |
 | `s.rest(): String` | What is left, which it passes over, `''` at the end. |
+
+## std:test
+
+- Tests of values: `test` adds a test, `describe` puts the tests that its body adds in a group, and `await run_tests()`, at the end of the program, runs them in the order they were added, each after the one before has ended.
+- A test fails when it throws, as an `assert` that does not hold does. It is reported on stderr, under the names of its groups and its own, with the trace of the error; the tests after it still run, and the program then exits with 1.
+  - A `CancelledError`, as of Ctrl-C, is no failure of the test: it ends the run (see [try and catch](errors.md#try-and-catch)).
+  - Under [`--panic-on-assert`](compiler.md#--panic-on-assert), an `assert` that does not hold panics, which ends the run there.
+- A use that would test less than it seems ends the program with a message and the exit code 1: tests added but not run, a test added after `run_tests`, and `run_tests` called again.
+
+```lerta
+import assert_throws, describe, run_tests, test from 'std:test'
+
+describe 'an array', ->
+  numbers := -> [1, 2, 3]
+
+  test 'has its length', -> assert numbers().length == 3
+
+  test 'throws for an index out of range', ->
+    assert_throws IndexError('index out of range'), -> numbers()[5]
+
+await run_tests()
+```
+
+| Name | |
+|---|---|
+| `test(name: String, body: () -> Promise)` | Adds a test. Its body may await. |
+| `describe(name: String, body: () -> void)` | Adds the tests that the body adds in a group of that name, which their names start with, as `an array > has its length`. |
+| `run_tests()` | Runs the tests, as above. |
+| `assert_throws<E: Error, T>(expected: E, body: () -> T)` | Passes if the body throws an error of the type of `expected`, which is to be a type of error rather than `Error`, with its message; fails, after the trace of what was thrown, if it throws another, or none. |
+| `assert_rejects<E: Error, T>(expected: E, promise: Promise<T>)` | Likewise, if the promise is rejected so. |
 
 ## std:time
 

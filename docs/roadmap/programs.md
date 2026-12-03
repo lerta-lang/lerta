@@ -75,7 +75,7 @@ See [the reference](../reference/std-io.md#stdprocess).
 - `.ll`/bitcode output from `lerta build`.
 - With `--source-lines` on Windows, a PDB beside the program (CodeView, which LLVM gives for mingw too and lld writes), so that WinDbg and Visual Studio read the source lines, as gdb and lldb read the DWARF it holds now.
 - `lerta run` running directly with JIT, and `lerta repl`.
-- `lerta test`, which runs the tests of a program, each apart, and reports those that fail. Its tests are functions found by a rule yet to be decided.
+- `lerta test`, which runs the tests of a program, each apart, and reports those that fail. Its tests are those of [std:test](../reference/std.md#stdtest), in files found by a rule yet to be decided.
 - Package management.
 
 ### Playground

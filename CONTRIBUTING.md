@@ -63,10 +63,10 @@ make format            # lays out the .lerta files in the style (lerta fmt --fix
 ```
 
 - Every language feature gets run tests in `tests/`: a Lerta source and its expected output, as the top of `test/run.lerta` describes. The programs in `examples/` are run as tests too, and so are the samples of the documents (see [Website](#website)).
-- A test that checks values, rather than what a program prints, uses [tests/lib/test.lerta](tests/lib/test.lerta), as [tests/test_lib/passes.lerta](tests/test_lib/passes.lerta) does, and needs no expected-output file:
+- A test that checks values, rather than what a program prints, uses [std:test](docs/reference/std.md#stdtest), as [tests/test/passes.lerta](tests/test/passes.lerta) does, and needs no expected-output file:
   - each `test` checks one thing, with `assert`, or for an exception with `assert_throws` or `await assert_rejects`, which take the exception expected, such as `assert_throws IndexError('index out of range'), -> xs[5]`, and check its type and its message;
   - tests that share a value are grouped by `describe`, in whose body a function makes the value, which each test calls, so that none sees what another changed;
-  - a test that writes files does so in a directory of its own, from `new_dir()`;
+  - a test that writes files does so in a directory of its own, from `new_dir()` of `tests/lib/dirs.lerta`;
   - the program ends with `await run_tests()`;
   - the tests of values of a directory are a few programs, one for each topic, of some hundreds of lines each, such as those of `tests/array/`, as each program is built once for each way the tests run it; one goes in a program of its own only where it cannot share one: a test that declares a name that the others use, or a test of something that depends on the whole program, such as whether any of its code takes out the items of a type.
 - A test keeps its expected-output files where the output is what it checks: compile errors and warnings, panics, the trace of an uncaught exception, what `print` writes, a `deinit` at exit, an exit code. An operation that throws is a test of values, with `assert_throws`, unless its trace is what the test checks.

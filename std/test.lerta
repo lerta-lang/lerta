@@ -1,7 +1,4 @@
-# Tests of values. `test` adds a test, which `describe` puts in a group, and `run_tests` runs them
-# in the order they were added. One that throws is reported on stderr, under the names of its
-# groups and its own, and the tests after it still run; the program then exits with 1.
-import make_dir, stat from 'std:io'
+# Tests of values (see docs/reference/std.md#stdtest).
 import exit from 'std:process'
 
 struct Test
@@ -32,15 +29,20 @@ class Registry
 
 registry := Registry()
 
+## Adds the tests that the body adds in a group of that name, which their names start with.
 export describe := (name: String, body: () -> void) ->
   registry.groups.push name
   body()
   registry.groups.pop()
 
+## Adds a test, which `run_tests` runs.
 export test := (name: String, body: () -> Promise) ->
   stop 'a test was added after `run_tests()`, which would not run it' if registry.ran
   registry.tests.push { body, name: [registry.groups..., name].join(' > ') }
 
+## Runs the tests in the order they were added, each after the one before has ended. One that
+## throws is reported on stderr, under the names of its groups and its own, and the tests after it
+## still run; the program then exits with 1.
 export run_tests := ->
   stop '`run_tests()` was called again, which would run the tests twice' if registry.ran
   registry.ran = true
@@ -55,10 +57,10 @@ export run_tests := ->
       print_trace error
   exit 1 if registry.failed
 
-# Passes if the body throws an error of type `E`, the declared type of `expected`, with the message
-# of `expected`; fails if it throws an error of another type or message, or none. `expected` is to
-# be of a type of error, not `Error`, which every error is. Its other fields are not compared, as an
-# Error need not be Equatable.
+## Passes if the body throws an error of type `E`, the declared type of `expected`, with the
+## message of `expected`; fails if it throws an error of another type or message, or none.
+## `expected` is to be of a type of error, not `Error`, which every error is. Its other fields are
+## not compared, as an Error need not be Equatable.
 export assert_throws := <E: Error, T>(expected: E, body: () -> T) ->
   try
     body()
@@ -67,8 +69,8 @@ export assert_throws := <E: Error, T>(expected: E, body: () -> T) ->
   message := "nothing was thrown, but #{expected.message.to_literal()} was expected"
   throw AssertionError(message)
 
-# Passes if the promise is rejected with an exception that assert_throws would take; fails if it is
-# rejected with another or fulfilled.
+## Passes if the promise is rejected with an exception that assert_throws would take; fails if it is
+## rejected with another or fulfilled.
 export assert_rejects := <E: Error, T>(expected: E, promise: Promise<T>) ->
   try
     await promise
@@ -88,17 +90,6 @@ check_thrown := <E: Error>(expected: E, error: Error) ->
   wanted := expected.message.to_literal()
   message := "an error #{other} was thrown, as above, but #{wanted} was expected"
   throw AssertionError(message)
-
-var dirs_made = 0
-
-# A new empty directory in the working directory, for a test that writes files apart from the
-# others, named apart from those there.
-export new_dir := ->
-  dirs_made += 1
-  dirs_made += 1 while stat("test_#{dirs_made}")
-  path := "test_#{dirs_made}"
-  make_dir path
-  path
 
 # Ends the program with the message, for a use that would test less than it seems to. It does not
 # throw, so that a deinit can call it and a catch in a test cannot take it.
