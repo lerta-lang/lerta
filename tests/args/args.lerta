@@ -71,6 +71,19 @@ struct Bare
   verbose: Bool
   name: String?
 
+struct Meeting
+  at: DateTime
+  room: String
+  minutes := 30
+  title := 'sync'
+  note: String?
+
+MEETING_SPEC :=
+  at: { help: 'when it starts', sample: '2026-12-01T10:00:00Z' }
+  room: { positional: true, sample: 'north' }
+  title: { sample: 'retro' }
+  note: { sample: 'bring slides' }
+
 describe 'decode_args', ->
   describe 'an option', ->
     read := (args: String[]) -> decode_args<Options>(args, OPTIONS_SPEC)
@@ -169,9 +182,27 @@ describe 'decode_args', ->
     assert at == DateTime.of(2026, 12, 1, hour: 10, offset: 0)
     assert_throws ArgsError('--at: not a date and time of ISO 8601: soon'), ->
       decode_args<{ at: DateTime? }>(['--at', 'soon'], {})
-    message :=
-      'std:args: at is required, of a type that converts itself, which std:args does not read'
-    assert_throws ValueError(message), -> decode_args<{ at: DateTime }>([], {})
+
+  describe 'a required field of a type of its own conversion', ->
+    test 'stands in with its sample, to find the defaults after it', ->
+      read := decode_args<Meeting>(['--at', '2026-12-01T10:00:00Z', 'room'], MEETING_SPEC)
+      assert read.at == DateTime.of(2026, 12, 1, hour: 10, offset: 0)
+      assert read.minutes == 30
+      assert read.title == 'sync'
+      assert read.room == 'room'
+
+    test 'leaves a required field with a sample required', ->
+      assert_throws ArgsError('missing <room>'), ->
+        decode_args<Meeting>(['--at', '2026-12-01T10:00:00Z'], MEETING_SPEC)
+
+    test 'without a sample asks for one', ->
+      message := 'std:args: at needs a sample: see https://lerta.org/reference/std.html#samples'
+      assert_throws ValueError(message), -> decode_args<{ at: DateTime }>([], {})
+
+    test 'with a sample that it refuses names the sample', ->
+      message := 'std:args: the sample of at: not a date and time of ISO 8601: soon'
+      assert_throws ValueError(message), ->
+        decode_args<{ at: DateTime }>([], { at: { sample: 'soon' } })
 
   test 'a struct that needs no spec takes {}', ->
     bare := decode_args<Bare>(['--verbose', '--name', 'x'], {})
@@ -315,6 +346,18 @@ describe 'usage', ->
         -h, --help  show this help'''
     assert usage_of(usage<Optional>({ file: { positional: true } })) == optional
 
+  test 'shows a sample after the help and the default', ->
+    expected := '''
+      usage: tool [options] <room>
+
+      options:
+        --at <text>      when it starts (e.g. 2026-12-01T10:00:00Z)
+        --minutes <int>  (default: 30)
+        --title <text>   (default: sync, e.g. retro)
+        --note <text>    (e.g. bring slides)
+        -h, --help       show this help'''
+    assert usage_of(usage<Meeting>(MEETING_SPEC)) == expected
+
 enum Command
   build
   dump_tokens
@@ -427,11 +470,15 @@ struct Letters
 
 describe 'a spec that does not fit the struct throws a ValueError', ->
   # The keys that the spec of a field takes.
-  keys := 'short, help, value, positional, after_dashes'
+  keys := 'short, help, value, sample, positional, after_dashes'
 
   test 'for a name that is no field', ->
     message := "std:args: the spec names 'nope', which is not one of name, file, files, more, flag"
     assert_throws ValueError(message), -> usage<Plain>({ nope: { help: 'x' } })
+
+  test 'for a sample of a field that reads no text', ->
+    message := 'std:args: minutes reads no text, so it takes no sample'
+    assert_throws ValueError(message), -> usage<Meeting>({ minutes: { sample: '5' } })
 
   test 'for a key that a spec does not take', ->
     message := "std:args: the spec of name gives 'hlep', which is not one of #{keys}"

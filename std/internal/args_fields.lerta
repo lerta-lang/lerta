@@ -35,14 +35,12 @@ export class Field
   # The default, as a usage message shows it, or nil.
   var shown_default: String?
 
-# The fields of T, in their order, with what they take.
+# The fields of T, in their order, with their kinds.
 export fields_of := <T: Serializable>(): Field[] ->
-  fields := [
+  [
     for name in field_names<T>()
       kind_of<T>(name)
   ]
-  find_defaults<T> fields
-  fields
 
 # The names of the fields: the probe gives one key that no field has.
 field_names := <T: Serializable>() ->
@@ -61,11 +59,12 @@ kind_of := <T: Serializable>(name: String) ->
   field
 
 # Marks the fields without a default as required, and shows the defaults of the others: T is read
-# with a stand-in value for each required field, which the probe finds one by one, then written.
-find_defaults := <T: Serializable>(fields: Field[]) ->
+# with a stand-in value for each required field, which the probe finds one by one, then written. A
+# field that reads text stands in with its sample, if it has one.
+export find_defaults := <T: Serializable>(fields: Field[], samples: Map<String, String>) ->
   while true
     required := [field for field in fields when field.required]
-    probe := Probe(keys: [field.name for field in required], target: nil)
+    probe := Probe(keys: [field.name for field in required], target: nil, samples: samples)
     try
       value := deserialize<T>(probe)
       writer := TreeWriter()
@@ -104,6 +103,7 @@ class Probe
   args
     keys: String[]
     target: Field?
+    samples := Map<String, String>()
   private
     var names: String[] = []
     var at = 0
@@ -138,7 +138,7 @@ class Probe
     false
   read_string := ->
     @found TEXT
-    ''
+    @samples[@keys[@at - 1]] else ''
   read_integer := (expected: String, least: Int, most: Int) ->
     if target := @target
       target.expected = expected
@@ -188,11 +188,16 @@ class Probe
   fail_member := (enum_name: String, name: String) -> throw Found()
 
   # Only a required field's stand-in is converted, which its type may refuse, so that no value
-  # shows the defaults.
-  fail_value := (error: Error) -> @unsupported 'required, of a type that converts itself'
+  # shows the defaults: the error says which stand-in, its sample or an empty one.
+  fail_value := (error: Error) ->
+    name := @keys[@at - 1]
+    throw ValueError("std:args: the sample of #{name}: #{error.message}") if name in @samples
+    throw ValueError("std:args: #{name} needs a sample: see #{SAMPLES_URL}")
 
   private unsupported := (what: String) ->
     unsupported_field @target?.name else @keys.get(@at - 1) else 'a field', what
+
+SAMPLES_URL := 'https://lerta.org/reference/std.html#samples'
 
 unsupported := (field: Field, what: String) -> unsupported_field(field.name, what)
 

@@ -58,6 +58,7 @@ The spec is an anonymous struct of a field of `T` each, `{}` if it says nothing,
 | `short: String` | A short option of one character: `short: 'j'` gives `-j`. |
 | `help: String` | What the usage message says of it. |
 | `value: String` | What the usage message calls its value, or the positional argument. |
+| `sample: String` | An example of its value, for a field that reads text: see [Samples](#samples). |
 | `positional: Bool` | It takes positional arguments, in the order of the fields: one, or the rest for a list. A required one cannot follow one that may be left out, nor anything follow a list. |
 | `after_dashes: Bool` | It takes the arguments after `--`, a list, empty without `--`, with no default written. |
 
@@ -74,8 +75,14 @@ options:
 
 - `<program>` is std:process's [`program`](std-io.md#stdprocess), and the command follows it if given.
 - A positional argument is shown as `<name>`, with `...` for a list and in brackets if it may be left out; the field that is `after_dashes` as `[-- <name>...]`.
-- An option's value is called after its type, as `<int>` or `<text>`, unless the spec says otherwise. Its default is the one that `T` gives, unless it is nil, false, blank or a list of nothing to show. To find them, std:args reads a `T` with a stand-in value for each required field, through a `Deserializer` of its own, and writes it.
-- A spec or a `T` that std:args cannot read arguments into throws a `ValueError` whatever the arguments are: a spec of a name or a key that is none, of a value of another type, or of two options of one name, or a field of a type that is no `Bool`, `String`, number, `Char` or enum, or an optional or a list of one; an optional `Bool`, a list of optional values, a `Bool` of the default true or a list of them, or a required enum.
+- An option's value is called after its type, as `<int>` or `<text>`, unless the spec says otherwise. Its default is the one that `T` gives, unless it is nil, false, blank or a list of nothing to show. The sample follows the default, as `(default: sync, e.g. retro)`.
+- A spec or a `T` that std:args cannot read arguments into throws a `ValueError` whatever the arguments are: a spec of a name or a key that is none, of a value of another type, or of two options of one name, or a field of a type that is no `Bool`, `String`, number, `Char` or enum, or an optional or a list of one; an optional `Bool`, a list of optional values, a `Bool` of the default true or a list of them, a required enum, or a sample of a field that reads no text, or one that a required field's type refuses.
+
+### Samples
+
+To find the defaults to show, std:args reads a `T` with a stand-in for each required field, through a `Deserializer` of its own, and writes it. The stand-in of a field that reads text is its sample, or else `''`, which a type that converts itself from a `String` may refuse, as `DateTime` does: a required field of such a type needs a sample that the type takes, as `{ at: { sample: '2026-12-01T10:00:00Z' } }`. The sample of a field that is not required is not read.
+
+The usage message also shows the sample after an option's help, as `(e.g. 2026-12-01T10:00:00Z)`, of one value for a list; it shows none for a positional argument.
 
 ## std:async
 

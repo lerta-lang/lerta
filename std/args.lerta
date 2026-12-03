@@ -3,7 +3,7 @@
 import Serializable, deserialize, serialize from 'std:serialize'
 import Enum, members from 'std:enums'
 import exit, program from 'std:process'
-import Field, fields_of from './internal/args_fields'
+import Field, fields_of, find_defaults from './internal/args_fields'
 import ArgsError, ArgsReader, Given from './internal/args_reader'
 import Node, TreeWriter from './internal/args_tree'
 
@@ -89,11 +89,12 @@ struct FieldSpec
   short: String?
   help: String?
   value: String?
+  sample: String?
   positional := false
   after_dashes := false
   option := false
 
-SPEC_KEYS := ['short', 'help', 'value', 'positional', 'after_dashes']
+SPEC_KEYS := ['short', 'help', 'value', 'sample', 'positional', 'after_dashes']
 
 # What the spec, a record of records, says of each of the names, which are all it may name, by the
 # keys that it may give.
@@ -116,6 +117,7 @@ field_spec := (name: String, node: Node, keys: String[]) ->
         when 'short' then { spec..., short: text_of(value, name, key) }
         when 'help' then { spec..., help: text_of(value, name, key) }
         when 'value' then { spec..., value: text_of(value, name, key) }
+        when 'sample' then { spec..., sample: text_of(value, name, key) }
         when 'positional' then { spec..., positional: flag_of(value, name, key) }
         when 'after_dashes' then { spec..., after_dashes: flag_of(value, name, key) }
         else { spec..., option: flag_of(value, name, key) }
@@ -192,6 +194,12 @@ form_of := <T: Serializable, S: Serializable>(spec: S, command: String?) ->
     for field in fields
       Part(field, spec: specs[field.name] else FieldSpec())
   ]
+  samples: Map<String, String>
+  for part in parts
+    sample := part.spec.sample else continue
+    invalid "#{part.field.name} reads no text, so it takes no sample" if part.field.kind != TEXT
+    samples[part.field.name] = sample
+  find_defaults<T> fields, samples
   check_parts parts
   Form<T>(parts, command)
 
@@ -322,9 +330,11 @@ option_row := (part: Part) ->
   { field, spec } := part
   short := spec.short then "-#{spec.short}, " else ''
   value := field.kind == SWITCH then '' else " <#{part.value_name()}>"
-  shown := field.shown_default
-  default := shown then " (default: #{shown})" else ''
-  ("#{short}#{part.option()}#{value}", "#{spec.help else ''}#{default}".trim_start())
+  notes: String[]
+  notes.push "default: #{shown}" if shown := field.shown_default
+  notes.push "e.g. #{sample}" if sample := spec.sample
+  aside := notes.is_empty() then '' else " (#{notes.join(', ')})"
+  ("#{short}#{part.option()}#{value}", "#{spec.help else ''}#{aside}".trim_start())
 
 # Rows of two columns, the first padded to the widest.
 table := (rows: (String, String)[]) ->
