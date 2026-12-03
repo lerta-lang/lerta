@@ -79,16 +79,19 @@ export class JSONReader
       value != nil and value in least..=most then value
     )
 
-  # Its digits are read on their own, as a UInt64 may be above the largest Int.
+  # Its digits are read on their own, as a UInt64 may be above the largest Int; `-0` reads as 0, as
+  # it does for the other integer types.
   read_uint64 := ->
     number := @number() else @fail_expected('a UInt64')
     out_of_range := -> @fail "expected a UInt64, found #{number}"
+    digits := number.without_prefix('-')
     var value: UInt64 = 0
-    for byte in number.binary
+    for byte in (digits else number).binary
       out_of_range() unless byte.is_digit()
       digit := (byte - b'0').to_uint64()
       out_of_range() if value > (MAX_UINT64 - digit) / 10
       value = value * 10 + digit
+    out_of_range() if digits != nil and value != 0
     @at += number.binary.length
     value
 

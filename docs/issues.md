@@ -150,9 +150,6 @@ text :=
 
 The cause is not found.
 
-## decode_json refuses `-0` for a UInt64
-
-`read_uint64` of `std/internal/json_reader.lerta` reads the digits itself and takes no `-`, so `decode_json<UInt64>('-0')` throws `$: expected a UInt64, found -0`, where an `Int`, a `Byte` and a `UInt32` read 0. Fix: take `-` before zeros alone.
 
 ## A sample of count writes an escape in single quotes
 
