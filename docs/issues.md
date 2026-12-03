@@ -71,21 +71,6 @@ print (
 
 The cause is not found.
 
-## fmt faults on a line too long whose last call has its arguments on lines
-
-A two-way value over 100 columns whose `else` gives a call with its arguments on lines gives `its layout would not parse: ... expected ')', found integer literal`, as if the arguments were joined without their commas:
-
-```lerta
-g := (a: Int, b: Int) -> a + b
-first_operand_of_them := 1
-y := first_operand_of_them > 0 then g(first_operand_of_them * 1000, first_operand_of_them) else g(
-  first_operand_of_them
-  3
-)
-```
-
-The cause is not found.
-
 ## fmt faults on a literal under its name whose member call has its arguments on lines
 
 A long array literal on the line below its declaration's name, with a member call whose argument is on lines, gives `its rewrites would not parse: ... indentation does not match any outer block`; with `.join(', ')` on one line it is written in a block without brackets (Multi-line literals).
