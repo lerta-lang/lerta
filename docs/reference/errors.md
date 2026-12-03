@@ -81,7 +81,8 @@ name := (color: Color) ->
 
 - `try` runs its block. An exception thrown there, in it or in a function it calls, goes to its `catch` clauses, tried in order:
   - `catch e: T` takes an exception whose type is `T`, or a member of the union `T`, as `is` tells. Its block sees it as `e`, of that type.
-  - `catch e` takes any; `e` is an `Error`.
+  - `catch e` takes any but a [`CancelledError`](functions.md#cancellation); `e` is an `Error`. Why: a loop that retries, or that logs an error and goes on, would otherwise keep a cancel, as of `timeout` or Ctrl-C, from ending its work.
+  - `catch e: Error` takes any, a `CancelledError` too, as a task that must settle whatever ends its work does.
 - A type that a catch names must be a class or struct, or a union of them, that satisfies `Error`.
 - An exception that no catch takes goes on, as from where the `try` is.
 - A `try` has at least one `catch` or a `finally`.

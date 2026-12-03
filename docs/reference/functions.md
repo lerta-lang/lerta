@@ -253,7 +253,7 @@ A function that does not await, but whose return type is a `Promise`, written or
 ### Cancellation
 
 - `promise.cancel()` says that what a promise waits for is not wanted any more.
-- It goes down the promises that the body awaits, through the bodies awaiting them, to the deepest body. There its `await` throws a `CancelledError`, `cancelled`, which unwinds it, through its `finally` blocks, and the bodies that await it, as any exception does, unless a `catch` takes it.
+- It goes down the promises that the body awaits, through the bodies awaiting them, to the deepest body. There its `await` throws a `CancelledError`, `cancelled`, which unwinds it, through its `finally` blocks, and the bodies that await it, as any exception does, unless a `catch` takes it: one that names `CancelledError`, a union of it, or `Error` (see [try and catch](errors.md#try-and-catch)).
 - The `sleep`, the read of a file or of stdin, or the `Deferred` that it waits for is cancelled too: its `Promise` is rejected with the `CancelledError`.
 
   | Work cancelled | What happens |

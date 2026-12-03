@@ -67,6 +67,72 @@ staying.cancel()
 staying.cancel()
 print await outcome(staying)
 
+# A catch that names no type does not take it, so that a body that goes on after its errors still
+# ends; one that names Error does, after the error of another type.
+going_on := ->
+  try
+    await sleep(5)
+    'slept'
+  catch _
+    'went on'
+heeding := going_on()
+heeding.cancel()
+print await outcome(heeding)
+taking_all := ->
+  try
+    await sleep(5)
+    'slept'
+  catch _: ValueError
+    'not a value'
+  catch error: Error
+    "took #{error.message}"
+taken := taking_all()
+taken.cancel()
+print await outcome(taken)
+
+# A later catch of it, or of a union of it, takes it; a finally block runs as it goes on.
+later := ->
+  try
+    await sleep(5)
+    'slept'
+  catch _
+    'went on'
+  catch error: ValueError | CancelledError
+    "later #{error.message}"
+taken_later := later()
+taken_later.cancel()
+print await outcome(taken_later)
+finishing := ->
+  try
+    await sleep(5)
+    'slept'
+  catch _
+    'went on'
+  finally
+    print 'finished'
+finished := finishing()
+finished.cancel()
+print await outcome(finished)
+
+# So is one that a program throws, without a cancel.
+print(
+  try
+    try
+      throw CancelledError('thrown')
+    catch _
+      'went on'
+  catch error: CancelledError
+    error.message
+)
+
+# It takes the other errors, as one that the runtime throws.
+print(
+  try
+    [1][2]
+  catch error
+    error.message
+)
+
 # A promise that two bodies await is cancelled for both.
 shared := nap(5)
 first := -> await shared

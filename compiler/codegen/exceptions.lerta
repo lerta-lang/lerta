@@ -1,5 +1,6 @@
 # Exceptions in the generated code (see docs/internals/execution.md#exceptions).
 import emit_unbox from './boxes'
+import Itab from '../checker/interface_values'
 import is_value_type from '../checker/value_layout'
 import pointer_tag from './alias_tags'
 import merge from './merge'
@@ -13,7 +14,7 @@ import
 from './lerta_ir'
 import call_runtime, call_void_runtime from './runtime_calls'
 import module_location from '../source'
-import is_kind, Type from '../types'
+import is_kind, ObjectType, Type from '../types'
 import emit_end, emit_generator_leave from './iter_protocol'
 
 # The runtime's pending exception (see lerta_exception in runtime/lerta.h), declared in the module.
@@ -170,6 +171,7 @@ export emit_throw_error := (g: Generator, value: String, rethrows: Bool) ->
 export struct CatchClause
   type: Type
   generate: (String) -> String
+  names_type: Bool
 
 # The try block's value, which `generate_body` gives, or '' for void, or that of the catch that
 # takes its exception; the finally block, which `run_finally` generates, runs after either. An
@@ -223,15 +225,27 @@ caught_object := (ir: IRBuilder, data: String, type: Type) ->
   emit_release ir, data
   value
 
+cancelled_error_type := (ir: IRBuilder) ->
+  is_cancelled_error := (itab: Itab) -> (itab.type as ObjectType!).name == 'CancelledError'
+  ir.program.runtime_errors.find(is_cancelled_error)!.type
+
 # Runs the catch's block where the exception is of the caught type, which `end_with` ends with its
-# value; elsewhere, falls through to the next catch.
+# value; elsewhere, falls through to the next catch. A catch of Error that names no type takes any
+# but a CancelledError.
 emit_catch := (g: Generator, clause: CatchClause, handler: String?, end_with: (String) -> void) ->
   ir := g.ir
   exception := ir.load(INTERFACE_IR_TYPE, exception_global(ir))
   caught_type := clause.type
   data := emit_interface_data(ir, exception)
   takes_any := is_kind(caught_type, INTERFACE)
-  matched := takes_any then 'true' else emit_type_test(ir, data, caught_type)
+  matched :=
+    if not takes_any
+      emit_type_test(ir, data, caught_type)
+    else if clause.names_type
+      'true'
+    else
+      is_cancelled := emit_type_test(ir, data, cancelled_error_type(ir))
+      ir.assign("xor i1 #{is_cancelled}, true")
   clause_label := ir.fresh_label('catch')
   next_label := ir.fresh_label('catch.next')
   ir.branch_if matched, clause_label, next_label

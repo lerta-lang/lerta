@@ -47,7 +47,6 @@ What is implemented, `throw` of `Error` values and `try`/`catch`/`finally`, is i
 
 - No `try` is attached to calls (as in Swift).
 - **No `throws` annotation.** Why: an overflow or an index out of range throws, so nearly every function may throw, and an annotation would say little.
-- **`catch` without a type does not take a `CancelledError`.** A `catch` that should, as for cleanup, names it: `catch e: CancelledError`. Why: a loop that retries, or that logs an error and goes on, would otherwise keep `timeout` and Ctrl-C from ending its work.
 
 ## Memory management
 
