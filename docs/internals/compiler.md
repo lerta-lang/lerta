@@ -76,6 +76,18 @@
 - The function's value and the itabs refer to the function itself, which a default does not change.
 - A constructor instead takes, after each argument with a default (see [members](../reference/objects.md#members)), an `i1` of whether it is given, and computes the default of one not given in its place among the initializers.
 
+## Core verification
+
+`dump-llvm --verify-core` checks each function's Core once its passes have run (`compiler/core/verify.lerta`) against the facts of the whole program that the checker recorded and the passes relied on, which a combination of features that no test reaches could break, as a pop through a union once left the array's items among those never taken out:
+
+- each operation that takes an array's item out, a `pop` (builtin, of a member of a union, or in an itab) or an assignment of an item, is of an item type that `are_items_taken` tells;
+- each assignment of a field of a class, or of each member of a union, is of one that `is_assigned_field` tells;
+- a closure on the stack is a variable's value that its function only calls, or the function value of the call it is made for, and is never captured, as a Core generator once held one in its state past the next that made it;
+- a read moved out of its variable is where nothing reads the variable after it: a block's value, a `return`'s value outside every `try`, the item of the push that ends its block, or the last read of the variable in the block that declares it;
+- what is borrowed keeps its value: a variable that is not weak, nor a var that a closure shares or that is top-level; a field that is not weak nor taken out of a box, and, held by a const, that keeps its value as long as its object lives; an item of an array that code takes no item out of; and a const that holds its value borrowed, or a loop that borrows its items, is in code that does not suspend.
+
+It finds what the code does from the Core itself, apart from how the checker recorded the facts. Whether a borrowed var is assigned while its consumer uses it is not checked, as telling that would redo the ownership pass's own analysis. The leak checks of `make test`, whose stage2 runs `dump-llvm --verify-core` on every source of the tests and examples, give it, so that every function of them and of std is verified.
+
 ## Formatter
 
 `lerta fmt` (`compiler/format/`) decides each gap between the tokens and the comments of the source, which it reports with the rule of the decision where the source differs:

@@ -1,0 +1,302 @@
+# The verification of Core (`--verify-core`): checks the Core of a function, after the passes,
+# against the facts that the checker recorded of the whole program and that the passes relied on,
+# so that a fact that some code breaks, which ordinary input may never reach, shows as an internal
+# error rather than as memory read after it is freed. It finds what the code does from the Core
+# itself, apart from how the checker recorded the facts:
+# - each operation that takes an array's item out is of an item type that are_items_taken tells;
+# - each assignment of a field of a class is of one that is_assigned_field tells;
+# - a closure on the stack is only called, as nothing may hold it after its call;
+# - a read moved out of its variable is where nothing reads the variable after it;
+# - what is borrowed keeps its value: a variable that cannot change meanwhile, a field that keeps
+#   its value as long as its object lives, or an item of an array that code takes no item out of.
+import BuiltinMethod from '../checker/builtins'
+import is_assigned_field from '../checker/fields'
+import MethodSource, UnionMethod from '../checker/methods'
+import Method from '../checker/member_targets'
+import ProgramWide from '../checker/shared'
+import are_items_taken from '../checker/taken_items'
+import
+  Assign, Block, BuiltinCallee, Call, Closure, Convert, Discard, Expr, Field, For, Item, Let,
+  MethodCallee, Read, Return, SequenceSource, Statement, Try, ValueCallee, Var
+from './core'
+import keeps_value, plain_field from './ownership'
+import reads_in_statement from './reads'
+import blocks_of, children_of, each_block, statement_blocks, statement_children from './walk'
+import ArrayType, format_type, ObjectType, Type, UnionType from '../types'
+
+# Fails where the block, the body of the function of the name or the top-level code, breaks a fact;
+# one whose code `suspends`, as it yields or awaits, borrows nothing for longer than an expression.
+export verify_core := (program: ProgramWide, name: String, block: Block, suspends: Bool) ->
+  o := Verifier(program, name, suspends)
+  each_block block, (each) ->
+    for let in lets_of(each)
+      o.declared.add let.variable
+      o.declaring[let.variable] = each
+      closure := let.value as Closure else continue
+      continue unless closure.on_stack
+      for captured in closure.captures
+        o.borrowing.get_or_add(captured.variable, -> []).push(let.variable)
+  o.statements block
+  o.closures_only_called block
+
+lets_of := (block: Block) -> [statement for statement in block.statements when statement is Let]
+
+# A fact broken by the Core of a function, a fault of the compiler, whose message starts with
+# BROKEN_FACT, by which the leak checks of the tests tell it from a source's errors (see
+# test/leaks.lerta).
+struct BrokenFact: Error
+
+BROKEN_FACT := 'a fact broken by the Core of '
+
+# What the verifier goes through the code with: the variables that its lets and vars declare, the
+# reads that may move their variables out, which it finds before it reaches them, and how many tries
+# are around it.
+class Verifier
+  args
+    program: ProgramWide
+    name: String
+    suspends: Bool
+  declared: Set<Var> = Set()
+
+  # The block that declares each variable of the lets and vars.
+  declaring: Map<Var, Block> = Map()
+
+  # The variables of the closures on the stack that capture each variable, which they borrow, so
+  # that a call of one reads it.
+  borrowing: Map<Var, Var[]> = Map()
+  movable: Set<Read> = Set()
+  var tries = 0
+
+  fail := (problem: String): never -> throw BrokenFact("#{BROKEN_FACT}#{@name}: #{problem}")
+
+  statements := (block: Block): void ->
+    @find_movable block
+    for statement in block.statements
+      @statement statement
+      @expression child for child in statement_children(statement)
+      @statements body for body in statement_blocks(statement)
+    @expression value if value := block.value
+
+  # A block's value that reads a variable that the block declares, after which the block ends, and
+  # the item of a push, its last statement, that reads such a variable once in it.
+  find_movable := (block: Block) ->
+    own := [let.variable for let in lets_of(block)]
+    if read := block.value as Read?
+      @movable.add read if read.variable in own
+    last := block.statements.last() else return
+    call := (last as Discard?)?.value as Call else return
+    callee := call.callee as BuiltinCallee else return
+    return if callee.source.member != ARRAY_PUSH
+    item := call.arguments.get(1) as Read else return
+    return if item.variable not in own or reads_in_statement(last, item.variable, true) != 1
+    @movable.add item
+
+  statement := (statement: Statement) ->
+    case statement
+      when Assign
+        { target } := statement
+        case target
+          when Item then @taken(target.object.type, 'an item assigned')
+          when Field then @assigned(target)
+          when Read then pass
+      when Let then @held(statement.variable, statement.value)
+      when For then @loop_borrows(statement)
+      else pass
+
+  expression := (expression: Expr): void ->
+    case expression
+      when Call then @call(expression)
+      when Convert
+        itab := expression.itab else return
+        for entry in itab.entries
+          @pops (entry.target as Method?)?.source, itab.type, 'an interface value'
+      when Read then @read(expression)
+      when Field then @field_borrowed(expression) if expression.borrowed
+      when Item
+        @taken_not expression.object.type, 'an item read borrowed' if expression.borrowed
+      # A return outside every try ends the function, as no finally block reads after it.
+      when Return
+        read := expression.value as Read?
+        @movable.add read if read and @tries == 0 and read.variable in @declared
+      else pass
+    @tries += 1 if expression is Try
+    @expression child for child in children_of(expression)
+    @statements block for block in blocks_of(expression)
+    @tries -= 1 if expression is Try
+
+  read := (read: Read) ->
+    { variable } := read
+    if read.moved and read not in @movable and not @read_last(read)
+      @fail "a read of '#{variable.name}' is moved out of it where code may read it after"
+    return unless read.borrowed
+    problem :=
+      case
+        when variable.weak then 'its object may go meanwhile'
+        when not variable.mutable then return
+        when variable.shared then 'a closure may assign it meanwhile'
+        when variable.global != nil then 'any function may assign it meanwhile'
+        else return
+    @fail "a read of '#{variable.name}' is borrowed, but #{problem}"
+
+  # Whether the read is the last of its variable in the block that declares it: the only read of the
+  # statement that holds it, which reads it once each time it runs, and none after the statement,
+  # neither of it nor of a closure on the stack that borrows it.
+  read_last := (read: Read) ->
+    { variable } := read
+    block := @declaring[variable] else return false
+    { statements } := block
+    at := statements.find_index((statement) -> holds_read(statement, read)) else return false
+    statement := statements[at]
+    return false if reads_in_statement(statement, variable, true) != 1
+    return false if reads_in_statement(statement, variable, false) != 1
+    borrowers := @borrowing[variable] else []
+    return false if borrowers.any((each) -> reads_in_statement(statement, each, true) > 0)
+    after := Block(statements: statements[(at + 1)..], value: block.value)
+    [variable, borrowers...].all((each) -> not any_read_in(after, each))
+
+  # A field read borrowed, which its object holds as it is: not weak nor taken out of a box.
+  field_borrowed := (field: Field) ->
+    return if plain_field(@program, field)
+    @fail "a read of the field '#{field.name}' is borrowed, but it is weak or boxed"
+
+  call := (call: Call) ->
+    object := call.arguments.first() else return
+    { callee } := call
+    case callee
+      when BuiltinCallee then @pops(callee.source, object.type, 'a pop')
+      when MethodCallee then @pops(callee.source, object.type, 'a pop through a union')
+      else pass
+
+  # The method, called on a value of the receiver's type, takes out an item of each array type that
+  # it may pop: a builtin `pop`, or that of a member of a union.
+  pops := (source: MethodSource?, receiver: Type, operation: String): void ->
+    case source
+      when UnionMethod
+        for member in source.members
+          @pops member.source, member.member, operation
+      when BuiltinMethod
+        @taken receiver, operation if source.member == ARRAY_POP
+      else pass
+
+  # An operation takes an item out of an array of the type, which must be recorded.
+  taken := (type: Type, operation: String) ->
+    array := type as ArrayType else return
+    return if are_items_taken(@program, array)
+    @fail
+      "#{operation} takes an item out of #{format_type(array)}, which no record of taken items has"
+
+  # An item is borrowed from an array of the type, out of which nothing may take items.
+  taken_not := (type: Type, read: String) ->
+    array := type as ArrayType else @fail("#{read} of a #{format_type(type)}, not of an array")
+    return unless are_items_taken(@program, array)
+    @fail "#{read} of #{format_type(array)}, whose items code takes out"
+
+  # A field assigned of a class, or of each member of a union, which must be recorded.
+  assigned := (target: Field) ->
+    owner := target.object.type
+    members := (owner as UnionType?)?.members else [owner]
+    for member in members
+      object := member as ObjectType else continue
+      continue if is_assigned_field(@program, object, target.name)
+      field := "#{format_type(object)}.#{target.name}"
+      @fail "an assignment of #{field}, which no record of assigned fields has"
+
+  # A variable that holds its value borrowed for its whole scope: a local const, in code that does
+  # not suspend, of a value that keeps it for that scope.
+  held := (variable: Var, value: Expr) ->
+    { name } := variable
+    return unless variable.borrowed
+    @fail "'#{name}' holds a value borrowed across a suspension" if @suspends
+    @fail "'#{name}' holds a value borrowed, but may change" if variable.mutable
+    @fail "'#{name}' holds a value borrowed, but is top-level" if variable.global != nil
+    @borrowed_from value, name
+
+  # The value, which a variable of the name holds borrowed for a scope, keeps it there: read from no
+  # var nor weak variable, through fields that keep their values and items that code takes no item
+  # out of.
+  borrowed_from := (value: Expr, name: String): void ->
+    case value
+      when Read
+        { variable } := value
+        return if not variable.mutable and not variable.weak
+        @fail "'#{name}' holds a value borrowed from '#{variable.name}', which may change"
+      when Field
+        unless keeps_value(@program, value)
+          @fail "'#{name}' holds the field '#{value.name}' borrowed, which may change"
+        @borrowed_from value.object, name
+      when Item
+        @taken_not value.object.type, "'#{name}' holding an item borrowed"
+        @borrowed_from value.object, name
+      else pass
+
+  # A loop that borrows the items of its array, which must stay there while it runs.
+  loop_borrows := (loop: For) ->
+    { variable } := loop
+    return unless variable.borrowed
+    @fail "the loop of '#{variable.name}' borrows across a suspension" if @suspends
+    sequence := loop.source as SequenceSource else @fail(
+      "the loop of '#{variable.name}' borrows from no array"
+    )
+    @taken_not sequence.sequence.type, "the loop of '#{variable.name}' borrowing an item"
+
+  # A closure on the stack never outlives the call that makes it: each is a variable's value that
+  # the function only calls, or the function value of a call.
+  closures_only_called := (block: Block) ->
+    on_stack: Set<Var>
+    placed: Set<Closure>
+    called: Set<Read>
+    each_block block, (each) ->
+      for let in lets_of(each)
+        closure := let.value as Closure else continue
+        continue unless closure.on_stack
+        on_stack.add let.variable
+        placed.add closure
+    walk_expressions block, (expression) ->
+      call := expression as Call else return
+      return unless call.callee is ValueCallee
+      function := call.arguments[0]
+      case function
+        when Read then called.add(function)
+        when Closure then placed.add(function)
+        else pass
+    walk_expressions block, (expression) ->
+      case expression
+        when Read
+          if expression.variable in on_stack and expression not in called
+            @fail "'#{expression.variable.name}', a closure on the stack, is read but to be called"
+        when Closure
+          if expression.on_stack and expression not in placed
+            @fail 'a closure on the stack is neither a variable nor called where it is made'
+          for captured in expression.captures
+            continue unless captured.variable in on_stack
+            @fail "'#{captured.variable.name}', a closure on the stack, is captured"
+        else pass
+
+# Whether the statement holds the read, anywhere in it.
+holds_read := (statement: Statement, read: Read) ->
+  var found = false
+  walk_expressions Block(statements: [statement], value: nil), (expression) ->
+    found = found or expression == read
+  found
+
+# Whether the block reads the variable anywhere, a closure's capture of it counting too.
+any_read_in := (block: Block, variable: Var) ->
+  var found = false
+  walk_expressions block, (expression) ->
+    case expression
+      when Read then found = found or expression.variable == variable
+      when Closure
+        found = found or expression.captures.any((each) -> each.variable == variable)
+      else pass
+  found
+
+# Calls `f` with each expression of the block, in it or in what it is made of.
+walk_expressions := (block: Block, f: (Expr) -> void): void ->
+  each := (expression: Expr): void ->
+    f expression
+    each child for child in children_of(expression)
+    walk_expressions body, f for body in blocks_of(expression)
+  for statement in block.statements
+    each child for child in statement_children(statement)
+    walk_expressions body, f for body in statement_blocks(statement)
+  each value if value := block.value

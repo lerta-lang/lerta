@@ -395,7 +395,7 @@ lerta license
 | `lerta dump-ast <source>` | The syntax tree of one file | No |
 | `lerta dump-checked <source>` | The checked syntax trees of the program | Yes |
 | `lerta dump-core <source>` | The Core of the entry module's functions | Yes |
-| `lerta dump-llvm <source> [--no-trace] [--panic-on-assert]` | The LLVM IR of the program | Yes |
+| `lerta dump-llvm <source> [--no-trace] [--panic-on-assert] [--verify-core]` | The LLVM IR of the program | Yes |
 
 #### dump-tokens
 
@@ -440,6 +440,7 @@ lerta license
 
 - Prints the LLVM IR that `build` has clang compile, before optimization, with the modules as one rather than one each, and of only what the program reaches from its top-level code: a function that nothing calls, and a constant that only such functions use, are left out.
 - [`--no-trace`](#--no-trace) and [`--panic-on-assert`](#--panic-on-assert) change the IR as they change a build's.
+- `--verify-core` checks each function's Core, once its passes have run, against the facts of the whole program that the compiler relies on, and stops the compiler with a panic that names the function and the fact where one is broken, a fault of the compiler (see [internals](../internals/compiler.md#core-verification)). `make test` runs it on every source of the tests.
 - It names no target, so it is the same for every one. `build` also gives every function the attributes of the target, from [the cached runtime](#cache).
 - Warnings and errors are reported as by `build`.
 
