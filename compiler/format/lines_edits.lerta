@@ -31,12 +31,19 @@ extend Breaker
   # share: a rewrite where it is not.
   with_commas := (items: Int[]) -> @rewrite(LONG_LISTS, @missing_commas(items))
 
+  # Not after an item that ends in a block, where the comma would end a line of the block: there
+  # the line end separates the items.
   missing_commas := (items: Int[]) ->
     [
       Change(from: @tokens.end(item - 1), to: @tokens.end(item - 1), text: ',')
       for item in items[1..]
-      when @code[item - 1].kind != ','
+      when @code[item - 1].kind != ',' and not @follows_block(item)
     ]
+
+  # Whether the item before the one at `item` ends on a line deeper than that of `item`, in a block.
+  follows_block := (item: Int) ->
+    indentation := (line: Int) -> @tokens.line_indentation(line)!
+    item in @line_starts and indentation(@code[item - 1].end_line) > indentation(@code[item].line)
 
   # Each item on a line of its own, without commas, before `close` on a line of its own if it closes
   # them, as line ends separate items only so: a rewrite where they are not (see line_start).

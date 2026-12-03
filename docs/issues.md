@@ -37,28 +37,20 @@ aliased := (shape: Int | Point | Label) ->
 
 Fix: tell a pattern of a type by what the checker made of the pattern, not by the subject's type.
 
-## fmt faults on what follows a function literal whose block is one statement
+## fmt faults on a spread on a line of its own after arguments in a block
 
-`lerta fmt` gives `its rewrites would not parse: ... expected end of line, found ','` for a function literal with a body of one statement in a block, as an argument on lines that another follows, in parentheses or in a block of arguments, as `tests/call/block_arguments.lerta` without its `# fmt: off`:
-
-```lerta
-f := (g: (Int) -> Int, n: Int) -> g(n)
-r := f(
-  (x) ->
-    x * 2
-  21
-)
-```
-
-and `its layout would change the program` where a member line follows the literal, a program that does not check:
+`lerta fmt` gives `its layout would change the program` for an argument in a block of arguments that has a block of arguments of its own, where its `...` is on a line of its own, as `tests/call/block_arguments.lerta` without its `# fmt: off`:
 
 ```lerta
-f := ->
-  'ab'
-.binary
+total := (xs: Int...) -> xs.length
+pair_of := (a: Int, b: Int) -> [a, b]
+spread := total
+  pair_of
+    3, 4
+  ...
 ```
 
-The cause is not found: it seems to put the body on the line of `->` (Function bodies) without what follows the block. Fix: find it there.
+The cause is not found.
 
 ## fmt faults on a default separator on a line of its own
 

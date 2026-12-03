@@ -320,6 +320,10 @@ export class Breaker
       holding := [i for i in 0..items.length when block(i)].first()
       body := list.shapes.last() as BodyShape?
       ends_with_body := list.function_last and body != nil
+
+      # An item that ends in a block in the source keeps the lines this round, as a comma after it
+      # would end a line of the block; they join once the block is laid out (see missing_commas).
+      after_block := items.any((item) -> @follows_block(item))
       if open in @opened
         @open list, base
       else if holding
@@ -327,6 +331,8 @@ export class Breaker
           @end_with_body list, base
         else
           @open list, base
+      else if after_block
+        @open list, base
       else if @fits(open, close, @column_of(open), false)
         @with_commas list.items
         @flatten_items list, LONG_LISTS
@@ -698,7 +704,10 @@ export class Breaker
     goes_on_line := (body: BodyShape) ->
       statement := body.block.statements.first() else return false
       @undecided.remove statement.start
-      can_join := body.joinable and body.head not in @blocks and not @is_long_postfix(statement)
+      can_join := body.joinable and
+        body.head not in @blocks and
+        not @is_long_postfix(statement) and
+        not @before_member_line(body)
 
       # A body on the line of `->` inside brackets stays there with its multi-line literals, whose
       # closing quotes the bracket follows: below the `->`, it would leave the bracket after them.
@@ -720,6 +729,12 @@ export class Breaker
         return true
       fits := @fits(statement.start, last, @end_column(body.head) + 1, true)
       can_join and (kept_literal or fits)
+
+    # Whether a member line follows the body in a block, which applies to the function there and
+    # to the body's last value on the line of its head.
+    before_member_line := (body: BodyShape) ->
+      after := body.block.statements.last()!.end
+      after < @end and after in @line_starts and @code[after].kind == '.'
 
     # Whether the statement is in a postfix form whose body has more leaves than POSTFIX_LEAVES,
     # which goes in a block (see postfix), so in the block of a body rather than on its head's line.
