@@ -84,32 +84,6 @@ text :=
 
 The cause is not found.
 
-## A pop through a union is not recorded as taking an item out
-
-`record_pop` of `compiler/checker/member.lerta` records an array's `pop` only where the method called is the builtin itself, so a `pop` called on a union that holds the array, or through the itab of an interface value that the union converts to (`itab_entry` of `interface_values.lerta`), leaves the array's type among those whose items are never taken out (`are_items_taken`). A loop over such an array, and any other read of its items, then borrows an item that the pop frees: a segmentation fault below.
-
-```lerta
-class Item
-  args
-    name: String
-
-class Stack
-  pop := (): Item -> Item('none')
-
-shrink := (u: Item[] | Stack) -> u.pop()
-
-main := ->
-  xs := [Item("a#{1}"), Item("b#{2}"), Item("c#{3}")]
-  for x in xs
-    shrink xs
-    shrink xs
-    shrink xs
-    print x.name
-main()
-```
-
-Fix: record the pop of each member of the union that is an array, as `common_field_target` of `fields.lerta` records an assigned field of each member.
-
 ## A struct literal makes a StandardOutput of any file descriptor
 
 `StandardOutput` of `std/io.lerta` is a struct, whose `fd` a program gives through an anonymous struct literal where the type is expected, though it cannot name the type; `lerta_output_write` of `runtime/output.c` then indexes `failed`, of three items, by it, and the write out stores there: a segmentation fault below, and a read and a write beside the array for a small one. The write itself goes to whatever file the program holds at the descriptor.
