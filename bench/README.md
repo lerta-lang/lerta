@@ -18,7 +18,7 @@ make bench-http        # the HTTP server's requests per second
   - The processors left over run the programs of `load.lerta`, at least one, so a machine with few processors measures them rather than the servers.
 - `shared.lerta` holds what both runners use.
 - The run tests build each Lerta source here, and run each benchmark's `main.lerta`, whose stdout must be its `main.out`.
-- The top page of the site, `site/index.md`, copies the table of the results below: update both together.
+- The top page of the site, `site/index.md`, copies the tables of the results below: update both together.
 
 ## The benchmarks
 
@@ -85,3 +85,28 @@ word_count       0.64     1.84     0.56     0.86     0.52
 ---------------------------------------------------------
 geomean          0.28     0.50     0.34     0.51     0.25
 ```
+
+### HTTP
+
+Requests per second, higher is better. Measured on 2026-12-03 with `make bench-http` on the same machine, on commit 9773d6ac, with Go 1.27.4 and Node.js v24.22.2.
+
+```
+20 processors; load programs of 16 connections each, 3.0 seconds
+requests per second
+path  cores       lerta         go       node
+hello     1      177765     158940     163024
+hello     2      314745     281993     304408
+hello     3      432995     381448     402136
+hello     4      550560     466701     468730
+json      1      160130     147132     149576
+json      2      282252     262432     294359
+json      3      395949     351505     385023
+json      4      499214     440211     454333
+echo      1      141459     125394     112293
+echo      2      252224     225130     219523
+echo      3      352991     301055     297314
+echo      4      449011     363892     348898
+```
+
+- The requests are small: `hello` answers a short text, `json` encodes a small object, and `echo` reads a short body and answers it. None goes over TLS or HTTP/2, and the load runs on the same machine, over the loopback.
+- Go's and Node.js's numbers vary by a few percent from run to run here, as they depend on the cores left free.

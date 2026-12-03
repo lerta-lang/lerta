@@ -118,6 +118,17 @@ Generics are monomorphized, and exceptions compile to ordinary return values. In
 
 C is included as a baseline. The benchmarks are small programs that were written for this project, in each language, and Lerta has been tuned on them. [Method](../bench/README.md#method) explains how they are built and timed, and what to keep in mind when reading the results.
 
+Lerta's HTTP server, in [std:http](reference/std-net.md#stdhttp), answers about as many requests as Go's and Node.js's, or more, on one core and spread over several. The requests per second, higher is better, measured on the same machine on 2026-12-03 ([all the results](../bench/README.md#http)):
+
+| Path | Cores | Lerta | Go | Node.js |
+|---|---|---|---|---|
+| hello | 1 | 177,765 | 158,940 | 163,024 |
+| hello | 4 | 550,560 | 466,701 | 468,730 |
+| json | 1 | 160,130 | 147,132 | 149,576 |
+| json | 4 | 499,214 | 440,211 | 454,333 |
+| echo | 1 | 141,459 | 125,394 | 112,293 |
+| echo | 4 | 449,011 | 363,892 | 348,898 |
+
 ## Status
 
 Lerta is in early development: the language and its standard library may still change incompatibly. The compiler is written in Lerta, builds itself, and runs on Linux, macOS and Windows. [The reference](reference/README.md) describes what works today. [The roadmap](roadmap/README.md) describes what is planned, such as package management, a test runner, a REPL and a playground.
