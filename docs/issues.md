@@ -213,3 +213,17 @@ main()
 ```
 
 Fix: record the pop of each member of the union that is an array, as `common_field_target` of `fields.lerta` records an assigned field of each member.
+
+## A struct literal makes a StandardOutput of any file descriptor
+
+`StandardOutput` of `std/io.lerta` is a struct, whose `fd` a program gives through an anonymous struct literal where the type is expected, though it cannot name the type; `lerta_output_write` of `runtime/output.c` then indexes `failed`, of three items, by it, and the write out stores there: a segmentation fault below, and a read and a write beside the array for a small one. The write itself goes to whatever file the program holds at the descriptor.
+
+```lerta
+import stdout from 'std:io'
+
+var out = stdout
+out = { fd: 500000000 }
+await out.write('x')
+```
+
+Fix: make it a class whose `fd` is private, which no literal makes; or have the runtime refuse a descriptor other than stdout's and stderr's.
