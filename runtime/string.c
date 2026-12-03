@@ -234,7 +234,7 @@ static uint64_t mixed(uint64_t a, uint64_t b) {
 }
 
 // wyhash's random numbers, which make_secret draws from.
-static uint64_t next_random(uint64_t *seed) {
+uint64_t lerta_next_random(uint64_t *seed) {
   *seed += 0x2d358dccaa6c78a5u;
   return mixed(*seed, *seed ^ 0x8bb84b93962eacc9u);
 }
@@ -318,7 +318,7 @@ __attribute__((noinline, cold)) void lerta_make_hash_secret(uint64_t seed, uint6
       ok = true;
       secret[i] = 0;
       for (size_t j = 0; j < 64; j += 8) {
-        secret[i] |= (uint64_t)bytes[next_random(&seed) % sizeof bytes] << j;
+        secret[i] |= (uint64_t)bytes[lerta_next_random(&seed) % sizeof bytes] << j;
       }
       if (secret[i] % 2 == 0) {
         ok = false;
@@ -343,9 +343,9 @@ uint64_t lerta_word_hash_keys[2];
 
 void lerta_make_word_hash_keys(void) {
   uint64_t seed = lerta_hash_seed ^ WORD_KEYS_STREAM;
-  lerta_word_hash_keys[0] = next_random(&seed);
+  lerta_word_hash_keys[0] = lerta_next_random(&seed);
   // Odd, so that the low word of the product, which the hash folds in, keeps every bit of the word.
-  lerta_word_hash_keys[1] = next_random(&seed) | 1;
+  lerta_word_hash_keys[1] = lerta_next_random(&seed) | 1;
 }
 
 // One folded multiply, as foldhash hashes an integer: the keys, unknown to the program, keep it from

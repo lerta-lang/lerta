@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -247,6 +248,47 @@ void lerta_promise_cancel(LertaPromise *promise) {
   cancel(end->cancel_context);
 }
 
+#ifdef LERTA_DEBUG
+// The debug runtime resumes the ready coroutines in an order drawn from LERTA_RESUME_ORDER_SEED, a
+// decimal number, if it is set, rather than in the order they became ready, which nothing promises
+// a program, so that a developer can run a program in other orders to find code that depends on
+// that order; the same seed draws the same order. It is read when the loop first looks for a ready
+// coroutine.
+static bool order_seed_read = false;
+static bool draws_order = false;
+static uint64_t order_seed;
+
+static void read_order_seed(void) {
+  order_seed_read = true;
+  char *text = lerta_os_env("LERTA_RESUME_ORDER_SEED");
+  if (text == NULL) return;
+  // strtoull also takes spaces and a sign first, which no decimal number has.
+  char *end = text;
+  errno = 0;
+  if (*text >= '0' && *text <= '9') order_seed = strtoull(text, &end, 10);
+  bool is_number = end != text && *end == '\0' && errno == 0;
+  free(text);
+  if (!is_number) lerta_panic("LERTA_RESUME_ORDER_SEED is not a decimal number");
+  draws_order = true;
+}
+
+// The first ready coroutine, or a ready one drawn from the seed, put first; NULL if none is ready.
+static void **next_ready(void) {
+  if (!order_seed_read) read_order_seed();
+  int64_t count = ready.end - ready.start;
+  if (draws_order && count > 1) {
+    void **items = (void **)ready.items + ready.start;
+    int64_t drawn = (int64_t)(lerta_next_random(&order_seed) % (uint64_t)count);
+    void *front = items[0];
+    items[0] = items[drawn];
+    items[drawn] = front;
+  }
+  return lerta_queue_front(&ready, sizeof(void *));
+}
+#else
+static void **next_ready(void) { return lerta_queue_front(&ready, sizeof(void *)); }
+#endif
+
 static void (*resume_coroutine)(void *coroutine) = NULL;
 
 void lerta_register_resume(void (*resume)(void *coroutine)) {
@@ -255,7 +297,7 @@ void lerta_register_resume(void (*resume)(void *coroutine)) {
 
 static void resume_ready(void) {
   void **next;
-  while ((next = lerta_queue_front(&ready, sizeof(void *))) != NULL) {
+  while ((next = next_ready()) != NULL) {
     void *coroutine = *next;
     lerta_queue_shift(&ready);
     resume_coroutine(coroutine);

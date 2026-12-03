@@ -246,6 +246,40 @@ checks: Check[] = [
   clean_check('the debug runtime accepts released objects', 'released', false)
   clean_check('the debug runtime fills a freed object or buffer with 0xDB', 'freed_bytes', false)
   clean_check('a LertaQueue keeps its items in order as it drops and grows', 'queue', false)
+  { name: 'the debug runtime resumes ready coroutines in the order that a seed draws', run: ->
+    executable := await build('resume_order', false)
+    in_order := await execute_built(executable)
+    seeded := { 'LERTA_RESUME_ORDER_SEED': '1' }
+    drawn := await execute_built(executable, [], work_dir, seeded)
+    again := await execute_built(executable, [], work_dir, seeded)
+    [
+      compare_text('stdout', "1\n2\n3\n4\n5\n6\n7\n8\n", in_order.stdout)...
+      expect_clean(in_order)...
+      expect_clean(drawn)...
+      reason_unless(drawn.stdout != in_order.stdout, 'expected the seed to draw another order')...
+      compare_text('stdout of the same seed', drawn.stdout, again.stdout)...
+    ]
+  }
+  { name: 'the release runtime resumes ready coroutines in order, whatever the seed', run: ->
+    executable := await build('resume_order', true)
+    outcome := await execute_built(executable, [], work_dir, { 'LERTA_RESUME_ORDER_SEED': '1' })
+    compare_text('stdout', "1\n2\n3\n4\n5\n6\n7\n8\n", outcome.stdout) + expect_clean(outcome)
+  }
+  {
+    name: 'the debug runtime stops for a seed of the resume order that is not a decimal number'
+    run: ->
+      executable := await build('resume_order', false)
+      outcome :=
+        await execute_built(executable, [], work_dir, { 'LERTA_RESUME_ORDER_SEED': '0x10' })
+      [
+        compare_text(
+          'stderr'
+          "LERTA_RESUME_ORDER_SEED is not a decimal number\n"
+          outcome.stderr
+        )...
+        reason_unless(outcome.status != 0, 'expected the program to stop, but it exited with 0')...
+      ]
+  }
   use_after_drop('retain')
   use_after_drop('release')
   stop_check(

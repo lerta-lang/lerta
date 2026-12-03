@@ -264,6 +264,9 @@ void lerta_make_hash_secret(uint64_t seed, uint64_t secret[4]);
 extern uint64_t lerta_word_hash_keys[2];
 void lerta_make_word_hash_keys(void);
 void lerta_hash_init(void);
+// The next of wyhash's random numbers from the seed, which it moves on: the same numbers for the
+// same seed.
+uint64_t lerta_next_random(uint64_t *seed);
 // Gives main's arguments as the system's bytes, which are UTF-8 on Windows: POSIX leaves them as
 // they are, and Windows replaces them with ones read from its UTF-16 command line.
 void lerta_os_arguments(int *argc, char ***argv);
