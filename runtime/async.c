@@ -250,10 +250,10 @@ void lerta_promise_cancel(LertaPromise *promise) {
 
 #ifdef LERTA_DEBUG
 // The debug runtime resumes the ready coroutines in an order drawn from LERTA_RESUME_ORDER_SEED, a
-// decimal number, if it is set, rather than in the order they became ready, which nothing promises
-// a program, so that a developer can run a program in other orders to find code that depends on
-// that order; the same seed draws the same order. It is read when the loop first looks for a ready
-// coroutine.
+// decimal number, if it is set and not empty, rather than in the order they became ready, which
+// nothing promises a program, so that a developer can run a program in other orders to find code
+// that depends on that order; the same seed draws the same order. It is read when the loop first
+// looks for a ready coroutine.
 static bool order_seed_read = false;
 static bool draws_order = false;
 static uint64_t order_seed;
@@ -262,6 +262,11 @@ static void read_order_seed(void) {
   order_seed_read = true;
   char *text = lerta_os_env("LERTA_RESUME_ORDER_SEED");
   if (text == NULL) return;
+  // An empty value turns the drawing off without unsetting the variable.
+  if (*text == '\0') {
+    free(text);
+    return;
+  }
   // strtoull also takes spaces and a sign first, which no decimal number has.
   char *end = text;
   errno = 0;

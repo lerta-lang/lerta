@@ -139,7 +139,7 @@ The inline pass of Core (`compiler/core/inline.lerta`) puts the body of a method
 
 - `lerta_loop_run` runs at the end of the program's top-level code, before the top-level values are released.
   - It resumes the ready coroutines in the order they became ready, then waits once, on libuv, for what settles promises, such as a sleep's timer or a program's end.
-  - The debug runtime resumes them in an order drawn from the environment variable `LERTA_RESUME_ORDER_SEED`, a decimal number, instead, if it is set, the same for the same seed (`next_ready` in `runtime/async.c`), so that a developer can run a program in other orders, which no program may depend on, to find code that does; no check sets it.
+  - The debug runtime resumes them in an order drawn from the environment variable `LERTA_RESUME_ORDER_SEED`, a decimal number, instead, if it is set and not empty, the same for the same seed (`next_ready` in `runtime/async.c`), so that a developer can run a program in other orders, which no program may depend on, to find code that does; no check sets it.
   - It stops when no coroutine is ready and libuv has nothing left to wait for.
   - It waits on libuv only once a feature has taken libuv's loop (`lerta_loop`), as the network, a timer or the thread pool does; until then, libuv has nothing to wait for. A program without such a feature does not link libuv's loop, nor what it reaches, as `uv_run` reaches every kind of handle.
 - The runtime cannot resume a coroutine itself, as C has no way to call `llvm.coro.resume`, so the generated code passes the loop a function that does.
