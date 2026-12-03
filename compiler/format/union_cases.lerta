@@ -1,12 +1,10 @@
 # `x is A | B` for a `case` of types that gives `true` in one arm and `false` otherwise (see Union
 # cases).
 import
-  BooleanLiteral, Call, Case, Expression, Identifier, Index, Member, NilLiteral, Statement, This
+  BooleanLiteral, Call, Case, Expression, Identifier, Index, Member, Statement, This
 from '../ast'
 import depth_change from '../lexer/tokens'
-import is_value_type from '../checker/case_patterns'
 import NodeFacts from '../checker/shared'
-import inner_of, UnionType from '../types'
 import UNION_CASES from './rules'
 import statement_last from './expression_tokens'
 import whole_value from './two_way'
@@ -36,8 +34,7 @@ export union_case := (tokens: Tokens, statement: Statement, facts: NodeFacts): E
 given_by_arm := (value: Case, facts: NodeFacts) ->
   return nil if value.arms.length != 1 or not is_plain_subject(value.subject)
   arm := value.arms[0]
-  is_type := (pattern: Expression) -> pattern is not NilLiteral
-  return nil if not branches_on_types(value.subject!, facts) or not arm.patterns.all(is_type)
+  return nil unless are_types(arm.patterns, facts)
   given := given_bool(arm.body) else return nil
   otherwise_body := value.otherwise else return nil
   otherwise := given_bool(otherwise_body) else return nil
@@ -52,12 +49,10 @@ given_bool := (body: Statement[]) ->
   return nil unless body.length == 1
   (body[0] as BooleanLiteral?)?.value
 
-# Whether the patterns of a case of the subject are types, as they are where it is of a union of
-# types that are no values, which the checking tells from its type.
-export branches_on_types := (subject: Expression, facts: NodeFacts) ->
-  written := facts.types[subject] else return false
-  type := inner_of(written)
-  type is UnionType and not is_value_type(type)
+# Whether the patterns are types rather than values, as the checking recorded of each (see
+# NodeFacts.type_patterns): the subject's type at the case may be narrowed to one member of a union.
+export are_types := (patterns: Expression[], facts: NodeFacts) ->
+  patterns.all((pattern) -> pattern in facts.type_patterns)
 
 # The index after the patterns of the arm whose `when` is at `when_at`: its `then`, or the first
 # token of its body on the lines below.
