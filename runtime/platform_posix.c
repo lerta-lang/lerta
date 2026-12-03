@@ -312,7 +312,10 @@ static bool list_names(int dir, Names *names) {
     if (!listed) break;
   }
   closedir(listing);
-  if (!listed) free(names->names);
+  if (!listed) {
+    free(names->names);
+    *names = (Names){ 0, NULL };
+  }
   return listed;
 }
 
@@ -441,7 +444,6 @@ static bool remove_at(int *dir, const char *name) {
       break;
     } else {
       free(level->names.names);
-      level->names = (Names){ 0, NULL };
       removed = list_names(*dir, &level->names);
       level->next = level->names.names;
       level->left = level->names.count;
