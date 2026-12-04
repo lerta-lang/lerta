@@ -25,7 +25,7 @@ A function is declared as any name is, with `:=`: its value is a function litera
 ```lerta
 greet := (name: String, greeting = 'hello') -> "#{greeting}, #{name}"
 
-shout := (text: String, { times = 1, mark: String? }) -> (text + (mark else '!')) * times
+shout := (text: String, { mark = '!', prefix: String? }) -> (prefix else '') + text + mark
 
 struct Box
   width: Int
@@ -33,7 +33,7 @@ struct Box
 
 print greet('Ana')
 print greet('Bo', 'hi')
-print shout('hey', times: 2)
+print shout('hey', mark: '!!')
 box := Box(width: 3, height: 2)
 print box.width * box.height
 print Box(5).height
@@ -42,7 +42,7 @@ print Box(5).height
 ```output
 hello, Ana
 hi, Bo
-hey!hey!
+hey!!
 6
 1
 ```
