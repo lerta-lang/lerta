@@ -31,7 +31,7 @@ typedef struct {
   mbedtls_x509_crt certificates;
   // A server's key.
   mbedtls_pk_context key;
-  // Whether a client's certificates are the system's (see verify_by_system).
+  // Whether a client's certificates are the system's (see verify_peer).
   bool system;
 } Config;
 
@@ -48,7 +48,13 @@ typedef struct {
   // What has come from the peer and the session has not read yet, and what is to go to it.
   Bytes incoming;
   Bytes outgoing;
-  // What Mbed TLS found of the certificates of the chain above the server's (see verify_by_system).
+  // The config's, which the session's callback takes.
+  bool system;
+  // The address of a client's host, 4 or 16 bytes, or no bytes for the name of one, which Mbed TLS
+  // checks the server's certificate for itself (see verify_peer).
+  uint8_t address[16];
+  size_t address_length;
+  // What Mbed TLS found of the certificates of the chain above the server's (see verify_peer).
   uint32_t chain_flags;
 } Session;
 
@@ -206,27 +212,47 @@ static bool system_trusts(const mbedtls_x509_crt *server) {
   return trusted;
 }
 
-// A chain that the system's certificates do not root is asked of the system, as Windows keeps only
-// the roots that it has fetched (see lerta_os_trusts_chain). Mbed TLS calls this for each
-// certificate of the chain that it built, from its top down to the server's own, at depth 0, which
-// the presented chain follows. What it found above the server's certificate waits until then: where
-// no trusted root was found and the system trusts a chain of its own, as through a root that it
-// fetches, what Mbed TLS found of its chain goes, and what it found of the server's certificate
-// alone stays, as that it has expired.
-static int verify_by_system(void *context, mbedtls_x509_crt *certificate, int depth,
-                            uint32_t *flags) {
+// Whether the certificate names the session's address among its subject alternative names, as
+// RFC 9525 has an address checked, never against the common name, which Mbed TLS checks a name
+// against where there are none.
+static bool names_address(const mbedtls_x509_crt *certificate, const Session *session) {
+  for (const mbedtls_x509_sequence *name = &certificate->subject_alt_names; name != NULL;
+       name = name->next) {
+    bool is_address =
+        (name->buf.tag & MBEDTLS_ASN1_TAG_VALUE_MASK) == MBEDTLS_X509_SAN_IP_ADDRESS;
+    if (is_address && name->buf.len == session->address_length &&
+        memcmp(name->buf.p, session->address, session->address_length) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Mbed TLS calls this for each certificate of the chain that it built, from its top down to the
+// server's own, at depth 0, which the presented chain follows; what it found above the server's
+// certificate waits until then. There the server's certificate is checked for the address of the
+// host, which Mbed TLS is not given (see lerta_tls_session). And a chain that the system's
+// certificates do not root is asked of the system, as Windows keeps only the roots that it has
+// fetched (see lerta_os_trusts_chain): where no trusted root was found and the system trusts a
+// chain of its own, as through a root that it fetches, what Mbed TLS found of its chain goes, and
+// what it found of the server's certificate alone stays, as that it has expired.
+static int verify_peer(void *context, mbedtls_x509_crt *certificate, int depth, uint32_t *flags) {
   Session *session = context;
   if (depth > 0) {
     session->chain_flags |= *flags;
     *flags = 0;
     return 0;
   }
+  if (session->address_length > 0 && !names_address(certificate, session)) {
+    *flags |= MBEDTLS_X509_BADCERT_CN_MISMATCH;
+  }
   uint32_t found = *flags | session->chain_flags;
   session->chain_flags = 0;
   // Asked only where nothing else fails the server's certificate, as only then can the system's
   // answer change what the handshake does.
   bool only_untrusted = (*flags & ~(uint32_t)MBEDTLS_X509_BADCERT_NOT_TRUSTED) == 0;
-  if ((found & MBEDTLS_X509_BADCERT_NOT_TRUSTED) && only_untrusted && system_trusts(certificate)) {
+  if (session->system && (found & MBEDTLS_X509_BADCERT_NOT_TRUSTED) && only_untrusted &&
+      system_trusts(certificate)) {
     found = *flags & ~(uint32_t)MBEDTLS_X509_BADCERT_NOT_TRUSTED;
   }
   *flags = found;
@@ -234,7 +260,9 @@ static int verify_by_system(void *context, mbedtls_x509_crt *certificate, int de
 }
 
 // A client's session checks that the server's certificate names the host, which it also sends,
-// as servers that serve several names need; a server's takes an empty host.
+// as servers that serve several names need, but not an address, which RFC 6066 forbids there: Mbed
+// TLS, given no host, then checks no name, which verify_peer checks instead. A server's session
+// takes an empty host.
 int64_t lerta_tls_session(int64_t config_pointer, const LertaString *host) {
   Session *session = lerta_checked_calloc(1, sizeof(Session));
   mbedtls_ssl_init(&session->ssl);
@@ -243,12 +271,20 @@ int64_t lerta_tls_session(int64_t config_pointer, const LertaString *host) {
   }
   if (host->length > 0) {
     char *name = lerta_c_string(host);
-    int status = mbedtls_ssl_set_hostname(&session->ssl, name);
+    // Without the zone of an IPv6 address, as in `fe80::1%en0`, which no certificate names.
+    size_t zone = strcspn(name, "%");
+    char at_zone = name[zone];
+    name[zone] = '\0';
+    session->address_length = mbedtls_x509_crt_parse_cn_inet_pton(name, session->address);
+    name[zone] = at_zone;
+    bool is_address = session->address_length > 0;
+    int status = mbedtls_ssl_set_hostname(&session->ssl, is_address ? NULL : name);
     free(name);
     if (status != 0) lerta_panic("cannot set the host of a TLS session");
   }
-  if (config_of(config_pointer)->system) {
-    mbedtls_ssl_set_verify(&session->ssl, verify_by_system, session);
+  session->system = config_of(config_pointer)->system;
+  if (session->system || session->address_length > 0) {
+    mbedtls_ssl_set_verify(&session->ssl, verify_peer, session);
   }
   mbedtls_ssl_set_bio(&session->ssl, session, send_bytes, receive_bytes, NULL);
   return (int64_t)(intptr_t)session;

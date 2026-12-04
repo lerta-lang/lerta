@@ -115,7 +115,30 @@ describe 'a server and a client', ->
     assert await client.reader.read_line() else 'end' == 'NEXT'
     silent.close()
 
+# The ClientHello that a client sends to the host, as the first record that a server of TCP reads
+# of it, before it closes the connection.
+client_hello := (host: String) ->
+  listener := listen_tcp(host)
+  connecting := connect_tls(host, listener.port, trusted: LOCALHOST)
+  server := await listener.accept()
+  header := (await server.reader.read_exactly(5))!
+  hello := (await server.reader.read_exactly(header[3].to_int() * 256 + header[4].to_int()))!
+  server.close()
+  await failure(-> await connecting, listener.port)
+  hello
+
+holds := (bytes: Binary, part: String) ->
+  for at in 0..bytes.length
+    return true if bytes.occurs_at(at, part.binary)
+  false
+
 describe 'a client', ->
+  # As RFC 6066 forbids an address there, but not the name of a host.
+  test 'sends the name of the host as SNI, but not an address', ->
+    assert holds(await client_hello('localhost'), 'localhost')
+    assert not holds(await client_hello('127.0.0.1'), '127.0.0.1')
+    assert not holds(await client_hello('::1'), '::1')
+
   test "fails at the connect for a server's certificate that it does not trust", ->
     (client_failure, _) := await rejected(LOCALHOST, LOCALHOST_KEY, OTHER)
     assert client_failure == UNTRUSTED
@@ -148,6 +171,15 @@ describe 'a client', ->
     assert
       client_failure ==
         'cannot connect to 127.0.0.1:PORT by TLS: the certificate is not of the host'
+
+  test 'fails at the connect for a certificate of another host over IPv6', ->
+    listener := listen_tls('::1', certificates: OTHER, key: OTHER_KEY)
+    accepting := listener.accept()
+    { port } := listener
+    client_failure := await failure(-> await connect_tls('::1', port, trusted: OTHER), port)
+    await accepting
+    assert
+      client_failure == 'cannot connect to [::1]:PORT by TLS: the certificate is not of the host'
 
   test 'fails at the connect for a certificate that has expired', ->
     (client_failure, _) := await rejected(EXPIRED, EXPIRED_KEY, EXPIRED)
