@@ -246,6 +246,7 @@ lerta run <source> [<file>...] [-O] [--memory-checks] [--werror] [--no-trace] [-
 
 ```
 lerta test [<path>...] [--optimize off|on|both] [-O] [-j <jobs>] [--retry <count>] [-k <text>...]
+           [--timeout <seconds>]
            [--memory-checks] [--werror] [--no-trace] [--source-lines] [--eager-nan-checks]
            [--panic-on-assert] [--linker-flag <flag>...]
 ```
@@ -254,8 +255,10 @@ lerta test [<path>...] [--optimize off|on|both] [-O] [-j <jobs>] [--retry <count
 - It builds each file as [`build`](#build) does, for the host, with the options of `build` that it takes, and runs it in an empty temporary directory of its own, which it then removes, with an empty standard input. A file passes if it builds and its run exits with 0, as one that adds no test does, which may test by other means.
   - `--optimize` builds without optimization (`off`, the default), with it (`on`, which `-O` stands for), or both ways (`both`), each file then running twice.
   - The first file of each way runs alone, so that the others find its runtime in the [cache](#cache); the others then run as many at once as `-j` says, by default the number of CPUs that [`cpu_count`](std-io.md#stdprocess) gives.
-- It writes a line for each file as it ends, `ok` or `FAIL` and the time it took, followed by what its build and its run wrote, indented, such as warnings; ` (-O)` follows the path of a file built optimized. A run that writes what is not valid UTF-8 fails.
-- A file that fails runs again alone after the others, up to `--retry` times, by default once. One that passes then is written again as `flaky`, and counts as passed.
+- It writes a line for each file as it ends, `ok` or `FAIL` and the time it took, followed by what its build and its run wrote, indented, such as warnings and what a test that failed reported; ` (-O)` follows the path of a file built optimized. A run that writes what is not valid UTF-8 fails.
+- std:test tells it the start and the end of each test, as the environment variable `LERTA_TEST_EVENTS` asks, on lines of the test file's output, after the byte 0x1E and `lerta-test `, that it does not show. std:test removes it, and `LERTA_TEST_FILTER`, from its environment, so that a program that a test runs, of std:test too, runs as if alone.
+- `--timeout` fails a file whose run takes longer than the seconds, by default 60, cancelling it, and tells the test that was running; `0` sets no limit. A run that ends within a test, as by `exit 0`, which leaves its end untold and the tests after it not run, fails, its output followed by `ended in` and the name of that test. Cancelled itself, as by Ctrl-C, it writes the tests that std:test had told the start of and not the end, with the seconds each has run.
+- A file that fails runs again alone after the others, up to `--retry` times, by default once. Each run is written again, as `FAIL`, or as `flaky` once it passes, which counts as passed.
 - `-k` runs only the tests whose names, with their groups', hold the text, or one of the texts if it is given more than once. It goes to std:test as the environment variable `LERTA_TEST_FILTER`, a text a line, so that a text that holds a line end is taken as two. Without `-k`, the test files are not given that variable, even where `lerta test` is. `-O` given as the value of an option, as `-k -O`, is that value.
 - It ends with the numbers of the files passed, failed and flaky, and the time, and exits with 1 if any failed, or else with 0.
 

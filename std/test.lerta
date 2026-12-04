@@ -35,7 +35,10 @@ export describe := (name: String, body: () -> void) ->
 ## std:process, in the order they were added, each after the one before has ended. One that throws
 ## is reported on stderr, under the names of its groups and its own, and the tests after it still
 ## run; the program then exits with 1. With the environment variable LERTA_TEST_FILTER, as
-## `lerta test -k` sets, only the tests whose names hold one of its lines run.
+## `lerta test -k` sets, only the tests whose names hold one of its lines run. With
+## LERTA_TEST_EVENTS, as `lerta test` sets, each test's start and end are told on stdout, on lines
+## of their own that start with the byte 0x1E, for `lerta test` to report. The programs that the
+## tests run are given neither variable.
 export test := (name: String, body: () -> Promise) ->
   stop 'a test was added as the tests ran, which would not run it' if registry.ran
   add_first_exit_function run_tests if registry.tests.is_empty()
@@ -46,18 +49,30 @@ FILTER := env['LERTA_TEST_FILTER']?.split("\n")
 
 is_selected := (name: String) -> FILTER?.any((text) -> text in name) else true
 
+TELLS_EVENTS := env['LERTA_TEST_EVENTS'] != nil
+
+# Read, the variables are removed, so that a program that a test runs, of std:test too, runs its
+# tests as if alone.
+env.remove 'LERTA_TEST_FILTER'
+env.remove 'LERTA_TEST_EVENTS'
+
+# An event on a line of its own, a line end in a name taken as a space.
+tell := (event: String) -> print "\x1Elerta-test #{event.replace("\n", ' ')}" if TELLS_EVENTS
+
 run_tests := ->
   registry.ran = true
   for added in registry.tests
     continue unless is_selected(added.name)
     registry.running = added.name
     registry.running_failed = false
+    tell "start #{added.name}"
     try
       await added.body()
     # A cancel, as of Ctrl-C, goes on: it ends the run, rather than failing only this test.
     catch error
       registry.report_failure()
       print_trace error
+    tell registry.running_failed then 'fail' else 'pass'
   exit 1 if registry.failed
 
 ## Passes if the body throws an error of type `E`, the declared type of `expected`, with the

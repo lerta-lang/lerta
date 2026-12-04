@@ -1,7 +1,7 @@
 # `lerta test` (see docs/reference/compiler.md#test): builds each test file with this compiler, runs
-# it in an empty directory of its own, as many at once as the jobs say, and reports each as it ends;
-# a file that fails runs again alone, as many times as the retries say.
-import all from 'std:async'
+# it in an empty directory of its own, as many at once as the jobs say, and reports each file as it
+# ends; a file that fails runs again alone, as many times as the retries say.
+import all, timeout, TimeoutError from 'std:async'
 import Buffer, is_dir, list_tree, make_temp_dir, remove_tree from 'std:io'
 import executable, exit, run from 'std:process'
 import monotonic from 'std:time'
@@ -14,13 +14,15 @@ export enum Optimization
   on
   both
 
-# How the files are built, beside the optimization: the options of build that pass through.
+# How the files are built, beside the optimization: the options of build that pass through. A
+# timeout of 0 sets no limit.
 export struct TestRequest
   paths: String[]
   optimize: Optimization
   jobs: Int
   retries: Int
   filters: String[]
+  timeout: Int
   build_options: String[]
 
 # A test file, built optimized or not.
@@ -33,8 +35,17 @@ struct Outcome
   passed: Bool
   output: String
 
-# Builds and runs the test files of the paths, reports them, and exits with 1 if any failed.
+# Builds and runs the test files of the paths, reports them, and exits with 1 if any failed. A
+# cancel, as of Ctrl-C, first tells the tests that were running.
 export test_command := (request: TestRequest) ->
+  tests := Tests()
+  try
+    await test_all(request, tests)
+  catch cancelled: CancelledError
+    tests.print_running()
+    throw cancelled
+
+test_all := (request: TestRequest, tests: Tests) ->
   started := monotonic()
   cases := cases_of(request)
   failed: Case[]
@@ -43,7 +54,7 @@ export test_command := (request: TestRequest) ->
     failed.push each unless outcome.passed
   run_case := (each: Case) ->
     case_started := monotonic()
-    outcome := await test_case(each, request)
+    outcome := await test_case(each, request, tests)
     report each, outcome, elapsed_ms(case_started)
 
   # The first of each optimization runs alone, so that the others find its runtime in the cache
@@ -55,7 +66,7 @@ export test_command := (request: TestRequest) ->
   rest := [each for each in cases when each not in first_cases]
   await in_parallel(rest, request.jobs, run_case)
 
-  flaky := await retried(failed, request)
+  flaky := await retried(failed, request, tests)
   still_failed := [each for each in failed when each not in flaky]
   passed := cases.length - still_failed.length
   summary := ["#{passed} passed", "#{still_failed.length} failed"]
@@ -105,27 +116,27 @@ in_parallel := <T>(items: T[], jobs: Int, work: (T) -> Promise) ->
   await all([worker() for _ in 0..max(min(jobs, items.length), 1)])
 
 # The failed cases that pass when run again alone, within the retries.
-retried := (failed: Case[], request: TestRequest) ->
+retried := (failed: Case[], request: TestRequest, tests: Tests) ->
   flaky: Case[]
   for each in failed
     for _ in 0..request.retries
       started := monotonic()
-      outcome := await test_case(each, request)
+      outcome := await test_case(each, request, tests)
+      print_result outcome.passed then 'flaky' else 'FAIL', each, outcome, elapsed_ms(started)
       continue unless outcome.passed
-      print_result 'flaky', each, outcome, elapsed_ms(started)
       flaky.push each
       break
   flaky
 
 # Builds the case's file into a directory of its own, where it then runs.
-test_case := (each: Case, request: TestRequest) ->
+test_case := (each: Case, request: TestRequest, tests: Tests) ->
   dir := make_temp_dir()
   try
-    await built_and_run(each, request, dir)
+    await built_and_run(each, request, tests, dir)
   finally
     await remove_tree(dir)
 
-built_and_run := (each: Case, request: TestRequest, dir: String) ->
+built_and_run := (each: Case, request: TestRequest, tests: Tests, dir: String) ->
   executable_path := join(dir, 'test')
   optimize: String[] = each.optimized then ['-O'] else []
   build_args := [each.path, '-o', executable_path, optimize..., request.build_options...]
@@ -135,35 +146,121 @@ built_and_run := (each: Case, request: TestRequest, dir: String) ->
   if built.code != 0
     return Outcome(passed: false, output: shown(build_output))
   output := Buffer()
-  ran := await run(
+  take_event := (event: String) -> tests.take(each, event)
+  running := run
     executable_path
     stdin: b''
     cwd: dir
-    env: filter_env(request)
+    env: test_env(request)
     unset_env: request.filters.is_empty() then [FILTER_VARIABLE] else []
-    stdout: output
-    stderr: output
-  )
-  passed := ran.code == 0 and output.text() != nil
-  Outcome(passed, output: shown(build_output) + shown(output))
+    stdout: EventLines(output, take_event)
+    stderr: EventLines(output, take_event)
+  seconds := request.timeout
+  ran :=
+    try
+      await (seconds > 0 then timeout(running, seconds.to_float()) else running)
+    catch error: TimeoutError
+      timed_out := "timed out after #{seconds}s#{tests.end_running(each)}\n"
+      return Outcome(passed: false, output: shown(build_output) + shown(output) + timed_out)
+
+  # A test that ended the run, as by exit or a panic, told no end, and fails it.
+  unended := tests.end_running(each)
+  ended := unended.is_empty() then '' else "ended#{unended}\n"
+  passed := ran.code == 0 and output.text() != nil and unended.is_empty()
+  Outcome(passed, output: shown(build_output) + shown(output) + ended)
 
 FILTER_VARIABLE := 'LERTA_TEST_FILTER'
 
-# The filters, for std:test; without them, it runs every test, as one that this program was given
-# is not passed on either.
-filter_env := (request: TestRequest) ->
-  filters: Map<String, String>
+# What std:test is given: that it tell its events, and the filters; without them, it runs every
+# test, as one that this program was given is not passed on either.
+test_env := (request: TestRequest) ->
+  variables := { 'LERTA_TEST_EVENTS': '1' }
   unless request.filters.is_empty()
-    filters[FILTER_VARIABLE] = request.filters.join("\n")
-  filters
+    variables[FILTER_VARIABLE] = request.filters.join("\n")
+  variables
+
+# What starts the lines on which std:test tells the start and the end of each test.
+EVENT_MARK := b"\x1Elerta-test "
+
+# A Writer of what a test file writes to stdout or stderr, as it comes, that takes the lines of
+# events out, and keeps the others in the output, which the two streams share, line by line.
+class EventLines
+  args
+    output: Buffer
+    take_event: (String) -> void
+
+  # The parts of a line that has not ended yet, joined once it does, so that a long line written
+  # in many parts is not copied again for each.
+  private partial: Binary[] = []
+
+  write := (data: String | Binary) ->
+    bytes := data is String then data.binary else data
+    var start = 0
+    while true
+      newline := bytes.index_of(b"\n", start) else break
+      @partial.push bytes[start..=newline]
+      await @take_line(@partial.join())
+      @partial.clear()
+      start = newline + 1
+    @partial.push bytes[start..] if start < bytes.length
+
+  end := -> await @take_line(@partial.join())
+
+  # An event may follow what the test wrote without a line end, which it is then given.
+  take_line := (line: Binary) ->
+    mark := line.index_of(EVENT_MARK)
+    event := mark then line.text(mark + EVENT_MARK.length, content_end(line))
+    if not event or not is_event(event)
+      await @output.write(line)
+      return
+    if mark! > 0
+      await @output.write(line[..mark!] + b"\n")
+    @take_event event
+
+is_event := (text: String) -> text in ['pass', 'fail'] or text.starts_with('start ')
+
+# Where the line's content ends, before its line end, if it has one.
+content_end := (line: Binary) ->
+  return line.length unless line.ends_with(b"\n")
+  line.ends_with(b"\r\n") then line.length - 2 else line.length - 1
+
+# A test that runs, and when it started.
+struct RunningTest
+  name: String
+  started: Float
+
+# The tests that the cases run, which they tell as they start and end.
+class Tests
+  running := Map<String, RunningTest>()
+
+  # An event of std:test: `start <name>`, `pass` or `fail`.
+  take := (each: Case, event: String) ->
+    if name := event.without_prefix('start ')
+      @running[label_of(each)] = { name, started: monotonic() }
+      return
+    @running.remove label_of(each)
+
+  # ` in <name>` of the case's test that runs, if one does, which then runs no more.
+  end_running := (each: Case) ->
+    test := @running[label_of(each)] else return ''
+    @running.remove label_of(each)
+    " in #{test.name}"
+
+  print_running := ->
+    return if @running.is_empty()
+    print "\nrunning:"
+    for (label, test) in @running
+      seconds := (monotonic() - test.started).to_fixed(1)
+      print "      #{label} > #{test.name}  #{seconds}s"
 
 # What a build or a run wrote, which fails the run where it is not text.
 shown := (output: Buffer) -> output.text() else "what it wrote is not valid UTF-8\n"
 
 print_result := (status: String, each: Case, outcome: Outcome, ms: Int) ->
-  label := each.optimized then "#{each.path} (-O)" else each.path
-  print "#{status.pad_end(6)}#{label}  #{ms}ms"
+  print "#{status.pad_end(6)}#{label_of(each)}  #{ms}ms"
   for line in outcome.output.split("\n")
     print "      #{line}" unless line.is_empty()
+
+label_of := (each: Case) -> each.optimized then "#{each.path} (-O)" else each.path
 
 elapsed_ms := (started: Float) -> ((monotonic() - started) * 1000.0).to_int()!
