@@ -359,6 +359,7 @@ These throw a `ValueError`:
 - `s.binary` gives the bytes of a `String`, its UTF-8, without copying them.
 - `b.text(start = 0, end = b.length)` gives those bytes as a `String` if they are valid UTF-8, or nil. It throws an `IndexError` if they are out of range. `b.text()` gives the whole `Binary` without copying it.
   - `b.text()!` or `b.text() else throw ...` takes a `String` where the bytes must be UTF-8.
+- `b.lossy_text()` gives the bytes as a `String`, each part that is not valid UTF-8 replaced by U+FFFD, as the Unicode standard recommends: the longest start of a sequence that UTF-8 allows, or else one byte. So `b"a\xFFb\xE2\x82"` gives `'a\u{FFFD}b\u{FFFD}'`. It copies nothing where `b.text()` would give the text.
 - `bytes.to_binary()` copies the items of a `Byte[]` into a new `Binary`.
 
 ### Indexing

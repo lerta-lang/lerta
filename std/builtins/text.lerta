@@ -349,6 +349,50 @@ extend Binary
         @[start..end]
     lerta_binary_text(bytes)
 
+  ## The bytes as text, each part that is not valid UTF-8 replaced by U+FFFD.
+  lossy_text := ->
+    return text if text := @text()
+    parts: Binary[]
+    var start = 0
+    var i = 0
+    while i < @length
+      length := sequence_length(@[i])
+      matched := matched_length(@, i, length)
+      if length > 0 and matched == length
+        i += length
+        continue
+      parts.push @[start..i]
+      parts.push REPLACEMENT
+      i += max(matched, 1)
+      start = i
+    parts.push @[start..]
+    parts.join().text()!
+
+# U+FFFD, the replacement character.
+REPLACEMENT := b"\xEF\xBF\xBD"
+
+# How many bytes from `i`, up to the `length` of the sequence that its byte leads, are as UTF-8
+# allows; fewer than `length` is the longest start of a sequence, which U+FFFD replaces whole, as
+# the Unicode standard recommends.
+matched_length := (bytes: Binary, i: Int, length: Int) ->
+  return 0 if length == 0
+  var matched = 1
+  while matched < length and i + matched < bytes.length
+    break unless continues(bytes[i], matched, bytes[i + matched])
+    matched += 1
+  matched
+
+# Whether the byte may be the `k`th of a sequence that `lead` leads: its second byte is limited so
+# as to leave out overlong forms, surrogates and code points past U+10FFFF.
+continues := (lead: Byte, k: Int, byte: Byte) ->
+  return is_continuation(byte) if k > 1
+  case
+    when lead == 0xE0 then byte in 0xA0..=0xBF
+    when lead == 0xED then byte in 0x80..=0x9F
+    when lead == 0xF0 then byte in 0x90..=0xBF
+    when lead == 0xF4 then byte in 0x80..=0x8F
+    else is_continuation(byte)
+
 # The place of the first `byte` in `bytes` at `from` or after it, or nil.
 byte_index := (bytes: Binary, byte: Byte, from: Int) ->
   for i in from..bytes.length

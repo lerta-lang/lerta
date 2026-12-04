@@ -50,34 +50,13 @@ program_check := (
   )
 
 invalid_argument_check := ->
-  posix_check('a built program rejects command-line arguments that are not UTF-8', ->
-    source := "#{root_dir}/examples/wc.lerta"
-    built := await build_program('invalid-argument', source)
+  posix_check('a built program reads what is not UTF-8 in command-line arguments as U+FFFD', ->
+    built :=
+      await build_program('invalid-argument', "#{root_dir}/tests/process/lib/print_args.lerta")
     return built.errors unless built.errors.is_empty()
     ran :=
-      await run_command('sh', ['-c', "\"$0\" \"$(printf '\\377')\"", built.executable], built.dir)
-    exit_only :=
-      await build_program('invalid-argument-exit-only', "#{root_dir}/tests/io/lib/exit_only.lerta")
-    return exit_only.errors unless exit_only.errors.is_empty()
-    exit_only_ran := await run_command(
-      'sh'
-      ['-c', "\"$0\" \"$(printf '\\377')\"", exit_only.executable]
-      exit_only.dir
-    )
-    [
-      expect_status(1, ran.status)...
-      compare_text(
-        'stderr'
-        "a command-line argument is not valid UTF-8\n"
-        first_line(ran.stderr_text())
-      )...
-      expect_status(1, exit_only_ran.status)...
-      compare_text(
-        'stderr'
-        "a command-line argument is not valid UTF-8\n"
-        first_line(exit_only_ran.stderr_text())
-      )...
-    ]
+      await run_command('sh', ['-c', "\"$0\" \"a$(printf '\\377')b\"", built.executable], built.dir)
+    [expect_status(0, ran.status)..., compare_output('stdout', b"a\u{FFFD}b\n", ran.stdout)...]
   )
 
 decode_argument_bytes_check := ->

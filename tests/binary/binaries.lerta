@@ -260,3 +260,28 @@ describe 'the text of a Binary', ->
     assert text_of(tail) == 'abcdefghxyzé'
     tail[11] = 0xFF
     assert text_of(tail) == nil
+
+describe 'the lossy text of a Binary', ->
+  lossy_text_of := (bytes: Byte[]) -> bytes.to_binary().lossy_text()
+
+  test 'is the text where the bytes are valid UTF-8', ->
+    assert b"caf\xC3\xA9".lossy_text() == 'café'
+    assert b''.lossy_text().is_empty()
+
+  # The longest start of a sequence that UTF-8 allows is one part, as is each byte that starts none.
+  test 'replaces each part that is not valid UTF-8 by U+FFFD', ->
+    assert lossy_text_of([b'a', 0xFF, b'b']) == "a\u{FFFD}b"
+    assert lossy_text_of([b'a', 0xE2, 0x82]) == "a\u{FFFD}"
+    assert lossy_text_of([0xE2, 0x82, b'x', 0x80, 0x80]) == "\u{FFFD}x\u{FFFD}\u{FFFD}"
+    assert lossy_text_of([0xF0, 0x9F, 0x98]) == "\u{FFFD}"
+    assert lossy_text_of([0xFF, b'a']) == "\u{FFFD}a"
+    assert lossy_text_of([b'a', 0xC3]) == "a\u{FFFD}"
+    assert lossy_text_of([0xF5, 0x80]) == "\u{FFFD}\u{FFFD}"
+    assert lossy_text_of([0xC1, 0xBF]) == "\u{FFFD}\u{FFFD}"
+
+  test 'replaces overlong forms, surrogates and code points past U+10FFFF byte by byte', ->
+    assert lossy_text_of([0xC0, 0xAF]) == "\u{FFFD}\u{FFFD}"
+    assert lossy_text_of([0xE0, 0x80, 0xAF]) == "\u{FFFD}\u{FFFD}\u{FFFD}"
+    assert lossy_text_of([0xED, 0xA0, 0x80]) == "\u{FFFD}\u{FFFD}\u{FFFD}"
+    assert lossy_text_of([0xF4, 0x90, 0x80, 0x80]) == "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}"
+    assert lossy_text_of([0xF4, 0x8F, 0xBF, 0xBF, b'!']) == "\u{10FFFF}!"

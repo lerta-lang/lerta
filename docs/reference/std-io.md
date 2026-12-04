@@ -230,8 +230,8 @@ A struct, exported, of a `writer` and a `reader`, a `Reader` that reads what the
 
 | Name | |
 |---|---|
-| `argv: String[]` | The command-line arguments, without the program name, read when the module runs. A program that imports `std:process` throws at its start if an argument is not valid UTF-8. |
-| `program: String` | The last name of the path that the program was started by, as a usage message names the program: `tool` for `/usr/bin/tool`, and on Windows, where `\` separates names too, without `.exe`. Empty if the program was started without one. It throws at the start as `argv` does if not valid UTF-8. |
+| `argv: String[]` | The command-line arguments, without the program name, read when the module runs, each part that is not valid UTF-8 read as U+FFFD (see [conversions](types.md#conversions)). |
+| `program: String` | The last name of the path that the program was started by, as a usage message names the program: `tool` for `/usr/bin/tool`, and on Windows, where `\` separates names too, without `.exe`. Empty if the program was started without one. Read as `argv` is, where not valid UTF-8. |
 | `executable(): String` | The absolute path of the program's executable file, as the system tells it: what the program runs to run itself again, as `run(executable(), 'worker')`. Throws an `IOError`, `cannot read the path of the program`, if the system does not tell it, or if it is not valid UTF-8. |
 | `exit(code: Int): never` | Runs the functions of `at_exit` that have not run yet, writes out the buffer of `stdout` and `stderr` and ends the program with the exit code, from 0 to 255; another code throws a `ValueError`. A failed write to `stdout` turns 0 into 1 (see [stdout and stderr](#stdout-and-stderr)). |
 | `at_exit(f: () -> Promise)` | Adds a function that the program awaits as it ends (below). |
