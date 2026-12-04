@@ -66,11 +66,15 @@ void lerta_os_arguments(int *argc, char ***argv) {
   *argv = arguments;
 }
 
+// A write to a blocking pipe may succeed with nothing written, as on Windows 11 under load: it is
+// tried again after a short wait rather than in a spin. Only a failed write fails, as one to a pipe
+// whose reader has closed it.
 static bool write_all(HANDLE handle, const uint8_t *bytes, int64_t length) {
   while (length > 0) {
     DWORD chunk = (DWORD)lerta_io_chunk(length);
     DWORD written;
-    if (!WriteFile(handle, bytes, chunk, &written, NULL) || written == 0) return false;
+    if (!WriteFile(handle, bytes, chunk, &written, NULL)) return false;
+    if (written == 0) Sleep(1);
     bytes += written;
     length -= written;
   }

@@ -108,6 +108,7 @@
   - libuv reads the environment variables that `run` passes on as WTF-8, so that one that is not valid UTF-16 reaches the child as it was.
 - **Standard streams.**
   - stdout and stderr are written with `WriteFile`, so no newline becomes CRLF.
+  - A write that succeeds with nothing written, as one to a pipe may under load, is tried again after a short wait; only a failed write fails.
   - To a console, they are written as UTF-16 with `WriteConsoleW`, which shows them whatever the console's code page.
   - stdin is read from a console as UTF-16 with `ReadConsoleW` and given as UTF-8; a line that begins with Ctrl-Z ends it, as `ReadFile` ends it.
   - Neither console path is tested: the tests under Wine write and read through pipes.
