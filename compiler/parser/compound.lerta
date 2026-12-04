@@ -1,9 +1,12 @@
 # Compound expressions, made of other expressions or of blocks: arrays, maps and anonymous structs,
 # function literals, and `case`; comprehensions are in comprehension.lerta.
 import
-  ArrayLiteral, Case, CaseArm, Catch, Comprehension, copy_identifier, Expression, FunctionLiteral,
-  is_spread, MapEntry, MapLiteral, NamedValue, Parameter, Pass, Position, RecordLiteral,
-  spread_of_value, Statement, Try, TupleLiteral
+  ArrayLiteral, ArrayTypeName, BooleanLiteral, Case, CaseArm, Catch, Coalesce, Comprehension,
+  copy_identifier, Declaration, Expression, FloatLiteral, FunctionLiteral, FunctionTypeName,
+  Identifier, IntegerLiteral, is_spread, MapEntry, MapLiteral, Member, NamedParameter, NamedType,
+  NamedValue, Parameter, Pass, Position, RecordLiteral, RecordTypeField, RecordTypeName,
+  spread_of_value, Statement, StringLiteral, Try, TupleLiteral, TupleTypeName, TypeName,
+  UnionTypeName
 from '../ast'
 import CLOSING_BRACKETS, OPENING_BRACKETS, TokenKind from '../lexer/tokens'
 import at_block from './block_literal'
@@ -46,12 +49,35 @@ looks_like_parameters := (tokens: TokenStream, offset: Int) ->
   # `(x = 1)` is no expression, as an assignment is a statement.
   return true if second == IDENTIFIER and third in [':', '=']
 
-  # Nor is `({ x }: P` or `((a, b): T`, a typed parameter taken apart.
+  # Nor is `({ x = 1 }`, named parameters, or `({ x }: P` or `((a, b): T`, a typed parameter taken
+  # apart.
+  return true if named_parameters_at(tokens, offset, ['='])
   names_close := names_closing_offset(tokens, offset)
   return true if names_close and tokens.peek_at(names_close + 1).kind == ':'
 
   close := tokens.closing_offset('(', ')', (kind) -> kind != EOF) else return false
-  tokens.peek_at(close + 1).kind == '->'
+  after := tokens.peek_at(close + 1).kind
+  return true if after == '->'
+
+  # `({ x: T? }): R ->`, whose `{ x: T? }` alone could be an anonymous struct, as the key of
+  # `{ ({ x: y }): -> 1 }`, but for the `?` that ends the type, which a value cannot end with.
+  after == ':' and
+    named_parameters_at(tokens, offset, [':']) and
+    first_type_optional(tokens, offset)
+
+# Whether the type of the first of the named parameters `offset` tokens ahead ends with `?`.
+first_type_optional := (tokens: TokenStream, offset: Int) ->
+  var at = offset + 1
+  at += 1 until tokens.peek_at(at).kind == ':'
+  var depth = 0
+  var kind = tokens.peek_at(at).kind
+  ends := -> depth < 0 or (depth == 0 and kind in [',', NEWLINE]) or kind == EOF
+  until ends()
+    at += 1
+    kind = tokens.peek_at(at).kind
+    depth += 1 if kind in OPENING_BRACKETS or kind == '<'
+    depth -= 1 if kind in CLOSING_BRACKETS or kind == '>'
+  kind != EOF and tokens.peek_at(at - 1).kind == '?'
 
 # `(a: Int, b: Int): Int -> body`; the parameters and the return type may be omitted, and so may
 # the parameters' types, `(a, b) -> body`, where a function type is expected. Type parameters,
@@ -66,6 +92,9 @@ export parse_function_literal := (tokens: TokenStream, weak = false) ->
   # A default is computed before the body runs (see generate_default_entry), so it cannot wait.
   parsed_params := tokens.in_function(parse_params)
   params := [parsed.parameter for parsed in parsed_params.body]
+  named_at := params.find_index(Parameter.is_named)
+  if named_at != nil and named_at != params.length - 1
+    tokens.fail params[named_at].name.position, 'the named parameters must be the last'
   parts := [part for parsed in parsed_params.body for part in parsed.parts]
   tokens.fail at, "'await' cannot be in a default" if at := parsed_params.marks.await_at
 
@@ -102,6 +131,7 @@ struct ParsedParameter
 # `name[: Type][ = default]`, or `name: Type...`; or `{ a, b }[: Type]` or `(a, b)[: Type]`, which
 # takes the argument apart as a destructuring declaration does.
 parse_parameter := (tokens: TokenStream): ParsedParameter ->
+  return parse_named_parameters(tokens) if at_named_parameters(tokens)
   return parse_destructured_parameter(tokens) if at_destructuring_names(tokens)
   name := parse_identifier(tokens)
   type := parse_type_annotation(tokens)
@@ -122,6 +152,91 @@ parse_destructured_parameter := (tokens: TokenStream) ->
   holder := destructured_holder(destructuring, position)
   parameter := Parameter(type, name: holder, default: nil, parts: destructuring.names)
   ParsedParameter(parameter, parts: take_apart_held(destructuring, holder, false))
+
+# `{ a = 1, b: T? }`, a name with a type or a default after `{`, unlike `{ a, b }`.
+# The names may start on the line after the `{`.
+at_named_parameters := (tokens: TokenStream) -> named_parameters_at(tokens, 0, [':', '='])
+
+# Whether named parameters start `offset` tokens ahead, the first name followed by one of `after`.
+named_parameters_at := (tokens: TokenStream, offset: Int, after: TokenKind[]) ->
+  return false unless tokens.peek_at(offset).kind == '{'
+  var name = offset + 1
+  name += 1 while tokens.peek_at(name).kind in [NEWLINE, INDENT]
+  tokens.peek_at(name).kind == IDENTIFIER and tokens.peek_at(name + 1).kind in after
+
+# `{ a = 1, b: T? }`, the named parameters: a parameter of the anonymous struct
+# `{ a: Int?, b: T? }`, whose fields a call gives as named arguments or leaves out, and which the
+# body starts by taking apart, each into its default where it is nil.
+parse_named_parameters := (tokens: TokenStream) ->
+  position := tokens.next().position()
+  named := tokens.parse_list('}', -> parse_named_parameter(tokens))
+  seen: Set<String>
+  for each in named
+    { name } := each.name
+    unless seen.add(name)
+      tokens.fail each.name.position, "the named parameter '#{name}' is declared twice"
+  fields := [
+    for each in named
+      RecordTypeField(name: each.name, type: optional_field_type(tokens, each))
+  ]
+  type := RecordTypeName(fields, position)
+  holder := destructured_holder({ names: [], of_tuple: false }, position)
+  parameter := Parameter(type, named, name: holder, default: nil)
+  parts := [
+    for each in named
+      take_apart_named(each, holder)
+  ]
+  ParsedParameter(parameter, parts)
+
+# `name := holder.name`, or `name := holder.name else default`.
+take_apart_named := (named: NamedParameter, holder: Identifier): Statement ->
+  { name } := named
+  { position } := name
+  field := Member(position, object: copy_identifier(holder), name: copy_identifier(name))
+  default :=
+    named.default else return Declaration(name, position, mutable: false, type: nil, value: field)
+  value := Coalesce(position, value: field, fallback: default)
+  Declaration(name, value, position, mutable: false, type: nil)
+
+# `name = default`, `name: T = default` or `name: T?`, which a call may leave out.
+parse_named_parameter := (tokens: TokenStream) ->
+  name := parse_identifier(tokens)
+  type := parse_type_annotation(tokens)
+  default := tokens.accept('=') then parse_expression(tokens)
+  tokens.fail name.position, "a named parameter cannot be named '_'" if name.name == '_'
+  optional := type?.optional else false
+  if default == nil and not optional
+    tokens.fail name.position, "a named parameter has a default or an optional type: '#{name.name}'"
+  if default != nil and optional
+    tokens.fail
+      name.position
+      "a named parameter of an optional type defaults to nil: '#{name.name}'"
+  NamedParameter(name, type, default)
+
+# The type of the field that holds the named parameter: its own made optional, as a call that
+# leaves it out gives nil. Where it is left out, it is that of the default, which must then be a
+# literal that gives it, as for another parameter.
+optional_field_type := (tokens: TokenStream, named: NamedParameter): TypeName ->
+  type := named.type else return literal_type(tokens, named)
+  case type
+    when NamedType then NamedType(type..., optional: true)
+    when UnionTypeName then UnionTypeName(type..., optional: true)
+    when FunctionTypeName then FunctionTypeName(type..., optional: true)
+    when RecordTypeName then RecordTypeName(type..., optional: true)
+    when TupleTypeName then TupleTypeName(type..., optional: true)
+    when ArrayTypeName then ArrayTypeName(type..., optional: true)
+
+# The optional type of the named parameter's default, which a literal gives.
+literal_type := (tokens: TokenStream, named: NamedParameter) ->
+  { position } := named.name
+  name :=
+    case named.default
+      when IntegerLiteral then 'Int'
+      when FloatLiteral then 'Float'
+      when StringLiteral then 'String'
+      when BooleanLiteral then 'Bool'
+      else tokens.fail(position, "write the type of the named parameter '#{named.name.name}'")
+  NamedType(name, position, args: [], optional: true)
 
 # `[a, b, c]`; `[]` is empty. A first element followed by `for` makes a comprehension. An element
 # `xs...` gives the items of `xs` in its place.

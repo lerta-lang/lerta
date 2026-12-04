@@ -25,12 +25,15 @@ A function is declared as any name is, with `:=`: its value is a function litera
 ```lerta
 greet := (name: String, greeting = 'hello') -> "#{greeting}, #{name}"
 
+shout := (text: String, { times = 1, mark: String? }) -> (text + (mark else '!')) * times
+
 struct Box
   width: Int
   height := 1
 
 print greet('Ana')
 print greet('Bo', 'hi')
+print shout('hey', times: 2)
 box := Box(width: 3, height: 2)
 print box.width * box.height
 print Box(5).height
@@ -39,11 +42,12 @@ print Box(5).height
 ```output
 hello, Ana
 hi, Bo
+hey!hey!
 6
 1
 ```
 
-A parameter may have a default. A function's own arguments are positional. A struct is constructed with named arguments, and the members that have a value of their own may be left out. If only one member must be given, its value may be written alone, as in `Box(5)` (see [structs](structs.md)).
+A parameter may have a default. A function's own arguments are positional, but for the named parameters in `{}`, last, which a call names in any order or leaves out: one left out is its default, or nil without one (see [named parameters](../reference/functions.md#named-parameters)). A struct is constructed with named arguments, and the members that have a value of their own may be left out. If only one member must be given, its value may be written alone, as in `Box(5)` (see [structs](structs.md)).
 
 ## Function values
 

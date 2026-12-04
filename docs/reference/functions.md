@@ -41,13 +41,30 @@ A parameter of a top-level function or a method may have a default, `name: Type 
   - `total([1, 2])` takes 0 as an `Int`;
   - `total(['a'], '')` gives its own zero;
   - `total(['a'])` is an error at the call, `expected String, got Int (in the defaults of total<String>)`.
-- A default belongs to the declaration, not to the function's type: a function used as a value takes every argument.
+- A default belongs to the declaration, not to the function's type: a function used as a value takes every argument. A [named parameter](#named-parameters)'s does not.
 - A function literal elsewhere cannot have defaults so far.
 - For a class's or struct's constructor arguments, see [members](objects.md#members).
 
+### Named parameters
+
+The last parameters may be named, written in `{}`: `fetch := (url: String, { method = 'GET', body: Binary? }) -> ...`. A call gives them as named arguments, in any order, or leaves any of them out: `fetch(url)`, `fetch(url, body: data, method: 'POST')`.
+
+- Each has a default, `name = value` or `name: Type = value`, or an optional type, `name: Type?`.
+- One left out is given nil. Inside the function, one with a default is the default where it is nil, of `Type` alone; one without is nil.
+  - So a nil given is the same as leaving it out: `fetch(url, method: nil)` uses `'GET'`.
+  - So one of an optional type has no default other than nil: `a named parameter of an optional type defaults to nil`.
+- They are a parameter of an anonymous struct of optional fields, `{ method: String?, body: Binary? }` (see [anonymous structs](types.md#as-arguments)), which is the function's type: `(String, { method: String?, body: Binary? }) -> Response`.
+  - A call through a function value or an interface gives them, or leaves them out, as a direct call does.
+  - Two functions whose defaults differ are of one type.
+  - Why: the default belongs to the function, which computes it, so the type tells only what a call may give.
+- A default is computed in the function, as its body starts, at each call that leaves its parameter out, in order. It sees what the body sees before it: the names of the module, `@` in a method, the other parameters, and the named parameters before it.
+- The type may be left out when the default is an `Int`, `Float`, `String` or `Bool` literal, as for a [default](#defaults).
+- They come last, in one `{}`, after a [variadic parameter](#variadic-parameters) too. The other parameters have no defaults so far.
+- A named parameter cannot be named `_`, nor be of a type parameter of a generic function or method so far, as for a [last struct parameter](#a-last-struct-parameter).
+
 ### Variadic parameters
 
-The last parameter of a top-level function or a method may be variadic, `rest: Type...`, or the one before a [last struct parameter](#a-last-struct-parameter). It takes the arguments after the others, none or more, as a `Type[]`: `sum(1, 2, 3)` calls `sum := (first: Int, rest: Int...) -> ...` with `[2, 3]` as `rest`.
+The last parameter of a top-level function or a method may be variadic, `rest: Type...`, or the one before a [last struct parameter](#a-last-struct-parameter) or the [named parameters](#named-parameters). It takes the arguments after the others, none or more, as a `Type[]`: `sum(1, 2, 3)` calls `sum := (first: Int, rest: Int...) -> ...` with `[2, 3]` as `rest`.
 
 - Among those arguments, a spread `xs...` gives the items of `xs`, anything a `for` goes through, as in an [array literal](collections.md#array), which they make.
 - The array is new, so the function changing it changes nothing of the caller's.

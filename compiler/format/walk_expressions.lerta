@@ -2,9 +2,9 @@
 import
   ArrayLiteral, Await, BinaryOperation, Binding, BooleanLiteral, Call, Case, Cast, Coalesce,
   Comprehension, Conditional, Expression, FloatLiteral, FunctionLiteral, Identifier, If, Index,
-  IntegerLiteral, Interpolation, IsTest, Jump, MapLiteral, Member, NamedValue, NilLiteral,
-  Parameter, Range, RecordLiteral, Return, Statement, StringLiteral, This, Throw, Try, TupleLiteral,
-  TupleTypeName, TypeName, UnaryOperation, Unwrap, Yield
+  IntegerLiteral, Interpolation, IsTest, Jump, MapLiteral, Member, NamedParameter, NamedValue,
+  NilLiteral, Parameter, Range, RecordLiteral, Return, Statement, StringLiteral, This, Throw, Try,
+  TupleLiteral, TupleTypeName, TypeName, UnaryOperation, Unwrap, Yield
 from '../ast'
 import TokenKind from '../lexer/tokens'
 import add_result_calls from './typed'
@@ -555,7 +555,7 @@ extend Walker
       items := ListItems
         count: params.length
         walk: (i, gap) -> @parameter(params[i], gap)
-        simple: (i) -> params[i].default == nil
+        simple: (i) -> params[i].default == nil and not params[i].is_named()
       @bracketed '(', open_before, ')', NONE, items
       arrow_before = ONE
     if type := node.return_type
@@ -583,6 +583,7 @@ extend Walker
     @take ')', NONE for _ in 0..groups
 
   parameter := (node: Parameter, before: CodeGap) ->
+    return @named_parameters(node.named, before) if node.is_named()
     if @at_kind(IDENTIFIER)
       @take IDENTIFIER, before
     else
@@ -591,6 +592,22 @@ extend Walker
       @take ':', NONE
       @type type, ONE
     @take '...', NONE if node.variadic
+    if default := node.default
+      @take '=', ONE
+      @expression default, ONE
+
+  named_parameters := (named: NamedParameter[], before: CodeGap) ->
+    items := ListItems
+      count: named.length
+      walk: (i, gap) -> @named_parameter(named[i], gap)
+      simple: (i) -> named[i].default == nil
+    @bracketed '{', before, '}', INSIDE, items
+
+  named_parameter := (node: NamedParameter, before: CodeGap) ->
+    @take IDENTIFIER, before
+    if type := node.type
+      @take ':', NONE
+      @type type, ONE
     if default := node.default
       @take '=', ONE
       @expression default, ONE

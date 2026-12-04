@@ -81,9 +81,12 @@ export parameter_types := (
 export is_struct_type := (type: Type?) -> type is ObjectType and type.is_struct
 
 # Whether the last parameter is of a struct type as declared, not through a type parameter that an
-# instance binds to a struct, so that every instance of a generic function agrees.
+# instance binds to a struct, so that every instance of a generic function agrees, or the named
+# parameters, of an anonymous struct.
 ends_with_struct := (resolver: Resolver, literal: FunctionLiteral, types: Type[]) ->
-  written := literal.params.last()?.type else return false
+  last := literal.params.last() else return false
+  return true if last.is_named()
+  written := last.type else return false
   is_type_parameter := written is NamedType and written.name in resolver.type_parameters
   not is_type_parameter and is_struct_type(types.last())
 
@@ -115,7 +118,11 @@ reject_struct_default := (program: ProgramWide, literal: FunctionLiteral, last_i
     message := 'a last parameter of a struct type has no default; ' +
       'a call that leaves it out constructs it'
     fail program, value.position, message
-  message := 'a function with a last parameter of a struct type has no defaults so far'
+  message :=
+    if literal.params.last()!.is_named()
+      'the other parameters of a function with named parameters have no defaults so far'
+    else
+      'a function with a last parameter of a struct type has no defaults so far'
   fail program, value.position, message
 
 # The type of a default that is a literal of one type alone.
