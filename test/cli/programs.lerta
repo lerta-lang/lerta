@@ -93,20 +93,13 @@ decode_argument_bytes_check := ->
     ]
 
 invalid_environment_check := ->
-  posix_check('a built program rejects an environment value that is not UTF-8', ->
+  posix_check('a built program reads what is not UTF-8 in an environment value as U+FFFD', ->
     source := "#{root_dir}/tests/process/lib/print_env.lerta"
     built := await build_program('invalid-environment', source)
     return built.errors unless built.errors.is_empty()
     script := "LERTA_TEST_VALUE=\"$(printf '\\377')\" \"$0\""
     ran := await run_command('sh', ['-c', script, built.executable], built.dir)
-    [
-      expect_status(1, ran.status)...
-      compare_text(
-        'stderr'
-        "the environment variable LERTA_TEST_VALUE is not valid UTF-8\n"
-        first_line(ran.stderr_text())
-      )...
-    ]
+    [expect_status(0, ran.status)..., compare_output('stdout', b"\xEF\xBF\xBD\n", ran.stdout)...]
   )
 
 closed_stdout_check := ->

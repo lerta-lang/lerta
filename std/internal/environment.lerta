@@ -1,0 +1,28 @@
+# This program's environment variables, which std:process exports as `env`, and which std reads
+# rather than the system's: a program changes them there alone, as the system's cannot be changed
+# while threads of the runtime may read them.
+import platform from './platform'
+
+extern lerta_environ: (Binary[]) -> void
+
+# Each NAME=VALUE that the system gives. Windows names some of its own variables with a leading `=`,
+# as `=C:`, and compares names in any case, so its names are upper-cased, as `PATH` for `Path`,
+# that one spelling finds each.
+read_env := ->
+  entries: Binary[]
+  lerta_environ entries
+  variables: Map<String, String>
+  for entry in entries
+    end := entry.index_of(b'=', 1) else continue
+    name := entry[..end].lossy_text()
+    key := platform == 'windows' then upper_case(name) else name
+
+    # The first of a name given twice, as getenv reads it.
+    unless key in variables
+      variables[key] = entry[(end + 1)..].lossy_text()
+  variables
+
+# By the simple case mappings, one character to one, as Windows compares names.
+upper_case := (name: String) -> (char.to_upper() for char in name).join()
+
+export env := read_env()

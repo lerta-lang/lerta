@@ -16,7 +16,7 @@ describe 'platform', -> test('is windows', -> assert(platform == 'windows'))
 describe 'program', ->
   # print_program of tests/bin, found on PATH, is copied to start it by other paths.
   test 'is the last name of the path that starts it, by \ or /, without .exe in any case', ->
-    found := env('PATH')!.split(';').find((each) -> is_file("#{each}\\print_program.exe"))!
+    found := env['PATH']!.split(';').find((each) -> is_file("#{each}\\print_program.exe"))!
     dir := new_dir()
     make_dir "#{dir}\\sub"
     await write_file("#{dir}\\sub\\Tool.EXE", await read_file("#{found}\\print_program.exe"))
@@ -42,6 +42,18 @@ describe 'run', ->
   test 'replaces an inherited variable by one set in another case', ->
     chain := ['LERTA_CASE=old', 'with_env', 'Lerta_Case=new', 'cmd', '/c', 'set', 'LERTA_CASE']
     assert await printed_by('with_env', chain...) == "Lerta_Case=new\r\n"
+
+  test 'upper-cases the names of env, which print_place reads', ->
+    chain := ['Lerta_Case=a value', 'print_place', 'LERTA_CASE']
+    assert await printed_by('with_env', chain...) == "LERTA_CASE=a value\n"
+
+  test 'gives a variable of env set in another case once, with its last value', ->
+    env['LERTA_CASE'] = 'old'
+    env['Lerta_Case'] = 'new'
+    printed := await printed_by('cmd', '/c', 'set', 'LERTA_CASE')
+    env.remove 'LERTA_CASE'
+    env.remove 'Lerta_Case'
+    assert printed == "Lerta_Case=new\r\n"
 
   test 'refuses a variable set and removed in other cases', ->
     await assert_rejects(

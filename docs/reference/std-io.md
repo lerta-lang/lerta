@@ -240,13 +240,19 @@ A struct, exported, of a `writer` and a `reader`, a `Reader` that reads what the
 | `Output` | An enum of where `run` sends a program's output or errors besides a `Writer` or a `Pipe`: `DISCARD` and `STDOUT` (see [RunOptions](#runoptions)). |
 | `Exit` | A struct of how a program ended (below). |
 | `cwd(): String` | The absolute path of the current directory, which relative paths start from. Throws `cannot read the current directory` on failure, or if its path is not valid UTF-8. |
-| `env(name: String): String?` | The value of an environment variable, or nil if it is not set, including for a name that holds `=` or a NUL byte. Throws a `ValueError`, `the environment variable <name> is not valid UTF-8`, if the value is not. |
+| `env: Map<String, String>` | The environment variables, by name, which `run` gives the programs that it runs: `env['HOME']`, `env['LANG'] = 'C'`, `env.remove 'LANG'` (below). |
 | `Platform` | `enum Platform`: `'macos'`, `'linux'` and `'windows'`, the systems that a program may be built for. |
 | `platform: Platform` | The system the program is built for, which the compiler writes in the code: a member of `enum Platform`, `'macos'`, `'linux'` or `'windows'`. |
 | `optimized: Bool` | Whether the program is built optimized, as by `-O`, which the compiler writes in the code. |
 | `cpu_count: Int` | The number of CPUs that the program may run on when the module runs, at least 1. |
 | `process_id: Int` | The ID of the program's process. |
 | `is_running(id: Int): Bool` | Whether a process with the ID is running, including one that the program may not signal. An ID of 0 or below, or beyond those the system gives, is not. |
+
+### env
+
+- `env` is read as the program starts, from the variables that it was given. A part of a name or a value that is not valid UTF-8 is read as U+FFFD (see [conversions](types.md#conversions)).
+- A program changes it as any map, which changes what std reads, as `run`, and not the system's variables, which the runtime and the system's libraries go on reading, as for `TZ` or the resolving of host names. Why: they cannot be changed safely while threads of the runtime may read them.
+- On Windows, which takes a name in any case, its names are upper-cased, by the simple case mappings, as `PATH` for `Path`, so that one spelling finds each; a name set in another case is given to a program once, with the value of the one added last.
 
 ### at_exit
 
@@ -268,7 +274,7 @@ print 'working'
 
 - **Finding the program.** It is found on `PATH` on every platform, unless the command holds a directory.
   - On Windows, `<command>.exe` is tried before `<command>` on `PATH`; with a directory, the name as it is, after it with `.com` and then `.exe` added.
-  - On POSIX systems, the `PATH` is the one that the program is given, as `env` may change it; on Windows, this program's.
+  - On POSIX systems, the `PATH` is the one that the program is given, as `env` and its `env` option may change it; on Windows, the one that this program was given, which neither changes.
 - It runs in the [event loop](functions.md#functions-that-await): programs run at the same time.
 - The options are named arguments (see [functions](functions.md)).
 - `stdout` is flushed first, so that output keeps its order.
@@ -293,8 +299,8 @@ Each option may be left out.
 | `stdin: Binary \| Reader \| Pipe?` | What the program reads as its standard input, through a pipe that is closed after it: the bytes, or what a `Reader` of [std:io](#stdio) gives until its end, or a `Pipe` of std:io. Else this program's standard input, which the two share. |
 | `stdout: Output \| Writer \| Pipe?`, `stderr: Output \| Writer \| Pipe?` | Where the program's standard output or error goes: `DISCARD`, dropped; for `stderr` alone, `STDOUT`, where the output goes; a `Writer` that it is written to as it comes, such as a [Buffer](#buffer) that keeps it; or a `Pipe` of std:io. Else it is shared with this program. |
 | `cwd: String?` | The directory the program runs in; else this program's. |
-| `env: Map<String, String>` | Variables set for the program, besides this program's, replacing those of the same names. |
-| `unset_env: String[]` | This program's variables that the program is not given. |
+| `env: Map<String, String>` | Variables set for the program, besides those of `env`, replacing those of the same names. |
+| `unset_env: String[]` | The variables of `env` that the program is not given. |
 | `kill_after = 5.0` | The seconds that a cancel waits for the program to end before it kills it. |
 | `socket: Listener \| Socket?` | A TCP socket of [std:net](std-net.md#stdnet) that the program is given, as `inherit_socket` of std:net takes it, through a pipe of its own; this program keeps it too. Not one of TLS, whose session it cannot be given. |
 

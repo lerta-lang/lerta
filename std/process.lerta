@@ -6,6 +6,7 @@ import Listener, Socket from 'std:net'
 import
   close_handle, Handle, INHERITED_SOCKET, is_closed_handle, pointer_of, reader_of, write_handle
 from './internal/handle'
+import env from './internal/environment'
 import add_exit_function, run_exit_functions_now from './internal/exit_functions'
 import platform from './internal/platform'
 
@@ -26,8 +27,6 @@ extern lerta_executable: () -> Binary?
 # Windows compares the names of variables without case.
 extern lerta_same_env_name as same_env_name: (Binary, Binary) -> Bool
 
-extern lerta_environ: (Binary[]) -> void
-extern lerta_env: (String) -> Binary?
 extern lerta_cpu_count: () -> Int
 extern lerta_current_dir: () -> Binary?
 
@@ -93,11 +92,7 @@ export run := (command: String, args: String..., options: RunOptions) ->
   if socket and is_closed_handle(socket.handle)
     throw IOError("cannot give a closed socket to #{command}")
 
-  # The variable that tells a program that it is given a socket, which this one's own does not
-  # tell the programs it runs.
-  marked := socket != nil or lerta_env(INHERITED_SOCKET) != nil
-  changes_env := not env.is_empty() or not unset_env.is_empty() or marked
-  program_env := changes_env then env_with(env, unset_env, socket != nil)
+  program_env := env_with(env, unset_env, socket != nil)
   input := input_of(options.stdin, command)
   output := output_of(options.stdout, 'standard output', command)
   errors := output_of(options.stderr, 'standard error', command)
@@ -322,26 +317,22 @@ ended := <T>(copy: Promise<T>) ->
   catch _: CancelledError
     return
 
-# This program's variables, as NAME=VALUE, but those that `set` names, which it gives, or that
-# `unset` names.
+# The variables of `env`, as NAME=VALUE, but those that `set` names, which it gives, or that `unset`
+# names. The variable that tells a program that it is given a socket is given only with one, as
+# this program's own tells the programs it runs nothing. On Windows, a name that `env` holds in
+# two cases, as `Path` set beside `PATH`, gives the value of the one added last.
 env_with := (set: Map<String, String>, unset: String[], inherits: Bool) ->
-  entries: Binary[]
-  lerta_environ entries
   changed := [name.binary for name in [set.keys()..., unset..., INHERITED_SOCKET]]
-  is_changed := (name: Binary) -> changed.any((each) -> same_env_name(each, name))
-  env := [
-    for entry in entries when not is_changed(env_name(entry))
-      entry
-  ]
-  env.push b"#{name}=#{value}" for (name, value) in set
-  env.push b"#{INHERITED_SOCKET}=1" if inherits
-  env
-
-# The name of a variable's NAME=VALUE, up to its first `=`. Windows names some of its own variables
-# with a leading `=`, which no name given to run holds, so they are kept, as they should be.
-env_name := (entry: Binary) ->
-  end := entry.index_of(b'=') else entry.length
-  entry[..end]
+  is_changed := (name: String) -> changed.any((each) -> same_env_name(each, name.binary))
+  names := env.keys().to_array()
+  named_later := (i: Int) ->
+    names[(i + 1)..].any((each) -> same_env_name(each.binary, names[i].binary))
+  variables: Binary[]
+  for (name, value) at i in env
+    variables.push b"#{name}=#{value}" if not is_changed(name) and not named_later(i)
+  variables.push b"#{name}=#{value}" for (name, value) in set
+  variables.push b"#{INHERITED_SOCKET}=1" if inherits
+  variables
 
 check_options := (options: RunOptions) ->
   throw ValueError('stdout cannot be Output.STDOUT') if is_output(options.stdout, STDOUT)
@@ -361,12 +352,7 @@ check_options := (options: RunOptions) ->
   if set_names.any((each) -> same_env_name(each.binary, INHERITED_SOCKET.binary))
     throw ValueError("the environment variable #{INHERITED_SOCKET} is set by `socket` alone")
 
-## The value of the environment variable of the name, or nil.
-# No variable's name holds `=`, which the system would take as the end of the name, nor a NUL byte.
-export env := (name: String) ->
-  return nil if '=' in name or holds_nul(name)
-  value := lerta_env(name) else return nil
-  value.text() else throw ValueError("the environment variable #{name} is not valid UTF-8")
+export env from './internal/environment'
 
 export Platform, platform from './internal/platform'
 

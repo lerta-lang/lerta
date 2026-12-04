@@ -25,20 +25,45 @@ failed_exiting := (argument: String) ->
 NEVER_SETTLED := 'a function of at_exit awaits a promise that is never settled'
 
 describe 'env', ->
-  test 'gives a variable that is set', -> assert env('PATH') != nil
+  test 'gives a variable that is set', -> assert env['PATH'] != nil
 
   test 'is nil for a variable that is not set, and for a name that is none', ->
-    assert env('LERTA_TEST_SURELY_UNSET') == nil
-    assert env("PA\0TH") == nil
-    assert env('') == nil
-    assert env('PATH=') == nil
+    assert env['LERTA_TEST_SURELY_UNSET'] == nil
+    assert env["PA\0TH"] == nil
+    assert env[''] == nil
+    assert env['PATH='] == nil
 
-  # Longer than the first buffer that the runtime reads one into.
   test 'gives a long value whole', ->
     value := 'v'.repeat(1000)
     printed := Buffer()
     await run('print_place', 'LERTA_TEST_LONG', env: { 'LERTA_TEST_LONG': value }, stdout: printed)
     assert printed.text() == "LERTA_TEST_LONG=#{value}\n"
+
+  test 'gives the programs that run runs a variable set or removed in it', ->
+    env['LERTA_TEST_SET'] = 'a value'
+    set := Buffer()
+    await run('print_place', 'LERTA_TEST_SET', stdout: set)
+    env.remove 'LERTA_TEST_SET'
+    removed := Buffer()
+    await run('print_place', 'LERTA_TEST_SET', stdout: removed)
+    assert set.text() == "LERTA_TEST_SET=a value\n"
+    assert removed.text() == "LERTA_TEST_SET=unset\n"
+
+  test 'gives way to the env and unset_env of run', ->
+    env['LERTA_TEST_SET'] = 'from env'
+    env['LERTA_TEST_REMOVED'] = 'from env'
+    printed := Buffer()
+    await run(
+      'print_place'
+      'LERTA_TEST_SET'
+      'LERTA_TEST_REMOVED'
+      env: { 'LERTA_TEST_SET': 'from run' }
+      unset_env: ['LERTA_TEST_REMOVED']
+      stdout: printed
+    )
+    env.remove 'LERTA_TEST_SET'
+    env.remove 'LERTA_TEST_REMOVED'
+    assert printed.text() == "LERTA_TEST_SET=from run\nLERTA_TEST_REMOVED=unset\n"
 
 describe 'executable', ->
   test 'is absolute', -> assert is_absolute(executable())
