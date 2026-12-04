@@ -10,7 +10,9 @@
 # - what is borrowed keeps its value: a variable that cannot change meanwhile, a field that keeps
 #   its value as long as its object lives, or an item of an array that code takes no item out of;
 # - a narrowed read of a variable that other code may assign is where no other code may have run
-#   since the code saw it (see narrowed_reads).
+#   since the code saw it (see narrowed_reads);
+# - a narrowed read of a field is through a path that keeps its value from a variable that cannot
+#   change.
 import BuiltinMethod from '../checker/builtins'
 import is_assigned_field from '../checker/fields'
 import MethodSource, UnionMethod from '../checker/methods'
@@ -22,7 +24,7 @@ import
   MethodCallee, Read, Return, SequenceSource, Statement, Try, ValueCallee, Var
 from './core'
 import narrowing_problem from './narrowed_reads'
-import keeps_value, plain_field from './ownership'
+import fixed_field, keeps_value, plain_field from './ownership'
 import reads_in_statement from './reads'
 import blocks_of, children_of, each_block, statement_blocks, statement_children from './walk'
 import ArrayType, format_type, ObjectType, Type, UnionType from '../types'
@@ -118,7 +120,9 @@ class Verifier
         for entry in itab.entries
           @pops (entry.target as Method?)?.source, itab.type, 'an interface value'
       when Read then @read(expression)
-      when Field then @field_borrowed(expression) if expression.borrowed
+      when Field
+        @field_borrowed expression if expression.borrowed
+        @narrowed_path expression if expression.type != expression.declared
       when Item
         @taken_not expression.object.type, 'an item read borrowed' if expression.borrowed
       # A return outside every try ends the function, as no finally block reads after it.
@@ -165,6 +169,19 @@ class Verifier
   field_borrowed := (field: Field) ->
     return if plain_field(@program, field)
     @fail "a read of the field '#{field.name}' is borrowed, but it is weak or boxed"
+
+  # A narrowed read of a field, whose path keeps its value from a variable that cannot change, so
+  # that no code may change what the code saw of it. A var field that no assignment changes keeps
+  # its value too, though the checker narrows through none.
+  narrowed_path := (field: Field) ->
+    return if @path_keeps(field)
+    @fail "a read of the field '#{field.name}' is narrowed, but its path may change"
+
+  path_keeps := (path: Expr): Bool ->
+    case path
+      when Read then not path.variable.mutable and not path.variable.weak
+      when Field then fixed_field(@program, path) and @path_keeps(path.object)
+      else false
 
   call := (call: Call) ->
     object := call.arguments.first() else return

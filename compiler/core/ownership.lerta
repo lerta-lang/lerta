@@ -18,7 +18,7 @@ from './core'
 import
   blocks_of, children_of, present, source_parts, statement_blocks, statement_children
 from './walk'
-import ArrayType, format_type, ObjectType from '../types'
+import ArrayType, format_type, ObjectType, RecordType from '../types'
 
 # Whether the builtin method takes its object over, as an Iter's do; the others read it.
 export takes_object := (member: BuiltinMember) -> member in [ITER_HAS_NEXT, ITER_NEXT]
@@ -241,16 +241,28 @@ keeps_variable := (variable: Var, assigned: Var[]?) ->
 # keeps its value as long as its object lives: a const, or a var that no assignment changes.
 export keeps_value := (program: ProgramWide, field: Field) ->
   info := plain_field(program, field) else return false
-  object_type := field.object.type as ObjectType!
-  not info.mutable or not is_assigned_field(program, object_type, field.name)
+  unchanged(program, field, info)
+
+# Whether the read is of a field that keeps its value as long as its object lives: one of a record,
+# or one of a class or a struct that is not weak, and a const or a var that no assignment changes.
+export fixed_field := (program: ProgramWide, field: Field) ->
+  return true if field.object.type is RecordType
+  info := field_info(program, field) else return false
+  not info.weak and unchanged(program, field, info)
 
 # The field of a class or a struct that the read reads as it is held: not weak, nor narrowed to a
 # member of a union in a box, which the read takes out.
 export plain_field := (program: ProgramWide, field: Field): FieldInfo? ->
-  object_type := field.object.type as ObjectType else return nil
-  info := info_of(program, object_type).fields.find((each) -> each.name.name == field.name)!
+  info := field_info(program, field) else return nil
   return nil if info.weak or is_boxed_narrowing(program, field.declared, field.type)
   info
+
+unchanged := (program: ProgramWide, field: Field, info: FieldInfo) ->
+  not info.mutable or not is_assigned_field(program, field.object.type as ObjectType!, field.name)
+
+field_info := (program: ProgramWide, field: Field): FieldInfo? ->
+  object_type := field.object.type as ObjectType else return nil
+  info_of(program, object_type).fields.find((each) -> each.name.name == field.name)!
 
 # The variables that the expressions assign anywhere in them.
 assigned_in := (expressions: Expr[]) ->
