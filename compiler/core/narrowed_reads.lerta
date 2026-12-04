@@ -1,0 +1,228 @@
+# The narrowed reads of variables that other code may assign (see verify_core). A read of a
+# variable as a type narrower than its own, which codegen reads as that type unchecked, must be
+# where, on every path to it, the code saw the variable, read or assigned it, with no code since
+# that may let other code assign it:
+# - a top-level var, whose reads only the top-level code narrows, as no function assigns it, may be
+#   assigned while a function suspends, as the top-level code may run meanwhile;
+# - a shared var, which the function that declares it shares with its closures, may be assigned
+#   while the code suspends, and in a call where a closure assigns it or the function that declares
+#   it yields, which a call may resume.
+import
+  Assign, Await, Block, Call, Do, Expr, FailedCast, For, If, Inlined, IterSource, Jump, Let, Read,
+  Return, Statement, Throw, Try, Unreachable, Var, While, Yield
+from './core'
+import children_of, source_parts, statement_children from './walk'
+
+# Why a narrowed read of the block, the top-level code or not, may read a value of another type, if
+# it may.
+export narrowing_problem := (block: Block, top_level: Bool) ->
+  o := Narrowings(top_level)
+  o.block block
+  o.problem
+
+# What holds where the code is, of the variables that other code may assign: those that it saw on
+# every path there, and those of them that other code may have assigned since on some path; or that
+# no path gets there.
+class State
+  args
+    seen: Set<Var>
+    interrupted: Set<Var>
+    ended := false
+
+  copy := -> State(seen: Set(@seen), interrupted: Set(@interrupted), ended: @ended)
+
+  # Whether the state holds of fewer variables, or of none, which the code reaches on no path.
+  same := (other: State) ->
+    sizes :=
+      @seen.count() == other.seen.count() and @interrupted.count() == other.interrupted.count()
+    @ended == other.ended and sizes
+
+# What holds after either of the paths.
+merge := (a: State, b: State) ->
+  return b.copy() if a.ended
+  return a.copy() if b.ended
+  State(seen: a.seen & b.seen, interrupted: a.interrupted | b.interrupted)
+
+ended := -> State(seen: Set(), interrupted: Set(), ended: true)
+
+# Goes through the code as it runs, with what holds where it is, keeping what holds where each loop
+# that it is in jumps, each fused function's body that it is in returns, and anywhere in each try's
+# body that it is in, where its handlers may start.
+class Narrowings
+  args
+    top_level: Bool
+  var state = State(seen: Set(), interrupted: Set())
+  var problem: String?
+  jumped: State[] = []
+  var returned: State[] = []
+
+  # The loop's bodies of the fused functions whose bodies are around the code (see consumed).
+  var consumers: Block[] = []
+  tried: State[] = []
+
+  # Whether each interruption so far suspends the code, rather than calls.
+  interruptions: Bool[] = []
+
+  block := (block: Block): void ->
+    @statement statement for statement in block.statements
+    @expression value if value := block.value
+
+  statement := (statement: Statement) ->
+    case statement
+      # The condition runs before each round.
+      when While
+        @looping ->
+          @expression statement.condition
+          @block statement.body
+          @block step if step := statement.step
+      # The source runs once, and an Iter's `next` is called before each round.
+      when For
+        @expression part for part in source_parts(statement.source)
+        @looping ->
+          @interrupt false if statement.source is IterSource
+          @block statement.body
+      else
+        @expression child for child in statement_children(statement)
+        case statement
+          when Let then @see(statement.variable, nil)
+          when Assign
+            target := statement.target as Read?
+            @see target.variable, nil if target
+          else pass
+
+  expression := (expression: Expr): void ->
+    case expression
+      when If
+        @expression expression.condition
+        entry := @state.copy()
+        @block expression.then_block
+        after_then := @state
+        @state = entry
+        @block expression.else_block
+        @state = merge(after_then, @state)
+      when Do then @block(expression.block)
+      when Try then @catching(expression)
+      when Inlined then @inlined(expression)
+      else
+        @expression child for child in children_of(expression)
+        @after expression
+
+  # What the expression does once what it is made of has run.
+  after := (expression: Expr) ->
+    case expression
+      when Read
+        narrowed := expression.type != expression.variable.type
+        @see expression.variable, narrowed then expression
+      when Call then @interrupt(false)
+      when Await then @interrupt(true)
+      when Yield
+        @interrupt true
+        @consumed consumer if consumer := @consumers.last()
+      when Jump
+        @jumped[@jumped.length - 1] = merge(@jumped.last()!, @state)
+        @state = ended()
+      when Return
+        if returned := @returned.last()
+          @returned[@returned.length - 1] = merge(returned, @state)
+        @state = ended()
+      when Throw, Unreachable, FailedCast then @state = ended()
+      else pass
+
+  # A handler may start anywhere in the body, and the finally block after the body or a handler.
+  catching := (node: Try) ->
+    entry := @state.copy()
+    @tried.push entry.copy()
+    @block node.body
+    anywhere := @tried.pop()
+    var after = @state
+    for handler in node.catches
+      @state = anywhere.copy()
+      @block handler.body
+      after = merge(after, @state)
+    if finally_block := node.finally_block
+      @state = merge(after, anywhere)
+      before := @interruptions.length
+      @block finally_block
+
+      # A jump or a return in the body or a handler goes on after the finally block, which may let
+      # other code run on its way.
+      for suspends in @interruptions[before..]
+        for each at i in @jumped
+          @jumped[i] = interrupted(each, suspends, @top_level)
+        for each at i in @returned
+          @returned[i] = interrupted(each, suspends, @top_level)
+    else
+      @state = after
+
+  # A fused function's returns go on after it.
+  inlined := (node: Inlined) ->
+    @block node.arguments
+    @returned.push ended()
+    consumer := node.consumer
+    @consumers.push consumer.body if consumer
+    @block node.body
+    @consumers.pop() if consumer
+    @state = merge(@state, @returned.pop())
+
+  # A fused function's yield runs the loop's body, the consumer's, in place, in the code around the
+  # fused function, whose `continue` goes on after the yield and whose `break` after the function.
+  # It is a yield of the fused function's still, which may do anything, as one that suspends lets
+  # other code do.
+  consumed := (consumer: Block) ->
+    (consumers, returned) := (@consumers, @returned)
+    @consumers = consumers.all_but_last()
+    @returned = returned.all_but_last()
+    @jumped.push ended()
+    @block consumer
+    jumps := @jumped.pop()
+    @consumers = consumers
+    @returned = returned
+    @returned[@returned.length - 1] = merge(@returned.last()!, jumps)
+    @state = merge(@state, jumps)
+
+  # Runs the rounds of a loop from what holds before the first or after any other, until that holds
+  # of no fewer variables; the loop ends before a round or where it jumps.
+  looping := (round: () -> void) ->
+    entry := @state.copy()
+    var start = entry
+    while true
+      @jumped.push ended()
+      @state = start.copy()
+      round()
+      after := merge(@state, @jumped.pop())
+      next := merge(entry, after)
+      if next.same(start)
+        @state = merge(start, after)
+        return
+      start = next
+
+  see := (variable: Var, narrowed: Read?) ->
+    return if @state.ended or not assigned_elsewhere(variable)
+    { name } := variable
+    if narrowed
+      unless variable in @state.seen
+        @fail "a read of '#{name}' is narrowed where the code has not seen it"
+      if variable in @state.interrupted
+        @fail "a read of '#{name}' is narrowed where other code may have assigned it"
+    @state.seen.add variable
+    @state.interrupted.remove variable
+
+  interrupt := (suspends: Bool) ->
+    @interruptions.push suspends
+    @state = interrupted(@state, suspends, @top_level)
+    for each at i in @tried
+      @tried[i] = merge(each, @state)
+
+  fail := (problem: String) -> @problem = @problem else problem
+
+# Whether code other than the function's may assign the variable: a var that closures share, or a
+# top-level var.
+assigned_elsewhere := (variable: Var) ->
+  variable.shared or (variable.mutable and variable.global != nil)
+
+# What holds after other code may run, while the code suspends or in a call.
+interrupted := (state: State, suspends: Bool, top_level: Bool) ->
+  after := state.copy()
+  for variable in state.seen
+    after.interrupted.add variable if variable.assigned_in_calls or (suspends and not top_level)
+  after

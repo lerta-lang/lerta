@@ -8,7 +8,9 @@
 # - a closure on the stack is only called, as nothing may hold it after its call;
 # - a read moved out of its variable is where nothing reads the variable after it;
 # - what is borrowed keeps its value: a variable that cannot change meanwhile, a field that keeps
-#   its value as long as its object lives, or an item of an array that code takes no item out of.
+#   its value as long as its object lives, or an item of an array that code takes no item out of;
+# - a narrowed read of a variable that other code may assign is where no other code may have run
+#   since the code saw it (see narrowed_reads).
 import BuiltinMethod from '../checker/builtins'
 import is_assigned_field from '../checker/fields'
 import MethodSource, UnionMethod from '../checker/methods'
@@ -19,15 +21,20 @@ import
   Assign, Block, BuiltinCallee, Call, Closure, Convert, Discard, Expr, Field, For, Item, Let,
   MethodCallee, Read, Return, SequenceSource, Statement, Try, ValueCallee, Var
 from './core'
+import narrowing_problem from './narrowed_reads'
 import keeps_value, plain_field from './ownership'
 import reads_in_statement from './reads'
 import blocks_of, children_of, each_block, statement_blocks, statement_children from './walk'
 import ArrayType, format_type, ObjectType, Type, UnionType from '../types'
 
-# Fails where the block, the body of the function of the name or the top-level code, breaks a fact;
-# one whose code `suspends`, as it yields or awaits, borrows nothing for longer than an expression.
-export verify_core := (program: ProgramWide, name: String, block: Block, suspends: Bool) ->
+# Fails where the block, the body of the function of the name or the `top_level` code, breaks a
+# fact; one whose code `suspends`, as it yields or awaits, borrows nothing for longer than an
+# expression.
+export verify_core := (
+  program: ProgramWide, name: String, block: Block, suspends: Bool, top_level: Bool
+) ->
   o := Verifier(program, name, suspends)
+  o.fail problem if problem := narrowing_problem(block, top_level)
   each_block block, (each) ->
     for let in lets_of(each)
       o.declared.add let.variable
