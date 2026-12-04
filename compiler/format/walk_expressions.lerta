@@ -2,9 +2,10 @@
 import
   ArrayLiteral, Await, BinaryOperation, Binding, BooleanLiteral, Call, Case, Cast, Coalesce,
   Comprehension, Conditional, Expression, FloatLiteral, FunctionLiteral, Identifier, If, Index,
-  IntegerLiteral, Interpolation, IsTest, Jump, MapLiteral, Member, NamedParameter, NamedValue,
-  NilLiteral, Parameter, Range, RecordLiteral, Return, Statement, StringLiteral, This, Throw, Try,
-  TupleLiteral, TupleTypeName, TypeName, UnaryOperation, Unwrap, Yield
+  IntegerLiteral, Interpolation, IsTest, Jump, MapEntry, MapItem, MapLiteral, Member,
+  NamedParameter, NamedValue, NilLiteral, Parameter, Range, RecordLiteral, Return, Statement,
+  StringLiteral, This, Throw, Try, TupleLiteral, TupleTypeName, TypeName, UnaryOperation, Unwrap,
+  value_of, Yield
 from '../ast'
 import TokenKind from '../lexer/tokens'
 import add_result_calls from './typed'
@@ -503,19 +504,28 @@ extend Walker
     @take_spelled 'reversed', ONE if node.reversed
 
   map := (node: MapLiteral, before: CodeGap) ->
-    { entries } := node
+    map_items := node.items
 
     # A value in a block goes on the next line where it does not fit on its own, as after `=`.
     in_block := is_written_in_block(node)
 
     walk := (i: Int, gap: CodeGap) ->
-      @expression entries[i].key, gap
-      @value @take(':', NONE), entries[i].value, in_block
+      item := map_items[i]
+      if item is MapEntry
+        @expression item.key, gap
+        @value @take(':', NONE), item.value, in_block
+      else
+        @element item, gap
+    is_simple_item := (item: MapItem) ->
+      if item is MapEntry
+        is_simple(item.key) and is_simple(item.value)
+      else
+        is_simple(item)
     items := ListItems
       walk
-      count: entries.length
-      simple: (i) -> is_simple(entries[i].key) and is_simple(entries[i].value)
-      function_last: [entry.value for entry in entries].last() is FunctionLiteral
+      count: map_items.length
+      simple: (i) -> is_simple_item(map_items[i])
+      function_last: map_items.last() is MapEntry and value_of(map_items.last()!) is FunctionLiteral
     @literal node, '{', before, '}', INSIDE, items
 
   record := (node: RecordLiteral, before: CodeGap) ->

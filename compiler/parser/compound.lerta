@@ -3,8 +3,8 @@
 import
   ArrayLiteral, ArrayTypeName, BooleanLiteral, Case, CaseArm, Catch, Coalesce, Comprehension,
   copy_identifier, Declaration, Expression, FloatLiteral, FunctionLiteral, FunctionTypeName,
-  Identifier, IntegerLiteral, is_spread, MapEntry, MapLiteral, Member, NamedParameter, NamedType,
-  NamedValue, Parameter, Pass, Position, RecordLiteral, RecordTypeField, RecordTypeName,
+  Identifier, IntegerLiteral, is_spread, MapEntry, MapItem, MapLiteral, Member, NamedParameter,
+  NamedType, NamedValue, Parameter, Pass, Position, RecordLiteral, RecordTypeField, RecordTypeName,
   spread_of_value, Statement, StringLiteral, Try, TupleLiteral, TupleTypeName, TypeName,
   UnionTypeName
 from '../ast'
@@ -287,22 +287,40 @@ export parse_map_literal := (tokens: TokenStream, position: Position) ->
   tokens.inside(-> parse_map_contents(tokens, position))
 
 # `{}` is an anonymous struct of no fields, which the checker takes for the empty map where a map is
-# expected.
+# expected. Spreads with entries, or more than one, make a map; one with fields, or alone, an
+# anonymous struct, which the checker takes for a map where its spread is none.
 parse_map_contents := (tokens: TokenStream, position: Position): Expression ->
-  if at_record_field(tokens) or item_ends_with_spread(tokens) or tokens.peek().kind == '}'
+  if at_record_field(tokens) or tokens.peek().kind == '}'
     return parse_record_literal(tokens, position)
-  entries := tokens.parse_list_rest<MapEntry>('}', -> parse_map_entry(tokens), [])
-  MapLiteral(entries, position)
+  items := tokens.parse_list_rest<BraceItem>('}', -> parse_brace_item(tokens), [])
+  fields := [item for item in items when item is NamedValue]
+  entries := [item for item in items when item is MapEntry]
+  if field := fields.first()
+    if entry := entries.first()
+      reject_mixed tokens, field, entry
+    return record_of(tokens, [item for item in items when item is RecordItem], position)
+  if entries.is_empty() and items.length == 1
+    return record_of(tokens, [item for item in items when item is RecordItem], position)
+  MapLiteral(position, items: [item for item in items when item is MapItem])
 
-parse_map_entry := (tokens: TokenStream) ->
-  if at_record_field(tokens)
-    token := tokens.peek()
-    name := token.text
-    message := "a map's keys are values: for the value of '#{name}', write (#{name})"
-    tokens.fail token.position(), message
+type BraceItem = NamedValue | MapEntry | Comprehension
+
+parse_brace_item := (tokens: TokenStream): BraceItem ->
+  if item_ends_with_spread(tokens)
+    return parse_element(tokens) as Comprehension else tokens.fail_expecting(tokens.peek(), "'}'")
+  return parse_record_field(tokens) if at_record_field(tokens)
   key := parse_expression(tokens)
   tokens.expect ':'
   MapEntry(key, value: parse_expression(tokens))
+
+# A field among the entries of a map, or an entry among the fields of an anonymous struct, as the
+# one first written makes it.
+reject_mixed := (tokens: TokenStream, field: NamedValue, entry: MapEntry) ->
+  { name } := field
+  if entry.key.position < name.position
+    message := "a map's keys are values: for the value of '#{name.name}', write (#{name.name})"
+    tokens.fail name.position, message
+  tokens.fail entry.key.position, 'an anonymous struct and a map cannot be mixed'
 
 # A name followed by `:`, `,`, `}` or the end of its line starts a field of an anonymous struct; a
 # map's keys are other expressions.

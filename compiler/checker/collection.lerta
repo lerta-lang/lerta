@@ -1,7 +1,8 @@
 # Types arrays, maps and sets: their literals, `Map()`, `Set()`, and indexing (of a Binary too).
 import
-  ArrayLiteral, Call, Expression, Identifier, Index, is_spread, MapLiteral, Member, NamedType,
-  NilLiteral, Position, Range, RecordLiteral, Throw, TupleLiteral
+  ArrayLiteral, Call, Comprehension, entries_of, Expression, has_spreads, Identifier, Index,
+  is_spread, MapEntry, MapItem, MapLiteral, Member, NamedType, NilLiteral, Position, Range,
+  RecordLiteral, Throw, TupleLiteral
 from '../ast'
 import fail from './diagnostics'
 import is_equatable, is_hashable from './equality'
@@ -11,13 +12,14 @@ import reject_steps, type_of_iterated from './loop'
 import float_first, is_contextual from './literals'
 import lookup, record_reference from './name'
 import CollectionMaker from './references'
+import iterable_item_of from './satisfaction'
 import Body, ProgramWide from './shared'
 import field_type, info_of, part_types from './object_types'
 import names_type_or_import, resolve from './type_names'
 import
   ArrayType, byte_type, format_type, inner_of_expected, int_type, InterfaceType, is_kind,
-  is_one_of_kinds, is_set, IterType, MapType, ObjectType, optional_type, OptionalType, set_of,
-  TupleType, Type, type_key
+  is_one_of_kinds, is_set, iterable_item, IterType, MapType, RecordType, ObjectType, optional_type,
+  OptionalType, set_of, TupleType, Type, type_key
 from '../types'
 
 # The type of the values of a container, such as 'an Iter', which `at` gives: any type with
@@ -108,24 +110,27 @@ export keep_constructions := (body: Body, items: Expression[]): void ->
       when TupleLiteral then keep_constructions(body, item.items)
       when RecordLiteral then keep_constructions(body, [field.value for field in item.fields])
       when MapLiteral
-        keep_constructions body, [entry.key for entry in item.entries]
-        keep_constructions body, [entry.value for entry in item.entries]
+        keep_constructions body, [entry.key for entry in entries_of(item)]
+        keep_constructions body, [entry.value for entry in entries_of(item)]
       else pass
 
 # The key and the value types come from the expected type if there is one; otherwise each from an
 # anchor among the keys and among the values, as an array's element type does.
 export type_of_map := (body: Body, map: MapLiteral, expected: Type?) ->
+  if has_spreads(map)
+    return type_of_spread_map(body, map, expected)
+  entries := entries_of(map)
   if type := expected_map(expected)
-    for entry in map.entries
+    for entry in entries
       expect_type body, entry.key, type.key
       expect_type body, entry.value, type.value
     return type
-  keys := [entry.key for entry in map.entries]
-  values := [entry.value for entry in map.entries]
+  keys := [entry.key for entry in entries]
+  values := [entry.value for entry in entries]
   key := anchor_of(keys)!
   value := anchor_of(values)!
   type := map_type_of_anchors(body, key, value)
-  for entry in map.entries
+  for entry in entries
     if entry.key != key
       expect_type body, entry.key, type.key
     if entry.value != value
@@ -133,6 +138,42 @@ export type_of_map := (body: Body, map: MapLiteral, expected: Type?) ->
   keep_constructions body, keys
   keep_constructions body, values
   type
+
+# A map literal with spreads is the call `Map([...])` of its items, an entry as a (key, value)
+# tuple, a spread as it is, which gives the last of a key in the place of its first, as a literal
+# does (see NodeFacts.replacements).
+export type_of_spread_map := (body: Body, map: MapLiteral, expected: Type?) ->
+  { position } := map
+  for item in map.items
+    if item is Comprehension
+      check_spread_entries body, map, item
+  elements := [element_of(item) for item in map.items]
+  callee := Identifier(position, name: 'Map')
+  array := ArrayLiteral(position, elements)
+  call := Call(callee, position, args: [array], named_args: [], type_args: [], makes_builtin: true)
+  body.facts.replacements[map] = call
+  type_of(body, call, expected)
+
+# An entry as a (key, value) tuple, or a spread as it is.
+element_of := (item: MapItem): Expression ->
+  return item unless item is MapEntry
+  TupleLiteral(position: item.key.position, items: [item.key, item.value])
+
+# Spreads alone, more than one, make a map, which the parser cannot tell from the spreads of an
+# anonymous struct written twice, so that the error is that of such spreads where they are of one.
+check_spread_entries := (body: Body, map: MapLiteral, spread: Comprehension) ->
+  { iterable } := spread
+  at := iterable.position
+  type := type_of(body, iterable)
+  if type is RecordType and entries_of(map).is_empty() and map.items.length > 1
+    fail
+      body.program
+      (map.items[1] as Comprehension!).position
+      'a spread comes first in an anonymous struct, once'
+  item := iterable_item(type) else iterable_item_of(body, type, at) else type
+  return if item is TupleType and item.items.length == 2
+  message := "a spread in a map literal gives (key, value) tuples, not #{format_type(item)}"
+  fail body.program, at, message
 
 expected_map := (expected: Type?) ->
   map := inner_of_expected(expected) as MapType else return nil

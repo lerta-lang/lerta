@@ -131,10 +131,22 @@ export struct MapEntry
   key: Expression
   value: Expression
 
+# An entry of a map literal, or a spread of entries, `m...`, as (key, value) tuples.
+export type MapItem = MapEntry | Comprehension
+
+# A literal whose spreads the checker has replaced with a call of `Map` (see
+# NodeFacts.replacements), so that what reads it after holds entries alone (see entries_of).
 export class MapLiteral
   args
-    entries: MapEntry[]
+    items: MapItem[]
     var position: Position
+
+export entries_of := (map: MapLiteral) -> [item for item in map.items when item is MapEntry]
+
+export has_spreads := (map: MapLiteral) -> map.items.any((item) -> item is Comprehension)
+
+# The value of a map's entry, or a spread.
+export value_of := (item: MapItem): Expression -> item is MapEntry then item.value else item
 
 # The guard and the element of an Iter comprehension as function literals of the loop variable,
 # and of the index where it names one, `for x at i in xs` (see Comprehension).
@@ -792,9 +804,12 @@ export operands_of := (expression: Expression): Expression[] ->
       parts
     when MapLiteral
       parts: Expression[]
-      for entry in expression.entries
-        parts.push entry.key
-        parts.push entry.value
+      for item in expression.items
+        if item is MapEntry
+          parts.push item.key
+          parts.push item.value
+        else
+          parts.push item
       parts
     when RecordLiteral then [field.value for field in expression.fields]
     when TupleLiteral then expression.items

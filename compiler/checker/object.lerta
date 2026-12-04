@@ -304,14 +304,15 @@ is_path := (value: Expression): Bool ->
     value is Identifier | This
 
 # A record where a struct is expected constructs it, and `{}` where a map is expected is the empty
-# map (see NodeFacts.replacements).
+# map, as `{ m... }` is a map where one is expected or `m` is no anonymous struct (see
+# NodeFacts.replacements).
 export type_of_record := (body: Body, record: RecordLiteral, expected: Type?): Type ->
   program := body.program
   map_type := record.fields.is_empty() and record.spread == nil then expected_map(expected)
   if map_type
     if is_set(map_type)
       fail program, record.position, 'the empty set is written `Set()`'
-    empty_map := MapLiteral(entries: [], position: record.position)
+    empty_map := MapLiteral(position: record.position, items: [])
     body.facts.replacements[record] = empty_map
     return set_type(body, empty_map, map_type)
   if struct_type := expected_struct(expected)
@@ -319,6 +320,10 @@ export type_of_record := (body: Body, record: RecordLiteral, expected: Type?): T
     body.facts.replacements[record] = construction
     return type_of_expected_construction(body, construction, expected!)
   if spread := record.spread
+    if record.fields.is_empty() and spreads_map(body, spread, expected)
+      map := MapLiteral(position: record.position, items: [spread])
+      body.facts.replacements[record] = map
+      return type_of(body, map, expected)
     expanded := spread_record(body, record, spread)
     body.facts.replacements[record] = expanded
     return set_type(body, expanded, type_of_record(body, expanded, expected))
@@ -339,6 +344,11 @@ export type_of_record := (body: Body, record: RecordLiteral, expected: Type?): T
       fail program, value.position, "a field cannot hold a value of type #{format_type(type)}"
     { name, type }
   record_type([type_of_field(field) for field in record.fields])
+
+# Whether `{ m... }` copies a map: as one is expected, or as `m` is no struct, anonymous or not,
+# which the parser cannot tell.
+spreads_map := (body: Body, spread: Comprehension, expected: Type?) ->
+  expected_map(expected) != nil or type_of(body, spread.iterable) is not RecordType | ObjectType
 
 # An anonymous struct from a spread, `{ r..., z: 1 }`, as the anonymous struct of the fields of r
 # but those written, read from r, and those (see NodeFacts.replacements).
