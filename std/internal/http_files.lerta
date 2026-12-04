@@ -8,7 +8,8 @@ import scan from 'std:scanner'
 import percent_decode from 'std:url'
 import date_of, time_of from './http_date'
 import Headers, Request, Response from './http_message'
-import below, end_before_separators, is_separator from './separators'
+import platform from './platform'
+import below, end_before_separators, is_separator, starts_with_drive from './separators'
 
 ## Whether `serve_files` gives what a symbolic link under its root names outside it.
 export struct ServeFilesOptions
@@ -19,7 +20,7 @@ export struct ServeFilesOptions
 export serve_files := (root: String, options: ServeFilesOptions) ->
   throw ValueError('serve the files under an empty root') if root.is_empty()
   { outside_links } := options
-  directory := with_one_separator(root)
+  directory := in_current_dir(with_one_separator(root))
   (request: Request): Promise<Response> -> serve_file(directory, outside_links, request)
 
 # The root with only the first of the separators that end it, as it is resolved and read as it is,
@@ -29,6 +30,12 @@ with_one_separator := (root: String) ->
   end := end_before_separators(bytes)
   return root if end == bytes.length
   bytes.text(0, end + 1)!
+
+# On Windows a drive alone, as `C:`, names the current directory of the drive, but `below` joins
+# the names after a separator, which makes `C:/a`, under the drive's root: `C:./a` stays in it.
+in_current_dir := (root: String) ->
+  is_drive_alone := root.binary.length == 2 and starts_with_drive(root.binary)
+  platform == 'windows' and is_drive_alone then "#{root}." else root
 
 serve_file := (root: String, outside_links: Bool, request: Request) ->
   return not_allowed() unless request.method in ['GET', 'HEAD']

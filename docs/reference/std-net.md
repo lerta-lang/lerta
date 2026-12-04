@@ -161,7 +161,7 @@ import serve, serve_files from 'std:http'
 server := serve(serve_files('public'), port: 8080)
 ```
 
-`serve_files(root: String, options: ServeFilesOptions): (Request) -> Promise<Response>` gives a handler that serves the files under a directory, as a static web server does. An empty `root` throws a `ValueError`, `serve the files under an empty root`, as the paths under it would start at the root of the file system. `ServeFilesOptions`, a struct of `outside_links = false`, is given as named arguments, as `serve_files(root, outside_links: true)`: whether a symbolic link under `root` is followed outside it (see Symbolic links below).
+`serve_files(root: String, options: ServeFilesOptions): (Request) -> Promise<Response>` gives a handler that serves the files under a directory, as a static web server does. An empty `root` throws a `ValueError`, `serve the files under an empty root`, as the paths under it would start at the root of the file system; on Windows a drive alone, as `C:`, serves the current directory of that drive, as the system takes it. `ServeFilesOptions`, a struct of `outside_links = false`, is given as named arguments, as `serve_files(root, outside_links: true)`: whether a symbolic link under `root` is followed outside it (see Symbolic links below).
 
 - **Methods.** It takes `GET` and `HEAD`, and answers any other method 405, with `Allow: GET, HEAD`.
 - **Paths.** The path of the URL, what follows its host up to the first `?` or `#`, is split at its `/`s, and each part decoded from `%XX`. The file is the parts joined under `root` with a single `/`, the empty parts and `.` left out: the separators that end `root`, as in `/` or `C:\`, are left out, since on Windows two at the start of a path would start a network share.

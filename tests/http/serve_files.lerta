@@ -3,8 +3,8 @@
 import make_dir, real_path, remove_tree, write_file from 'std:io'
 import connect_tcp from 'std:net'
 import fetch, Headers, serve, serve_files from 'std:http'
-import absolute from 'std:path'
-import at_exit, platform from 'std:process'
+import absolute, relative from 'std:path'
+import at_exit, cwd, platform from 'std:process'
 import assert_throws, describe, test from 'std:test'
 import new_dir from '../lib/dirs'
 
@@ -208,6 +208,22 @@ describe 'serve_files, of its root,', ->
             "#{ending} #{outside_links}: #{response.status} #{(await response.text())!}" ==
               "#{ending} #{outside_links}: 200 #{expected}"
         await ended.close()
+
+  # The current directory of the drive, which holds root, not the drive's root.
+  test 'serves the current directory of a drive alone on Windows', ->
+    return unless platform == 'windows'
+    (drive, _) := cwd().split_once(':')!
+    paths :=
+      ("/#{relative(cwd(), root)}/a.txt", '200 hello')
+      ('/Windows/win.ini', '404 not found')
+    for outside_links in [false, true]
+      served := serve(serve_files("#{drive}:", outside_links: outside_links), port: 0)
+      for (path, expected) in paths
+        response := await fetch("http://127.0.0.1:#{served.port}#{path}")
+        assert
+          "#{path} #{outside_links}: #{response.status} #{(await response.text())!}" ==
+            "#{path} #{outside_links}: #{expected}"
+      await served.close()
 
   test 'serves one that is a file at `/`', ->
     single := serve(serve_files("#{root}/a.txt"), port: 0)
