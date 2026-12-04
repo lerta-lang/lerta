@@ -96,7 +96,7 @@ The classes of regular expressions and their matches (see [Regex](types.md#regex
 | numbers, `Bool` | Their `to_string()`, but an infinity (below). |
 | infinity | `INFINITY` or `-INFINITY`; `INFINITY.to_float32()` for a `Float32`. It names std:math's `INFINITY`, so that a program reads it back where it imports it. |
 | array | `[1, 2]`. |
-| map | `{ 'a': 1, 'b': 2 }`, in the order of its entries; `{}` when empty, which a program reads as an empty anonymous struct, as no literal writes an empty map. |
+| map | `{ 'a': 1, 'b': 2 }`, in the order of its entries; `{}` when empty, which a program reads as an empty map only where a map is expected, and elsewhere as an empty anonymous struct. |
 | set | `Set([1, 2])`, in the order of its items; `Set()` when empty. |
 | optional value | `nil`, or the literal of what it holds. |
 | tuple | `(1, 'a')`. |

@@ -93,7 +93,7 @@ print ages['ann'] else 0
   - Its types come from the expected type if there is one. Otherwise the key type comes from the keys and the value type from the values, each as an [array](#array-literals)'s item type does: `{ 'a': 1, 'b': 2.5 }` is a `Map<String, Float>`.
   - Of entries with the same key, the last one wins.
   - Keys that are names make an [anonymous struct](types.md#anonymous-structs) instead, and the two kinds cannot be mixed. To use a name's value as a key, put it in parentheses: `{ (k): v }`.
-- The empty map is `Map<K, V>()`, or `Map()` where a map type is expected. `{}` is an [anonymous struct](types.md#anonymous-structs) of no fields.
+- The empty map is `Map<K, V>()`, or `Map()` or `{}` where a map type is expected, alone, as an optional one or as a member of a union that holds no anonymous struct. Where a set is expected, `{}` is an error that suggests `Set()`; elsewhere it is an [anonymous struct](types.md#anonymous-structs) of no fields.
 - `Map(entries)` or `Map<K, V>(entries)` makes a map of the `(K, V)` [tuples](types.md#tuples) that `entries`, anything a `for` goes through, gives: `Map([(word, word.count()) for word in words])`. Of the same key, the last wins, in the place of the first, as in a literal.
 
 ### Indexing

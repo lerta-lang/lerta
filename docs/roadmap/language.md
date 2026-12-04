@@ -82,7 +82,7 @@ The planned syntax, control flow, types and operators. Interfaces and generics a
   - A head that takes several lines could continue deeper than its body (`if a and`, `b` four columns deeper, then the body two deeper) instead of in brackets. No token starts the line, so the condition would be that the line before continues.
   - A line starting with `.` or an operator could continue the expression outside a block value (`.join ', '` after the body of a function literal passed to `map`), which [member lines](../reference/syntax.md#member-lines) now do at the value's indentation.
   - Allowing it only before `,` keeps a mistyped indentation an error; allowing it generally covers all three.
-- A literal of an empty map, such as `{:}`, so that `to_literal` of one reads back: it gives `{}` now, an empty anonymous struct.
+- A literal of an empty map that needs no expected type, such as `{:}`, so that `to_literal` of one reads back anywhere: it gives `{}` now, an empty map only where a map is expected.
 - Whether a local declared with an array type alone, `names: String[]`, stays an empty array, while a field so declared is a required argument.
 - Which uses of the same tokens in different constructs could be removed, listed with the summary of the grammar ([follow-ups](README.md#follow-ups)). `?`, of `T?` and `x?.y`, stays: each is about nil.
 - Whether `as` also widens a value to a type it fits, as Swift's `nil as String?` or `x as Shape`, for a value in the middle of an expression. A `const` with a type annotation does it now. It would sit beside the casts that may fail, `as T?` and `as T!`, which `as T` alone is not allowed to be.
