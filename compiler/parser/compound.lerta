@@ -59,25 +59,23 @@ looks_like_parameters := (tokens: TokenStream, offset: Int) ->
   after := tokens.peek_at(close + 1).kind
   return true if after == '->'
 
-  # `({ x: T? }): R ->`, whose `{ x: T? }` alone could be an anonymous struct, as the key of
-  # `{ ({ x: y }): -> 1 }`, but for the `?` that ends the type, which a value cannot end with.
-  after == ':' and
-    named_parameters_at(tokens, offset, [':']) and
-    first_type_optional(tokens, offset)
+  # `({ x: T }): R ->`, whose `{ x: T }` alone could be an anonymous struct, as the key of
+  # `{ ({ x: y }): z }`, but for the `->` after the result type, which a map's value has not.
+  after == ':' and named_parameters_at(tokens, offset, [':']) and arrow_follows(tokens, close + 2)
 
-# Whether the type of the first of the named parameters `offset` tokens ahead ends with `?`.
-first_type_optional := (tokens: TokenStream, offset: Int) ->
-  var at = offset + 1
-  at += 1 until tokens.peek_at(at).kind == ':'
+# Whether `->` follows the type that starts `offset` tokens ahead, the brackets and `<>` in it
+# passed over, before the line, the list or the brackets around it end.
+arrow_follows := (tokens: TokenStream, offset: Int) ->
+  var at = offset
   var depth = 0
   var kind = tokens.peek_at(at).kind
-  ends := -> depth < 0 or (depth == 0 and kind in [',', NEWLINE]) or kind == EOF
+  ends := -> kind == EOF or depth < 0 or (depth == 0 and kind in ['->', ',', NEWLINE])
   until ends()
-    at += 1
-    kind = tokens.peek_at(at).kind
     depth += 1 if kind in OPENING_BRACKETS or kind == '<'
     depth -= 1 if kind in CLOSING_BRACKETS or kind == '>'
-  kind != EOF and tokens.peek_at(at - 1).kind == '?'
+    at += 1
+    kind = tokens.peek_at(at).kind
+  at > offset and depth == 0 and kind == '->'
 
 # `(a: Int, b: Int): Int -> body`; the parameters and the return type may be omitted, and so may
 # the parameters' types, `(a, b) -> body`, where a function type is expected. Type parameters,
@@ -164,9 +162,9 @@ named_parameters_at := (tokens: TokenStream, offset: Int, after: TokenKind[]) ->
   name += 1 while tokens.peek_at(name).kind in [NEWLINE, INDENT]
   tokens.peek_at(name).kind == IDENTIFIER and tokens.peek_at(name + 1).kind in after
 
-# `{ a = 1, b: T? }`, the named parameters: a parameter of the anonymous struct
-# `{ a: Int?, b: T? }`, whose fields a call gives as named arguments or leaves out, and which the
-# body starts by taking apart, each into its default where it is nil.
+# `{ a = 1, b: T?, c: T }`, the named parameters: a parameter of the anonymous struct
+# `{ a: Int?, b: T?, c: T }`, whose fields a call gives as named arguments, leaving out those of
+# optional types, and which the body starts by taking apart, each into its default where it is nil.
 parse_named_parameters := (tokens: TokenStream) ->
   position := tokens.next().position()
   named := tokens.parse_list('}', -> parse_named_parameter(tokens))
@@ -177,7 +175,7 @@ parse_named_parameters := (tokens: TokenStream) ->
       tokens.fail each.name.position, "the named parameter '#{name}' is declared twice"
   fields := [
     for each in named
-      RecordTypeField(name: each.name, type: optional_field_type(tokens, each))
+      RecordTypeField(name: each.name, type: field_type(tokens, each))
   ]
   type := RecordTypeName(fields, position)
   holder := destructured_holder({ names: [], of_tuple: false }, position)
@@ -198,26 +196,25 @@ take_apart_named := (named: NamedParameter, holder: Identifier): Statement ->
   value := Coalesce(position, value: field, fallback: default)
   Declaration(name, value, position, mutable: false, type: nil)
 
-# `name = default`, `name: T = default` or `name: T?`, which a call may leave out.
+# `name = default`, `name: T = default` or `name: T?`, which a call may leave out, or `name: T`,
+# which it must give.
 parse_named_parameter := (tokens: TokenStream) ->
   name := parse_identifier(tokens)
   type := parse_type_annotation(tokens)
   default := tokens.accept('=') then parse_expression(tokens)
   tokens.fail name.position, "a named parameter cannot be named '_'" if name.name == '_'
-  optional := type?.optional else false
-  if default == nil and not optional
-    tokens.fail name.position, "a named parameter has a default or an optional type: '#{name.name}'"
-  if default != nil and optional
+  if default != nil and type?.optional == true
     tokens.fail
       name.position
       "a named parameter of an optional type defaults to nil: '#{name.name}'"
   NamedParameter(name, type, default)
 
-# The type of the field that holds the named parameter: its own made optional, as a call that
-# leaves it out gives nil. Where it is left out, it is that of the default, which must then be a
-# literal that gives it, as for another parameter.
-optional_field_type := (tokens: TokenStream, named: NamedParameter): TypeName ->
+# The type of the field that holds the named parameter: its own, made optional for one with a
+# default, as a call that leaves it out gives nil. Where it is left out, it is that of the default,
+# which must then be a literal that gives it, as for another parameter.
+field_type := (tokens: TokenStream, named: NamedParameter): TypeName ->
   type := named.type else return literal_type(tokens, named)
+  return type if named.default == nil
   case type
     when NamedType then NamedType(type..., optional: true)
     when UnionTypeName then UnionTypeName(type..., optional: true)

@@ -47,7 +47,7 @@ hey!!
 1
 ```
 
-A parameter may have a default. A function's own arguments are positional, but for the named parameters in `{}`, last, which a call names in any order or leaves out: one left out is its default, or nil without one (see [named parameters](../reference/functions.md#named-parameters)). A struct is constructed with named arguments, and the members that have a value of their own may be left out. If only one member must be given, its value may be written alone, as in `Box(5)` (see [structs](structs.md)).
+A parameter may have a default. A function's own arguments are positional, but for the named parameters in `{}`, last, which a call names in any order, and may leave out those with a default or an optional type: one left out is its default, or nil without one (see [named parameters](../reference/functions.md#named-parameters)). A struct is constructed with named arguments, and the members that have a value of their own may be left out. If only one member must be given, its value may be written alone, as in `Box(5)` (see [structs](structs.md)).
 
 ## Function values
 

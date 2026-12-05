@@ -47,13 +47,13 @@ A parameter of a top-level function or a method may have a default, `name: Type 
 
 ### Named parameters
 
-The last parameters may be named, written in `{}`: `fetch := (url: String, { method = 'GET', body: Binary? }) -> ...`. A call gives them as named arguments, in any order, or leaves any of them out: `fetch(url)`, `fetch(url, body: data, method: 'POST')`.
+The last parameters may be named, written in `{}`: `fetch := (url: String, { method = 'GET', body: Binary? }) -> ...`. A call gives them as named arguments, in any order, or leaves out those with a default or an optional type: `fetch(url)`, `fetch(url, body: data, method: 'POST')`.
 
-- Each has a default, `name = value` or `name: Type = value`, or an optional type, `name: Type?`.
+- Each has a default, `name = value` or `name: Type = value`, or an optional type, `name: Type?`, which a call may leave out, or neither, `name: Type`, which it must give: `missing argument 'name'`.
 - One left out is given nil. Inside the function, one with a default is the default where it is nil, of `Type` alone; one without is nil.
   - So a nil given is the same as leaving it out: `fetch(url, method: nil)` uses `'GET'`.
   - So one of an optional type has no default other than nil: `a named parameter of an optional type defaults to nil`.
-- They are a parameter of an anonymous struct of optional fields, `{ method: String?, body: Binary? }` (see [anonymous structs](types.md#as-arguments)), which is the function's type: `(String, { method: String?, body: Binary? }) -> Response`.
+- They are a parameter of an anonymous struct, whose fields are optional but for those that must be given, `{ method: String?, body: Binary? }` (see [anonymous structs](types.md#as-arguments)), which is the function's type: `(String, { method: String?, body: Binary? }) -> Response`.
   - A call through a function value or an interface gives them, or leaves them out, as a direct call does.
   - Two functions whose defaults differ are of one type.
   - Why: the default belongs to the function, which computes it, so the type tells only what a call may give.

@@ -11,8 +11,8 @@ import is_struct_type, required_params from './functions'
 import struct_construction, type_of_expected_construction from './object'
 import Body from './shared'
 import
-  format_type, FunctionType, inner_of, nil_type, ObjectType, OptionalType, RecordType, Type,
-  TypeParameterType
+  format_type, FunctionType, inner_of, nil_type, ObjectType, OptionalType, RecordField, RecordType,
+  Type, TypeParameterType
 from '../types'
 
 # The result of a call of a function of the type, once its arguments are checked. `declaration`,
@@ -129,6 +129,7 @@ gathered_argument := (body: Body, call: Call, last_param: Type?): Expression ->
   type := inner_of(last_param else nil_type)
   if type is RecordType
     reject_unknown_fields body, call, type
+    reject_missing_fields body, call, type
     return RecordLiteral(position, fields: [call.named_args..., left_out_fields(call, type)...])
   if is_struct_type(type)
     return struct_construction(type as ObjectType!, call.named_args, nil, position)
@@ -145,6 +146,14 @@ reject_unknown_fields := (body: Body, call: Call, type: RecordType) ->
     { name, position } := arg.name
     unless type.fields.any((field) -> field.name == name)
       fail body.program, position, "#{format_type(type)} has no field '#{name}'"
+
+# Each field of a type that is not optional, which a call cannot leave out, as a construction of a
+# struct cannot leave out one without a default.
+reject_missing_fields := (body: Body, call: Call, type: RecordType) ->
+  given := [arg.name.name for arg in call.named_args]
+  is_missing := (field: RecordField) -> field.type is not OptionalType and field.name not in given
+  missing := type.fields.find(is_missing) else return
+  fail body.program, call.position, "missing argument '#{missing.name}'"
 
 # nil for each optional field of the anonymous struct that the call does not name.
 left_out_fields := (call: Call, type: RecordType) ->
