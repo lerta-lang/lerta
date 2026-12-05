@@ -1,0 +1,69 @@
+# What the fuzzers of tools/fuzz/ share (see CONTRIBUTING.md#sanitizers-and-fuzzing): their
+# arguments, the inputs they make, and how they report one that shows a problem. Each input is a
+# seed changed a few times at random: byte by byte, by the tokens of the format, and by parts of
+# itself and of the other seeds.
+import remove_file, write_file from 'std:io'
+import argv, exit from 'std:process'
+import Random from 'std:random'
+
+# The integer argument at the place, or `default` without one.
+integer_argument := (place: Int, default: Int) ->
+  text := argv.get(place) else return default
+  text.parse_int() else throw ValueError("not an integer: #{text}")
+
+# The seed of the random numbers and the number of inputs, the arguments.
+export seed := integer_argument(0, 1)
+export input_count := integer_argument(1, 100000)
+
+export class Mutator
+  args
+    name: String
+    seeds: String[]
+    tokens: String[]
+  random := Random(seed)
+  path := "#{@name}-#{seed}.input"
+
+  # A seed, changed one to four times, written into its file first, as a report of a sanitizer ends
+  # the process before the fuzzer could write it.
+  next := ->
+    bytes := [byte for byte in @random.item(@seeds)!.binary]
+    @change bytes for _ in 0..(1 + @random.int(4))
+    input := bytes.to_binary()
+    await write_file(@path, input)
+    input
+
+  report := (number: Int, problem: String?) ->
+    message := problem else return
+    print "input #{number}: #{message}"
+    exit 1
+
+  finish := -> remove_file @path
+
+  change := (input: Byte[]) ->
+    at := @random.int(input.length + 1)
+    case @random.int(6)
+      when 0 then @replace_byte(input)
+      when 1 then input.remove_at(at) if at < input.length
+      when 2 then insert(input, at, @token())
+      when 3
+        end := at + @random.int(input.length - at + 1)
+        insert input, @random.int(input.length + 1), input[at..end]
+      when 4
+        other := @random.item(@seeds)!.binary
+        input.truncate at
+        input.append [byte for byte in other[@random.int(other.length + 1)..]]
+      else
+        token := @token()
+        insert input, at, [byte for _ in 0..@random.int(1000) for byte in token]
+
+  replace_byte := (input: Byte[]) ->
+    return if input.is_empty()
+    input[@random.int(input.length)] = @random.int(256).to_byte()!
+
+  token := -> [byte for byte in @random.item(@tokens)!.binary]
+
+insert := (input: Byte[], at: Int, part: Byte[]) ->
+  rest := input[at..]
+  input.truncate at
+  input.append part
+  input.append rest

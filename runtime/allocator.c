@@ -2,6 +2,42 @@
 
 #include "internal.h"
 
+#ifdef LERTA_SANITIZE
+// With the sanitizers, each object has an allocation of malloc's own, whose bounds and whose use
+// after it is freed AddressSanitizer sees (see CONTRIBUTING.md#sanitizers-and-fuzzing).
+#include <stdlib.h>
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#define usable_size malloc_size
+#else
+#include <malloc.h>
+#define usable_size malloc_usable_size
+#endif
+
+// malloc and realloc of 0 bytes may give NULL, which is no failure.
+void *lerta_mem_alloc(int64_t size) {
+  void *memory = malloc(size > 0 ? (size_t)size : 1);
+  if (memory == NULL) lerta_panic("out of memory");
+  return memory;
+}
+
+void lerta_mem_free(void *memory) { free(memory); }
+
+int64_t lerta_mem_capacity(void *memory) { return (int64_t)usable_size(memory); }
+
+void *lerta_mem_realloc(void *memory, int64_t size) {
+  void *moved = realloc(memory, size > 0 ? (size_t)size : 1);
+  if (moved == NULL) lerta_panic("out of memory");
+  return moved;
+}
+
+void lerta_mem_slab_counts(int64_t *in_use, int64_t *empty, int64_t *discarded) {
+  *in_use = 0;
+  *empty = 0;
+  *discarded = 0;
+}
+#else
+
 // See docs/internals/memory.md#allocation.
 typedef struct Region Region;
 typedef struct Place {
@@ -304,3 +340,4 @@ void *lerta_mem_realloc(void *memory, int64_t size) {
   lerta_mem_free(memory);
   return moved;
 }
+#endif

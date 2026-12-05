@@ -1,7 +1,7 @@
 # How clang is run, and what it is given for each kind of build, which the program and the runtime
 # share. The runtime checks (test/runtime.lerta), which minilerta builds, import the flags too, so
 # that they compile the runtime's sources as `build` does.
-import cpu_count, platform, run from 'std:process'
+import cpu_count, env, platform, run from 'std:process'
 import Buffer from 'std:io'
 import CompileError from './errors'
 
@@ -20,7 +20,14 @@ export build_flags := (kind: BuildKind) ->
     optimization_flags(kind.optimize)...
     memory_check_flags(kind.memory_checks)...
     target_flags(kind.target)...
+    sanitize_flags()...
   ]
+
+# With LERTA_SANITIZE set, the sanitizers, and the runtime's allocator that they need (see
+# CONTRIBUTING.md#sanitizers-and-fuzzing).
+sanitize_flags := (): String[] ->
+  return [] if (env['LERTA_SANITIZE'] else '').is_empty()
+  ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-D', 'LERTA_SANITIZE']
 
 optimization_flags := (optimize: Bool): String[] -> optimize then ['-O2', '-flto=thin'] else []
 

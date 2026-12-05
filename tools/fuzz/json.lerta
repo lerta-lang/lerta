@@ -1,0 +1,112 @@
+# Fuzzes std:json: each input decoded as types of every kind that JSON holds, with both kinds of
+# keys, must decode or throw a JSONError, and what it decodes to must be written again as it was.
+import input_count, Mutator from './fuzz'
+import decode_json, encode_json, JSONError, JSONKeys from 'std:json'
+import Serializable from 'std:serialize'
+
+enum Color
+  RED
+  GREEN
+
+struct Inner
+  x: Int
+  y := 2.5
+
+class Node
+  args
+    name: String?
+    n: Int?
+    small: Byte?
+    f: Float?
+    f32: Float32?
+    b: Bool?
+    bin: Binary?
+    kids: Node[]?
+    m: Map<String, Int>?
+    im: Map<Int, String>?
+    id: (Int | String)?
+    set: Set<Int>?
+    pair: (Int, String)?
+    c: Char?
+    color: Color?
+    inner: Inner?
+    anon: { a: Int, b: String? }?
+    snake_case_key: Int?
+
+SEEDS :=
+  '{}'
+  '{"name":"a","n":1,"small":255,"f":1.5e10,"f32":0.1,"b":true}'
+  '{"bin":"AAEC","kids":[{"name":"k"},{"kids":[]}],"m":{"a":1,"b":-2}}'
+  '{"im":[[1,"one"],[2,"two"]],"id":"x","set":[1,2,3],"pair":[1,"p"]}'
+  '{"c":"\\u00e9","color":"RED","inner":{"x":1},"anon":{"a":1,"b":null}}'
+  '{"name":"\\ud83d\\ude00\\n\\t\\"\\\\","n":-9223372036854775808,"f":-0.0}'
+  '{"snakeCaseKey":3,"snake_case_key":4,"id":12}'
+  '[[[[[[[[[[1]]]]]]]]]]'
+  '{"f":1e400,"n":9223372036854775807,"small":-1}'
+  '"\\ud800"'
+
+TOKENS :=
+  '{'
+  '}'
+  '['
+  ']'
+  ','
+  ':'
+  '"'
+  '\\'
+  'null'
+  'true'
+  'false'
+  '-'
+  '0'
+  '1e'
+  '.'
+  'E+'
+  '\\u'
+  'd83d'
+  '"kids":['
+  '"m":{'
+  '9999999999999999999999'
+  '1e-400'
+  ' '
+  "\n"
+  "\0"
+  "\u{ff}"
+  '"name":"'
+  '"bin":"'
+  '='
+  '"im":[['
+  '"set":['
+  '"color":"'
+
+# A problem with the text decoded as T, or nil.
+check := <T: Serializable>(text: String, keys: JSONKeys): String? ->
+  var decoded: T?
+  try
+    decoded = decode_json<T>(text, keys)
+  catch _: JSONError
+    return nil
+  once := encode_json(decoded!, keys)
+  twice := encode_json(decode_json<T>(once, keys), keys)
+  once != twice then "written again differently: #{once} / #{twice}"
+
+problem_of := (text: String) ->
+  for keys in [JSONKeys.AS_WRITTEN, CAMEL_CASE]
+    return problem if problem := check<Node>(text, keys)
+    return problem if problem := check<Node[]>(text, keys)
+    return problem if problem := check<Map<String, Node>>(text, keys)
+    return problem if problem := check<Int | String | Bool>(text, keys)
+    return problem if problem := check<Binary>(text, keys)
+  nil
+
+mutator := Mutator(name: 'json', seeds: SEEDS, tokens: TOKENS)
+for number in 0..input_count
+  input := await mutator.next()
+  problem :=
+    try
+      problem_of(input.lossy_text())
+    catch error: Error
+      error.message
+  mutator.report number, problem
+mutator.finish()
+print "#{input_count} inputs"

@@ -1,0 +1,100 @@
+# Fuzzes what reads text: UTF-8, as `text` and `lossy_text` of a Binary must agree; URLs, which
+# must parse again as they are written; percent escapes, which must decode to what they encode;
+# and regular expressions, compiled from the first line of each input, which must compile or throw
+# a ValueError and, if short, search the whole input within SLOW_SECONDS.
+import input_count, Mutator from './fuzz'
+import monotonic from 'std:time'
+import percent_decode, percent_encode, URL from 'std:url'
+
+SEEDS :=
+  'http://user:pw@example.com:8080/a/b/../c/./d?x=1&y=%20z#frag'
+  'https://[::1]:443/'
+  'file:///tmp/a%2Fb'
+  'mailto:someone@example.com'
+  '//host/path'
+  '../../x?q#'
+  'HTTP://Ex%41mple.COM/%7euser'
+  "(?<key>\\w+)\\s*=\\s*(\\d+)\nkey = 12, other=3"
+  "^a*b+?c{2,5}$\naabbccc"
+  "[^\\]a-z\\-]+\nAB]-x09"
+  "(a|ab)(c|bcd)(d*)\nabcd"
+  "(?i)straße\nSTRASSE Straße"
+  "\\bword\\b\na word, words"
+  ".*.*.*x\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaay"
+  "(?s).+\na\nb"
+  "(?m)^$\na\n\nb\n"
+  "\\u{1F600}+\n😀😀x"
+  "(a*)*b\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac"
+  "((a+)+)+$\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!"
+  "(?:x|y){0,1000}\nxyxyxyxyxyxyz"
+  "\\p{L}\né1"
+  "[[:alpha:]]\n1a"
+TOKENS := [
+  '(', ')', '[', ']', '{', '}', '*', '+', '?', '|', '\\', '^', '$', '.', '%', '/', ':', '@', '#',
+  '%2', '%zz', '{99999}', '(?', "\0", "\u{ff}", '😀', 'a'
+]
+
+# Far more than a search of an input took with the sanitizers, with as many runs at once as cores.
+SLOW_SECONDS := 5.0
+
+# A search takes time in proportion to the pattern's size too (see docs/types.md), so a longer
+# pattern may take longer.
+MAX_TIMED_PATTERN := 100
+
+utf8_problem := (bytes: Binary) ->
+  lossy := bytes.lossy_text()
+  return 'lossy_text is not UTF-8' if lossy.binary.text() == nil
+  text := bytes.text() else return nil
+  return 'lossy_text differs from text' if lossy != text
+  text.binary != bytes then 'text does not give back its bytes'
+
+url_problem := (text: String) ->
+  url := URL.parse(text) else return nil
+  written := url.to_string()
+  again := URL.parse(written) else return "written, it does not parse: #{written}"
+  return "written again differently: #{written} / #{again}" if again.to_string() != written
+  url.path_parts()
+  url.query_pairs()
+  url.resolve text
+  url.resolve '../x?y#z'
+  nil
+
+percent_problem := (text: String) ->
+  percent_decode text
+  decoded := percent_decode(percent_encode(text))
+  decoded != text then 'percent escapes decode to other text'
+
+regex_problem := (pattern: String, subject: String) ->
+  regex :=
+    try
+      Regex(pattern)
+    catch _: ValueError
+      return nil
+  start := monotonic()
+  regex.test subject
+  match.groups() for match in regex.find_all(subject)
+  subject.split regex
+  subject.replace regex, '<$0>'
+  seconds := monotonic() - start
+  slow := seconds > SLOW_SECONDS and pattern.byte_count() <= MAX_TIMED_PATTERN
+  slow then "a search by #{pattern} took #{seconds} seconds"
+
+problem_of := (bytes: Binary) ->
+  text := bytes.lossy_text()
+  return problem if problem := utf8_problem(bytes)
+  return problem if problem := url_problem(text)
+  return problem if problem := percent_problem(text)
+  (pattern, _) := text.split_once("\n") else (text, '')
+  regex_problem(pattern, text)
+
+mutator := Mutator(name: 'text', seeds: SEEDS, tokens: TOKENS)
+for number in 0..input_count
+  input := await mutator.next()
+  problem :=
+    try
+      problem_of(input)
+    catch error: Error
+      error.message
+  mutator.report number, problem
+mutator.finish()
+print "#{input_count} inputs"

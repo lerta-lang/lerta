@@ -97,6 +97,20 @@ GitHub Actions runs the tests on each push to `main` and on each pull request (`
 - The Windows jobs use llvm-mingw of the version that the `wine` image has, and turn off the [scanning of new programs](#scanning-of-new-programs); the macOS jobs run with it.
 - The actions are pinned to commits, which Dependabot updates monthly (`.github/dependabot.yml`), and llvm-mingw to a version and its checksum, so that a tag moved upstream changes nothing here; make is pinned to a version of its Chocolatey package, which checks no checksum here. llvm-mingw and make are updated by hand. Checkouts keep no credentials, as no step pushes.
 
+### Sanitizers and fuzzing
+
+With `LERTA_SANITIZE` set and not empty (it works only for builds for the host on macOS and Linux), the compiler builds programs, the runtime among them, with clang's AddressSanitizer and UndefinedBehaviorSanitizer, in a runtime cache of their own. The runtime then allocates with `malloc`, so that AddressSanitizer sees each object. AddressSanitizer instruments the generated code too, while UndefinedBehaviorSanitizer instruments only C: the runtime, libuv and Mbed TLS.
+
+```
+LERTA_SANITIZE=1 make test                # every build sanitized, bin/lerta and stage2 among them
+tools/fuzz/run.sh json 1000000 1 2 3 4    # a fuzzer, sanitized, once for each seed, at once
+```
+
+- `LERTA_SANITIZE=1 make test` needs `ASAN_OPTIONS=allow_user_segv_handler=1:detect_leaks=0:allocator_may_return_null=1`, as `tools/fuzz/run.sh` sets it: the runtime handles SIGSEGV itself, to tell a stack overflow, the memory checks find leaks, and `tests/array/filled_huge` expects an allocation too large to fail.
+- Even so, it fails the checks of the runtime's own allocator, and those of `lerta build -O` that look at the runtime and its cache.
+- The fuzzers of `tools/fuzz/` change seeds at random, byte by byte, by the tokens of a format, and by parts of themselves and of the other seeds, and check what std makes of each input: `json` decodes it as types of every kind and writes again what it decodes; `http` sends it to a server, which must answer with a status line or not at all and go on serving; `text` reads it as UTF-8, a URL and percent escapes, and compiles its first line as a regular expression that searches the whole of it. Each input is written into `<fuzzer>-<seed>.input` in the current directory before it is checked, and the file is removed once all have passed, so that it keeps the input that shows a problem, even one that ends the process, as a sanitizer's report does. `http` uses a port for each input, so more than a few at once run out of ports.
+- In December 2026, on macOS on x86-64, `LERTA_SANITIZE=1 make test` reported nothing but the failures above, nor did the fuzzers: `json` 8 million inputs, `http` 60,000 and `text` 16 million.
+
 ### Scanning of new programs
 
 The tests build many programs and run each for the first time. macOS and Windows scan such programs, which slows the tests down significantly. To prevent this:
