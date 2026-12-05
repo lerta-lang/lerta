@@ -282,7 +282,7 @@ text :=
 ## Calls
 
 - `f(x, y)` calls `f`. The `(` must follow the callee without whitespace.
-- Arguments may be named, `f(name: value)`, after the positional ones: those of a constructor, those of a last struct or [anonymous struct](types.md#anonymous-structs) parameter (see [functions](functions.md#a-last-struct-parameter)), and the [named parameters](functions.md#named-parameters), declared `{ name = value, other: Type?, required: Type }` last among the parameters.
+- Arguments may be named, `f(name: value)`, after the positional ones: those of a constructor, those of a last [anonymous struct](types.md#anonymous-structs) parameter, and the [named parameters](functions.md#named-parameters), declared `{ name = value, other: Type?, required: Type }` last among the parameters.
 - `x.name()` calls a method of `x`, `x.name` reads a property and `xs[i]` indexes. A map's index may name a default after the key, `m[k, default: d]`.
 - As with `(`, no space is allowed before `.` or `[`. At the start of a statement, `f [1]` is the call `f([1])`.
 - `(x)` groups an expression.

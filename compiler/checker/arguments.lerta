@@ -1,18 +1,16 @@
 # Checks the arguments of calls: their count, and those that a call passes otherwise than as
 # written, its variadic arguments packed into an array and its named arguments gathered into an
-# argument of its last parameter (see NodeFacts.arguments).
+# argument of its named parameters (see NodeFacts.arguments).
 import
   ArrayLiteral, Call, Expression, FunctionLiteral, Identifier, is_spread, NamedType, NamedValue,
   NilLiteral, Parameter, RecordLiteral
 from '../ast'
 import fail from './diagnostics'
-import expect_type, require_type, type_of from './expression'
-import is_struct_type, required_params from './functions'
-import struct_construction, type_of_expected_construction from './object'
+import expect_type from './expression'
+import required_params from './functions'
 import Body from './shared'
 import
-  format_type, FunctionType, inner_of, nil_type, ObjectType, OptionalType, RecordField, RecordType,
-  Type, TypeParameterType
+  format_type, FunctionType, inner_of, nil_type, OptionalType, RecordField, RecordType, Type
 from '../types'
 
 # The result of a call of a function of the type, once its arguments are checked. `declaration`,
@@ -26,18 +24,13 @@ export check_arguments := (
   params := callee_type.params
   packed := packed_arguments(body, call, declaration)
   args := packed else call.args
-  if gathers_per_instance(call, args, params)
-    for arg at i in args
-      expect_type body, arg, params[i]
-    type_of body, arg.value for arg in call.named_args
-    return callee_type.result
   gathered := gathered_of(body, call, args, params)
   passed := gathered then [args..., gathered] else args
   check_argument_count body, call, declaration, given: passed.length, params: params.length
   for arg at i in args
     expect_type body, arg, params[i]
   if gathered
-    check_gathered body, gathered, params.last()!
+    expect_type body, gathered, params.last()!
   body.facts.arguments[call] = passed if packed or gathered
   callee_type.result
 
@@ -105,37 +98,26 @@ pack_from := (body: Body, call: Call, params: Parameter[], place: Int) ->
   position := elements.first()?.position else call.position
   [fixed..., ArrayLiteral(elements, position)]
 
-# Whether the call gathers named arguments, or none, into a last parameter of a type parameter
-# standing for itself, which only an instance tells to be a struct, an anonymous one or neither.
-gathers_per_instance := (call: Call, args: Expression[], params: Type[]) ->
-  last := inner_of(params.last() else nil_type)
-  return false if last is not TypeParameterType or not last.standing
-  not call.named_args.is_empty() or args.length == params.length - 1
-
-# The argument that the named arguments, or none where a last parameter of a struct type, or of an
-# anonymous struct of optional fields, is left out, are gathered into, if there is one.
+# The argument that the named arguments, or none where the named parameters are all optional, are
+# gathered into, if there is one.
 export gathered_of := (body: Body, call: Call, args: Expression[], params: Type[]) ->
   last := params.last()
-  can_leave_out := is_struct_type(last) or (last is RecordType and has_optional_fields(last))
+  can_leave_out := last is RecordType and has_optional_fields(last)
   leaves_out := args.length == params.length - 1 and can_leave_out
   return nil if call.named_args.is_empty() and not leaves_out
   gathered_argument(body, call, params.last())
 
-# Named arguments, none where a last parameter of a struct type is left out, are gathered into an
-# argument of that parameter: an anonymous struct, or a construction of the struct, so that codegen,
-# which reads named arguments only as a construction, generates the call as any other.
+# Named arguments, or none, are gathered into an anonymous struct of the named parameters, so that
+# codegen generates the call as any other.
 gathered_argument := (body: Body, call: Call, last_param: Type?): Expression ->
   position := call.named_args.first()?.name.position else call.position
   type := inner_of(last_param else nil_type)
-  if type is RecordType
-    reject_unknown_fields body, call, type
-    reject_missing_fields body, call, type
-    return RecordLiteral(position, fields: [call.named_args..., left_out_fields(call, type)...])
-  if is_struct_type(type)
-    return struct_construction(type as ObjectType!, call.named_args, nil, position)
-  message :=
-    'named arguments construct a class or struct, or give a last parameter of a struct type'
-  fail(body.program, position, message)
+  unless type is RecordType
+    message := 'named arguments construct a class or struct, or give named parameters'
+    fail body.program, position, message
+  reject_unknown_fields body, call, type
+  reject_missing_fields body, call, type
+  RecordLiteral(position, fields: [call.named_args..., left_out_fields(call, type)...])
 
 # An anonymous struct whose fields all take nil, as those of named parameters, `{ a = 1 }`, do; a
 # call may leave out any of them, or the whole struct.
@@ -165,9 +147,3 @@ left_out_fields := (call: Call, type: RecordType) ->
     for field in type.fields when field.type is OptionalType and field.name not in given
       nil_for(field.name)
   ]
-
-# The gathered argument must fit the last parameter.
-export check_gathered := (body: Body, gathered: Expression, param: Type) ->
-  unless gathered is Call
-    return expect_type(body, gathered, param)
-  require_type body, gathered, type_of_expected_construction(body, gathered, param), param

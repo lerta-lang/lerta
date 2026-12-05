@@ -3,17 +3,15 @@
 # end. A generic function's are checked per instance (see
 # GenericFunction).
 import
-  BooleanLiteral, Expression, FloatLiteral, FunctionLiteral, Identifier, IntegerLiteral, NamedType,
-  Parameter, Position, StringLiteral
+  BooleanLiteral, Expression, FloatLiteral, FunctionLiteral, Identifier, IntegerLiteral, Parameter,
+  Position, StringLiteral
 from '../ast'
 import check_function from './bodies'
 import abort_part, check_part, fail, fail_already_defined from './diagnostics'
 import GenericFunction, GenericRef from './generics'
 import ProgramWide, Shared from './shared'
 import module_resolver, resolve, resolve_result, Resolver from './type_names'
-import
-  ArrayType, bool_type, float_type, FunctionType, int_type, ObjectType, string_type, Type
-from '../types'
+import ArrayType, bool_type, float_type, FunctionType, int_type, string_type, Type from '../types'
 
 # Where the checking of a function or a type is, so that a cycle is found when it reaches one
 # that is still being checked.
@@ -71,59 +69,36 @@ export parameter_types := (
         message := "the type of #{described_parameter(param.name)} must be written"
         unwritten else fail(program, param.name.position, message)
   ]
-  last_is_struct := ends_with_struct(resolver, literal, types)
-  reject_misplaced_variadic program, literal, last_is_struct
-  reject_struct_default program, literal, last_is_struct
+  last_is_named := literal.params.last()?.is_named() == true
+  reject_misplaced_variadic program, literal, last_is_named
+  reject_named_with_defaults program, literal, last_is_named
   types
 
-# Whether the type is a struct, which a last parameter of the type lets a call construct from its
-# named arguments, or leave out, constructing it from none (see gathered_argument).
-export is_struct_type := (type: Type?) -> type is ObjectType and type.is_struct
-
-# Whether the last parameter is of a struct type as declared, not through a type parameter that an
-# instance binds to a struct, so that every instance of a generic function agrees, or the named
-# parameters, of an anonymous struct.
-ends_with_struct := (resolver: Resolver, literal: FunctionLiteral, types: Type[]) ->
-  last := literal.params.last() else return false
-  return true if last.is_named()
-  written := last.type else return false
-  is_type_parameter := written is NamedType and written.name in resolver.type_parameters
-  not is_type_parameter and is_struct_type(types.last())
-
-# A variadic parameter comes last, or before a last parameter of a struct type, which named
-# arguments alone then give, and its function has no defaults, so that the arguments that it takes
-# are those after the others.
+# A variadic parameter comes last, or before the named parameters, and its function has no
+# defaults, so that the arguments that it takes are those after the others.
 reject_misplaced_variadic := (
-  program: ProgramWide, literal: FunctionLiteral, last_is_struct: Bool
+  program: ProgramWide, literal: FunctionLiteral, last_is_named: Bool
 ) ->
   params := literal.params
   found := params.find_index(Parameter.variadic) else return
   name := params[found].name
   last := params.length - 1
-  is_placed := found == last or (found == last - 1 and last_is_struct)
+  is_placed := found == last or (found == last - 1 and last_is_named)
   unless is_placed
-    message :=
-      'a variadic parameter must be the last, or only before a last parameter of a struct type'
+    message := 'a variadic parameter must be the last, or only before the named parameters'
     fail program, name.position, message
   if param := params.find((each) -> each.default != nil)
     fail program, param.default!.position, 'a variadic function cannot have defaults so far'
 
-# A last parameter of a struct type has no default, as a call that leaves it out constructs it, and
-# neither do the others so far: a call would have to construct it at its place after the defaults.
-reject_struct_default := (program: ProgramWide, literal: FunctionLiteral, last_is_struct: Bool) ->
-  return unless last_is_struct
+# The other parameters of a function with named parameters have no defaults so far: a call would
+# have to gather them at their place after the defaults.
+reject_named_with_defaults := (
+  program: ProgramWide, literal: FunctionLiteral, last_is_named: Bool
+) ->
+  return unless last_is_named
   param := literal.params.find((each) -> each.default != nil) else return
-  value := param.default!
-  if param == literal.params.last()
-    message := 'a last parameter of a struct type has no default; ' +
-      'a call that leaves it out constructs it'
-    fail program, value.position, message
-  message :=
-    if literal.params.last()!.is_named()
-      'the other parameters of a function with named parameters have no defaults so far'
-    else
-      'a function with a last parameter of a struct type has no defaults so far'
-  fail program, value.position, message
+  message := 'the other parameters of a function with named parameters have no defaults so far'
+  fail program, param.default!.position, message
 
 # The type of a default that is a literal of one type alone.
 literal_type := (value: Expression?): Type? ->

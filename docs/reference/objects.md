@@ -313,7 +313,7 @@ print [1, 2].second()
 - Generic methods are the methods of a generic extend, and the methods of extends, classes and structs that declare type parameters of their own, such as `map := <U>(f: (T) -> U): Iter<U> -> (f(x) for x in @)`.
 - The receiver gives the extend's type arguments. The arguments give the method's own, which may have an interface bound, inferred as for a generic function (see [generic functions](functions.md#generic-functions)).
 - Like a generic function, each is checked at its definition, then checked and compiled per instance, for each receiver type and set of type arguments.
-- For named arguments in a call of a generic method, see [a last struct parameter](functions.md#a-last-struct-parameter).
+- For named arguments in a call of a generic method, see [named parameters](functions.md#named-parameters).
 
 ### Extends of interfaces
 

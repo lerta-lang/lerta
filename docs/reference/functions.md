@@ -60,11 +60,11 @@ The last parameters may be named, written in `{}`: `fetch := (url: String, { met
 - A default is computed in the function, as its body starts, at each call that leaves its parameter out, in order. It sees what the body sees before it: the names of the module, `@` in a method, the other parameters, and the named parameters before it.
 - The type may be left out when the default is an `Int`, `Float`, `String` or `Bool` literal, as for a [default](#defaults).
 - They come last, in one `{}`, after a [variadic parameter](#variadic-parameters) too. The other parameters have no defaults so far.
-- A named parameter cannot be named `_`, nor be of a type parameter of a generic function or method so far, as for a [last struct parameter](#a-last-struct-parameter).
+- A named parameter cannot be named `_`, nor be of a type parameter of a generic function or method so far, as instances could differ in it: `a generic function takes named arguments only where no type parameter is named`.
 
 ### Variadic parameters
 
-The last parameter of a top-level function or a method may be variadic, `rest: Type...`, or the one before a [last struct parameter](#a-last-struct-parameter) or the [named parameters](#named-parameters). It takes the arguments after the others, none or more, as a `Type[]`: `sum(1, 2, 3)` calls `sum := (first: Int, rest: Int...) -> ...` with `[2, 3]` as `rest`.
+The last parameter of a top-level function or a method may be variadic, `rest: Type...`, or the one before the [named parameters](#named-parameters). It takes the arguments after the others, none or more, as a `Type[]`: `sum(1, 2, 3)` calls `sum := (first: Int, rest: Int...) -> ...` with `[2, 3]` as `rest`.
 
 - Among those arguments, a spread `xs...` gives the items of `xs`, anything a `for` goes through, as in an [array literal](collections.md#array), which they make.
 - The array is new, so the function changing it changes nothing of the caller's.
@@ -73,25 +73,6 @@ The last parameter of a top-level function or a method may be variadic, `rest: T
 - A spread is an argument only of a variadic parameter.
 - Being variadic belongs to the declaration, as a default does: a variadic function used as a value takes the array, `(Int, Int[]) -> Int`.
 - A function literal elsewhere cannot be variadic so far.
-
-### A last struct parameter
-
-When the last parameter is of a struct type, a call may give it as named arguments, which construct the struct as a call of its name does, or leave it out, which constructs it from none. With a struct `Options` whose members are `cwd: String?` and `count := 1`, and `run := (command: String, args: String..., options: Options)`:
-
-| Call | Is |
-|---|---|
-| `run('ls', '-l', cwd: dir)` | `run('ls', ['-l'], Options(cwd: dir))` |
-| `run('ls')` | `run('ls', [], Options())`, an error if the struct has a field that must be given |
-
-- A parameter of an optional struct type takes named arguments too, but is not left out so, as nil may be meant.
-- After a variadic parameter, it is given only so, as the variadic parameter takes every argument without a name. Otherwise a value of the struct may still be passed.
-- The struct need not be imported where the call is.
-- Such a parameter has no default, as leaving it out already constructs it.
-- Nor do the other parameters of its function have defaults so far, as the call would have to construct it after the defaults.
-- Its type is a struct as written, not through a type parameter, so that every instance of a generic function agrees.
-- A class is not constructed so, as a call would make one that the caller may not expect to share.
-- A call of a generic function or method does so only where the struct's type names no type parameter, as `Options` or `Options<Int>`, which every instance agrees on: `a generic function takes named arguments only for a struct with no type parameter`.
-- For an anonymous struct, see [anonymous structs](types.md#anonymous-structs).
 
 ### The body and the result
 
@@ -315,7 +296,7 @@ xs := empty<String>()
 - A top-level function may declare type parameters before its parameters: `<T, U>`. So may a method of a class, struct or extend (see [generic methods](objects.md#generic-methods)). A function literal elsewhere cannot so far.
 - A type parameter cannot have the name of a type, builtin ones included, as `<Int>` would read as a function for `Int` alone.
 - A generic function can be exported and imported.
-- For named arguments in a call of it, see [a last struct parameter](#a-last-struct-parameter).
+- For named arguments in a call of it, see [named parameters](#named-parameters).
 
 ### Bounds
 
@@ -374,7 +355,6 @@ The body is checked at its definition, called or not, with each type parameter s
   | `==` | `Equatable` |
   | `<` and the like | `Comparable`, whose `compare` gives `==` too, so that `T: Comparable` satisfies `Equatable` |
 
-- A call in the body through a function value whose last parameter is of a type parameter's type, with named arguments or that argument left out, is checked per instance alone, since no bound tells whether it is a struct (see [a last struct parameter](#a-last-struct-parameter)).
 
 ### Checking per instance
 
