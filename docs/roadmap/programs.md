@@ -137,7 +137,7 @@ The rest of [`lerta lsp`](../reference/compiler.md#lsp):
 - Whether a cancel of `run` stops the programs that the program started too, through a group of processes (a job object on Windows).
 - Whether the runtime checks keep running `script` for a terminal, or `std:process` gives one (a pty).
 - Whether `remainder` of [std:math](../reference/std.md#stdmath) is renamed, as it is C's `fmod` rather than its `remainder`.
-- Whether `listen_tcp` takes a default host, as `ServerOptions.host` of std:http has, `'127.0.0.1'`.
+- Whether `listen_tcp` takes a default host, as the `host` of `serve` of std:http has, `'127.0.0.1'`.
 - Whether a handler of std:http that throws prints the error's trace besides answering 500, which it does without a word now.
 
 ### Compiler and FFI

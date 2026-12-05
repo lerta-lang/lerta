@@ -110,28 +110,18 @@ export connect_tcp := (host: String, port: Int) ->
   await lerta_tcp_connect(pointer_of(handle), host, port)
   socket_of(handle)
 
-## What a TLS listener presents, in PEM: the chain of certificates, the server's first, and the
-## private key that proves it; and the port that it listens at.
-export struct ListenTLSOptions
-  certificates: String
-  key: String
-  port := 0
-
-## Listens at once as `listen_tcp` does, for TLS connections.
-export listen_tls := (host: String, options: ListenTLSOptions) ->
-  config := server_config(options.certificates, options.key)
-  { handle, port } := listen_tcp(host, options.port)
-  Listener(handle, port, tls: config)
-
-## The certificates, in PEM, that a TLS connection trusts in place of the system's.
-export struct ConnectTLSOptions
-  trusted: String?
+## Listens at once as `listen_tcp` does, for TLS connections, presenting what is in PEM: the chain
+## of certificates, the server's first, and the private key that proves it.
+export listen_tls := (host: String, { certificates: String, key: String, port = 0 }) ->
+  config := server_config(certificates, key)
+  listener := listen_tcp(host, port)
+  Listener(listener..., tls: config)
 
 ## A TLS connection to the host and port, once the handshake has verified that the server's
 ## certificate is of the host and signed by a certificate that the system trusts, or one of
-## `trusted`.
-export connect_tls := (host: String, port: Int, options: ConnectTLSOptions) ->
-  config := await client_config(options.trusted)
+## `trusted`, in PEM, in their place.
+export connect_tls := (host: String, port: Int, { trusted: String? }) ->
+  config := await client_config(trusted)
   check_address 'cannot connect to ', host, port
   handle := new_handle()
   await lerta_tcp_connect(pointer_of(handle), host, port)

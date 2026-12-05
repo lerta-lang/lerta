@@ -164,7 +164,7 @@ A class, exported, of a `Writer` that keeps what is written, as `run` of [std:pr
 | `binary: Binary` | What has been written. |
 | `text(): String?` | That as text, or nil if it is not valid UTF-8. |
 
-- A write is resolved at once. One that would take it past `limit` is rejected with an `IOError`, `more than <limit> bytes written to a buffer`, and adds nothing; given to `run`, that stops the program (see [RunOptions](#runoptions)).
+- A write is resolved at once. One that would take it past `limit` is rejected with an `IOError`, `more than <limit> bytes written to a buffer`, and adds nothing; given to `run`, that stops the program (see [the options of run](#the-options-of-run)).
 - After the end, `binary` and `text` still read what it holds, and a write is rejected with an `IOError`, `cannot write to a buffer that has ended`.
 
 ### Pipe
@@ -224,7 +224,7 @@ A struct, exported, of a `writer` and a `reader`, a `Reader` that reads what the
 - A closed stdin reads as empty.
 - On Windows, a console is read as UTF-16 and given as UTF-8, and a line that begins with Ctrl-Z ends the input.
 - A read that fails is rejected with an `IOError`, `cannot read stdin`.
-- A program that `run` of [std:process](#stdprocess) starts may share it (see [RunOptions](#runoptions)).
+- A program that `run` of [std:process](#stdprocess) starts may share it (see [the options of run](#the-options-of-run)).
 
 ## std:process
 
@@ -235,9 +235,8 @@ A struct, exported, of a `writer` and a `reader`, a `Reader` that reads what the
 | `executable(): String` | The absolute path of the program's executable file, as the system tells it: what the program runs to run itself again, as `run(executable(), 'worker')`. Throws an `IOError`, `cannot read the path of the program`, if the system does not tell it, or if it is not valid UTF-8. |
 | `exit(code: Int): never` | Runs the functions of `at_exit` that have not run yet, writes out the buffer of `stdout` and `stderr` and ends the program with the exit code, from 0 to 255; another code throws a `ValueError`. A failed write to `stdout` turns 0 into 1 (see [stdout and stderr](#stdout-and-stderr)). |
 | `at_exit(f: () -> Promise)` | Adds a function that the program awaits as it ends (below). |
-| `run(command: String, args: String..., options: RunOptions): Promise<Exit>` | Runs a program with the arguments (below). |
-| `RunOptions` | A struct of the options of `run` (below). |
-| `Output` | An enum of where `run` sends a program's output or errors besides a `Writer` or a `Pipe`: `DISCARD` and `STDOUT` (see [RunOptions](#runoptions)). |
+| `run(command: String, args: String..., { stdin, stdout, stderr, cwd, env, unset_env, kill_after, socket }): Promise<Exit>` | Runs a program with the arguments, and the [named parameters](functions.md#named-parameters) below. |
+| `Output` | An enum of where `run` sends a program's output or errors besides a `Writer` or a `Pipe`: `DISCARD` and `STDOUT` (see [the options of run](#the-options-of-run)). |
 | `Exit` | A struct of how a program ended (below). |
 | `cwd(): String` | The absolute path of the current directory, which relative paths start from. Throws `cannot read the current directory` on failure, or if its path is not valid UTF-8. |
 | `env: Map<String, String>` | The environment variables, by name, which `run` gives the programs that it runs: `env['HOME']`, `env['LANG'] = 'C'`, `env.remove 'LANG'` (below). |
@@ -290,17 +289,17 @@ print 'working'
   - Of several such failures, the first rejects it.
 - It throws a `ValueError` for options that are not valid (below).
 
-### RunOptions
+### The options of run
 
-Each option may be left out.
+They are named parameters, and each may be left out.
 
 | Option | |
 |---|---|
 | `stdin: Binary \| Reader \| Pipe?` | What the program reads as its standard input, through a pipe that is closed after it: the bytes, or what a `Reader` of [std:io](#stdio) gives until its end, or a `Pipe` of std:io. Else this program's standard input, which the two share. |
 | `stdout: Output \| Writer \| Pipe?`, `stderr: Output \| Writer \| Pipe?` | Where the program's standard output or error goes: `DISCARD`, dropped; for `stderr` alone, `STDOUT`, where the output goes; a `Writer` that it is written to as it comes, such as a [Buffer](#buffer) that keeps it; or a `Pipe` of std:io. Else it is shared with this program. |
 | `cwd: String?` | The directory the program runs in; else this program's. |
-| `env: Map<String, String>` | Variables set for the program, besides those of `env`, replacing those of the same names. |
-| `unset_env: String[]` | The variables of `env` that the program is not given. |
+| `env: Map<String, String> = {}` | Variables set for the program, besides those of `env`, replacing those of the same names. |
+| `unset_env: String[] = []` | The variables of `env` that the program is not given. |
 | `kill_after = 5.0` | The seconds that a cancel waits for the program to end before it kills it. |
 | `socket: Listener \| Socket?` | A TCP socket of [std:net](std-net.md#stdnet) that the program is given, as `inherit_socket` of std:net takes it, through a pipe of its own; this program keeps it too. Not one of TLS, whose session it cannot be given. |
 

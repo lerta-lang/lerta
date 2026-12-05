@@ -14,17 +14,6 @@ from './http_message'
 import origin_of, resolve, Target, target_of from './http_url'
 import bytes_of from './utf8'
 
-## What a request sends besides its URL, whether a redirect is followed, and the seconds that each
-## wait of the request may take: for its connection, for each part of what it writes, for the head
-## of a response, and for each chunk of the body. A body that is a Reader is sent in chunks as it
-## comes, and closed once the final response has come.
-export struct FetchOptions
-  method := 'GET'
-  headers := Headers()
-  body: Body = ''
-  follow_redirects := true
-  timeout := 30.0
-
 ## Keeps each connection whose response has been read to its end, for the next request to the same
 ## scheme, host and port, for `idle_timeout` seconds and at most `max_idle` of them to each. An
 ## https URL's server is verified by the certificates that the system trusts, or by those of
@@ -39,24 +28,40 @@ export class Client
   # waits, whose watches go on from one request to the next.
   var idle = Map<String, IdleConnection[]>()
 
-  ## The response once its head has come; its body is read as it comes.
-  fetch := (url: String, options: FetchOptions) ->
-    { body } := options
+  ## The response once its head has come; its body is read as it comes. What the request sends
+  ## besides its URL, whether a redirect is followed, and the seconds that each wait of the request
+  ## may take: for its connection, for each part of what it writes, for the head of a response, and
+  ## for each chunk of the body. A body that is a Reader is sent in chunks as it comes, and closed
+  ## once the final response has come.
+  fetch := (
+    url: String
+    {
+      method = 'GET'
+      headers: Headers = Headers()
+      body: Body = ''
+      follow_redirects = true
+      timeout = 30.0
+    }
+  ) ->
+    sent := body is Reader then body else bytes_of(body)
     try
-      await @fetch_body(url, options, body is Reader then body else bytes_of(body))
+      await @fetch_body(url, sent, { method, headers, follow_redirects, timeout })
     finally
       body.close() if body is Reader
 
-  private fetch_body := (url: String, options: FetchOptions, body: Binary | Reader) ->
-    { method } := options
+  private fetch_body := (
+    url: String
+    body: Binary | Reader
+    { method: String, headers: Headers, follow_redirects: Bool, timeout: Float }
+  ) ->
     throw ValueError("not a method: #{method}") unless is_token(method)
-    throw ValueError("a negative timeout: #{options.timeout}") if options.timeout < 0.0
-    check_field name, value for (name, value) in options.headers.fields
+    throw ValueError("a negative timeout: #{timeout}") if timeout < 0.0
+    check_field name, value for (name, value) in headers.fields
     target := target_of(url)
-    var request = Outgoing(method, body, target, headers: options.headers, seconds: options.timeout)
+    var request = Outgoing(method, body, target, headers, seconds: timeout)
     var response = await @exchange(request)
     var redirects = 0
-    next_request := -> options.follow_redirects then redirected(request, response)
+    next_request := -> follow_redirects then redirected(request, response)
     while next := next_request()
       throw IOError("too many redirects: #{url}") if redirects == MAX_REDIRECTS
       redirects += 1
@@ -201,8 +206,15 @@ RESENDABLE := ['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS', 'TRACE']
 
 default_client := Client()
 
-## Fetches with a client that the program shares.
-export fetch := (url: String, options: FetchOptions) -> await default_client.fetch(url, options)
+## Fetches with a client that the program shares, as `Client.fetch` does.
+export fetch := (
+  url: String
+  { method: String?, headers: Headers?, body: Body?, follow_redirects: Bool?, timeout: Float? }
+) ->
+  await default_client.fetch(
+    url, method: method, headers: headers, body: body, follow_redirects: follow_redirects,
+    timeout: timeout
+  )
 
 struct Outgoing
   target: Target

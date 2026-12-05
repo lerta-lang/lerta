@@ -257,7 +257,7 @@ describe 'an array', ->
 | `monotonic(): Float` | The seconds, with their fraction, since a time that is not specified, as a clock that only goes forward tells them, which a setting of the system's clock does not move: what a time that has passed is measured by. |
 | `utc_offset(at: Float = time()): Int` | The seconds that local time is ahead of UTC at a time, given as `time` gives it (below). |
 | `LocalDateTime`, `UTCDateTime` | A time in the Gregorian calendar of local time, and of UTC (below). |
-| `Clock` | A struct of a time of day, which `of` takes: `hour = 0`, `minute = 0` and `second = 0.0`. |
+| `Clock` | A struct of a time of day, which `clock()` gives: `hour`, `minute` and `second`. |
 | `MINUTE`, `HOUR` | `60` and `3600`, the seconds of a minute and an hour. A day has no constant, as a local one may have 23 or 25 hours: `add_day` moves by days. |
 
 ### utc_offset
@@ -294,7 +294,7 @@ The static members and methods of each are of its own calendar, written here of 
 |---|---|
 | `now(): LocalDateTime` | The time now. |
 | `at(seconds: Float): LocalDateTime` | The time of the seconds since the epoch, as `time` gives them. |
-| `of(year: Int, month: Int, day: Int, clock: Clock): LocalDateTime?` | The time of a date and a time of day in its calendar, `LocalDateTime.of(2026, 12, 1, hour: 10)` (below). |
+| `of(year: Int, month: Int, day: Int, { hour = 0, minute = 0, second = 0.0 }): LocalDateTime?` | The time of a date and a time of day in its calendar, `LocalDateTime.of(2026, 12, 1, hour: 10)` (below). |
 | `parse(text: String): LocalDateTime?` | The time that ISO 8601 text tells, in its calendar (below). |
 
 | Method | |

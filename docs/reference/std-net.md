@@ -56,11 +56,10 @@ print (await response.text())!
 
 | Name | |
 |---|---|
-| `serve(handler: (Request) -> Promise<Response>, options: ServerOptions): Server` | Listens at once, as `listen_tcp` does, or `listen_tls` with `certificates` and `key`, and serves each connection until the server is closed. The options are named arguments: `serve(handle, port: 8080)`. |
-| `ServerOptions` | A struct of the options below. |
+| `serve(handler: (Request) -> Promise<Response>, { host, port, ... }): Server` | Listens at once, as `listen_tcp` does, or `listen_tls` with `certificates` and `key`, and serves each connection until the server is closed. The options below are [named parameters](functions.md#named-parameters): `serve(handle, port: 8080)`. |
 | `Server` | A class of `port: Int`, the port it listens at, and `close(): Promise` (below). |
 
-#### ServerOptions
+#### The options of serve
 
 | Option | |
 |---|---|
@@ -161,7 +160,7 @@ import serve, serve_files from 'std:http'
 server := serve(serve_files('public'), port: 8080)
 ```
 
-`serve_files(root: String, options: ServeFilesOptions): (Request) -> Promise<Response>` gives a handler that serves the files under a directory, as a static web server does. An empty `root` throws a `ValueError`, `serve the files under an empty root`, as the paths under it would start at the root of the file system; on Windows a drive alone, as `C:`, serves the current directory of that drive, as the system takes it. `ServeFilesOptions`, a struct of `outside_links = false`, is given as named arguments, as `serve_files(root, outside_links: true)`: whether a symbolic link under `root` is followed outside it (see Symbolic links below).
+`serve_files(root: String, { outside_links = false }): (Request) -> Promise<Response>` gives a handler that serves the files under a directory, as a static web server does. An empty `root` throws a `ValueError`, `serve the files under an empty root`, as the paths under it would start at the root of the file system; on Windows a drive alone, as `C:`, serves the current directory of that drive, as the system takes it. `outside_links`, a named parameter, as in `serve_files(root, outside_links: true)`, tells whether a symbolic link under `root` is followed outside it (see Symbolic links below).
 
 - **Methods.** It takes `GET` and `HEAD`, and answers any other method 405, with `Allow: GET, HEAD`.
 - **Paths.** The path of the URL, what follows its host up to the first `?` or `#`, is split at its `/`s, and each part decoded from `%XX`. The file is the parts joined under `root` with a single `/`, the empty parts and `.` left out: the separators that end `root`, as in `/` or `C:\`, are left out, since on Windows two at the start of a path would start a network share.
@@ -186,11 +185,10 @@ server := serve(serve_files('public'), port: 8080)
 
 | Name | |
 |---|---|
-| `fetch(url: String, options: FetchOptions): Promise<Response>` | Sends a request with a client that the program shares, as `Client().fetch` does. |
-| `FetchOptions` | A struct of `method = 'GET'`, `headers = Headers()`, `body: Body = ''`, `follow_redirects = true` and `timeout = 30.0` (see [timeouts](#timeouts)), given as named arguments: `fetch(url, method: 'POST', body: 'hi')`. |
+| `fetch(url: String, { method, headers, body, follow_redirects, timeout }): Promise<Response>` | Sends a request with a client that the program shares, as `Client().fetch` does. |
 | `Client` | A class of `idle_timeout = 4.0`, the seconds it keeps a connection, `max_idle = 8`, the connections it keeps to each scheme, host and port, and `trusted: String? = nil`, the certificates in PEM that its `https` connections trust in place of the system's (see [connect_tls](#tls)), and the methods below. |
 
-- `Client.fetch(url: String, options: FetchOptions): Promise<Response>` is resolved once the head of the response has come.
+- `Client.fetch(url: String, { method = 'GET', headers: Headers = Headers(), body: Body = '', follow_redirects = true, timeout = 30.0 }): Promise<Response>` is resolved once the head of the response has come. Its [named parameters](functions.md#named-parameters) are given as `fetch(url, method: 'POST', body: 'hi')`; for `timeout`, see [timeouts](#timeouts).
 - `Client.close()` closes the connections kept; the client keeps those it uses after.
 - Cookies are not stored or sent by the client: a program reads `Set-Cookie` with `get_all` and writes `Cookie` itself.
 
@@ -269,7 +267,7 @@ TCP and UDP over IPv4 and IPv6, and TLS over TCP, on the [event loop](functions.
 | `listen_tcp(host: String, port = 0): Listener` | Listens, at once, at the first address that the host resolves to, and at a free port if `port` is 0. Throws `cannot listen at <host>:<port>` on failure, including for a host that holds a NUL byte. |
 | `connect_tcp(host: String, port: Int): Promise<Socket>` | Resolves the host and connects to each of its addresses in turn until one connects. Rejected with `cannot connect to <host>:<port>` if none does, including for a host that holds a NUL byte. A cancel gives up the connect. |
 | `Listener` | A struct of `port: Int`, the port it listens at, and the methods `accept(): Promise<Socket>` and `close()`. |
-| `inherit_socket(): Promise<(Listener \| Socket)?>` | Takes the TCP socket that the program that ran this one gave it, as `socket` of [run](std-io.md#runoptions): a `Listener`, with its port, or a connected `Socket`. Nil if it gave none, and for each call after the first. Rejected with an `IOError`, `cannot take the socket that the program was given`, if it cannot be taken. |
+| `inherit_socket(): Promise<(Listener \| Socket)?>` | Takes the TCP socket that the program that ran this one gave it, as `socket` of [run](std-io.md#the-options-of-run): a `Listener`, with its port, or a connected `Socket`. Nil if it gave none, and for each call after the first. Rejected with an `IOError`, `cannot take the socket that the program was given`, if it cannot be taken. |
 | `Socket` | A struct of `reader: Reader`, of [std:io](std-io.md#stdio), and the methods `write(data: String \| Binary): Promise`, `end(): Promise` and `close()`. |
 | `bind_udp(host: String, port = 0): UDPSocket` | Binds, at once, at the first address that the host resolves to, and at a free port if `port` is 0. Throws `cannot bind at <host>:<port>` on failure, including for a host that holds a NUL byte. |
 | `UDPSocket` | A struct of `port: Int`, the port it is bound at, and the methods `send(data: String \| Binary, host: String, port: Int): Promise`, `receive(): Promise<Datagram>` and `close()` (see [UDP](#udp)). |
@@ -291,7 +289,7 @@ TCP and UDP over IPv4 and IPv6, and TLS over TCP, on the [event loop](functions.
 - **close** fails what waits for the socket or the listener, a read or an accept, and what is asked of it after the close, but `close` itself, which does nothing then. A write that is under way may still go out.
 - **Cancels.** A cancelled read loses nothing, as the next read gets what comes. A cancelled accept leaves the connection for the next. A cancelled write goes on, which cannot be stopped.
 - **A peer that has gone.** A connection whose peer's address cannot be read, as one that its peer resets before an accept takes it, is given all the same, its address `a peer that has gone`. Its reads fail or end, so that a server goes on accepting.
-- **Accepting.** The connections that come wait in the system's queue until an `accept` takes them: a listener that has never accepted takes none, so that one given to another program (see `socket` of [run](std-io.md#runoptions)) leaves them all to the programs that accept. Once it has accepted, it may take one that comes while no accept waits, which the next `accept` gives.
+- **Accepting.** The connections that come wait in the system's queue until an `accept` takes them: a listener that has never accepted takes none, so that one given to another program (see `socket` of [run](std-io.md#the-options-of-run)) leaves them all to the programs that accept. Once it has accepted, it may take one that comes while no accept waits, which the next `accept` gives.
 - **Serving.** A server serves each connection in a function of its own that it does not await, `spawn serve(await listener.accept())`. That function must catch what it throws, since a rejected promise that nothing awaits ends the program (see [functions that await](functions.md#functions-that-await)).
 
 ### TLS
@@ -306,10 +304,8 @@ print await socket.reader.read_line() else 'end'
 
 | Name | |
 |---|---|
-| `connect_tls(host: String, port: Int, options: ConnectTLSOptions): Promise<Socket>` | Connects as `connect_tcp` does, then does the TLS handshake, and is resolved once it has verified the server's certificate. |
-| `ConnectTLSOptions` | A struct of `trusted: String?`, the certificates in PEM that the connection trusts in place of the system's, given as a named argument: `connect_tls(host, port, trusted: pem)`. |
-| `listen_tls(host: String, options: ListenTLSOptions): Listener` | Listens as `listen_tcp` does, for TLS connections. |
-| `ListenTLSOptions` | A struct of `certificates: String`, the chain of certificates in PEM that the server presents, its own first, `key: String`, the private key of its certificate in PEM, and `port = 0`, given as named arguments. |
+| `connect_tls(host: String, port: Int, { trusted: String? }): Promise<Socket>` | Connects as `connect_tcp` does, then does the TLS handshake, and is resolved once it has verified the server's certificate. `trusted` holds the certificates in PEM that the connection trusts in place of the system's: `connect_tls(host, port, trusted: pem)`. |
+| `listen_tls(host: String, { certificates: String, key: String, port = 0 }): Listener` | Listens as `listen_tcp` does, for TLS connections: `certificates` is the chain of certificates in PEM that the server presents, its own first, and `key` the private key of its certificate in PEM. |
 
 - TLS 1.2 and 1.3, through [Mbed TLS](../internals/platforms.md#mbed-tls), with ECDHE key exchange, AES-GCM and ChaCha20-Poly1305, and certificates of ECDSA or RSA keys.
 - A TLS connection is a `Socket` as a TCP one is, and its `Listener` accepts `Socket`s; what is read and written goes encrypted over the TCP connection.
