@@ -1,0 +1,267 @@
+# The layout of each struct of a program, and of the anonymous structs and tuples of its fields:
+# its size and alignment, its fields by their places as declared and their types in the order laid
+# out, and the field whose null is nil of its optional type; and the order of the fields of a value
+# or a heap object.
+import check_program from '../../compiler/compile'
+import field_order, value_layout from '../../compiler/checker/value_layout'
+import ProgramWide from '../../compiler/checker/shared'
+import format_type, Type from '../../compiler/types'
+import write_file from 'std:io'
+import describe, test from 'std:test'
+import new_dir from '../lib/dirs'
+
+SOURCE := """
+  enum Kind
+    NAME
+    NUMBER
+
+  interface Shape
+    area: () -> Float
+
+  class Node
+    args
+      value: Int
+
+  struct Empty
+    pass
+
+  struct Position
+    line: Int32
+    column: Int32
+
+  struct Token
+    kind: Kind
+    start: Int32
+    pos: Position
+
+  struct Flags
+    a: Bool
+    b: Int
+    c: Bool
+
+  struct Names
+    first: String
+    last: String
+
+  struct Triple
+    a: Int
+    b: Int
+    c: Int
+
+  struct List
+    head: Int
+    tail: List?
+
+  struct Even
+    next: Odd?
+
+  struct Odd
+    next: Even?
+
+  struct Wrapper
+    list: List
+    node: Node
+
+  struct Optionals
+    count: Int?
+    pos: Position?
+
+  struct OptionalNames
+    names: Names?
+
+  struct OptionalPair
+    pair: (Int, Int)?
+
+  struct Holder
+    shape: Shape
+
+  struct Anonymous
+    pair: (Int, String)
+    record: { done: Bool, count: Int }
+    triple: (Int, Int, Int)
+
+  struct Box<T>
+    value: T
+
+  struct Padded
+    count: Int32
+    done: Bool
+
+  struct Maybe
+    count: Int?
+
+  struct MaybeKind
+    kind: Kind?
+
+  struct OptionalShape
+    shape: Shape?
+
+  struct NamesInside
+    names: Names
+
+  struct OptionalHolder
+    holder: Holder?
+
+  struct Outer
+    inner: Inner
+
+  struct Inner
+    next: Loop?
+
+  struct Loop
+    next: Inner?
+
+  struct Scalars
+    letter: Char
+    ratio: Float32
+    small: Int16
+    tiny: UInt16
+    byte: Byte
+    signed: Int8
+
+  struct Real
+    value: Float
+
+  struct MaybeEmpty
+    empty: Empty?
+
+  struct MaybePosition
+    pos: Position?
+
+  struct Mixed
+    done: Bool
+    kind: Kind?
+    count: Int32?
+
+  struct NestedTwice
+    holder: Holder
+
+
+  class Spread
+    args
+      first: Bool
+      count: Int
+      last: Bool
+
+  struct Pair<T>
+    flag: Bool
+    item: T
+    count: Int32
+
+  struct MaybeList
+    list: List?
+
+  struct TwoMaybes
+    a: Int32?
+    b: Int32?
+
+  boxed: Box<Int> = { value: 1 }
+  small: Pair<Bool> = { flag: true, item: false, count: 1 }
+  large: Pair<Int> = { flag: true, item: 2, count: 1 }
+  print small.item
+  print large.item
+  names: Box<Names> = { value: { first: 'a', last: 'b' } }
+  print names.value.first
+  print boxed.value
+  """
+
+shown := (program: ProgramWide, type: Type) ->
+  name := format_type(type)
+  layout := value_layout(program, type) else return "#{name}: not a value"
+  fields := ["#{field.index} #{format_type(field.type)}" for field in layout.fields].join(', ')
+  path := layout.nil_path
+  nil_by := path == nil then '' else ", nil by #{[place.to_string() for place in path].join('.')}"
+  "#{name}: #{layout.size} bytes, by #{layout.alignment}: [#{fields}]#{nil_by}"
+
+source_path := "#{new_dir()}/source.lerta"
+await write_file(source_path, SOURCE)
+program := await check_program(source_path, false)
+
+# The entry module comes last.
+entry := program.modules.length - 1
+declared := [info for (_, info) in program.infos when info.module_index == entry]
+infos := declared + [instance for info in declared for instance in info.instances]
+info_of := (name: String) -> infos.find((info) -> format_type(info.type) == name)!
+
+is_anonymous := (type: Type) ->
+  format_type(type).starts_with('(') or format_type(type).starts_with('{')
+
+# The layout of the type of the name, then those of its fields that are tuples or anonymous structs.
+layouts_of := (name: String) ->
+  info := info_of(name)
+  anonymous := [
+    for field in info.fields when is_anonymous(field.type!)
+      shown(program, field.type!)
+  ]
+  [shown(program, info.type), anonymous...]
+
+describe 'value_layout', ->
+  test 'lays out each type, and its anonymous fields', ->
+    rows :=
+      ('Empty', ['Empty: 0 bytes, by 1: []'])
+      ('Position', ['Position: 8 bytes, by 4: [0 Int32, 1 Int32]'])
+      ('Token', ['Token: 16 bytes, by 4: [1 Int32, 2 Position, 0 Kind]'])
+      ('Flags', ['Flags: 16 bytes, by 8: [1 Int, 0 Bool, 2 Bool]'])
+      ('Names', ['Names: 16 bytes, by 8: [0 String, 1 String], nil by 0'])
+      ('Triple', ['Triple: not a value'])
+      ('List', ['List: not a value'])
+      ('Even', ['Even: not a value'])
+      ('Odd', ['Odd: not a value'])
+      ('Wrapper', ['Wrapper: 16 bytes, by 8: [0 List, 1 Node], nil by 0'])
+      ('Optionals', ['Optionals: not a value'])
+      ('OptionalNames', ['OptionalNames: 16 bytes, by 8: [0 Names?]'])
+      ('OptionalPair', ['OptionalPair: not a value', '(Int, Int)?: not a value'])
+      ('Holder', ['Holder: 16 bytes, by 8: [0 Shape], nil by 0'])
+      (
+        'Anonymous',
+        [
+          'Anonymous: not a value'
+          '(Int, String): 16 bytes, by 8: [0 Int, 1 String], nil by 1'
+          '{ count: Int, done: Bool }: 16 bytes, by 8: [0 Int, 1 Bool]'
+          '(Int, Int, Int): not a value'
+        ]
+      )
+      ('Box<Int>', ['Box<Int>: 8 bytes, by 8: [0 Int]'])
+      ('Node', ['Node: not a value'])
+      ('Box<T>', ['Box<T>: not a value'])
+      ('Padded', ['Padded: 8 bytes, by 4: [0 Int32, 1 Bool]'])
+      ('Maybe', ['Maybe: 16 bytes, by 8: [0 Int?]'])
+      ('MaybeKind', ['MaybeKind: 2 bytes, by 1: [0 Kind?]'])
+      ('OptionalShape', ['OptionalShape: 16 bytes, by 8: [0 Shape?]'])
+      ('NamesInside', ['NamesInside: 16 bytes, by 8: [0 Names], nil by 0.0'])
+      ('OptionalHolder', ['OptionalHolder: 16 bytes, by 8: [0 Holder?]'])
+      ('Outer', ['Outer: 8 bytes, by 8: [0 Inner], nil by 0'])
+      ('Inner', ['Inner: not a value'])
+      (
+        'Scalars',
+        ['Scalars: 16 bytes, by 4: [0 Char, 1 Float32, 2 Int16, 3 UInt16, 4 Byte, 5 Int8]']
+      )
+      ('Real', ['Real: 8 bytes, by 8: [0 Float]'])
+      ('MaybeEmpty', ['MaybeEmpty: 1 bytes, by 1: [0 Empty?]'])
+      ('MaybePosition', ['MaybePosition: 12 bytes, by 4: [0 Position?]'])
+      ('Mixed', ['Mixed: 12 bytes, by 4: [2 Int32?, 0 Bool, 1 Kind?]'])
+      ('NestedTwice', ['NestedTwice: 16 bytes, by 8: [0 Holder], nil by 0.0'])
+      ('MaybeList', ['MaybeList: 8 bytes, by 8: [0 List?]'])
+      ('TwoMaybes', ['TwoMaybes: 16 bytes, by 4: [0 Int32?, 1 Int32?]'])
+      ('Box<Names>', ['Box<Names>: 16 bytes, by 8: [0 Names], nil by 0.0'])
+    for (name, expected) in rows
+      assert layouts_of(name) == expected
+
+  test 'gives the same layout a second time, from what it keeps', ->
+    token := info_of('Token').type
+    first := shown(program, token)
+    assert shown(program, token) == first
+    assert first == 'Token: 16 bytes, by 4: [1 Int32, 2 Position, 0 Kind]'
+
+describe 'field_order', ->
+  test 'orders the fields of a value or a heap object', ->
+    rows :=
+      ('Spread', 'count, first, last')
+      ('Pair<Bool>', 'count, flag, item')
+      ('Pair<Int>', 'item, count, flag')
+      ('Token', 'start, pos, kind')
+      ('Triple', 'a, b, c')
+    for (name, expected) in rows
+      info := info_of(name)
+      order := field_order(program, [field.type! for field in info.fields])
+      assert [info.fields[i].name.name for i in order].join(', ') == expected

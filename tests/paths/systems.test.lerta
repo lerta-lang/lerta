@@ -1,0 +1,107 @@
+# The paths of each system: on POSIX, a backslash is part of a name; on Windows, either separator
+# separates, and a path may start with a drive or a UNC share.
+import base_name, dir_name, join, normalize, relative from 'std:path'
+import platform from 'std:process'
+import describe, test from 'std:test'
+
+unless platform == 'windows'
+  describe 'a path on POSIX', ->
+    test 'has a dir_name and a base_name, a backslash being part of a name', ->
+      assert dir_name('/a/b/c') == '/a/b'
+      assert dir_name('/a') == '/'
+      assert dir_name('/') == '/'
+      assert dir_name('a') == '.'
+      assert dir_name('a//b/') == 'a'
+      assert dir_name('a\b') == '.'
+      assert dir_name('//a/b') == '/a'
+      assert dir_name('') == '.'
+      assert base_name('a\b') == 'a\b'
+      assert base_name('/a/b/') == 'b'
+      assert base_name('/').is_empty()
+      assert base_name('').is_empty()
+
+    test 'is joined, normalized, no higher than the root', ->
+      assert join('/a/b', '../c/./d') == '/a/c/d'
+      assert join('a', '../../b') == '../b'
+      assert join('/', '../a') == '/a'
+      assert join('.', '.') == '.'
+
+    test 'is made relative to another, from the directory given', ->
+      assert relative('a/b', 'a/c/d', '/w') == '../c/d'
+      assert relative('/x', 'y', '/w') == '../w/y'
+      assert relative('a', 'a', '/w') == '.'
+      assert relative('../a', '../../b', '/w/x') == '../../b'
+      assert relative('/', '/a', '/w') == 'a'
+
+    # As it would start a drive on Windows.
+    test 'takes a first name like a drive as a name alone', ->
+      assert normalize('./C:/x') == 'C:/x'
+
+if platform == 'windows'
+  describe 'a path on Windows', ->
+    test 'has a dir_name and a base_name, through a drive or a share', ->
+      assert dir_name('C:\a\b') == 'C:/a'
+      assert dir_name('C:\a') == 'C:/'
+      assert dir_name('c:/a/b') == 'C:/a'
+      assert dir_name('c:\a') == 'C:/'
+      assert dir_name('C:\') == 'C:/'
+      assert dir_name('C:a') == '.'
+      assert dir_name('\\server\share\a\b') == '//server/share/a'
+      assert dir_name('\\server\share') == '//server/share/'
+      assert dir_name('/\server/share\a') == '//server/share/'
+      assert dir_name('\\server') == '/'
+      assert dir_name('\a\b') == '/a'
+      assert base_name('C:\a\b.lerta') == 'b.lerta'
+      assert base_name('\\server\share').is_empty()
+      assert base_name('C:\').is_empty()
+
+    test 'is joined, no higher than a drive or a share', ->
+      assert join('C:\a', '..\..\b') == 'C:/b'
+      assert join('\\server\share\a', '../../b') == '//server/share/b'
+      assert join('C:\a/b', 'c') == 'C:/a/b/c'
+      assert join('C:\', '..\a') == 'C:/a'
+      assert join('\\s\t', '..') == '//s/t/'
+      assert join('c:\a', 'b') == 'C:/a/b'
+      assert join('\\s\t\a', '../../..') == '//s/t/'
+
+    # Nor do the names that a later path starts with start one; a first path that starts one keeps
+    # it, even with a server alone, but not two separators alone.
+    test 'starts no share by a root alone followed by names', ->
+      assert join('/', 'a', 'b') == '/a/b'
+      assert join('\', 'a') == '/a'
+      assert join('/', '/s/t') == '/s/t'
+      assert join('C:\', '/a') == 'C:/a'
+      assert join('\\s\t', 'a') == '//s/t/a'
+      assert join('\\s', 't', 'f') == '//s/t/f'
+      assert join('//', 'a', 'b') == '/a/b'
+      assert join('\\', 'a') == '/a'
+
+    test 'is normalized as it is when joined alone, or to what adds no names', ->
+      assert join('C:') == './C:'
+      assert join('\\s\t', '/') == '//s/t/'
+      assert join('C:\', '\') == 'C:/'
+      assert join('C:\a\/', 'b') == 'C:/a/b'
+
+    test 'is made relative to another, from the directory given, across drives and shares', ->
+      assert relative('a', 'a\b', 'C:\w') == 'b'
+      assert relative('a', 'D:\b\c', 'C:\w') == 'D:/b/c'
+      assert relative('\\s\t\a', '\\s\t\b', 'C:\w') == '../b'
+      assert relative('\\s\t\a', '\\s\u\a', 'C:\w') == '//s/u/a'
+      assert relative('a', 'c:\w\b', 'C:\w') == '../b'
+      assert relative('..\a', '..\..\b', 'C:\w') == '../b'
+
+    # Without it, it would start at that drive or its current directory, as one written so does.
+    test 'gives ./ to a relative path whose first name starts with a drive, but not a later one', ->
+      assert normalize('./C:/x') == './C:/x'
+      assert join('.', 'C:/x') == './C:/x'
+      assert normalize('a/../C:/x') == './C:/x'
+      assert normalize('./C:') == './C:'
+      assert join('.', 'C:') == './C:'
+      assert normalize('./C:a/x') == './C:a/x'
+      assert normalize('.\C:\x') == './C:/x'
+      assert normalize('./c:/x') == './c:/x'
+      assert normalize(normalize('./C:/x')) == './C:/x'
+      assert normalize('./a/C:/x') == 'a/C:/x'
+      assert normalize('C:a/x') == './C:a/x'
+      assert dir_name('./C:/x') == './C:'
+      assert relative('C:\w', 'C:\w\D:x') == './D:x'

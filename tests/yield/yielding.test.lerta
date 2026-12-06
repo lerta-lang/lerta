@@ -1,0 +1,89 @@
+# A function that yields returns an Iter of what it yields; its body runs as items are asked for.
+import describe, test from 'std:test'
+
+interface Shape
+  area: Int
+
+struct Square
+  side: Int
+  area := @side * @side
+
+class Counter
+  args
+    limit: Int
+  up_to := -> yield i for i in 1..@limit
+
+# At the top level, as only a top-level function may have a default.
+greeting := (name: String, punctuation = '!') -> yield "hi #{name}#{punctuation}"
+
+pairs := <T>(a: T, b: T) ->
+  yield a
+  yield b
+
+describe 'a function that yields', ->
+  test 'gives what it yields in a loop', ->
+    countdown := (n: Int) ->
+      var i = n
+      while i > 0
+        yield i
+        i -= 1
+    var seen: Int[]
+    seen.push x for x in countdown(3)
+    assert seen == [3, 2, 1]
+
+  test 'runs its body as items are asked for', ->
+    var ran: String[]
+    lazy := (): Iter<String> ->
+      ran.push 'started'
+      yield 'first'
+      ran.push 'resumed'
+      yield 'second'
+    items := lazy()
+    ran.push 'made'
+    ran.push items.next()
+    ran.push items.next()
+    assert not items.has_next()
+    assert ran == ['made', 'started', 'first', 'resumed', 'second']
+
+  # The item type is inferred from the yielded values, nil included.
+  test 'ends early at return', ->
+    until_blank := (lines: String[]) ->
+      for line in lines
+        return if line.is_empty()
+        yield line
+      yield nil
+    assert until_blank(['a', 'b', '', 'c']).to_array().length == 2
+    assert [line else 'nil' for line in until_blank(['x'])] == ['x', 'nil']
+
+  test 'as a function literal reads a var it shares as it is when resumed', ->
+    var step = 10
+    steps := (count: Int): Iter<Int> -> yield i * step for i in 0..count
+    by_step := steps(3)
+    assert by_step.next() == 0
+    assert by_step.next() == 10
+    step = 100
+    assert by_step.next() == 200
+
+  test 'is a method, a generic function and one with a default', ->
+    assert Counter(4).up_to().map((n) -> "#{n}").to_array().join(' ') == '1 2 3'
+    assert pairs('p', 'q').to_array().join() == 'pq'
+    assert greeting('ann').next() == 'hi ann!'
+
+  test 'yields interface values, Bools and optional values', ->
+    shapes := (): Iter<Shape> ->
+      yield Square(2)
+      yield Square(3)
+    assert shapes().map((s) -> "#{s.area}").to_array().join(' ') == '4 9'
+    parities := (n: Int) -> yield i % 2 == 0 for i in 0..n
+    assert parities(3).to_array() == [true, false, true]
+    maybe := (): Iter<String?> ->
+      yield 'some'
+      yield nil if true
+    assert maybe().map((s) -> s else 'none').to_array().join(' ') == 'some none'
+
+  test 'yields the items of another Iter of the same function', ->
+    ones := (n: Int): Iter<Int> ->
+      return if n == 0
+      yield n
+      yield x for x in ones(n - 1)
+    assert ones(3).map((n) -> "#{n}").to_array().join(' ') == '3 2 1'

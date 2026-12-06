@@ -1,0 +1,44 @@
+# The file URIs of paths and the paths of file URIs, which the language server exchanges with its
+# client: percent-encoded, with dots resolved, and on Windows with drives and UNC shares.
+import path_of_uri, uri_of_path from '../../compiler/lsp/uri'
+import platform from 'std:process'
+import describe, test from 'std:test'
+
+unless platform == 'windows'
+  describe 'a URI on POSIX', ->
+    test 'percent-encodes a space and a backslash, which the path takes back', ->
+      assert uri_of_path('/a b/c.lerta') == 'file:///a%20b/c.lerta'
+      assert uri_of_path('/a\b.lerta') == 'file:///a%5Cb.lerta'
+      assert path_of_uri(uri_of_path('/a\b.lerta')) == '/a\b.lerta'
+
+    test 'gives a path without dots and doubled slashes', ->
+      assert path_of_uri('file:///a/./b/../c.lerta') == '/a/c.lerta'
+      assert path_of_uri('file:///a//b.lerta') == '/a/b.lerta'
+
+    test 'gives no path for a host', -> assert path_of_uri('file://server/share/a.lerta') == nil
+
+if platform == 'windows'
+  describe 'a URI on Windows', ->
+    test 'has the drive with forward slashes, which the path takes back', ->
+      assert uri_of_path('C:\a b\c.lerta') == 'file:///C:/a%20b/c.lerta'
+      assert uri_of_path('c:\a.lerta') == 'file:///C:/a.lerta'
+      assert uri_of_path('C:/a.lerta') == 'file:///C:/a.lerta'
+      assert path_of_uri(uri_of_path('C:\a b\c.lerta')) == 'C:/a b/c.lerta'
+
+    test 'gives a path of a percent-encoded drive, without dots', ->
+      assert path_of_uri('file:///c%3A/a.lerta') == 'C:/a.lerta'
+      assert path_of_uri('file:///c:/a/./b/../x.lerta') == 'C:/a/x.lerta'
+
+    test 'has the server of a UNC path as its host, which the path takes back', ->
+      assert uri_of_path('\\server\a b\c.lerta') == 'file://server/a%20b/c.lerta'
+      assert path_of_uri(uri_of_path('\\server\a b\c.lerta')) == '//server/a b/c.lerta'
+      assert path_of_uri('file://Server/share/a.lerta') == '//Server/share/a.lerta'
+      assert path_of_uri('file:////server/share/a.lerta') == '//server/share/a.lerta'
+      assert path_of_uri(uri_of_path('\\localhost\c$\a.lerta')) == '//localhost/c$/a.lerta'
+      assert uri_of_path('\\server\share\') == 'file://server/share/'
+      assert uri_of_path('\\server\a.lerta') == 'file://server/a.lerta/'
+      assert path_of_uri('file://server/C:/a.lerta') == '//server/C:/a.lerta'
+
+    test 'gives the drive of localhost, in any case', ->
+      assert path_of_uri('file://localhost/C:/a.lerta') == 'C:/a.lerta'
+      assert path_of_uri('file://LOCALHOST/C:/a.lerta') == 'C:/a.lerta'

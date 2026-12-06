@@ -1,0 +1,154 @@
+# Structs of at most 16 bytes are values: built in their constructors, whose defaults read the
+# fields set before them, passed to their methods and init, held in a box as an interface value or
+# a union's member, and taken out of it again.
+import decode_json, encode_json, JSONError from 'std:json'
+import assert_throws, describe, test from 'std:test'
+
+interface Shape
+  area: () -> Int
+
+interface Labeled
+  label: String
+
+struct Square: Shape
+  side: Int
+  label := "square #{@side}"
+  area := -> @side * @side
+
+struct Circle: Shape
+  radius: Int
+  area := -> 3 * @radius * @radius
+
+struct Checked
+  count: Int
+  init := -> throw ValueError("negative #{@count}") if @count < 0
+
+struct Pair<T>
+  first: T
+  second: T
+
+struct Failure: Error
+  code: Int
+
+struct Named
+  name: String
+
+struct Titled
+  name: String
+  title: String
+
+class Box
+  args
+    name: String
+
+checked_count := (name: String): Int -> throw ValueError("no count for #{name}")
+
+struct Guarded
+  name: String
+  count := checked_count(@name)
+
+struct Tree
+  left: Tree[]
+  right: Tree[]
+
+struct Node
+  children: Map<String, Node>
+
+# A struct's value in a top-level value, a global.
+square := Square(3)
+
+describe 'a struct value', ->
+  test 'at the top level has its fields, its defaults and its methods', ->
+    assert square.label == 'square 3'
+    assert square.area() == 9
+    assert "#{square}" == "Square(side: 3, label: 'square 3')"
+
+  test 'spread into a constructor keeps the defaults it has', ->
+    assert Square(square..., side: 4).label == 'square 3'
+
+  test 'is held as an interface value, and cast back', ->
+    shapes: Shape[] = [Square(3), Square(2)]
+    assert [shape.area() for shape in shapes] == [9, 4]
+    first := shapes[0]
+    assert (first as Square!).label == 'square 3'
+    assert (first as Square?) != nil
+
+  test 'serves the field of an interface by its field', ->
+    labeled: Labeled = Square(8)
+    assert labeled.label == 'square 8'
+
+  test 'is passed to its init, which may throw', ->
+    assert_throws ValueError('negative -1'), -> Checked(-1)
+    assert Checked(2).count == 2
+
+  test 'of a generic struct compares by its fields', ->
+    pair := Pair(first: 'a', second: 'b')
+    assert "#{pair.first}#{pair.second}" == 'ab'
+    assert pair == { first: 'a', second: 'b' }
+
+  test 'is thrown and caught, by its type or untyped and cast back', ->
+    assert_throws Failure(message: 'failed', code: 7), -> throw Failure(message: 'failed', code: 7)
+    code :=
+      try
+        throw Failure(message: 'any', code: 8)
+      catch e
+        (e as Failure!).code
+    assert code == 8
+
+  test 'is a member of a union', ->
+    either: Square | String = Square(3)
+    assert either is Square and either.side == 3
+    mixed := (flag: Bool): Square | String -> flag then Square(6) else 'none'
+    assert "#{mixed(true)} #{mixed(false)}" == "Square(side: 6, label: 'square 6') none"
+
+  # Held for the assert, it stays boxed where it goes into the union.
+  test 'is passed to a parameter of a union in an assert', ->
+    takes := (shape: Square | String) -> shape is Square
+    assert takes(Square(7))
+
+  test "gives the field that every member of a union has from the member's box", ->
+    make := (n: Int): Named | Titled ->
+      if n == 0
+        Named('n')
+      else
+        Titled(name: 't', title: 'x')
+    assert make(0).name == 'n'
+    assert make(1).name == 't'
+    boxed := (n: Int): Named | Box -> n == 0 then Named('v') else Box('b')
+    assert boxed(0).name == 'v'
+    assert boxed(1).name == 'b'
+
+  test 'cast from another, or from nil, gives nil or throws', ->
+    round: Shape = Circle(1)
+    assert (round as Square?) == nil
+    assert_throws CastError('failed cast'), -> (round as Square!).side
+    none: Shape? = nil
+    assert (none as Square?) == nil
+    assert_throws CastError('failed cast'), -> (none as Square!).side
+
+  test 'releases the fields set before a default that throws', ->
+    assert_throws ValueError('no count for g'), -> Guarded('g').count
+
+describe 'a struct value in std:json', ->
+  test 'is written and read', ->
+    text := encode_json([Square(3), Square(5)])
+    assert text == '[{"side":3,"label":"square 3"},{"side":5,"label":"square 5"}]'
+    assert [each.label for each in decode_json<Square[]>(text)] == ['square 3', 'square 5']
+
+  test 'is written with a shared array, which is no cycle', ->
+    shared: Tree[]
+    tree := Tree(left: shared, right: [{ left: shared, right: [] }])
+    assert encode_json(tree) == '{"left":[],"right":[{"left":[],"right":[]}]}'
+
+  test 'that leads back to itself through an array is a cycle, found at the array', ->
+    loop := Tree(left: [], right: [])
+    loop.right.push loop
+    assert_throws JSONError('$.right[0].right: a cycle back to $.right'), -> encode_json(loop)
+    loop.right.pop()
+
+  test 'that leads back to itself through a map is a cycle', ->
+    root := Node(Map())
+    root.children['self'] = root
+    assert_throws JSONError('$.children.self.children: a cycle back to $.children'), ->
+      encode_json(root)
+    root.children.remove 'self'

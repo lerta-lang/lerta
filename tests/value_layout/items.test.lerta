@@ -1,0 +1,139 @@
+# A value is held in place as an array's item, a map's value and a Promise's result, its references
+# counted at their places; a map's key, and an optional value with a flag, stay in a box.
+import sleep from 'std:time'
+import describe, test from 'std:test'
+
+interface Shape
+  area: () -> Int
+
+struct Square: Shape
+  side: Int
+  area := -> @side * @side
+
+struct Tagged
+  count: Int
+  name: String
+
+struct Holder
+  shape: Shape
+
+struct Small
+  a: Int32
+  b: Int32
+
+struct Text
+  s: String
+
+# The items of a top-level array, a global.
+pairs := [(1, 'a'), (2, 'b')]
+pairs.push (3, 'c')
+popped := pairs.pop()
+pairs.push (4, 'd')
+pairs[0] = (5, 'e')
+
+describe 'an array of values', ->
+  test 'at the top level holds its items in place', ->
+    assert popped == (3, 'c')
+    assert pairs == [(5, 'e'), (2, 'b'), (4, 'd')]
+    assert pairs[1..] == [(2, 'b'), (4, 'd')]
+
+  test 'gives, finds and removes its items', ->
+    items := [(5, 'e'), (2, 'b'), (4, 'd')]
+    assert items.remove_at(0) == (5, 'e')
+    items.insert 0, (11, 'k')
+    assert items.index_of((4, 'd'))! == 2
+    assert items.contains((11, 'k'))
+    assert items.remove((11, 'k'))
+    assert [name for (_, name) in items] == ['b', 'd']
+    assert items == [(2, 'b'), (4, 'd')]
+
+  test 'is filled', -> assert Array(2, (6, 'f')) == [(6, 'f'), (6, 'f')]
+
+  test 'of structs is sorted and read in place', ->
+    tagged: Tagged[] = [{ count: 2, name: 'two' }, { count: 1, name: 'one' }]
+    assert [each.name for each in tagged.sorted_by((a) -> a.count)] == ['one', 'two']
+    holders := [Holder(Square(2)), Holder(Square(3))]
+    assert [holder.shape.area() for holder in holders] == [4, 9]
+    smalls: Small[] = [{ a: 1, b: 2 }, { a: 3, b: 4 }]
+    assert [small.a + small.b for small in smalls] == [3, 7]
+
+  test 'of optional values holds nil by null, or by a flag', ->
+    nil_by_null: (Int, String)?[] = [(9, 'i'), nil]
+    assert "#{nil_by_null}" == "[(9, 'i'), nil]"
+    flagged: (Int, Int)?[] = [(1, 2), nil]
+    assert "#{flagged}" == '[(1, 2), nil]'
+    nil_by_null[0] = nil
+    assert nil_by_null.remove_at(1) == nil
+
+  # Through the runtime: an optional value with a flag, in its box.
+  test 'of optional values with a flag compares and hashes its items', ->
+    flagged: (Int, Int)?[] = [(1, 2), nil]
+    assert flagged == [(1, 2), nil]
+    assert flagged.contains((1, 2))
+    assert flagged.index_of(nil)! == 1
+    assert Set([flagged, [(1, 2), nil]]).length == 1
+    flagged_by_name: Map<String, (Int, Int)?> = { 'a': (1, 2) }
+    assert flagged_by_name == { 'a': (1, 2) }
+
+  # Values with references at both places, or one.
+  test 'overwrites and removes items that hold references', ->
+    both := [('a', 'b'), ('c', 'd')]
+    both[0] = ('e', 'f')
+    assert both.remove_at(1) == ('c', 'd')
+    assert both == [('e', 'f')]
+    named: { s: String }[] = [{ s: 'g' }]
+    named[0] = { s: 'h' }
+    assert "#{named}" == "[{ s: 'h' }]"
+    maybe_named: { s: String? }[] = [{ s: nil }, { s: 'i' }]
+    maybe_named[1] = { s: nil }
+    assert "#{maybe_named.remove_at(0)}" == '{ s: nil }'
+    assert "#{maybe_named}" == '[{ s: nil }]'
+    counted := [(1, 'l'), (2, 'm')]
+    counted[1] = (3, 'n')
+    assert counted.pop() == (3, 'n')
+    assert counted == [(1, 'l')]
+    texts := [Text('o')]
+    texts[0] = Text('p')
+    assert texts.index_of(Text('p'))! == 0
+    assert Set([Text('p'), Text('p')]).length == 1
+
+describe 'a value as a key of a map, in a box', ->
+  test 'is looked up and assigned', ->
+    counts := Map<(Int, String), Int>()
+    counts[(1, 'a')] = 1
+    counts[(1, 'a')] = counts[(1, 'a')]! + 1
+    assert counts[(1, 'a')]! == 2
+
+  test 'compares as an item does in place', ->
+    assert [(1, 'a')] == [(1, 'a')]
+    assert Set([[(1, 'a')], [(1, 'a')]]).length == 1
+
+describe 'a value as a value of a map', ->
+  test 'is assigned and removed', ->
+    by_name := Map<String, (Int, String)>()
+    by_name['x'] = (7, 'g')
+    by_name['x'] = (8, 'h')
+    assert by_name['x']! == (8, 'h')
+    assert by_name.remove('x')
+    assert by_name == Map<String, (Int, String)>()
+
+  test 'of a struct is read in place', ->
+    shapes_by_name := { 'a': Holder(Square(4)) }
+    assert shapes_by_name['a']!.shape.area() == 16
+    smalls_by_name := { 'a': Small(a: 5, b: 6) }
+    assert smalls_by_name['a']!.b == 6
+
+describe 'a value as the result of a Promise', ->
+  test 'is given back once settled', ->
+    later := ->
+      await sleep(0)
+      (10, 'j')
+    plain := ->
+      await sleep(0)
+      Small(a: 7, b: 8)
+    held := ->
+      await sleep(0)
+      Holder(Square(5))
+    assert await later() == (10, 'j')
+    assert (await plain()).b == 8
+    assert (await held()).shape.area() == 25

@@ -105,7 +105,39 @@ as_int := (x: UInt64) ->
   else
     low - 0x7fffffffffffffff - 1
 
+# A key's `hash` and `equals` may look up keys, of the map that they are compared in and of others,
+# which changes none: what they read, in order.
+var lookups_in_keys: String[]
+
+class LookingKey
+  args
+    s: String
+  equals := (other: LookingKey) ->
+    looked_up[@s] = (looked_up[@s] else 0) + 1
+    lookups_in_keys.push "length #{looked_up_in.length}"
+    @s == other.s
+  hash := ->
+    lookups_in_keys.push "other #{other_keys[OtherKey(@s)] else 0}"
+    0
+
+class OtherKey
+  args
+    s: String
+  equals := (other: OtherKey) -> @s == other.s
+  hash := -> 0
+
+looked_up: Map<String, Int>
+other_keys := { OtherKey('a'): 5 }
+looked_up_in: Map<LookingKey, Int>
+looked_up_in[LookingKey('a')] = 1
+found_by_looking_key := looked_up_in[LookingKey('a')] else -1
+
 describe 'a map', ->
+  test 'is looked up by keys whose hash and equals look up keys', ->
+    assert found_by_looking_key == 1
+    assert looked_up['a']! == 1
+    assert lookups_in_keys == ['other 5', 'other 5', 'length 1']
+
   test 'is read, written and removed from', ->
     ages := { 'ann': 31, 'bob': 27 }
     assert ages.length == 2

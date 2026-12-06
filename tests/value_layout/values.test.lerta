@@ -1,0 +1,220 @@
+# Tuples and anonymous structs of at most 16 bytes are values: they pass through locals, fields,
+# captures, cells, items, keys, unions, interface values, Promises and exceptions, and hold their
+# references, released once each, which the leak checks made as the program ends tell. An optional
+# value with a reference that is not optional, or an interface value, is nil by its null, in the
+# size of the value; another carries a flag.
+import decode_json, encode_json, JSONError from 'std:json'
+import sleep from 'std:time'
+import assert_throws, describe, test from 'std:test'
+
+pair := (n: Int) -> (n, "x#{n}")
+
+class Holder
+  args
+    var pair: (Int, String)
+    var maybe: (Int, String)?
+    var flagged: (String?, Int)?
+    var record: { label: String?, count: Int }
+
+class Wrapper<T>
+  args
+    item: T
+
+interface Named
+  name: String
+
+struct Failure: Error
+
+fails := (): String -> throw Failure('failed')
+
+first_of := <T>(items: T[]): T? -> items.first()
+
+# Inside a generic function, a present nil of an optional type argument stays apart from nil.
+count_some := <T>(items: T[]) ->
+  var count = 0
+  for item in items
+    held: T? = item
+    count += 1 if held != nil
+  count
+
+# Values in top-level values, a cell that a function assigns and one that a function literal
+# captures, which are globals.
+holder := Holder(pair: pair(1), maybe: nil, flagged: ('f', 1), record: { label: 'r', count: 1 })
+holder.flagged = (nil, 2)
+holder.record = { label: nil, count: 2 }
+holder.pair = pair(2)
+holder.maybe = pair(3)
+(_, held_text) := holder.maybe!
+
+var cell = pair(4)
+bump := ->
+  (n, _) := cell
+  cell = (n + 1, "y#{n}")
+bump()
+captured := pair(6)
+show := -> "#{captured} #{cell}"
+
+var top_level_flagged: (String?, Int)? = ('a', 1)
+(top_level_letter, _) := top_level_flagged!
+top_level_flagged = nil
+
+describe 'a value at the top level', ->
+  test 'is held by the fields of an object, and assigned there', ->
+    assert holder.flagged! == (nil, 2)
+    assert "#{holder.record}" == '{ count: 2, label: nil }'
+    assert holder.pair == (2, 'x2')
+    assert holder.maybe! == (3, 'x3')
+    assert held_text == 'x3'
+
+  test 'is held by a cell that a function assigns, and a capture', ->
+    assert show() == "(6, 'x6') (5, 'y4')"
+
+  test 'with a flag is nil only where it is absent', ->
+    assert top_level_letter! == 'a'
+    assert top_level_flagged == nil
+
+describe 'a value', ->
+  test 'in an optional field becomes nil', ->
+    h := Holder(pair: pair(1), maybe: pair(2), flagged: nil, record: { label: nil, count: 0 })
+    h.maybe = nil
+    assert h.maybe == nil
+
+  test 'with a flag releases what it holds only where present', ->
+    var flagged: (String?, Int)? = ('a', 1)
+    (letter, _) := flagged!
+    assert letter! == 'a'
+    flagged = nil
+    assert flagged == nil
+    flagged = (nil, 2)
+    (_, count) := flagged!
+    assert count == 2
+
+  test 'is an item of an array, filled, pushed, assigned, inserted and taken out', ->
+    assert Array(3, pair(7)) == [pair(7), pair(7), pair(7)]
+    items := [pair(8)]
+    items.push pair(9)
+    items[0] = pair(10)
+    assert items.pop() == (9, 'x9')
+    assert items == [(10, 'x10')]
+    items.insert 0, pair(13)
+    assert items.remove_at(0) == (13, 'x13')
+    assert items == [(10, 'x10')]
+    optionals: (String?, Int)?[] = [('a', 1), nil]
+    assert optionals.pop() == nil
+
+  test 'is a key and a value of a map, and an item of a set', ->
+    by_pair := Map<(Int, String), { name: String, count: Int }>()
+    by_pair[pair(1)] = { name: 'one', count: 1 }
+    by_pair[pair(1)] = { name: 'uno', count: 2 }
+    by_pair[pair(2)] = { name: 'two', count: 2 }
+    assert by_pair[pair(1)]!.name == 'uno'
+    assert by_pair.remove(pair(2))
+    assert
+      ["#{key} #{value}" for (key, value) in by_pair] == ["(1, 'x1') { count: 2, name: 'uno' }"]
+    var first = ''
+    for (key, value) in by_pair
+      first = "#{key} #{value}"
+      break
+    assert first == "(1, 'x1') { count: 2, name: 'uno' }"
+    assert [key for key in by_pair.keys()] == [(1, 'x1')]
+    assert "#{[value for value in by_pair.values()]}" == "[{ count: 2, name: 'uno' }]"
+    assert Set([pair(1), pair(1), pair(2)]).length == 2
+
+  test 'with a flag is a value of a map', ->
+    maybes: Map<String, (String?, Int)?> = { 'some': ('s', 1), 'none': nil }
+    assert maybes['some']! == ('s', 1)
+    assert maybes['none'] == nil
+    assert 'none' in maybes
+    assert maybes['gone'] == nil
+
+  test 'is a member of a union and an interface value', ->
+    either: (Int, String) | String = pair(11)
+    name :=
+      if either is String
+        'a String'
+      else
+        (_, name) := either
+        name
+    assert name == 'x11'
+    texts: Stringable[] = [pair(12), { name: 'n', count: 3 }]
+    assert texts.map((text) -> text.to_string()).join(' ') == "(12, 'x12') { count: 3, name: 'n' }"
+    named: Named = { name: 'record', count: 1 }
+    assert named.name == 'record'
+
+  test 'is sorted, made by a comprehension and yielded', ->
+    assert [pair(3), pair(1), pair(2)].sorted() == [(1, 'x1'), (2, 'x2'), (3, 'x3')]
+    assert [pair(n) for n in 0..2] == [(0, 'x0'), (1, 'x1')]
+    pairs := (count: Int) -> yield pair(n) for n in 0..count
+    assert pairs(2).to_array() == [(0, 'x0'), (1, 'x1')]
+
+  test 'is a type argument', ->
+    assert first_of([pair(1)])! == (1, 'x1')
+    assert first_of<(Int, String)>([]) == nil
+    assert Wrapper(pair(14)).item == (14, 'x14')
+
+  test 'is the result of a Promise', ->
+    work := (n: Int): Promise<{ n: Int, s: String }> ->
+      await sleep(0)
+      { n, s: "x#{n}" }
+    maybe := (n: Int): Promise<(String?, Int)?> ->
+      await sleep(0)
+      n > 0 then ('m', n)
+    assert "#{await work(2)}" == "{ n: 2, s: 'x2' }"
+    (letter, count) := (await maybe(3))!
+    assert letter! == 'm'
+    assert count == 3
+    assert await maybe(0) == nil
+
+  test 'made before an exception is released once as it unwinds', ->
+    assert_throws Failure('failed'), -> ("held #{1}", fails())
+    assert_throws Failure('failed'), -> { a: ('p', 1), b: fails() }
+
+  test 'is written and read by std:json as a heap object is', ->
+    text := encode_json([(1, 'one'), (2, 'two')])
+    assert text == '[[1,"one"],[2,"two"]]'
+    assert decode_json<(Int, String)[]>(text) == [(1, 'one'), (2, 'two')]
+    decoded := decode_json<{ name: String, count: Int }>('{"name": "n", "count": 3}')
+    assert "#{decoded}" == "{ count: 3, name: 'n' }"
+
+  # The parts that a decode has read are released once.
+  test 'that std:json fails to read throws', ->
+    assert_throws JSONError('$[1][1]: expected an Int, found a string'), ->
+      decode_json<(String, Int)[]>('[["a", 1], ["b", "c"]]')
+    assert_throws JSONError('$.count: expected an Int, found a string'), ->
+      decode_json<{ name: String, count: Int }>('{"name": "n", "count": "x"}')
+
+describe 'an optional value nil by its null', ->
+  test 'holds a value nested in a struct, and nil', ->
+    var nested: { inner: (Int, String), flag: Bool }? = { inner: pair(1), flag: true }
+    assert nested!.inner == (1, 'x1')
+    nested = nil
+    assert nested == nil
+
+  test 'holds an interface value, and nil', ->
+    var shown: { text: Stringable }? = { text: 'shown' }
+    assert shown!.text.to_string() == 'shown'
+    shown = nil
+    assert shown == nil
+
+  test 'is an item, and an optional type argument', ->
+    maybes: (Int, String)?[] = [nil, pair(2)]
+    assert first_of(maybes[1..])! == (2, 'x2')
+
+  # The niche may be a field other than the first.
+  test 'compares as nil only where it is null', ->
+    second: { a: String?, b: String }? = { a: nil, b: 'b' }
+    other: { a: String?, b: String }? = { a: nil, b: 'b' }
+    assert second == other
+    assert second != nil
+
+  test 'gives the fallback of else only where nil', ->
+    var maybe: (Int, String)? = pair(3)
+    assert maybe else pair(0) == (3, 'x3')
+    maybe = nil
+    assert maybe else pair(0) == (0, 'x0')
+
+  test 'stays apart from a present nil inside a generic function', ->
+    pairs: (Int, String)?[] = [nil, pair(4), nil]
+    texts: { text: Stringable }?[] = [nil, { text: 't' }]
+    assert count_some(pairs) == 3
+    assert count_some(texts) == 2

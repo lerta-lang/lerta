@@ -1,0 +1,56 @@
+# throw is an expression of type never: an item of an array, an operand, an arm of a case, the
+# fallback of `else`, what `return` returns, and the body of a function that returns never.
+import exit from 'std:process'
+import assert_throws, describe, test from 'std:test'
+
+pick := (n: Int) ->
+  case
+    when n == 0 then 'zero'
+    when n > 0 then 'positive'
+    else throw ValueError("negative: #{n}")
+
+must := (s: String?) -> s else throw ValueError('missing')
+
+exclaim := (s: String?) ->
+  throw ValueError('nil given') if s == nil
+  s + '!'
+
+at_most_one := (n: Int) ->
+  return throw ValueError('too big') if n > 1
+  n
+
+always := (): Int -> throw ValueError('always')
+
+# Never called: a function of another return type may end in a call that returns never.
+leave := (n: Int): Int -> exit(n)
+
+describe 'throw as an expression', ->
+  test 'throws as the first or a later item of an array', ->
+    assert_throws ValueError('first'), -> [throw ValueError('first'), 1]
+    assert_throws ValueError('second'), -> [1, throw ValueError('second')]
+
+  test 'throws as the right operand of and', ->
+    var yes = true
+    assert_throws ValueError('in condition'), -> yes and throw ValueError('in condition')
+    flags := [true, false]
+    assert not (flags[0] and flags[1])
+
+  test 'throws as an arm of a case, which gives its other arms otherwise', ->
+    assert pick(0) == 'zero'
+    assert pick(5) == 'positive'
+    assert_throws ValueError('negative: -2'), -> pick(-2)
+
+  test 'throws as the fallback of else', ->
+    assert must('x') == 'x'
+    assert_throws ValueError('missing'), -> must(nil)
+
+  test 'throws as a statement under if, and narrows what follows', ->
+    assert exclaim('ok') == 'ok!'
+    assert_throws ValueError('nil given'), -> exclaim(nil)
+
+  test 'throws as what return returns', ->
+    assert at_most_one(1) == 1
+    assert_throws ValueError('too big'), -> at_most_one(2)
+
+  test 'is the body of a function of another return type', ->
+    assert_throws ValueError('always'), -> always()

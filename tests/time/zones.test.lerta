@@ -1,0 +1,152 @@
+# Local time as TZ sets it, which a program reads as it starts: each test runs a program of
+# tests/bin with TZ set to UTC, to Tokyo's time, which has no summer time, and to New York's. New
+# York's summer time of 2026 starts at 2026-03-08T07:00:00Z, which skips 02:00 to 03:00, and ends at
+# 2026-11-01T06:00:00Z, which makes 01:00 to 02:00 twice.
+import Buffer from 'std:io'
+import env, platform, run from 'std:process'
+import describe, test from 'std:test'
+
+# What the command prints, run with the arguments and TZ.
+printed := (command: String, arguments: String[], tz: String) ->
+  output := Buffer()
+  await run(command, arguments..., env: { env..., 'TZ': tz }, stdout: output)
+  output.text()!
+
+describe 'utc_offset', ->
+  # 2026-01-01T00:00:00Z, the seconds before and at the start of summer time in New York, and
+  # 2026-07-01T00:00:00Z. At the epoch, it is still 1969 in New York.
+  test 'follows TZ and the time', ->
+    times := ['0', '1767225600', '1772953199', '1772953200', '1782864000']
+    assert await printed('print_utc_offset', times, 'UTC0') == """
+      0
+      0
+      0
+      0
+      0
+      """
+    assert await printed('print_utc_offset', times, 'JST-9') == """
+      32400
+      32400
+      32400
+      32400
+      32400
+      """
+    assert await printed('print_utc_offset', times, 'EST5EDT') == """
+      -18000
+      -18000
+      -18000
+      -14400
+      -14400
+      """
+
+describe 'LocalDateTime', ->
+  # Of a time in seconds, the time and its weekday; of a time that ISO 8601 writes, the time, in
+  # seconds, and a day later: of a skipped time, the time is that much later; of a doubled one, the
+  # first.
+  test 'follows TZ and the time', ->
+    times :=
+      '0'
+      '1772953199.5'
+      '1772953200'
+      '1793512800'
+      '2026-03-08T02:30:00.5'
+      '2026-11-01T01:30'
+      '2026-03-07T02:30'
+      '2026-07-01T12:00+09:00'
+    assert await printed('print_local_time', times, 'UTC0') == """
+      1970-01-01T00:00:00Z 4
+      2026-03-08T06:59:59.500Z 0
+      2026-03-08T07:00:00Z 0
+      2026-11-01T06:00:00Z 0
+      2026-03-08T02:30:00.500Z 1772937000.5 2026-03-09T02:30:00.500Z
+      2026-11-01T01:30:00Z 1793496600.0 2026-11-02T01:30:00Z
+      2026-03-07T02:30:00Z 1772850600.0 2026-03-08T02:30:00Z
+      2026-07-01T03:00:00Z 1782874800.0 2026-07-02T03:00:00Z
+      """
+    assert await printed('print_local_time', times, 'JST-9') == """
+      1970-01-01T09:00:00+09:00 4
+      2026-03-08T15:59:59.500+09:00 0
+      2026-03-08T16:00:00+09:00 0
+      2026-11-01T15:00:00+09:00 0
+      2026-03-08T02:30:00.500+09:00 1772904600.5 2026-03-09T02:30:00.500+09:00
+      2026-11-01T01:30:00+09:00 1793464200.0 2026-11-02T01:30:00+09:00
+      2026-03-07T02:30:00+09:00 1772818200.0 2026-03-08T02:30:00+09:00
+      2026-07-01T12:00:00+09:00 1782874800.0 2026-07-02T12:00:00+09:00
+      """
+    assert await printed('print_local_time', times, 'EST5EDT') == """
+      1969-12-31T19:00:00-05:00 3
+      2026-03-08T01:59:59.500-05:00 0
+      2026-03-08T03:00:00-04:00 0
+      2026-11-01T01:00:00-05:00 0
+      2026-03-08T03:30:00.500-04:00 1772955000.5 2026-03-09T03:30:00.500-04:00
+      2026-11-01T01:30:00-04:00 1793511000.0 2026-11-02T01:30:00-05:00
+      2026-03-07T02:30:00-05:00 1772868600.0 2026-03-08T03:30:00-04:00
+      2026-06-30T23:00:00-04:00 1782874800.0 2026-07-01T23:00:00-04:00
+      """
+
+# The starts of the day before, of the day and of the day after, of the months likewise, and the
+# time a day before and six months after.
+describe 'the starts of days and months', ->
+  # 2026-03-08T12:00:00Z, in New York of a day of 23 hours, which starts at 05:00Z and the next day
+  # at 04:00Z; 2027-01-01T04:30:00Z, still 2026 in New York; and 2024-02-29T12:00:00Z, the last day
+  # of a leap February.
+  test 'follow local time', ->
+    times := ['1772971200', '1798777800', '1709208000']
+    assert await printed('print_day_starts', times, 'UTC0') == """
+      2026-03-07T00:00:00Z 2026-03-08T00:00:00Z 2026-03-09T00:00:00Z
+      2026-02-01T00:00:00Z 2026-03-01T00:00:00Z 2026-04-01T00:00:00Z
+      2026-03-07T12:00:00Z 2026-09-08T12:00:00Z
+      2026-12-31T00:00:00Z 2027-01-01T00:00:00Z 2027-01-02T00:00:00Z
+      2026-12-01T00:00:00Z 2027-01-01T00:00:00Z 2027-02-01T00:00:00Z
+      2026-12-31T04:30:00Z 2027-07-01T04:30:00Z
+      2024-02-28T00:00:00Z 2024-02-29T00:00:00Z 2024-03-01T00:00:00Z
+      2024-01-01T00:00:00Z 2024-02-01T00:00:00Z 2024-03-01T00:00:00Z
+      2024-02-28T12:00:00Z 2024-08-29T12:00:00Z
+      """
+    assert await printed('print_day_starts', times, 'JST-9') == """
+      2026-03-07T00:00:00+09:00 2026-03-08T00:00:00+09:00 2026-03-09T00:00:00+09:00
+      2026-02-01T00:00:00+09:00 2026-03-01T00:00:00+09:00 2026-04-01T00:00:00+09:00
+      2026-03-07T21:00:00+09:00 2026-09-08T21:00:00+09:00
+      2026-12-31T00:00:00+09:00 2027-01-01T00:00:00+09:00 2027-01-02T00:00:00+09:00
+      2026-12-01T00:00:00+09:00 2027-01-01T00:00:00+09:00 2027-02-01T00:00:00+09:00
+      2026-12-31T13:30:00+09:00 2027-07-01T13:30:00+09:00
+      2024-02-28T00:00:00+09:00 2024-02-29T00:00:00+09:00 2024-03-01T00:00:00+09:00
+      2024-01-01T00:00:00+09:00 2024-02-01T00:00:00+09:00 2024-03-01T00:00:00+09:00
+      2024-02-28T21:00:00+09:00 2024-08-29T21:00:00+09:00
+      """
+    assert await printed('print_day_starts', times, 'EST5EDT') == """
+      2026-03-07T00:00:00-05:00 2026-03-08T00:00:00-05:00 2026-03-09T00:00:00-04:00
+      2026-02-01T00:00:00-05:00 2026-03-01T00:00:00-05:00 2026-04-01T00:00:00-04:00
+      2026-03-07T08:00:00-05:00 2026-09-08T08:00:00-04:00
+      2026-12-30T00:00:00-05:00 2026-12-31T00:00:00-05:00 2027-01-01T00:00:00-05:00
+      2026-11-01T00:00:00-04:00 2026-12-01T00:00:00-05:00 2027-01-01T00:00:00-05:00
+      2026-12-30T23:30:00-05:00 2027-06-30T23:30:00-04:00
+      2024-02-28T00:00:00-05:00 2024-02-29T00:00:00-05:00 2024-03-01T00:00:00-05:00
+      2024-01-01T00:00:00-05:00 2024-02-01T00:00:00-05:00 2024-03-01T00:00:00-05:00
+      2024-02-28T07:00:00-05:00 2024-08-29T07:00:00-04:00
+      """
+
+# Windows reads no zone by its name, and converts no time before the epoch.
+unless platform == 'windows'
+  describe 'a zone of the system', ->
+    # São Paulo's summer time of 2018 started at 2018-11-04T03:00:00Z, at midnight.
+    test 'starts a day whose 00:00 summer time skips at 01:00', ->
+      starts := await printed('print_day_starts', ['1541332800'], 'America/Sao_Paulo')
+      assert starts == """
+        2018-11-03T00:00:00-03:00 2018-11-04T01:00:00-02:00 2018-11-05T00:00:00-02:00
+        2018-10-01T00:00:00-03:00 2018-11-01T00:00:00-03:00 2018-12-01T00:00:00-02:00
+        2018-11-03T10:00:00-03:00 2019-05-04T10:00:00-03:00
+        """
+
+    # New York's summer time of 1969 started at 1969-04-27T07:00:00Z: the time half a second before
+    # is taken down to the second before, still before it. A rule of TZ itself, as
+    # `EST5EDT,M3.2.0,M11.1.0`, starts summer time only from 1970, so the zone is the one of that
+    # name that the system holds.
+    test 'gives the offsets of times before the epoch', ->
+      times := ['-21488401', '-21488400.5', '-21488400']
+      offsets := await printed('print_utc_offset', times, 'EST5EDT')
+      assert offsets == """
+        -18000
+        -18000
+        -14400
+        """

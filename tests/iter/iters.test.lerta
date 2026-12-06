@@ -1,10 +1,11 @@
 # Iters: made by comprehensions, map, filter and take, by functions that yield and by values with
 # has_next and next; lazy until consumed; released where left early; their items optional or
-# references; and next past the end or while their function runs.
+# references; and next past the end, while their function runs, or once they are traversed.
 import assert_throws, describe, test from 'std:test'
 import made from './lib/made'
 
 ENDED := IterError('next past the end of an Iter')
+TRAVERSED := IterError('an Iter can be traversed only once')
 
 describe 'a comprehension', ->
   test 'goes over a range, an array and another Iter, with a guard', ->
@@ -290,6 +291,61 @@ describe 'next', ->
     it := (x for x in 0..5).take(1)
     assert it.next() == 0
     assert_throws ENDED, -> it.next()
+
+# An Iter that a loop, a comprehension or a method has started cannot be traversed again.
+describe 'an Iter traversed again', ->
+  test 'by a loop throws', ->
+    it := (x for x in 0..2)
+    seen := [x for x in it]
+    assert seen == [0, 1]
+    assert_throws TRAVERSED, ->
+      for _ in it
+        pass
+
+  test 'by a comprehension throws once has_next has started it', ->
+    it := (x for x in 0..2)
+    assert it.has_next()
+    assert_throws TRAVERSED, -> [x for x in it]
+
+  test 'by a method throws once a method has consumed it', ->
+    it := (x for x in [1, 2])
+    assert it.sum() == 3
+    assert_throws TRAVERSED, -> it.sum()
+
+  test 'by a method throws once next has started it', ->
+    it := [1, 2].map((x) -> x)
+    assert it.next() == 1
+    assert_throws TRAVERSED, -> it.to_array()
+
+  test 'by map throws once map has started it', ->
+    it := (x for x in 0..2)
+    _first := it.map((x) -> x + 1)
+    assert_throws TRAVERSED, -> it.map((x) -> x + 2).count()
+
+  test 'by all throws once any has stopped in it', ->
+    it := (x for x in 0..5)
+    assert it.any((x) -> x == 2)
+    assert_throws TRAVERSED, -> it.all((x) -> x < 9)
+
+  test 'by min or max_by throws once next has started the Iter of an array', ->
+    rest := [5, 1, 9].iter()
+    assert rest.next() == 5
+    assert_throws TRAVERSED, -> rest.min()
+    other := [5, 1, 9].iter()
+    assert other.next() == 5
+    assert_throws TRAVERSED, -> other.max_by((x) -> x)
+
+  test 'of a value with has_next and next throws', ->
+    once := (): Iter<Int> ->
+      var done = false
+      has_next := -> not done
+      next := ->
+        done = true
+        1
+      { has_next, next }
+    it := once()
+    assert it.to_array() == [1]
+    assert_throws TRAVERSED, -> it.to_array()
 
 describe 'an Iter left before its end', ->
   # The leak checks, made as the program ends, tell whether each is released with what it holds:
