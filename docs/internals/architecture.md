@@ -113,10 +113,10 @@ Given a source, minilerta prints its IR, as `dump-llvm` does. Only make and clan
 |---|---|---|
 | `build/minilerta` | clang, from the seed | the debug runtime |
 | `build/build` | clang, from minilerta's IR of `tools/build.lerta` | the debug runtime |
-| `build/stage1` | clang, from minilerta's IR of `compiler/` | the debug runtime |
-| `bin/lerta` | stage1 | optimized, without the memory checks (see [leak checking](memory.md#leak-checking)) |
+| `build/stage1` | clang, from minilerta's IR of `compiler/`, only when there is no `bin/lerta` | the debug runtime |
+| `bin/lerta` | the `bin/lerta` before it, or stage1 when there is none | optimized, without the memory checks (see [leak checking](memory.md#leak-checking)) |
 
-Every build so checks that the seed builds the current source.
+So `make` after a change to the compiler skips minilerta's long build of `compiler/`, and only a build without `bin/lerta`, as after `make clean` or in a fresh checkout, checks that the seed builds the current source. `make clean` is also the way out when a `bin/lerta` cannot build the source or builds it wrongly, such as a broken one or one from another branch.
 
 ### Embedded files
 
@@ -138,7 +138,7 @@ Every build so checks that the seed builds the current source.
 
 ### make test-bootstrap
 
-- `bin/lerta` builds the compiler (stage2), and stage2 builds it again (stage3), both with `--werror`, as stage1 builds `bin/lerta`; so the compiler's source has no warnings.
+- `bin/lerta` builds the compiler (stage2), and stage2 builds it again (stage3), both with `--werror`, as `bin/lerta` is built; so the compiler's source has no warnings.
 - `bin/lerta` and stage2 must print the same IR for the compiler with `dump-llvm`.
 - `bin/lerta` also builds `compiler/minilerta.lerta`, for the host, which nothing else builds until `make seed`; it must print the same IR too.
 - Only the IR is compared: the executables differ, since the linker writes a different identifier into each.

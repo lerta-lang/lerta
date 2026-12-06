@@ -2,7 +2,8 @@
 # bootstrap's check that the compiler builds itself to the same IR (see
 # docs/internals/architecture.md#bootstrap).
 import
-  copy_file, is_dir, is_file, list_dir, make_dir, read_file, read_text, remove_tree, write_file
+  copy_file, is_dir, is_file, list_dir, make_dir, read_file, read_text, remove_tree, rename,
+  write_file
 from 'std:io'
 import platform from 'std:process'
 import executable_suffix, target_triple from '../../compiler/clang'
@@ -96,14 +97,23 @@ export make_harness := ->
     harness + sources + build_tool
   )
 
-# The compiler for the host, which stage1 builds optimized. The compiler's own leaks are found by
-# the stage2 of the bootstrap, which keeps the memory checks (see test/leaks.lerta).
+# The compiler for the host, built optimized by the one before it, or by stage1 when there is none,
+# as after `make clean`. The compiler's own leaks are found by the stage2 of the bootstrap, which
+# keeps the memory checks (see test/leaks.lerta).
 export make_host_compiler := ->
   await make_embedded_module()
-  await minilerta_program(MAIN, 'build/stage1.ll', STAGE1, (await inputs()).sources)
-  return unless is_stale(HOST_COMPILER, [STAGE1])
-  make_dir 'bin' unless is_dir('bin')
-  await step(STAGE1, 'build', MAIN, '-o', HOST_COMPILER, '-O', '--werror')
+  { embedded, sources } := await inputs()
+  if is_file(HOST_COMPILER)
+    return unless is_stale(HOST_COMPILER, [sources..., embedded...])
+
+    # Into a file of its own first, so that a failed build leaves the compiler that ran it.
+    new_compiler := "#{HOST_COMPILER}.new"
+    await step(HOST_COMPILER, 'build', MAIN, '-o', new_compiler, '-O', '--werror')
+    rename new_compiler, HOST_COMPILER
+  else
+    await minilerta_program(MAIN, 'build/stage1.ll', STAGE1, sources)
+    make_dir 'bin' unless is_dir('bin')
+    await step(STAGE1, 'build', MAIN, '-o', HOST_COMPILER, '-O', '--werror')
 
 # What builds and checks the compiler for a target, or for the host: the flags that the compiler
 # is given, what a program ends with, the compiler that `make` builds, the bootstrap's directory,

@@ -45,7 +45,7 @@ make                   # bin/lerta, the compiler, built from the seed
 make TARGET=<target>   # bin/lerta-<target>, the compiler for another target
 make test-bootstrap    # checks that the compiler builds itself to the same IR (TARGET builds the stages for it)
 make seed              # rewrites the seed, only when needed (see the bootstrap)
-make clean
+make clean             # so that the next make builds the compiler from the seed again
 ```
 
 `make` rebuilds only when what the compiler is built from changes: the seed, `compiler/`, `std/`, `runtime/`, `third_party/libuv`, `third_party/mbedtls`, the license notices, `VERSION`, `tools/build.lerta` or `tools/build/`.
