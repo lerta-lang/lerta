@@ -1,0 +1,31 @@
+# The flags that clang is given for a kind of build, by its target or else by the triple that clang
+# builds for without one.
+import build_flags from '../../compiler/clang'
+import describe, test from 'std:test'
+
+SSE := ['-msse2', '-mfpmath=sse']
+
+flags_for := (target: String?, default_triple: String) ->
+  build_flags({ optimize: false, memory_checks: false, target }, default_triple)
+
+uses_sse := (flags: String[]) -> SSE.all((flag) -> flag in flags)
+
+describe 'build_flags', ->
+  test 'computes doubles with SSE2 for 32-bit x86, given as the target or as the default', ->
+    assert uses_sse(flags_for('i686-linux-gnu', 'x86_64-pc-linux-gnu'))
+    assert uses_sse(flags_for(nil, 'i686-pc-linux-gnu'))
+    assert uses_sse(flags_for(nil, 'i686-w64-windows-gnu'))
+    assert uses_sse(flags_for(nil, 'i386-pc-linux-gnu'))
+    assert uses_sse(flags_for('i586-linux-gnu', 'arm64-apple-darwin25.6.0'))
+
+  test 'leaves the other targets to their defaults', ->
+    assert not uses_sse(flags_for(nil, 'x86_64-pc-linux-gnu'))
+    assert not uses_sse(flags_for('x86_64-linux-gnu', 'i686-pc-linux-gnu'))
+    assert not uses_sse(flags_for(nil, 'arm64-apple-darwin25.6.0'))
+    assert not uses_sse(flags_for(nil, 'unknown'))
+
+  test 'names a target given, linking mingw with lld, and none for the default', ->
+    assert flags_for(nil, 'x86_64-pc-linux-gnu').is_empty()
+    assert flags_for('x86_64-linux-gnu', 'x86_64-pc-linux-gnu') == ['--target=x86_64-linux-gnu']
+    flags := flags_for('x86_64-w64-mingw32', 'x86_64-pc-linux-gnu')
+    assert flags == ['--target=x86_64-w64-mingw32', '-fuse-ld=lld']

@@ -28,6 +28,10 @@ CORO_END_FILE := 'coro_end_signature.txt'
 export struct CachedRuntime
   dir: String
   objects: String[]
+
+  # The flags that the runtime was compiled with, which the program's modules and the link reuse.
+  flags: String[]
+
   function_attributes: String
   libraries: String[]
   coro_end_signature: String
@@ -37,9 +41,10 @@ export struct CachedRuntime
 export cached_runtime := (kind: BuildKind, temp_dir: String) ->
   reject_path_target target if target := kind.target
   clang_version := await clang_version_text() else return nil
+  flags := build_flags(kind, default_triple(clang_version))
   build := platform_build(kind.target)
   cache := cache_dir()
-  runtime_name := cached_runtime_name(kind, clang_version, build)
+  runtime_name := cached_runtime_name(kind, clang_version, flags, build)
   dir := join(cache, runtime_name)
   objects := [
     for name in object_names(build)
@@ -52,7 +57,14 @@ export cached_runtime := (kind: BuildKind, temp_dir: String) ->
   runtime := ->
     function_attributes := await read_text_or_throw(join(dir, ATTRIBUTES_FILE))
     coro_end_signature := await read_text_or_throw(join(dir, CORO_END_FILE))
-    CachedRuntime(dir, objects, function_attributes, coro_end_signature, libraries: build.libraries)
+    CachedRuntime(
+      dir
+      objects
+      flags
+      function_attributes
+      coro_end_signature
+      libraries: build.libraries
+    )
   return await runtime() if is_complete(files)
   if files.any(is_file)
     # Another build may have renamed its runtime into place meanwhile, which puts all the files
@@ -65,7 +77,7 @@ export cached_runtime := (kind: BuildKind, temp_dir: String) ->
   make_dir staging_dir
   compiled :=
     try
-      await compile_runtime(kind, build, staging_dir, temp_dir)
+      await compile_runtime(flags, build, staging_dir, temp_dir)
     catch error: Error
       await remove_tree(staging_dir)
       throw error
@@ -138,6 +150,14 @@ export cached_include_dir := ->
 
   real_path(dir)
 
+# The triple that clang builds for without a target, as `clang --version` prints it.
+default_triple := (clang_version: String) ->
+  version_line_value(clang_version, 'Target: ') else 'unknown'
+
+# The same, for what builds as the runtime cache does, as the runtime checks (test/runtime.lerta).
+export clang_default_triple := ->
+  default_triple(await clang_version_text() else throw CompileError('clang --version failed'))
+
 # What `clang --version` prints, or nil if clang fails.
 clang_version_text := ->
   output := Buffer()
@@ -202,12 +222,13 @@ non_empty_env := (name: String) ->
 
 # See Names in docs/reference/compiler.md#cache. A target given is no path (see
 # reject_path_target).
-cached_runtime_name := (kind: BuildKind, clang_version: String, build: PlatformBuild) ->
+cached_runtime_name := (
+  kind: BuildKind, clang_version: String, flags: String[], build: PlatformBuild
+) ->
   kind_name := runtime_kind_name(kind)
-  target_name := kind.target else version_line_value(clang_version, 'Target: ') else 'unknown'
+  target_name := kind.target else default_triple(clang_version)
   clang_name := "clang#{major_version(clang_version) else 'unknown'}"
-  flags := build_flags(kind).join(' ')
-  hash := runtime_hash([clang_version, flags, cached_file_names(build)...])
+  hash := runtime_hash([clang_version, flags.join(' '), cached_file_names(build)...])
   "runtime-#{kind_name}-#{target_name}-#{clang_name}-#{hash}"
 
 runtime_kind_name := (kind: BuildKind) ->
@@ -273,7 +294,9 @@ cached_file_names := (build: PlatformBuild) ->
 
 # Writes the runtime's sources, libuv's and Mbed TLS's to `temp_dir`, compiles each C file into
 # `staging_dir` and writes what it reads from clang's IR there; false if clang fails.
-compile_runtime := (kind: BuildKind, build: PlatformBuild, staging_dir: String, temp_dir: String) ->
+compile_runtime := (
+  kind_flags: String[], build: PlatformBuild, staging_dir: String, temp_dir: String
+) ->
   source_dir := join(temp_dir, 'runtime')
   make_dir source_dir
   for path in RUNTIME_PATHS
@@ -290,7 +313,7 @@ compile_runtime := (kind: BuildKind, build: PlatformBuild, staging_dir: String, 
   # where they are; libuv's own flags, and the directories of Mbed TLS's other headers, are for
   # their sources, whose warnings are not the program's, which a build prints.
   libuv_includes := includes(libuv_dir, ['include', 'src'])
-  flags := build_flags(kind) + libuv_includes + includes(mbedtls_dir, mbedtls.public_includes)
+  flags := kind_flags + libuv_includes + includes(mbedtls_dir, mbedtls.public_includes)
   runtime_job := (path: String) ->
     ['-c', flags..., join(source_dir, base_name(path)), '-o', join(staging_dir, object_name(path))]
   library_job := (library: String, dir: String, library_flags: String[]) ->

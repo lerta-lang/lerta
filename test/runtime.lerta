@@ -13,6 +13,7 @@ import Buffer from 'std:io'
 import encode_json from 'std:json'
 import env as process_env, platform, run from 'std:process'
 import runtime_c_names, target_system from '../compiler/platform_description'
+import clang_default_triple from '../compiler/runtime_cache'
 import host_target, Target from './lib/target'
 import no_wine_prefixes, start_wine_prefixes, wine_env from './lib/wine'
 import
@@ -85,13 +86,15 @@ clang := (args: String[], cwd: String = work_dir) ->
 
 # What the runtime's programs are built with, set up once for all of them by set_up_runtime: the
 # host's runtime C files, the objects of libuv and of Mbed TLS, the flags that find the headers of
-# theirs that the runtime includes, and the libraries.
+# theirs that the runtime includes, the libraries, and the triple that clang builds for without a
+# target.
 struct Runtime
   c_files: String[]
   objects: String[]
   includes: String[]
   libraries: String[]
-var runtime = Runtime(c_files: [], objects: [], includes: [], libraries: [])
+  default_triple: String
+var runtime = Runtime(c_files: [], objects: [], includes: [], libraries: [], default_triple: '')
 
 # Compiles the sources of libuv that the target's description lists, with its flags, and those of
 # Mbed TLS, each into a directory of its own that clang runs in, and takes the runtime's C files and
@@ -99,6 +102,7 @@ var runtime = Runtime(c_files: [], objects: [], includes: [], libraries: [])
 set_up_runtime := ->
   build := await system_build(target_system(target.triple))
   mbedtls := await mbedtls_build()
+  default_triple := await clang_default_triple()
   { libuv_sources, libuv_flags, libraries } := build
   mbedtls_includes := (dirs: String[]) -> ["-I#{mbedtls_dir}/#{dir}" for dir in dirs]
   includes := ["-I#{libuv_dir}/include", mbedtls_includes(mbedtls.public_includes)...]
@@ -108,7 +112,7 @@ set_up_runtime := ->
     objects_dir := "#{work_dir}/#{name}"
     make_dir objects_dir
     paths := ["#{dir}/#{source}" for source in sources]
-    args := ['-c', target_flags(target.triple)..., flags..., '-w', paths...]
+    args := ['-c', target_flags(target.triple, default_triple)..., flags..., '-w', paths...]
     await in_slot(-> clang(args, objects_dir))
     ["#{objects_dir}/#{file}" for file in list_dir(objects_dir)]
 
@@ -117,7 +121,13 @@ set_up_runtime := ->
   libuv_objects := await objects('libuv', libuv_dir, libuv_sources, libuv_flags + libuv_includes)
   mbedtls_objects := await objects('mbedtls', mbedtls_dir, mbedtls.sources, mbedtls_flags)
   c_files := ["#{runtime_dir}/#{file}" for file in runtime_c_names(list_dir(runtime_dir), build)]
-  runtime = { c_files, includes, libraries, objects: libuv_objects + mbedtls_objects }
+  runtime = {
+    c_files
+    objects: libuv_objects + mbedtls_objects
+    includes
+    libraries
+    default_triple
+  }
 
 # What `build` gives clang for the runtime's sources for the target, with -O or without it and its
 # default memory checks; libuv and Mbed TLS are compiled once, without them, by set_up_runtime.
@@ -125,7 +135,10 @@ runtime_clang_args := (optimize: Bool) ->
   # libm, as compiler/build.lerta links it.
   libraries := ["-l#{library}" for library in ['m', runtime.libraries...]]
   [
-    build_flags({ optimize, memory_checks: not optimize, target: target.triple })...
+    build_flags(
+      { optimize, memory_checks: not optimize, target: target.triple }
+      runtime.default_triple
+    )...
     runtime.includes...
     runtime.c_files...
     runtime.objects...

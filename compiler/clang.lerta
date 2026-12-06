@@ -15,11 +15,12 @@ export struct BuildKind
 
   target: String?
 
-export build_flags := (kind: BuildKind) ->
+# `default_triple` is the triple that clang builds for without a target (see runtime_cache).
+export build_flags := (kind: BuildKind, default_triple: String) ->
   [
     optimization_flags(kind.optimize)...
     memory_check_flags(kind.memory_checks)...
-    target_flags(kind.target)...
+    target_flags(kind.target, default_triple)...
     sanitize_flags()...
   ]
 
@@ -119,16 +120,16 @@ export target_name_of_host := (triple: String) ->
 export is_mingw := (target: String) ->
   target.ends_with('-w64-mingw32') or target.ends_with('-w64-windows-gnu')
 
-export target_flags := (target: String?): String[] ->
-  return [] unless target
-  flags := ["--target=#{target}"]
+# The flags for the target, or for clang's default, `default_triple`, without one.
+export target_flags := (target: String?, default_triple: String) ->
+  flags: String[] = target then ["--target=#{target}"] else []
 
   # GNU ld, which clang uses for mingw by default, cannot link the bitcode of -flto.
-  flags.push '-fuse-ld=lld' if is_mingw(target)
+  flags.push '-fuse-ld=lld' if target and is_mingw(target)
 
   # 32-bit x86 computes doubles on the x87 by default, in more precision, which hides a result too
   # large for a double from the check of a Float's arithmetic; SSE2 computes them as doubles.
-  flags.append ['-msse2', '-mfpmath=sse'] if is_32_bit_x86(target)
+  flags.append ['-msse2', '-mfpmath=sse'] if is_32_bit_x86(target else default_triple)
 
   flags
 

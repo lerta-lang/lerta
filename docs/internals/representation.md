@@ -159,7 +159,7 @@ What `std:builtins`, in the files of `std/builtins/`, cannot write in Lerta (see
 - **Literals.** A literal's text is converted by the runtime's `strtod`, or `strtof` for a `Float32`, which the compiler calls (`lerta_float_literal_bits`, `lerta_float32_literal_bits`). It is written into the IR by its bits in hexadecimal, as LLVM takes a decimal constant only if the double holds it exactly. A `float` constant is written as the `double` of the same value.
   - `strtof` rounds a `Float32`'s text to a `float` at once, as rounding it to a `double` first could round it twice.
 - The comparisons are the ordered ones of `fcmp`.
-- A 32-bit x86 target computes with SSE2 (`-msse2 -mfpmath=sse`). The x87, which it uses otherwise, keeps more precision and range than a double, so that a result too large for one would be finite rather than an infinity.
+- A 32-bit x86 target, given or clang's default, computes with SSE2 (`-msse2 -mfpmath=sse`). The x87, which it uses otherwise, keeps more precision and range than a double, so that a result too large for one would be finite rather than an infinity.
 - **In arrays and maps.**
   - Arrays hold a `Float` as an 8-byte item, its bits, and a `Float32` as a 4-byte integer item, its bits.
   - A map holds a `Float` key as the word of an `Int`: the bits of the value, with `-0.0` made `0.0`, so that equal `Float`s are the same key. A `Float` inside a key hashes likewise. A `Float32` key likewise, its bits zero-extended.
