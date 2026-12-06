@@ -87,7 +87,7 @@ The leak report is described in [the reference](../reference/compiler.md#build).
 - A leak ends the program with `LERTA_LEAK_EXIT_CODE` (`runtime/internal.h`). So these fail on a leak by the exit status:
   - the run tests, which build so;
   - the compiler's own builds that run with the debug runtime: minilerta, stage1 and the bootstrap's stage2.
-- `bin/lerta` is built without the checks, so the compiler's leaks are found by stage2. Since the compiler's source exercises only some of the compiler, the leak checks have stage2 run `dump-llvm` and `fmt` on every source of the tests and examples, for the host, and so on every standard module they import.
+- `bin/lerta` is built without the checks, so the compiler's leaks are found by stage2. Since the compiler's source exercises only some of the compiler, the leak checks have stage2 run `verify`, which makes the IR as `dump-llvm` does, and `fmt` on every source of the tests and examples, for the host, and so on every standard module they import.
   - Not checked: the other commands, such as `build`, `fmt --fix` and `lsp`, and the code only for other systems.
 
 ## Allocation

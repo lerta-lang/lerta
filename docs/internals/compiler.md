@@ -78,7 +78,7 @@
 
 ## Core verification
 
-`dump-llvm --verify-core` checks each function's Core once its passes have run (`compiler/core/verify.lerta`) against the facts of the whole program that the checker recorded and the passes relied on, which a combination of features that no test reaches could break, as a pop through a union once left the array's items among those never taken out:
+`lerta verify` checks each function's Core once its passes have run (`compiler/core/verify.lerta`) against the facts of the whole program that the checker recorded and the passes relied on, which a combination of features that no test reaches could break, as a pop through a union once left the array's items among those never taken out:
 
 - each operation that takes an array's item out, a `pop` (builtin, of a member of a union, or in an itab) or an assignment of an item, is of an item type that `are_items_taken` tells;
 - each assignment of a field of a class, or of each member of a union, is of one that `is_assigned_field` tells;
@@ -90,7 +90,7 @@
 - a variable that the function declares and assigns is a var, as the passes borrow one that is not; the next of a generator assigns the consts that its Iter holds, once each round;
 - a var that a closure captures is `shared`, and a shared var is `assigned_in_calls` where a closure assigns it, as a capture of its function, or where the block that declares it yields and so a call may resume it; a body put in place there yields only in the body of the loop that it is put in place of, if any.
 
-It finds what the code does from the Core itself, apart from how the checker recorded the facts. Whether a borrowed var is assigned while its consumer uses it is not checked, as telling that would redo the ownership pass's own analysis. The leak checks of `make test`, whose stage2 runs `dump-llvm --verify-core` on every source of the tests and examples, give it, so that every function of them and of std is verified.
+It finds what the code does from the Core itself, apart from how the checker recorded the facts. Whether a borrowed var is assigned while its consumer uses it is not checked, as telling that would redo the ownership pass's own analysis. The leak checks of `make test`, whose stage2 runs `verify` on every source of the tests and examples, give it, so that every function of them and of std is verified.
 
 ## Formatter
 

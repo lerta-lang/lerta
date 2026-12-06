@@ -4,7 +4,7 @@ import stdin, stdout from 'std:io'
 import argv, cpu_count, exit, program from 'std:process'
 import build, build_and_run, BuildRequest from './build'
 import build_target, executable_suffix from './clang'
-import check_program, generate_ir, write_ir from './compile'
+import check_program, generate_ir, verify_core, write_ir from './compile'
 import dump_ast, dump_checked, dump_tokens from './dumps'
 import dump_core from './core/dump'
 import CompileError from './errors'
@@ -34,6 +34,7 @@ enum Command
   dump_checked
   dump_core
   dump_llvm
+  verify
 
 COMMAND_SPEC :=
   build: { help: 'build an executable of the source' }
@@ -50,6 +51,7 @@ COMMAND_SPEC :=
   dump_checked: { help: 'print the checked program of the source' }
   dump_core: { help: "print the Core of the entry module's functions" }
   dump_llvm: { help: 'print the LLVM IR of the source' }
+  verify: { help: "check each function's Core against the facts that the compiler relies on" }
 
 # The options of build and run, which say how the program is built.
 OPTIONS_SPEC :=
@@ -167,13 +169,13 @@ struct DumpLlvm
   source: String
   no_trace: Bool
   panic_on_assert: Bool
-  verify_core: Bool
+  all: Bool
 
 DUMP_LLVM_SPEC :=
   DUMP_SPEC...
   no_trace: OPTIONS_SPEC.no_trace
   panic_on_assert: OPTIONS_SPEC.panic_on_assert
-  verify_core: { help: "check each function's Core against the facts that the compiler relies on" }
+  all: { help: 'keep what the program never reaches' }
 
 # The name of the entry source of the argument (see given_sources): standard input, read whole,
 # for `-`.
@@ -195,10 +197,9 @@ fail_usage := (message: String, usage_text: String) ->
 
 # Prints the IR of the source file, line by line, as it is too large to make one String of.
 run_dump_ir := (args: String[], name: String) ->
-  { source, no_trace, panic_on_assert, verify_core } :=
-    parse_args<DumpLlvm>(args, DUMP_LLVM_SPEC, name)
+  { source, no_trace, panic_on_assert, all } := parse_args<DumpLlvm>(args, DUMP_LLVM_SPEC, name)
   entry := await entry_name(source)
-  ir := await generate_ir(entry, false, not no_trace, panic_on_assert, verify_core)
+  ir := await generate_ir(entry, false, not no_trace, panic_on_assert, all)
   await write_ir(ir, stdout)
 
 # Prints what `dump` makes of the source file.
@@ -340,6 +341,7 @@ try
     when Command.dump_checked then await run_dump(source(), dump_program_checked)
     when Command.dump_core then await run_dump(source(), dump_program_core)
     when dump_llvm then await run_dump_ir(args, name)
+    when verify then await verify_core(await entry_name(source()))
 catch error: CompileError
   print_error error.message
   exit 1

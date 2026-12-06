@@ -126,6 +126,7 @@ The rest of [`lerta lsp`](../reference/compiler.md#lsp):
 
 ### Tests of the compiler
 
+- **`lerta verify` without the IR.** Codegen finds the functions to make while it emits them: the derived functions, such as those that compare or serialize values of a type, where its emission first asks for them. Split into finding and lowering the functions, and emitting them, it would let `verify` lower them alone. For the compiler's source, codegen takes about 1.2 of the 1.8 seconds of `verify`, and the Core a fifth of that.
 - The command-line checks (`test/cli.lerta`) run on Windows too, through `make test-targets` (the bootstrap runs there already: see [platforms](../internals/platforms.md#platforms)), with those that run a shell made to run without one.
 
 ## Open questions

@@ -145,7 +145,7 @@ bin/test --failed           # the checks that failed when they last ran
 | `cli` | `test/cli.lerta`, checks in `test/cli/*.lerta` | The command line |
 | `format` | `test/format.lerta` | The formatter; its cases are the exact specification of the style |
 | `runtime` | `test/runtime.lerta` | What no Lerta program can trigger: each check links a C program of `test/runtime/`, standing in for generated code, with the runtime |
-| `leaks` | `test/leaks.lerta` | The compiler's own leaks and uses of dropped objects, which the bootstrap's stage2, built with the memory checks, reports while running `dump-llvm` and `fmt` on each test and example |
+| `leaks` | `test/leaks.lerta` | The compiler's own leaks and uses of dropped objects, which the bootstrap's stage2, built with the memory checks, reports while running `verify` and `fmt` on each test and example |
 | `self` | `test/self.lerta` | The driver itself: it must report the tests of `tests/harness/` (most of which must fail, each as it should) and take its options as it says |
 
 ### Modules

@@ -21,18 +21,20 @@ import SourceLines from './source_lines'
 import module_functions, ModuleFunction, trace_name from '../module_functions'
 import format_type, ObjectType, Type from '../types'
 
-# How generate emits the IR: each module as an LLVM module of its own, if `separate`, or else all
-# as one, of only what `@lerta_main` reaches; with the exceptions traced, if `traces`; with the
-# instructions telling where they come from in the source, if `source_lines`, of a build that is
-# `optimized` or not (see SourceLines); and with each float operation checking its own result for
-# NaN where it is, if `eager_nan_checks` (see docs/internals/representation.md#floats); with a
-# failed assert, and a call of unreachable, panicking, if `panic_on_assert`; for the `system`, which
-# the intrinsic value `platform` gives, or, where nil, for no target, as dump-llvm's IR and so the
-# seed are, whose code reads the system where it runs.
+# How generate emits the IR: each module as an LLVM module of its own, if `separate`, or else all as
+# one, of only what `@lerta_main` reaches, unless `keeps_all`; with the exceptions traced, if
+# `traces`; with the instructions telling where they come from in the source, if `source_lines`, of
+# a build that is `optimized` or not (see SourceLines); and with each float operation checking its
+# own result for NaN where it is, if `eager_nan_checks` (see
+# docs/internals/representation.md#floats); with a failed assert, and a call of unreachable,
+# panicking, if `panic_on_assert`; for the `system`, which the intrinsic value `platform` gives, or,
+# where nil, for no target, as dump-llvm's IR and so the seed are, whose code reads the system where
+# it runs.
 MAIN_SYMBOL := '@lerta_main'
 
 struct GenerateOptions
   separate := false
+  keeps_all := false
   traces := false
   source_lines := false
   optimized := false
@@ -47,8 +49,8 @@ export generate := (
   program: ProgramWide, function_attributes: String, coro_end_signature: String,
   options: GenerateOptions
 ) ->
-  { separate, traces, source_lines, optimized, eager_nan_checks, panic_on_assert, system } :=
-    options
+  { separate, keeps_all, traces, source_lines, optimized, eager_nan_checks } := options
+  { panic_on_assert, system } := options
   modules := program.modules
   ir_module_of := (module: Module) ->
     source_filename := quoted_name(module.symbol_name)
@@ -92,7 +94,7 @@ export generate := (
 
   # A module of its own keeps what other modules may use; the modules as one need only what the
   # program runs.
-  keep_reached one, MAIN_SYMBOL unless separate
+  keep_reached one, MAIN_SYMBOL if not separate and not keeps_all
   link_modules(linked)
 
 # The module's top-level code, functions, instances of generic functions, classes and structs,

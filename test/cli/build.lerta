@@ -458,6 +458,33 @@ dump_reached_check := ->
     reasons
   )
 
+dump_all_check := ->
+  Check(name: 'lerta dump-llvm --all keeps what the program never reaches', run: ->
+    dumped :=
+      await run_command(compiler, ['dump-llvm', '-', '--all'], cli_work_dir, UNCALLED.binary)
+    lines := dumped.stdout_text().split("\n")
+    reasons := expect_status(0, dumped.status)
+    reasons.push 'no function uncalled' if function_body(lines, 'uncalled') == nil
+    reasons
+  )
+
+# `verify` prints nothing for a program whose Core keeps the facts, reports a compile error as
+# build does, and takes none of the options of dump-llvm.
+verify_check := ->
+  Check(
+    name: 'lerta verify prints nothing, or the errors of a source that does not compile'
+    run: ->
+      verified := await run_command(compiler, ['verify', '-'], cli_work_dir, UNCALLED.binary)
+      failed := await run_command(compiler, ['verify', '-'], cli_work_dir, b'x := y')
+      misused := await run_command(compiler, ['verify', '-', '--all'], cli_work_dir, b'')
+      [
+        expect_status(0, verified.status)...
+        compare_text('stdout', '', verified.stdout_text())...
+        expect_status(1, failed.status)...
+        expect_status(2, misused.status)...
+      ]
+  )
+
 # A function that may throw, and an assert that fails.
 TRACED := '''
   first := (xs: Int[]) -> xs[0]
@@ -1067,6 +1094,8 @@ export checks: Check[] = [
   dump_joined_literals_check()
   dump_listed_check()
   dump_reached_check()
+  dump_all_check()
+  verify_check()
   dump_flag_check('--no-trace', 'call void @lerta_trace_push(', false)
   dump_flag_check('--panic-on-assert', 'call void @lerta_panic_string(', true)
   dump_unchecked_methods_check()
