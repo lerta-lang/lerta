@@ -3,7 +3,7 @@
 # ends; a file that fails runs again alone, as many times as the retries say.
 import all, timeout, TimeoutError from 'std:async'
 import Buffer, is_dir, list_tree, make_temp_dir, remove_tree from 'std:io'
-import executable, exit, run from 'std:process'
+import env, executable, exit, run from 'std:process'
 import monotonic from 'std:time'
 import join from 'std:path'
 
@@ -152,7 +152,6 @@ built_and_run := (each: Case, request: TestRequest, tests: Tests, dir: String) -
     stdin: b''
     cwd: dir
     env: test_env(request)
-    unset_env: request.filters.is_empty() then [FILTER_VARIABLE] else []
     stdout: EventLines(output, take_event)
     stderr: EventLines(output, take_event)
   seconds := request.timeout
@@ -174,8 +173,10 @@ FILTER_VARIABLE := 'LERTA_TEST_FILTER'
 # What std:test is given: that it tell its events, and the filters; without them, it runs every
 # test, as one that this program was given is not passed on either.
 test_env := (request: TestRequest) ->
-  variables := { 'LERTA_TEST_EVENTS': '1' }
-  unless request.filters.is_empty()
+  variables := { env..., 'LERTA_TEST_EVENTS': '1' }
+  if request.filters.is_empty()
+    variables.remove FILTER_VARIABLE
+  else
     variables[FILTER_VARIABLE] = request.filters.join("\n")
   variables
 

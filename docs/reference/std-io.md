@@ -235,7 +235,7 @@ A struct, exported, of a `writer` and a `reader`, a `Reader` that reads what the
 | `executable(): String` | The absolute path of the program's executable file, as the system tells it: what the program runs to run itself again, as `run(executable(), 'worker')`. Throws an `IOError`, `cannot read the path of the program`, if the system does not tell it, or if it is not valid UTF-8. |
 | `exit(code: Int): never` | Runs the functions of `at_exit` that have not run yet, writes out the buffer of `stdout` and `stderr` and ends the program with the exit code, from 0 to 255; another code throws a `ValueError`. A failed write to `stdout` turns 0 into 1 (see [stdout and stderr](#stdout-and-stderr)). |
 | `at_exit(f: () -> Promise)` | Adds a function that the program awaits as it ends (below). |
-| `run(command: String, args: String..., { stdin, stdout, stderr, cwd, env, unset_env, kill_after, socket }): Promise<Exit>` | Runs a program with the arguments, and the [named parameters](functions.md#named-parameters) below. |
+| `run(command: String, args: String..., { stdin, stdout, stderr, cwd, env, kill_after, socket }): Promise<Exit>` | Runs a program with the arguments, and the [named parameters](functions.md#named-parameters) below. |
 | `Output` | An enum of where `run` sends a program's output or errors besides a `Writer` or a `Pipe`: `DISCARD` and `STDOUT` (see [the options of run](#the-options-of-run)). |
 | `Exit` | A struct of how a program ended (below). |
 | `cwd(): String` | The absolute path of the current directory, which relative paths start from. Throws `cannot read the current directory` on failure, or if its path is not valid UTF-8. |
@@ -298,8 +298,7 @@ They are named parameters, and each may be left out.
 | `stdin: Binary \| Reader \| Pipe?` | What the program reads as its standard input, through a pipe that is closed after it: the bytes, or what a `Reader` of [std:io](#stdio) gives until its end, or a `Pipe` of std:io. Else this program's standard input, which the two share. |
 | `stdout: Output \| Writer \| Pipe?`, `stderr: Output \| Writer \| Pipe?` | Where the program's standard output or error goes: `DISCARD`, dropped; for `stderr` alone, `STDOUT`, where the output goes; a `Writer` that it is written to as it comes, such as a [Buffer](#buffer) that keeps it; or a `Pipe` of std:io. Else it is shared with this program. |
 | `cwd: String?` | The directory the program runs in; else this program's. |
-| `env: Map<String, String> = {}` | Variables set for the program, besides those of `env`, replacing those of the same names. |
-| `unset_env: String[] = []` | The variables of `env` that the program is not given. |
+| `env: Map<String, String> = env` | The program's environment variables, all of them; else those of `env`. To change a few, write `{ env..., 'NAME': 'value' }`, or copy `env` and remove names from the copy. |
 | `kill_after = 5.0` | The seconds that a cancel waits for the program to end before it kills it. |
 | `socket: Listener \| Socket?` | A TCP socket of [std:net](std-net.md#stdnet) that the program is given, as `inherit_socket` of std:net takes it, through a pipe of its own; this program keeps it too. Not one of TLS, whose session it cannot be given. |
 
@@ -318,8 +317,9 @@ They are named parameters, and each may be left out.
 - **A socket given.** The two programs then share it: a `Listener` gives each connection to one of the programs that accept with it, which spread the connections across processors, as a server's processes do. Which of them takes a connection is the system's choice: on Windows, one that accepts again at once, as one with nothing else to do, may take them all while another waits. A program that has never accepted with it takes none, so this one may keep it to give to the next program, as a program that runs the others and runs again one that ends does.
   - A program that `run` runs given no socket takes none, even when this one was given one.
   - The socket comes through the program's fourth stream, which a program that does not take it holds open until it ends, as do the programs that it runs. A variable of the environment tells a program that it is given one, so a program given none takes none, but one given that variable by other means may read its fourth stream.
-- On Windows, the names of variables are compared without case.
-- **Invalid options** throw a `ValueError`: `stdout: STDOUT` (`stdout cannot be Output.STDOUT`), a name that is empty or holds `=` or a NUL byte, a name set twice (on Windows, in another case) or both set and removed, a negative `kill_after`, a `socket` of TLS (`a TLS socket cannot be given to a program`), and `LERTA_INHERITED_SOCKET` in `env` (``the environment variable LERTA_INHERITED_SOCKET is set by `socket` alone``). A closed `socket` rejects the `Promise` with an `IOError`, `cannot give a closed socket to <command>`.
+- On Windows, the names of variables are compared without case: of two names in `env` that differ in case alone, the program is given the one added last. As `env` holds the names that it reads upper-cased, a copy of it loses one by its upper-case name.
+- `LERTA_INHERITED_SOCKET`, the variable that tells a program that it is given a socket, is given with `socket` alone, whatever `env` holds.
+- **Invalid options** throw a `ValueError`: `stdout: STDOUT` (`stdout cannot be Output.STDOUT`), a name in `env` that is empty or holds `=` other than first (as Windows's own `=C:` does) or a NUL byte, a negative `kill_after`, and a `socket` of TLS (`a TLS socket cannot be given to a program`). A closed `socket` rejects the `Promise` with an `IOError`, `cannot give a closed socket to <command>`.
 
 ### Exit
 

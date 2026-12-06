@@ -327,14 +327,6 @@ bool lerta_same_env_name(const LertaString *a, const LertaString *b) {
   return lerta_with_c_strings(a, b, lerta_os_same_env_name);
 }
 
-// std:process gives no name that holds `=`.
-LertaString *lerta_env(const LertaString *name) {
-  char *c_name = lerta_c_string(name);
-  char *value = lerta_os_env(c_name);
-  free(c_name);
-  return lerta_string_from_os(value);
-}
-
 LertaString *lerta_executable(void) { return lerta_string_from_os(lerta_os_executable()); }
 
 int64_t lerta_cpu_count(void) { return lerta_os_cpu_count(); }

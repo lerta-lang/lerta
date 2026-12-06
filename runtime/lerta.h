@@ -359,8 +359,6 @@ void lerta_environ(LertaArray *entries);
 int64_t lerta_process_id(void);
 // Whether a process with the ID, from 1 to the largest Int32, which std:process checks, is running.
 bool lerta_is_running(int64_t id);
-// The value of an environment variable, as a Binary, or NULL if it is not set.
-LertaString *lerta_env(const LertaString *name);
 
 // Files (file.c). A failure gives false, NULL or, for lerta_open_file, 0, of which std:io makes the
 // error; one that runs on the thread pool gives it through its promise, which only a cancel

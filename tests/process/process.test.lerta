@@ -44,7 +44,8 @@ describe 'env', ->
   test 'gives a long value whole', ->
     value := 'v'.repeat(1000)
     printed := Buffer()
-    await run('print_place', 'LERTA_TEST_LONG', env: { 'LERTA_TEST_LONG': value }, stdout: printed)
+    variables := { env..., 'LERTA_TEST_LONG': value }
+    await run('print_place', 'LERTA_TEST_LONG', env: variables, stdout: printed)
     assert printed.text() == "LERTA_TEST_LONG=#{value}\n"
 
   test 'gives the programs that run runs a variable set or removed in it', ->
@@ -57,18 +58,20 @@ describe 'env', ->
     assert set.text() == "LERTA_TEST_SET=a value\n"
     assert removed.text() == "LERTA_TEST_SET=unset\n"
 
-  test 'gives way to the env and unset_env of run', ->
+  test 'gives a variable whose name starts with =, as Windows names some of its own', ->
+    variables := { env..., '=Z:': 'Z:' }
+    printed := Buffer()
+    await run('print_place', '=Z:', env: variables, stdout: printed)
+    assert printed.text() == "=Z:=Z:\n"
+
+  test 'gives way to the env of run, whose variables a program is given alone', ->
     env['LERTA_TEST_SET'] = 'from env'
     env['LERTA_TEST_REMOVED'] = 'from env'
+    variables := { env..., 'LERTA_TEST_SET': 'from run' }
+    variables.remove 'LERTA_TEST_REMOVED'
     printed := Buffer()
-    await run(
-      'print_place'
-      'LERTA_TEST_SET'
-      'LERTA_TEST_REMOVED'
-      env: { 'LERTA_TEST_SET': 'from run' }
-      unset_env: ['LERTA_TEST_REMOVED']
-      stdout: printed
-    )
+    names := ['LERTA_TEST_SET', 'LERTA_TEST_REMOVED']
+    await run('print_place', names..., env: variables, stdout: printed)
     env.remove 'LERTA_TEST_SET'
     env.remove 'LERTA_TEST_REMOVED'
     assert printed.text() == "LERTA_TEST_SET=from run\nLERTA_TEST_REMOVED=unset\n"
@@ -363,15 +366,3 @@ if platform == 'windows'
       env.remove 'LERTA_CASE'
       env.remove 'Lerta_Case'
       assert printed == "Lerta_Case=new\r\n"
-
-    test 'refuses a variable set and removed in other cases', ->
-      await assert_rejects(
-        ValueError('the environment variable Lerta_Test is both set and removed')
-        run('exit_with', '0', env: { 'LERTA_TEST': 'a' }, unset_env: ['Lerta_Test'])
-      )
-
-    test 'refuses a variable set twice in other cases', ->
-      await assert_rejects(
-        ValueError('the environment variable Lerta_Test is set twice')
-        run('exit_with', '0', env: { 'LERTA_TEST': 'a', 'Lerta_Test': 'b' })
-      )

@@ -6,7 +6,7 @@ import Listener, Socket from 'std:net'
 import
   close_handle, Handle, INHERITED_SOCKET, is_closed_handle, pointer_of, reader_of, write_handle
 from './internal/handle'
-import env from './internal/environment'
+import env as environment from './internal/environment'
 import add_exit_function, run_exit_functions_now from './internal/exit_functions'
 import platform from './internal/platform'
 
@@ -64,8 +64,8 @@ export at_exit := (f: () -> Promise) -> add_exit_function f
 
 ## Runs the program of the command with the arguments and gives how it ended: what it reads as its
 ## standard input, where its standard output and error go, a Writer that they are copied to as they
-## come or an Output, its directory, the environment variables set and removed, how long a cancel
-## waits for it to end before it is killed, and a TCP socket that it is given, which
+## come or an Output, its directory, its environment variables, else those of `env`, how long a
+## cancel waits for it to end before it is killed, and a TCP socket that it is given, which
 ## `inherit_socket` of std:net takes there.
 export run := (
   command: String
@@ -75,15 +75,14 @@ export run := (
     stdout: Output | Writer | Pipe?
     stderr: Output | Writer | Pipe?
     cwd: String?
-    env: Map<String, String> = {}
-    unset_env: String[] = []
+    env: Map<String, String> = environment
     kill_after = 5.0
     socket: Listener | Socket?
   }
 ) ->
   throw ValueError('stdout cannot be Output.STDOUT') if is_output(stdout, STDOUT)
   throw ValueError('kill a program after a negative time') if kill_after < 0
-  check_env env, unset_env
+  check_env env
 
   # A program cannot start with a text that holds a NUL byte, as it cannot without its command; a
   # name that holds one is no name, which check_env refuses.
@@ -95,7 +94,7 @@ export run := (
   if socket and is_closed_handle(socket.handle)
     throw IOError("cannot give a closed socket to #{command}")
 
-  program_env := env_with(env, unset_env, socket != nil)
+  program_env := env_with(env, socket != nil)
   input := input_of(stdin, command)
   output := output_of(stdout, 'standard output', command)
   errors := output_of(stderr, 'standard error', command)
@@ -320,38 +319,25 @@ ended := <T>(copy: Promise<T>) ->
   catch _: CancelledError
     return
 
-# The variables of `env`, as NAME=VALUE, but those that `set` names, which it gives, or that `unset`
-# names. The variable that tells a program that it is given a socket is given only with one, as
-# this program's own tells the programs it runs nothing. On Windows, a name that `env` holds in
-# two cases, as `Path` set beside `PATH`, gives the value of the one added last.
-env_with := (set: Map<String, String>, unset: String[], inherits: Bool) ->
-  changed := [name.binary for name in [set.keys()..., unset..., INHERITED_SOCKET]]
-  is_changed := (name: String) -> changed.any((each) -> same_env_name(each, name.binary))
+# The variables, as NAME=VALUE. The variable that tells a program that it is given a socket is given
+# only with one, as this program's own tells the programs it runs nothing. On Windows, a name held
+# in two cases, as `Path` set beside `PATH`, gives the value of the one added last.
+env_with := (env: Map<String, String>, inherits: Bool) ->
   names := env.keys().to_array()
-  named_later := (i: Int) ->
-    names[(i + 1)..].any((each) -> same_env_name(each.binary, names[i].binary))
-  variables: Binary[]
-  for (name, value) at i in env
-    variables.push b"#{name}=#{value}" if not is_changed(name) and not named_later(i)
-  variables.push b"#{name}=#{value}" for (name, value) in set
+  is_given := (i: Int) ->
+    name := names[i].binary
+    later := names[(i + 1)..].any((each) -> same_env_name(each.binary, name))
+    not later and not same_env_name(name, INHERITED_SOCKET.binary)
+  variables := [b"#{name}=#{value}" for (name, value) at i in env when is_given(i)]
   variables.push b"#{INHERITED_SOCKET}=1" if inherits
   variables
 
-check_env := (env: Map<String, String>, unset_env: String[]) ->
-  set_names := env.keys().to_array()
-  for name in set_names + unset_env
-    if name.is_empty() or '=' in name or holds_nul(name)
+# A name may start with `=`, as Windows names some of its own variables, such as `=C:`, which `env`
+# holds as it reads it.
+check_env := (env: Map<String, String>) ->
+  for name in env.keys()
+    if name.is_empty() or name.binary.index_of(b'=', 1) or holds_nul(name)
       throw ValueError("not a name of an environment variable: '#{name}'")
-  for name at i in set_names
-    if set_names.find_index((each) -> same_env_name(each.binary, name.binary))! < i
-      throw ValueError("the environment variable #{name} is set twice")
-  for name in unset_env
-    if set_names.any((each) -> same_env_name(each.binary, name.binary))
-      throw ValueError("the environment variable #{name} is both set and removed")
-
-  # Only `socket` tells a program that it is given one.
-  if set_names.any((each) -> same_env_name(each.binary, INHERITED_SOCKET.binary))
-    throw ValueError("the environment variable #{INHERITED_SOCKET} is set by `socket` alone")
 
 export env from './internal/environment'
 

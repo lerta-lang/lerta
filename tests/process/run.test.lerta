@@ -5,7 +5,7 @@ import '../net/data/localhost.pem' as LOCALHOST: String
 import all from 'std:async'
 import Buffer, create, make_dir, Pipe, read_file, rename from 'std:io'
 import connect_tcp, inherit_socket, listen_tcp, listen_tls from 'std:net'
-import run from 'std:process'
+import env, run from 'std:process'
 import monotonic from 'std:time'
 import assert_rejects, describe, test from 'std:test'
 import new_dir from '../lib/dirs'
@@ -84,9 +84,9 @@ describe 'a program that run starts', ->
     await run('print_place', cwd: place, stdout: printed)
     assert printed.text() == "place\n"
 
-  # The outer with_env sets the variables that the inner one, through run, keeps, replaces and
-  # removes; a value holding `=` is kept whole.
-  test 'has the variables of this program, but those that env sets and unset_env removes', ->
+  # The outer with_env sets the variables that the inner one, through the env of run, keeps,
+  # replaces and removes; a value holding `=` is kept whole.
+  test 'has the variables of env, else those of this program', ->
     outer := ['LERTA_TEST_KEPT=kept=1', 'LERTA_TEST_REPLACED=old', 'LERTA_TEST_REMOVED=removed']
     inner := ['-u', 'LERTA_TEST_REMOVED', 'LERTA_TEST_REPLACED=new', 'LERTA_TEST_SET=set']
     names := ['LERTA_TEST_KEPT', 'LERTA_TEST_REPLACED', 'LERTA_TEST_REMOVED', 'LERTA_TEST_SET']
@@ -257,14 +257,7 @@ describe 'a run that cannot start', ->
     not_named := (name: String) -> ValueError("not a name of an environment variable: '#{name}'")
     await assert_rejects(not_named('A=B'), run('exit_with', '0', env: { 'A=B': 'c' }))
     await assert_rejects(not_named("A\0"), run('exit_with', '0', env: { "A\0": "b\0" }))
-    await assert_rejects(not_named(''), run('exit_with', '0', unset_env: ['']))
-    await assert_rejects(not_named("A\0B"), run('exit_with', '0', unset_env: ["A\0B"]))
-
-  test 'is rejected for a variable both set and removed', ->
-    await assert_rejects(
-      ValueError('the environment variable A is both set and removed')
-      run('exit_with', '0', env: { 'A': 'b' }, unset_env: ['A'])
-    )
+    await assert_rejects(not_named(''), run('exit_with', '0', env: { '': 'b' }))
 
   test 'is rejected for a negative kill_after', ->
     await assert_rejects(
@@ -358,11 +351,11 @@ describe 'a program that run gives a socket', ->
     await taking
     assert with_run.text() == "listener\ntaken once\nnone\ntaken once\n"
 
-  test 'is refused the variable that tells a program it is given one', ->
-    await assert_rejects(
-      ValueError('the environment variable LERTA_INHERITED_SOCKET is set by `socket` alone')
-      run('take_socket', env: { 'LERTA_INHERITED_SOCKET': '1' })
-    )
+  test 'alone gives the variable that tells a program it is given one', ->
+    printed := Buffer()
+    variables := { env..., 'LERTA_INHERITED_SOCKET': '1' }
+    await run('print_place', 'LERTA_INHERITED_SOCKET', env: variables, stdout: printed)
+    assert printed.text() == "LERTA_INHERITED_SOCKET=unset\n"
 
   test 'is refused one of TLS', ->
     listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)

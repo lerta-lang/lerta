@@ -4,7 +4,7 @@
 import decode_llit, LlitError from '../../compiler/llit'
 import is_mingw, is_target_name, target_name_of_host, target_triple from '../../compiler/clang'
 import read_text, stat from 'std:io'
-import platform, process_id, run from 'std:process'
+import env, platform, process_id, run from 'std:process'
 import BuildError, call, captured from './steps'
 import BUILD_TOOL, HARNESS_PROGRAM from './stages'
 
@@ -107,15 +107,16 @@ export test_target := (target: String) ->
   under_wine := is_mingw(target_triple(target)) and platform != 'windows'
 
   # Without it, Wine writes its own messages to the programs' stderr.
-  env := under_wine then { 'WINEDEBUG': '-all' } else Map<String, String>()
+  variables := under_wine then { env..., 'WINEDEBUG': '-all' } else env
 
   # Before the run tests, so that a run without one fails at once.
-  if under_wine and not await has_wine_clang(env)
+  if under_wine and not await has_wine_clang(variables)
     print_error "the bootstrap for #{target} needs a clang for Windows on Wine's PATH"
     return 1
 
-  code := (await run('nice', HARNESS_PROGRAM, '--target', target, env: env)).code
-  bootstrap := (await run('nice', BUILD_TOOL, 'test-bootstrap', '--target', target, env: env)).code
+  code := (await run('nice', HARNESS_PROGRAM, '--target', target, env: variables)).code
+  bootstrap :=
+    (await run('nice', BUILD_TOOL, 'test-bootstrap', '--target', target, env: variables)).code
   code == 0 and bootstrap == 0 then 0 else 1
 
 # Wine itself missing is none either.
