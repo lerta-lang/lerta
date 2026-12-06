@@ -11,7 +11,9 @@ import abort_part, check_part, fail, fail_already_defined from './diagnostics'
 import GenericFunction, GenericRef from './generics'
 import ProgramWide, Shared from './shared'
 import module_resolver, resolve, resolve_result, Resolver from './type_names'
-import ArrayType, bool_type, float_type, FunctionType, int_type, string_type, Type from '../types'
+import
+  ArrayType, bool_type, float_type, FunctionType, int_type, RecordType, string_type, Type
+from '../types'
 
 # Where the checking of a function or a type is, so that a cycle is found when it reaches one
 # that is still being checked.
@@ -72,6 +74,7 @@ export parameter_types := (
   last_is_named := literal.params.last()?.is_named() == true
   reject_misplaced_variadic program, literal, last_is_named
   reject_named_with_defaults program, literal, last_is_named
+  reject_record_default program, literal, types
   types
 
 # A variadic parameter comes last, or before the named parameters, and its function has no
@@ -99,6 +102,14 @@ reject_named_with_defaults := (
   param := literal.params.find((each) -> each.default != nil) else return
   message := 'the other parameters of a function with named parameters have no defaults so far'
   fail program, param.default!.position, message
+
+# A last parameter of an anonymous struct has no default: a call gives its fields as named
+# arguments, leaving out those of an optional type, as it does named parameters, whose defaults its
+# fields would take instead.
+reject_record_default := (program: ProgramWide, literal: FunctionLiteral, types: Type[]) ->
+  default := literal.params.last()?.default else return
+  return unless types.last() is RecordType
+  fail program, default.position, 'a last parameter of an anonymous struct has no default'
 
 # The type of a default that is a literal of one type alone.
 literal_type := (value: Expression?): Type? ->

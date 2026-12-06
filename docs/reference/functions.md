@@ -43,6 +43,8 @@ A parameter of a top-level function or a method may have a default, `name: Type 
   - `total(['a'])` is an error at the call, `expected String, got Int (in the defaults of total<String>)`.
 - A default belongs to the declaration, not to the function's type: a function used as a value takes every argument. A [named parameter](#named-parameters)'s does not.
 - A function literal elsewhere cannot have defaults so far.
+- A last parameter of an anonymous struct has no default, as a call gives its fields as [named arguments](#named-parameters), one by one: `a last parameter of an anonymous struct has no default`. A default of the whole would apply only where every field is left out, and those of an optional type left out are nil instead. Its fields have defaults where they are named parameters, `{ a = 1 }`.
+  - One of an optional anonymous struct may have a default, as nil, and so may a parameter of an anonymous struct that is not last.
 - For a class's or struct's constructor arguments, see [members](objects.md#members).
 
 ### Named parameters
