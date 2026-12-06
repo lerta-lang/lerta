@@ -1,0 +1,128 @@
+# Named parameters, and a last anonymous struct parameter, of more than 16 bytes, which a direct
+# call passes field by field (see compiler/core/unpacked.lerta): the arguments are still evaluated
+# in the order that they are written, and the struct is the same wherever it is used whole.
+import describe, test from 'std:test'
+import sleep from 'std:time'
+import Spacer, spaced as lib_spaced from './lib/unpacked'
+
+# Fields of Int? are 16 bytes each, so their struct is no value.
+spaced := (x: Int, { a: Int?, b: Int?, c = 3 }) -> "#{x} #{a else 0} #{b else 0} #{c}"
+
+# The struct as a whole: returned, captured and given to another function.
+whole := (options: { a: Int?, b: Int? }) -> options
+
+captured := (options: { a: Int?, b: Int? }) -> -> (options.a else 0) + (options.b else 0)
+
+forwarded := (x: Int, options: { a: Int?, b: Int?, c: Int? }) -> spaced(x, options)
+
+shown := (x: Int, { a: Int?, b: Int? }) -> "#{x} #{a else 0} #{b else 0}"
+
+forwarding := (x: Int, options: { a: Int?, b: Int? }) -> shown(x, options)
+
+made := (options: { a: Int?, b: Int? }) -> options
+
+noted := (log: String[], { a: Int?, b: Int? }) -> log.push "#{a else 0} #{b else 0}"
+
+counted := (n: Int, { a: Int?, b: Int? }) ->
+  await sleep(0.0)
+  n + (a else 0) + (b else 0)
+
+repeated := (n: Int, { a: Int?, b: Int? }) ->
+  yield a else 0 for _ in 0..n
+  yield b else 0
+
+generic := <T>(x: T, { a: Int?, b: Int? }) -> (x, (a else 0) + (b else 0))
+
+interface Shows
+  show: (Int, { a: Int?, b: Int? }) -> String
+
+class Shower
+  var calls = 0
+  show := (x: Int, { a: Int?, b: Int? }) ->
+    @calls += 1
+    "#{x} #{a else 0} #{b else 0}"
+
+extend Int
+  plus := ({ a: Int?, b: Int? }) -> @ + (a else 0) + (b else 0)
+
+# A struct that reaches itself through its fields is no value, though it has one field.
+struct Node
+  v: Int
+  o: { n: Node? }
+
+reached := (x: Int, { n: Node? }) -> "#{x} #{n?.v else -1}"
+
+# A log of the order in which the arguments are evaluated.
+class Order
+  var log: String[] = []
+  next := (name: String, value: Int) ->
+    @log.push name
+    value
+
+describe 'a call of named parameters passed field by field', ->
+  test 'gives them in any order and leaves them out', ->
+    assert spaced(1) == '1 0 0 3'
+    assert spaced(1, b: 2) == '1 0 2 3'
+    assert spaced(1, c: 5, b: 2, a: 7) == '1 7 2 5'
+    a: Int? = 7
+    b: Int? = 2
+    c: Int? = 5
+    assert spaced(1, c: c, b: b, a: a) == '1 7 2 5'
+
+  test 'evaluates the arguments in the order that they are written', ->
+    order := Order()
+    result := spaced(order.next('x', 1), c: order.next('c', 4), a: order.next('a', 2))
+    assert result == '1 2 0 4'
+    assert order.log == ['x', 'c', 'a']
+
+  test 'of a function of no result evaluates them in order too', ->
+    order := Order()
+    log: String[]
+    noted log, b: order.next('b', 2), a: order.next('a', 1)
+    assert log == ['1 2']
+    assert order.log == ['b', 'a']
+
+  test 'passes a struct made elsewhere, after the arguments before it', ->
+    order := Order()
+    options := made(a: 1, b: 2)
+    assert shown(order.next('x', 5), made(a: order.next('a', 1), b: 2)) == '5 1 2'
+    assert order.log == ['x', 'a']
+    assert shown(3, options) == '3 1 2'
+
+  test 'forwards a struct parameter whole', ->
+    assert forwarding(1, a: 2, b: 3) == '1 2 3'
+    assert forwarded(1, b: 2, c: 4) == '1 0 2 4'
+
+  test 'makes the struct where the function uses it whole', ->
+    options := whole(b: 2, a: 1)
+    assert options.a == 1 and options.b == 2
+    assert captured(a: 1, b: 2)() == 3
+
+describe 'named parameters passed field by field', ->
+  test 'work in a function that awaits', -> assert await counted(1, b: 2) == 3
+
+  test 'work in a function that yields', ->
+    assert [x for x in repeated(2, b: 5, a: 1)] == [1, 1, 5]
+
+  test 'work in a generic function', -> assert generic('x', b: 2) == ('x', 2)
+
+  test 'work in a method and a method of an extend', ->
+    shower := Shower()
+    assert shower.show(1, b: 2) == '1 0 2'
+    assert 1.plus(a: 2, b: 3) == 6
+
+  test 'work across modules', ->
+    assert lib_spaced(1, b: 2) == '1 0 2'
+    assert Spacer(1).spaced(1, a: 3) == '2 3 0'
+
+  test 'of one field that is no value work', ->
+    assert reached(1, n: { v: 7, o: { n: nil } }) == '1 7'
+    assert reached(2) == '2 -1'
+
+  test 'work through a function value and an interface', ->
+    f := shown
+    assert f(1, b: 2) == '1 0 2'
+    shower := Shower()
+    shows: Shows = shower
+    assert shows.show(1, a: 4) == '1 4 0'
+    assert shower.calls == 1

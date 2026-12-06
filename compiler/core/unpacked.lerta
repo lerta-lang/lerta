@@ -1,0 +1,215 @@
+# Unpacked records: a function written in Lerta whose last parameter is an anonymous struct that is
+# no value (see value_layout), as named parameters mostly are, has an entry that takes its fields
+# one by one instead, which its direct calls call, so that they need not make the struct on the
+# heap. The entry holds the body; the function itself takes the struct apart and calls it, for the
+# calls through function values and interfaces (see generate_function). An entry is told by the
+# number of arguments that it takes, so only a struct of two fields or more has one: a struct of one
+# that is no value reaches itself, which named parameters seldom do.
+import ExtensionSource, OwnMethod from '../checker/methods'
+import ProgramWide from '../checker/shared'
+import value_layout from '../checker/value_layout'
+import
+  Argument, Block, Call, Closure, Constant, Discard, Do, EntryCallee, Expr, Field, Function,
+  FunctionCallee, InstanceCallee, Let, MakeValues, MethodCallee, Nil, Read, Statement, Text, Var
+from './core'
+import map_all_in_block from './walk'
+import FunctionType, is_kind, RecordField, RecordType, Type from '../types'
+
+# The anonymous struct that a function of the type takes last, if its fields are passed one by one.
+export unpacked_record := (program: ProgramWide, type: FunctionType): RecordType? ->
+  record := type.params.last() as RecordType else return nil
+  return nil if record.fields.length < 2
+  value_layout(program, record) == nil then record
+
+# The type of the entry that takes the fields of the record one by one.
+export unpacked_type := (type: FunctionType, record: RecordType) ->
+  fields := [field.type for field in record.fields]
+  FunctionType(params: [type.params.all_but_last()..., fields...], result: type.result)
+
+# The function as the entry that takes the fields of its last parameter one by one: the body reads
+# each field from its parameter, and one that uses the struct as a whole makes it once, first.
+export unpacked_function := (function: Function, record: RecordType) ->
+  holder := function.params.last()!
+  fields := [
+    for field in record.fields
+      Var(name: "#{holder.name}.#{field.name}", type: field.type)
+  ]
+  { body } := function
+  map_all_in_block body, (expression) ->
+    field := expression as Field else return expression
+    read := field.object as Read else return expression
+    return expression unless read.variable == holder
+    index := record.fields.find_index((each) -> each.name == field.name)!
+    Read(variable: fields[index], type: field.type, position: field.position)
+  if uses(body, holder)
+    made := MakeValues(type: holder.type, position: nil, values: fields_read(record, fields))
+    body.statements.insert 0, Let(variable: holder, value: made, position: nil)
+  Function(
+    body
+    type: unpacked_type(function.type, record)
+    params: [function.params.all_but_last()..., fields...]
+    this: function.this
+    captures: function.captures
+    itself: function.itself
+    settles: function.settles
+    yields: function.yields
+  )
+
+# Reads of the fields' variables, as the record's values.
+fields_read := (record: RecordType, fields: Var[]): Argument[] ->
+  [
+    for field at i in record.fields
+      { name: field.name, value: read_of(fields[i]), given: nil }
+  ]
+
+# Whether the block reads the variable, or a closure in it captures it.
+uses := (block: Block, variable: Var) ->
+  var found = false
+  map_all_in_block block, (expression) ->
+    case expression
+      when Read then found = true if expression.variable == variable
+      when Closure then found = true if expression.captures.any((each) -> each.variable == variable)
+      else pass
+    expression
+  found
+
+# The unpacked calls pass: each direct call of a function that has an entry for its fields calls the
+# entry, with the fields of the struct in place of it. The arguments are evaluated in the order that
+# they are written: where the fields' values are not in the fields' order and one of them could act,
+# all are held in order first.
+export unpack_calls := (program: ProgramWide, block: Block) ->
+  map_all_in_block block, (expression) ->
+    call := expression as Call else return expression
+    record := called_record(program, call) else return expression
+    unpacked(call, record)
+
+# The record whose fields the call passes one by one, if its callee has an entry for them and the
+# call gives every argument.
+called_record := (program: ProgramWide, call: Call): RecordType? ->
+  type := own_type(call) else return nil
+  record := unpacked_record(program, type) else return nil
+  object := call.callee is MethodCallee then 1 else 0
+  call.arguments.length == type.params.length + object then record
+
+# The type of the function that the call calls, if it is written in Lerta and called directly.
+own_type := (call: Call): FunctionType? ->
+  { callee } := call
+  case callee
+    when FunctionCallee then callee.type as FunctionType?
+    when InstanceCallee then callee.instance.entry.type as FunctionType?
+    when MethodCallee
+      { source, instance } := callee
+      return nil unless source is OwnMethod | ExtensionSource
+      instance?.entry.type else callee.type as FunctionType?
+    else nil
+
+unpacked := (call: Call, record: RecordType): Expr ->
+  last := call.arguments.last()!
+  values := written_values(last, record)
+  lets: Statement[]
+  holds := values == nil or not may_reorder(values, record)
+  passed := (value: Expr) -> holds then hold(lets, value) else value
+  arguments := [passed(argument) for argument in call.arguments.all_but_last()]
+  if found := values
+    by_name: Map<String, Expr>
+    for (name, value) in found
+      by_name[name] = passed(value)
+    arguments.append [by_name[field.name]! for field in record.fields]
+  else
+    whole := hold(lets, last)
+    for field in record.fields
+      arguments.push field_of(whole, field)
+  rewritten := Call(call..., arguments)
+  return rewritten if lets.is_empty()
+  Do(block: Block(statements: lets, value: rewritten), type: call.type, position: call.position)
+
+# The values of the struct by name, in the order that they are written, where the call makes it;
+# a read of a variable is taken apart in place.
+written_values := (last: Expr, record: RecordType): (String, Expr)[]? ->
+  if made := last as MakeValues?
+    return [(value.name, value.value) for value in made.values]
+  return nil unless last is Read
+  read: (String, Expr)[] = [
+    for field in record.fields
+      (field.name, field_of(last, field))
+  ]
+  read
+
+# Whether the values may be passed in the order of the fields as they are: they are in that order,
+# or none of them acts.
+may_reorder := (values: (String, Expr)[], record: RecordType) ->
+  names := [name for (name, _) in values]
+  return true if names == [field.name for field in record.fields]
+  values.all(((_, value)) -> is_inert(value))
+
+is_inert := (value: Expr) -> value is Constant | Nil | Text | Read
+
+# The value, held in a new const in `lets` unless it is inert, and its read.
+hold := (lets: Statement[], value: Expr): Expr ->
+  return value if is_inert(value)
+  variable := Var(name: '(argument)', type: value.type)
+  lets.push Let(variable, value, position: nil)
+  Read(variable, type: value.type, position: nil)
+
+# The field of the struct, read anew where it is a variable's, as each node is in one place.
+field_of := (whole: Expr, field: RecordField) ->
+  read := whole as Read?
+  object := read then read_of(read.variable, read.type) else whole
+  Field(object, name: field.name, declared: field.type, type: field.type, position: nil)
+
+# The function of the type, of a method of `this_type` if given, that takes the record apart and
+# calls its entry for the fields, for the calls that pass the record whole.
+export unpacking_function := (type: FunctionType, this_type: Type?, record: RecordType) ->
+  this := this_type then Var(name: '@', type: this_type)
+  params := [
+    for param at i in type.params
+      Var(name: "(#{i})", type: param)
+  ]
+  holder := read_of(params.last()!)
+  leading := [read_of(param) for param in params.all_but_last()]
+  fields := [
+    for field in record.fields
+      field_of(holder, field)
+  ]
+  arguments := [present_read(this)..., leading..., fields...]
+  body := entry_call(type, this, arguments)
+  Function(type, this, params, body, captures: [], itself: nil, settles: false, yields: false)
+
+# The entry for the fields of the function of the type that makes the record and calls the function,
+# whose body cannot take the fields apart, as it yields.
+export packing_function := (type: FunctionType, this_type: Type?, record: RecordType) ->
+  this := this_type then Var(name: '@', type: this_type)
+  { params } := unpacked_type(type, record)
+  variables := [
+    for param at i in params
+      Var(name: "(#{i})", type: param)
+  ]
+  given := type.params.length - 1
+  fields := variables[given..]
+  made := MakeValues(type: record, position: nil, values: fields_read(record, fields))
+  leading := [read_of(variable) for variable in variables[..given]]
+  arguments := [present_read(this)..., leading..., made]
+  body := entry_call(type, this, arguments)
+  Function(
+    this
+    body
+    params: variables
+    type: unpacked_type(type, record)
+    captures: []
+    itself: nil
+    settles: false
+    yields: false
+  )
+
+# A body that calls the function of the type with the arguments, which the entry is of (see
+# EntryCallee).
+entry_call := (type: FunctionType, this: Var?, arguments: Expr[]) ->
+  callee := EntryCallee(type, has_object: this != nil)
+  call := Call(callee, arguments, type: type.result, position: nil)
+  if is_kind(type.result, 'void')
+    return Block(statements: [Discard(value: call, position: nil)], value: nil)
+  Block(statements: [], value: call)
+
+read_of := (variable: Var, type: Type = variable.type) -> Read(variable, type, position: nil)
+
+present_read := (variable: Var?): Expr[] -> variable then [read_of(variable)] else []

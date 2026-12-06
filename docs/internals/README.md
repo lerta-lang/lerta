@@ -5,7 +5,7 @@ This describes the implementation's design. The planned design is in [the roadma
 | Page | Topic |
 |---|---|
 | [Architecture](architecture.md) | The parts of the compiler and how they fit, the per-module output and the cache, the runtime rules and the bootstrap |
-| [Compiler](compiler.md) | Modules, generics, defaults, the formatter and the language server |
+| [Compiler](compiler.md) | Modules, generics, defaults, unpacked records, the formatter and the language server |
 | [Execution model](execution.md) | The execution model: exceptions, their traces and stack overflow |
 | [Memory management](memory.md) | Reference counts, object headers, weak references, ownership, leak checking, allocation and alias analysis |
 | [Representation](representation.md) | How values are represented: objects, interfaces, the builtin types, floats, maps, strings and FFI |

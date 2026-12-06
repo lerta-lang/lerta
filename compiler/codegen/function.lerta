@@ -13,16 +13,18 @@ import Frame, function_generator, Generator, TopLevelGlobal from './generator'
 import access_tag, emit_weak_box_of, fixed, value_field from './heap_object'
 import IRBuilder, IRModule from './ir_builder'
 import
-  default_entry_symbol, emit_release, emit_retain_value, ir_type, param_ir_type, result_ir_type,
-  returns_nothing, typed_params
+  default_entry_symbol, emit_release, emit_retain_value, fields_entry_symbol, ir_type,
+  param_ir_type, result_ir_type, returns_nothing, typed_params
 from './lerta_ir'
 import call_void_runtime from './runtime_calls'
 import emit_release_globals from './top_level'
 import generate_yielding_function from './yielding'
 import emit_end, emit_generator_leave, emit_give from './iter_protocol'
 import
-  core_default_entry, core_function, core_generator, core_top_level, Place
+  core_default_entry, core_fields_bridge, core_function, core_generator, core_top_level,
+  core_unpacked_function, Place
 from '../core/passes'
+import unpacked_record, unpacked_type from '../core/unpacked'
 import emit_iter_of from './derived'
 import IterKindCode from '../derive/iters'
 import '../core/core' as core
@@ -131,7 +133,9 @@ export emit_settling_closure := (g: Generator, closure: String, source: Type, ta
 # expression, gives the result. A function that yields returns an Iter that runs its body, and one
 # that awaits a Promise that the body settles (see yielding and awaiting). The function and its
 # entries for defaults have the linkage (see Definition), unless `with_defaults` is false, as for
-# an instance whose defaults no call uses (see check_instance_defaults).
+# an instance whose defaults no call uses (see check_instance_defaults). A function that is not a
+# literal's closure and takes a record that is no value last has an entry that takes its fields one
+# by one, which holds the body, unless it yields (see compiler/core/unpacked.lerta).
 export generate_function := (
   g: Generator
   linkage: String
@@ -142,13 +146,24 @@ export generate_function := (
   with_defaults = true
 ) ->
   type := function_type_of(type_of(g, literal))
+  program := g.code.program
+  record := captures == nil then unpacked_record(program, type)
+  unpacks := record != nil and not literal.yields
+  body_symbol := unpacks then fields_entry_symbol(symbol) else symbol
   g.ir.declared_at = literal.position
   params: String[]
   params.push 'ptr %closure' if captures != nil
-  params.push "#{param_ir_type(g.code.program, this_type)} %this" if this_type
-  params.append typed_params(g.code.program, type.params)
+  params.push "#{param_ir_type(program, this_type)} %this" if this_type
+  params.append
+    typed_params(program, unpacks then unpacked_type(type, record!).params else type.params)
+  place := place_of(g)
   generate_body := ->
-    emit_function_body g, core_function(g.code.program, g.facts, place_of(g), literal, this_type)
+    function :=
+      if unpacks
+        core_unpacked_function(program, g.facts, place, literal, this_type, record!)
+      else
+        core_function(program, g.facts, place, literal, this_type)
+    emit_function_body g, function
   generator :=
     if literal.yields
       with_generator_kind(g, literal, this_type, captures, symbol)
@@ -163,7 +178,7 @@ export generate_function := (
     generate_yielding_function g, linkage, symbol, params, item, generate_body
   else if is_awaiting(g, literal)
     value := (type.result as PromiseType!).value
-    generate_awaiting_function g, linkage, symbol, params, value, generate_body
+    generate_awaiting_function g, linkage, body_symbol, params, value, generate_body
   else
     g.result_type = type.result
     generate_body()
@@ -171,18 +186,27 @@ export generate_function := (
     # A function that never returns throws or ends the program: a cold path, kept out of its
     # callers, so that those stay short enough to be inlined themselves.
     attributes := is_kind(type.result, 'never') then ' cold noinline' else ''
-    result_type := result_ir_type(g.code.program, type.result)
-    signature := "#{result_type} #{symbol}(#{params.join(', ')})#{attributes}"
+    result_type := result_ir_type(program, type.result)
+    signature := "#{result_type} #{body_symbol}(#{params.join(', ')})#{attributes}"
     finish g, "#{linkage}#{signature}"
+  if found := record
+    bridge := core_fields_bridge(program, g.facts, place, type, this_type, found, not unpacks)
+    name := unpacks then symbol else fields_entry_symbol(symbol)
+    generate_entry entry_generator(g, symbol), linkage, name, bridge
   fewest := with_defaults then required_params(literal) else literal.params.length
-  program := g.code.program
 
   # The entry that takes the arguments before each place that a call may leave out from.
   for given in fewest..literal.params.length
-    entry := core_default_entry(program, g.facts, place_of(g), literal, this_type, given)
-    entry_generator := function_generator(g.code, g.extensions, g.facts, g.function_name)
-    entry_generator.entry_target = symbol
-    generate_default_entry entry_generator, linkage, symbol, entry
+    entry := core_default_entry(program, g.facts, place, literal, this_type, given)
+    name := default_entry_symbol(symbol, given)
+    generate_entry entry_generator(g, symbol), linkage, name, entry
+
+# A generator for an entry of the function `symbol`, which its calls of the function call (see
+# EntryCallee).
+entry_generator := (g: Generator, symbol: String) ->
+  entry := function_generator(g.code, g.extensions, g.facts, g.function_name)
+  entry.entry_target = symbol
+  entry
 
 # The private function `symbol` that computes a field's initial value (see lower_computed_value),
 # which takes `@` first, if any, borrowed, and returns the value owned, for the constructor, which
@@ -210,7 +234,7 @@ export is_awaiting := (g: Generator, literal: FunctionLiteral) -> settles_promis
 
 # The entry that takes the arguments of its Core's params, borrowed, and the object of a method
 # (see lower_default_entry).
-generate_default_entry := (g: Generator, linkage: String, symbol: String, entry: core.Function) ->
+generate_entry := (g: Generator, linkage: String, name: String, entry: core.Function) ->
   program := g.code.program
   { result } := entry.type
   g.result_type = result
@@ -218,7 +242,6 @@ generate_default_entry := (g: Generator, linkage: String, symbol: String, entry:
   params: String[]
   params.push "#{param_ir_type(program, this.type)} %this" if this := entry.this
   params.append typed_params(program, entry.type.params)
-  name := default_entry_symbol(symbol, entry.type.params.length)
   finish g, "#{linkage}#{result_ir_type(program, result)} #{name}(#{params.join(', ')})"
 
 # The `return` of the body of another function stores its value, owned, and goes to the end of the

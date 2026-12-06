@@ -76,6 +76,15 @@
 - The function's value and the itabs refer to the function itself, which a default does not change.
 - A constructor instead takes, after each argument with a default (see [members](../reference/objects.md#members)), an `i1` of whether it is given, and computes the default of one not given in its place among the initializers.
 
+## Unpacked records
+
+- A function written in Lerta, not a function literal, whose last parameter is an anonymous struct that is no [value](representation.md#values), as [named parameters](../reference/functions.md#named-parameters) mostly are, has an entry, `<symbol>.fields`, that takes the struct's fields one by one in its place (`compiler/core/unpacked.lerta`), so that a call need not make the struct on the heap.
+  - The entry holds the body, whose reads of a field read its parameter; a body that uses the struct whole makes it once, first.
+  - The function itself takes the struct apart and calls the entry: the function's value and the itabs refer to it.
+  - One that yields keeps its body, as its Iter is made of its parameters; its entry makes the struct and calls it.
+- The **unpacked calls** pass, after inline, has each direct call of such a function or method that gives every argument call the entry with the fields: those of the struct that the call makes, read from a struct in a variable, or else from the struct held in a const. Where the values are not in the fields' order and one of them could act, all the arguments are held in consts first, in the order that they are written.
+- The entry is told by its number of arguments, more than the function's, so only a struct of two fields or more has one: a struct of one field is a value unless it reaches itself.
+
 ## Core verification
 
 `lerta verify` checks each function's Core once its passes have run (`compiler/core/verify.lerta`) against the facts of the whole program that the checker recorded and the passes relied on, which a combination of features that no test reaches could break, as a pop through a union once left the array's items among those never taken out:

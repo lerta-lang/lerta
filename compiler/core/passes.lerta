@@ -10,8 +10,9 @@ import generator_kind from './generators'
 import inline from './inline'
 import observe from './observe'
 import mark_ownership from './ownership'
+import packing_function, unpack_calls, unpacked_function, unpacking_function from './unpacked'
 import verify_core from './verify'
-import Type from '../types'
+import FunctionType, RecordType, Type from '../types'
 
 # Where code is: the name that traces give the function that it is in, and its module's index,
 # which a function literal that the inline pass puts in place is named after.
@@ -27,6 +28,25 @@ export struct Place
 export core_function := (
   program: ProgramWide, facts: NodeFacts, place: Place, literal: FunctionLiteral, this_type: Type?
 ) -> passed(program, facts, place, lower_function(program, facts, literal, this_type))
+
+# The Core of the function's entry that takes the fields of the record, its last parameter, one by
+# one, which holds its body (see compiler/core/unpacked.lerta).
+export core_unpacked_function := (
+  program: ProgramWide, facts: NodeFacts, place: Place, literal: FunctionLiteral, this_type: Type?,
+  record: RecordType
+) ->
+  lowered := lower_function(program, facts, literal, this_type)
+  passed(program, facts, place, unpacked_function(lowered, record))
+
+# The Core of the function of the type that bridges between it and its entry for the fields of the
+# record: the function that takes the record apart, or the entry that makes it, where the body is
+# the function's, as one that yields is.
+export core_fields_bridge := (
+  program: ProgramWide, facts: NodeFacts, place: Place, type: FunctionType, this_type: Type?,
+  record: RecordType, packs: Bool
+) ->
+  make := packs then packing_function else unpacking_function
+  passed(program, facts, place, make(type, this_type, record))
 
 # A function that the compiler makes of a type, at the place (see compiler/derive).
 export core_derived := (program: ProgramWide, facts: NodeFacts, place: Place, function: Function) ->
@@ -88,6 +108,7 @@ passed_block := (
   captures: Var[] = []
 ) ->
   inline program, facts, place, block
+  unpack_calls program, block
   if this
     read_fields_once program, block, this
   unless place.eager_nan_checks
