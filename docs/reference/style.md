@@ -154,7 +154,7 @@ None:
 
 ### Long lists
 
-A list is parameters, arguments, an index, the items of an array or a map, the names of an import, or the patterns of a `when`.
+A list is parameters, arguments, an index, the items of an array or a map, the fields of a record type but for one that is the result type of a function literal, the names of an import, or the patterns of a `when`.
 
 - A list that does not fit on one line goes on lines of its own inside the brackets, or in a bracketless block:
   - for patterns, the [block of `when`](control-flow.md#case-with-a-subject), with `then` on the line after it;

@@ -6,12 +6,14 @@ from '../ast'
 import TokenKind from '../lexer/tokens'
 import CodeGap from './shapes'
 import INSIDE, NONE, ONE, unhandled, Walker from './walk'
-import './walk_lists'
+import ListItems from './walk_lists'
 
 extend Walker
-  # A type, on one line, in the parentheses that group it: those that the tree does not keep, as
-  # around a union or a function type that `?` or `[]` follows. One whose items line ends separate,
-  # which a line would need commas between, is left as written.
+  # A type, on one line but for the fields of its record types, which break as a list does unless
+  # it is a function literal's result type (see return_type), in the parentheses that group it:
+  # those that the tree does not keep, as around a union or a function type that `?` or `[]`
+  # follows. One whose items line ends separate, which a line would need commas between, is left as
+  # written.
   # Its `?` is taken where `optional` is true.
   type := (type: TypeName, before: CodeGap, optional: Bool = type.optional): void ->
     if type is ArrayTypeName
@@ -65,9 +67,11 @@ extend Walker
       when TupleTypeName then @types('(', before, type.items, ')')
       when RecordTypeName
         { fields } := type
-        @take '{', before
-        @list fields.length, INSIDE, (i, gap) -> @record_type_field(fields[i], gap), false
-        @take '}', fields.is_empty() then NONE else INSIDE
+        items := ListItems
+          count: fields.length
+          walk: (i, gap) -> @record_type_field(fields[i], gap)
+          simple: (_) -> true
+        @bracketed '{', before, '}', fields.is_empty() then NONE else INSIDE, items
       else unhandled()
 
   # Types in brackets, on one line.
