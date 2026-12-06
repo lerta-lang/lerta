@@ -28,6 +28,10 @@ class Dump
     facts: NodeFacts
   lines: String[] = []
 
+  # The literals whose functions are being printed. Inlining can put a closure of a literal within
+  # the literal's own function, where printing its function again would never end.
+  printing: Set<FunctionLiteral> = Set()
+
 export dump_core := (program: ProgramWide) ->
   index := program.modules.length - 1
   d := Dump(program, module_index: index, facts: program.shared[index].facts)
@@ -40,6 +44,9 @@ write_function := (
   d: Dump, literal: FunctionLiteral, this_type: Type?, name: String, indent: String
 ): void ->
   inner := indent + INDENT
+  if literal in d.printing
+    d.lines.push "#{indent}function #{name}, printed above"
+    return
   place: Place = { name, module_index: d.module_index }
   function := core_function(d.program, d.facts, place, literal, this_type)
   settles :=
@@ -53,7 +60,9 @@ write_function := (
   write_variables d, 'captures', function.captures, inner
   if itself := function.itself
     write_variables d, 'itself', [itself], inner
+  d.printing.add literal
   write_block d, function.body, inner
+  d.printing.remove literal
 
 write_variables := (d: Dump, name: String, variables: Var[], indent: String) ->
   texts := [variable_text(variable) for variable in variables]
