@@ -12,7 +12,9 @@
 # - a narrowed read of a variable that other code may assign is where no other code may have run
 #   since the code saw it (see narrowed_reads);
 # - a narrowed read of a field is through a path that keeps its value from a variable that cannot
-#   change.
+#   change;
+# - a variable assigned is a var, a var captured is shared, and a shared var that a closure assigns,
+#   or that is declared in a block that yields, is one that calls assign.
 import BuiltinMethod from '../checker/builtins'
 import is_assigned_field from '../checker/fields'
 import MethodSource, UnionMethod from '../checker/methods'
@@ -20,8 +22,8 @@ import Method from '../checker/member_targets'
 import ProgramWide from '../checker/shared'
 import are_items_taken from '../checker/taken_items'
 import
-  Assign, Block, BuiltinCallee, Call, Closure, Convert, Discard, Expr, Field, For, Item, Let,
-  MethodCallee, Read, Return, SequenceSource, Statement, Try, ValueCallee, Var
+  Assign, Block, BuiltinCallee, Call, Closure, Convert, Discard, Expr, Field, For, Inlined, Item,
+  Let, MethodCallee, Read, Return, SequenceSource, Statement, Try, ValueCallee, Var, Yield
 from './core'
 import narrowing_problem from './narrowed_reads'
 import fixed_field, keeps_value, plain_field from './ownership'
@@ -33,12 +35,14 @@ import ArrayType, format_type, ObjectType, Type, UnionType from '../types'
 # fact; one whose code `suspends`, as it yields or awaits, borrows nothing for longer than an
 # expression.
 export verify_core := (
-  program: ProgramWide, name: String, block: Block, suspends: Bool, top_level: Bool
+  program: ProgramWide, name: String, block: Block, suspends: Bool, top_level: Bool, captures: Var[]
 ) ->
-  o := Verifier(program, name, suspends)
+  o := Verifier(program, name, suspends, captures: Set(captures))
   o.fail problem if problem := narrowing_problem(block, top_level)
   each_block block, (each) ->
+    yields := yields_in(each)
     for let in lets_of(each)
+      o.shared_where_yields let.variable if yields
       o.declared.add let.variable
       o.declaring[let.variable] = each
       closure := let.value as Closure else continue
@@ -65,6 +69,9 @@ class Verifier
     program: ProgramWide
     name: String
     suspends: Bool
+
+    # The vars of the function that its closure captures, which other calls of it may see.
+    captures: Set<Var>
   declared: Set<Var> = Set()
 
   # The block that declares each variable of the lets and vars.
@@ -107,7 +114,7 @@ class Verifier
         case target
           when Item then @taken(target.object.type, 'an item assigned')
           when Field then @assigned(target)
-          when Read then pass
+          when Read then @assigned_variable(target.variable)
       when Let then @held(statement.variable, statement.value)
       when For then @loop_borrows(statement)
       else pass
@@ -120,6 +127,11 @@ class Verifier
         for entry in itab.entries
           @pops (entry.target as Method?)?.source, itab.type, 'an interface value'
       when Read then @read(expression)
+      when Closure
+        for captured in expression.captures
+          { variable } := captured
+          if variable.mutable and not variable.shared
+            @fail "'#{variable.name}', a var that a closure captures, is not shared"
       when Field
         @field_borrowed expression if expression.borrowed
         @narrowed_path expression if expression.type != expression.declared
@@ -225,6 +237,22 @@ class Verifier
       field := "#{format_type(object)}.#{target.name}"
       @fail "an assignment of #{field}, which no record of assigned fields has"
 
+  # A variable assigned, which is a var if the function declares it, as the next of a generator
+  # assigns the consts that its Iter holds once each round (see generators); a capture of the
+  # function, which its closure shares, is one that calls assign.
+  assigned_variable := (variable: Var) ->
+    { name } := variable
+    if variable in @declared and not variable.mutable
+      @fail "an assignment of '#{name}', which is not a var"
+    if variable in @captures and not variable.assigned_in_calls
+      @fail "an assignment of the capture '#{name}', which no record of vars assigned in calls has"
+
+  # A var that closures share, declared in a block that yields (see yields_in), where a call may
+  # resume the code to assign it.
+  shared_where_yields := (variable: Var) ->
+    if variable.shared and not variable.assigned_in_calls
+      @fail "'#{variable.name}', shared where code yields, has no record of vars assigned in calls"
+
   # A variable that holds its value borrowed for its whole scope: a local const, in code that does
   # not suspend, of a value that keeps it for that scope.
   held := (variable: Var, value: Expr) ->
@@ -295,6 +323,22 @@ class Verifier
             continue unless captured.variable in on_stack
             @fail "'#{captured.variable.name}', a closure on the stack, is captured"
         else pass
+
+# Whether the block's own code yields, where a call may resume it: a body put in place yields in
+# its own code, as a fused generator's yield runs its loop's body in place, not suspending, but the
+# loop's body, its consumer, is the block's code.
+yields_in := (block: Block): Bool ->
+  in_expression := (expression: Expr): Bool ->
+    return true if expression is Yield
+    return true if children_of(expression).any(in_expression)
+    if inlined := expression as Inlined?
+      consumer := inlined.consumer else return false
+      return yields_in(consumer.body)
+    blocks_of(expression).any(yields_in)
+  in_statement := (statement: Statement) ->
+    statement_children(statement).any(in_expression) or statement_blocks(statement).any(yields_in)
+  value := block.value
+  block.statements.any(in_statement) or (value != nil and in_expression(value))
 
 # Whether the statement holds the read, anywhere in it.
 holds_read := (statement: Statement, read: Read) ->

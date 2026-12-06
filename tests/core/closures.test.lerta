@@ -434,6 +434,50 @@ yielding := (n: Int) ->
     yield n
     yield n + seen
 
+# A shared var declared where its function yields, which a call may assign while it waits, and one
+# of a literal whose body is put in place in a function that yields, which yields nowhere in it.
+yielded_cell := (): Iter<Int> ->
+  var seen = 0
+  bump := -> seen += 1
+  bump()
+  yield seen
+  bump()
+  yield seen
+
+counted := (n: Int) ->
+  for i in 0..n
+    var seen = i
+    bump := ->
+      seen += 1
+      seen
+    run bump
+    yield seen
+
+# A function that yields put in place in one that does not, whose yields suspend nothing.
+fused_counted := (n: Int) ->
+  var total = 0
+  total += x for x in counted(n)
+  total
+
+# A function that yields only in the loop of one put in place in it.
+yielded_through_fused := (n: Int) ->
+  var seen = 0
+  run -> seen
+  for x in counted(n)
+    seen += 1
+    yield seen + x
+
+run := (f: () -> Int) -> f()
+
+yielded_with_inlined_cell := (n: Int) ->
+  f := -> n
+  for y in [1, n].map((x) ->
+    var cell = x
+    cell += x
+    run(-> cell)
+  )
+    yield y + f()
+
 # Calls of methods of std:builtins that codegen generates in place, which Core calls as any method
 # until it inlines: in a function, in one that makes a literal, and one whose literal throws, whose
 # release of what the call holds the leak checks see.
@@ -540,6 +584,12 @@ describe 'shared vars', ->
     assert broken_cells() == 1
     assert returned_cells() == 3
     assert continued_cells() == 24
+
+  test 'where code yields, and of a literal put in place there', ->
+    assert yielded_cell().to_array() == [1, 2]
+    assert yielded_with_inlined_cell(3).to_array() == [5, 9]
+    assert fused_counted(3) == 6
+    assert yielded_through_fused(2).to_array() == [2, 4]
 
 describe 'local functions', ->
   test 'that see themselves', ->
