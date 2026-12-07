@@ -10,7 +10,7 @@ When a feature is implemented, its description moves to [the reference](../refer
 | [Strings](strings.md) | Strings, their operations and regular expressions |
 | [Objects](objects.md) | Classes and structs, interfaces, generics, equality |
 | [Runtime](runtime.md) | Safety, errors and exceptions, memory management, concurrency, platforms |
-| [Programs](programs.md) | Modules, FFI, the standard library, tools |
+| [Programs](programs.md) | Packages, FFI, the standard library, tools |
 
 ## Follow-ups
 

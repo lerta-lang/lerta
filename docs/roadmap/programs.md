@@ -1,6 +1,98 @@
 # Programs
 
-The planned design of modules, FFI, the standard library and tools.
+The planned design of packages, FFI, the standard library and tools.
+
+## Packages
+
+A package is a directory of modules with a manifest, which other packages import from under a name of their own for it.
+
+### Manifest
+
+```lerta
+dependencies:
+  'router': 'github.com/foo/router@2.1.0'
+  'shared': '../shared'
+linked_files: ['native/glue.c']
+targets:
+  'macos':
+    linked_files: ['native/audio.m']
+    linker_flags: ['-framework,AVFoundation']
+```
+
+- **`package.llit`,** a text of [llit](../internals/llit.md), read as a type of the compiler's, so that a field it does not know is an error. It is no module.
+  - A module's package is that of the nearest directory, from its own up, that holds a manifest: the package's root. `build`, `test` and `lsp` find it so.
+  - An empty manifest only marks the root. A dependency whose directory holds none is an error, so that a package is one both where it is written and where it is imported.
+  - A program without a manifest builds as now, and cannot import a package.
+- **`dependencies`** maps an alias to a package: its URL and version, `<URL>@<version>`, or the path of one on the disk, starting with `./` or `../`, from the root, which has no version.
+  - An alias is written as a name is, and is known only in the package whose manifest declares it. A package imports only from the packages that its own manifest names.
+  - A dependency that no module of the package imports from is a warning, as an unused name is.
+- **Not in it:** a name, as the URL tells a package from another, and a version, as the tag is one (see [versions](#versions)).
+- It is also where the settings of the tools go, as the formatter's (see [open questions](#tools-1)).
+
+### Module names
+
+The alias stands for `exports` in the root of its package:
+
+| Name | Module |
+|---|---|
+| `'router'` | `exports.lerta` |
+| `'router/<path>'` | `exports/<path>.lerta` |
+
+- A package may have either, or both. Nothing else of it can be imported from another package.
+  - Why: most of a package is not for others, as its tests, its examples and how it is written, so what is for them is marked, rather than the rest.
+  - A module there exports what the others declare by [re-exports](../reference/modules.md#re-exports), which give the declarations themselves.
+- An [embedded file](../reference/modules.md#embedded-files) of another package is named so too: `import 'router/tables.bin' as TABLES: Binary` embeds `exports/tables.bin`.
+- A package's own modules import each other by relative names only, which may not lead out of its root.
+
+### Extends
+
+- In another package, an [extend](../reference/objects.md#extend) is in effect only if it is of a type that its own package declares: a class, a struct, an enum or an interface. Within a package, its scope is as now.
+- Why:
+  - An extend of a module passes through the modules that export from it, so one written for a package's own use, as of `String`, would be in effect wherever the package is imported.
+  - Two packages' extends that give a type the same method are an error where both are imported. A package that added a method to `String` in a new version would so break another package that imports it with a third, which its user cannot change.
+  - A method for a type of others is given as a function instead. Extends of them that are marked for export may be allowed later.
+
+### Versions
+
+- **A version** is a tag of the package's repository, `v<major>.<minor>.<patch>`.
+- **Versions of different majors are different packages,** which a program may hold together, as their types are different: a package is told by its URL and major, and messages name it so, `github.com/foo/router@2`.
+  - 0 is a major like any other: 0.3 and 0.4 are versions of one package.
+  - Why not as Cargo, where they are two: most packages start there, and two versions held together, where neither author meant to break the other, give two types of one name.
+- **Selection** is Go's minimal version selection. The version a manifest writes is the least that its package needs; of each package, the build takes the greatest version that any manifest it reaches asks for, those of the versions not taken included, so that the order they are read in does not matter.
+  - Why: it needs no solver, and its result depends only on the manifests, not on what has been published since, so no file has to lock it. One version of a package and major means its types are never two.
+  - A version is so raised only by a manifest. `lerta add <URL>[@<version>]` writes a dependency, of the greatest tag without a version, and `lerta update [<alias>]` raises one to the greatest tag of its major; only they read a repository's tags.
+
+### Fetching
+
+- The `git` command fetches a version's tree into the [cache](../reference/compiler.md#cache), `packages/<URL>@<version>`, which is then only read. A build fetches what it needs and the cache has not; with all there, it uses no network.
+- Of a version not taken, only the manifest is fetched.
+- A file beside the manifest, to be committed, records a hash of each tree fetched. A tree that differs from it, as of a tag moved since, is an error. The first fetch is trusted.
+
+### C files
+
+- **`linked_files` and `linker_flags`** are what [`build`](../reference/compiler.md#linked-files) takes after the source and by `--linker-flag`, the files' paths from the root. They go to every build of a program that imports from the package, and of one in it.
+- **`targets`** maps the name of a system, `'linux'`, `'macos'` or `'windows'`, to the same two fields, added to the others for it.
+- Nothing runs to find a library or to build one: a package carries the C sources it needs, or names a library of the system in a flag.
+- `lerta add` and `lerta update` list the packages they bring that link C files, their dependencies' too, as the compiler does not check what those do.
+- Two majors of a package that define a C function of the same name fail to link, so a new major renames them.
+
+### Diagnostics
+
+- Warnings are reported, and `--werror` applies, only in the root's package and those it names by a path, not in fetched ones, which their user cannot change.
+
+### Order
+
+1. Without the network: the manifest, dependencies by path, module names, the scope of extends, C files, and where warnings are reported.
+2. Fetching and selection. Before it, whether an exported function writes its return type is decided (see [open questions](#compiler-and-ffi)), as it is about what packages show each other.
+3. `lerta add` and `lerta update`.
+
+Later:
+
+- a dependency on a commit without a tag, which has no order; until then, by a path to a clone;
+- a package in a directory of a repository other than its root; until then, such packages name each other by paths;
+- dependencies that only tests need, which a package's users need not fetch, decided with fetching;
+- flags for compiling the C files, and their objects kept in the cache, as a fetched tree does not change;
+- a site that lists packages, with their [doc comments](language.md#syntax).
 
 ## C ABI / FFI
 
@@ -75,7 +167,6 @@ See [the reference](../reference/std-io.md#stdprocess).
 - `.ll`/bitcode output from `lerta build`.
 - With `--source-lines` on Windows, a PDB beside the program (CodeView, which LLVM gives for mingw too and lld writes), so that WinDbg and Visual Studio read the source lines, as gdb and lldb read the DWARF it holds now.
 - `lerta run` running directly with JIT, and `lerta repl`.
-- Package management.
 
 ### Playground
 
@@ -108,7 +199,7 @@ LLVM emits objects, and `lld` links them, on all platforms.
   - the rules that change the syntax tree, such as implicit return;
   - applied only when the file type-checks, the rules that need types, such as whether a `case` handles every member of its subject.
   - The compiler reports only what concerns correctness, such as unused names.
-- The formatter has no options, as it applies the style as written. Settings wait for a configuration file (see [open questions](#open-questions)).
+- The formatter has no options, as it applies the style as written. Settings wait for the [manifest](#manifest) (see [open questions](#tools-1)).
 
 ### lsp
 
@@ -156,6 +247,5 @@ The rest of [`lerta lsp`](../reference/compiler.md#lsp):
 
 ### Tools
 
-- The order of the tools for packages: exported return types (above), doc comments, then package management.
-- The package management approach (npm style vs Go's minimal version selection).
-- The formatter's configuration file, such as the line length. A file holding one bracketless literal, checked as the named arguments of a configuration type, reads like YAML without being run. Decide it with the package manifest, which has the same need.
+- The formatter's settings in the [manifest](#manifest), such as the line length.
+- The name of the file of hashes beside the manifest (see [fetching](#fetching)).
