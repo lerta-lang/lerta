@@ -19,11 +19,13 @@ RUNTIME_PATHS := [path for path in EMBEDDED_PATHS when path.starts_with('runtime
 # Where the cache keeps what it reads from the IR that clang writes (see CachedRuntime).
 ATTRIBUTES_FILE := 'function_attributes.txt'
 CORO_END_FILE := 'coro_end_signature.txt'
+TRIPLE_FILE := 'triple.txt'
 
 # The runtime's object files, and the attributes that clang gives its functions, as the target's
 # CPU, which the program's functions must have too for LLVM to inline the runtime's into them; and
 # the libraries that the runtime is linked with; and the signature that clang's LLVM gives
-# llvm.coro.end.
+# llvm.coro.end; and the triple that clang compiles for, as `x86_64-apple-macosx26.0.0`, and the
+# major version of its LLVM, unknown for Apple's clang, which numbers its versions on its own.
 # Its directory keeps the objects of standard modules too (see cached_module_object).
 export struct CachedRuntime
   dir: String
@@ -35,6 +37,8 @@ export struct CachedRuntime
   function_attributes: String
   libraries: String[]
   coro_end_signature: String
+  triple: String
+  llvm_major: String?
 
 # The runtime for a kind of build, compiled into the cache first if it does not have it; nil if
 # clang fails, after printing its messages. `temp_dir` is the build's own temporary directory.
@@ -57,13 +61,16 @@ export cached_runtime := (kind: BuildKind, temp_dir: String) ->
   runtime := ->
     function_attributes := await read_text_or_throw(join(dir, ATTRIBUTES_FILE))
     coro_end_signature := await read_text_or_throw(join(dir, CORO_END_FILE))
+    triple := await read_text_or_throw(join(dir, TRIPLE_FILE))
     CachedRuntime(
       dir
       objects
       flags
       function_attributes
       coro_end_signature
+      triple
       libraries: build.libraries
+      llvm_major: llvm_major_version(clang_version)
     )
   return await runtime() if is_complete(files)
   if files.any(is_file)
@@ -243,6 +250,10 @@ reject_path_target := (target: String) ->
 version_line_value := (clang_version: String, prefix: String) ->
   clang_version.lines().find_map((line) -> line.without_prefix(prefix))
 
+# The major version of clang's LLVM, as major_version reads it, but nil for Apple's clang.
+llvm_major_version := (clang_version: String) ->
+  clang_version.starts_with('Apple ') then nil else major_version(clang_version)
+
 # The major version, from the first line, as 17 in `clang version 17.0.0`.
 major_version := (clang_version: String) -> /^.*?\bversion (\d+)/.find(clang_version)?.group(1)
 
@@ -290,7 +301,7 @@ object_names := (build: PlatformBuild) ->
   runtime + libuv + library_object_names('mbedtls', mbedtls_build().sources)
 
 cached_file_names := (build: PlatformBuild) ->
-  [object_names(build)..., ATTRIBUTES_FILE, CORO_END_FILE]
+  [object_names(build)..., ATTRIBUTES_FILE, CORO_END_FILE, TRIPLE_FILE]
 
 # Writes the runtime's sources, libuv's and Mbed TLS's to `temp_dir`, compiles each C file into
 # `staging_dir` and writes what it reads from clang's IR there; false if clang fails.
@@ -331,6 +342,7 @@ compile_runtime := (
   ir := await clang_probe_ir(flags, temp_dir) else return false
   await write_file(join(staging_dir, ATTRIBUTES_FILE), function_attributes(ir))
   await write_file(join(staging_dir, CORO_END_FILE), coro_end_signature(ir))
+  await write_file(join(staging_dir, TRIPLE_FILE), module_triple(ir))
   true
 
 # The IR that clang writes, with `flags`, for a function that ends a coroutine; nil if clang fails.
@@ -370,6 +382,12 @@ coro_end_signature := (ir: String) ->
   (_, signature) := declaration.split_once(' ')!
   (parameters, _) := signature.split_once(')')!
   "#{parameters})"
+
+# The triple of the IR, as `arm64-apple-macosx26.0.0` of
+# `target triple = "arm64-apple-macosx26.0.0"`.
+module_triple := (ir: String) ->
+  missing := CompileError('clang IR has no target triple')
+  /^target triple = "([^"]*)"/m.find(ir)?.group(1) else throw missing
 
 is_complete := (files: String[]) -> files.all(is_file)
 

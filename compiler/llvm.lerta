@@ -1,0 +1,35 @@
+# The compiler's LLVM (shim/llvm.cpp), which compiles the modules' IR in the compiler's own process,
+# when it is installed beside the compiler (see runtime/llvm.c).
+import env, platform from 'std:process'
+import BuildKind, UNIVERSAL_TRIPLES from './clang'
+import CachedRuntime from './runtime_cache'
+
+extern lerta_llvm_version: () -> String?
+extern lerta_llvm_compile: (String[], String[], String, String, String, Bool) -> String?
+
+# Whether the shim compiles the modules of a build of `kind`, for whose runtime it has what it
+# needs: a build for the host, or for either half of a universal macOS build, without the
+# sanitizers, which only clang adds. Its LLVM must be clang's, which links what it writes, by the
+# major version, which Apple's clang does not tell.
+export shim_compiles := (kind: BuildKind, runtime: CachedRuntime) ->
+  return false unless (env['LERTA_SANITIZE'] else '').is_empty()
+  is_host_built := kind.target == nil or (platform == 'macos' and kind.target in UNIVERSAL_TRIPLES)
+  return false unless is_host_built
+  version := lerta_llvm_version() else return false
+  version.split('.')[0] == runtime.llvm_major
+
+# Has the shim compile each IR file into the object of the same index, as `clang -c` does for the
+# runtime's triple and target attributes; the error of the first that fails, or nil.
+export shim_compile := (
+  ir_paths: String[], object_paths: String[], runtime: CachedRuntime, optimize: Bool
+) ->
+  cpu := attribute_value(runtime.function_attributes, 'target-cpu')
+  features := attribute_value(runtime.function_attributes, 'target-features')
+  lerta_llvm_compile(ir_paths, object_paths, runtime.triple, cpu, features, optimize)
+
+# The value of the attribute in the attributes' text, as `penryn` of `"target-cpu"="penryn"`, or
+# empty if it has none.
+attribute_value := (attributes: String, name: String) ->
+  (_, rest) := attributes.split_once("\"#{name}\"=\"") else return ''
+  (value, _) := rest.split_once('"')!
+  value

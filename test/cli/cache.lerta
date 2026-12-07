@@ -53,7 +53,8 @@ runtime_file_names := ->
     for source in (await mbedtls_build()).sources
       object_name('mbedtls', source)
   ]
-  [runtime..., libuv..., mbedtls..., 'function_attributes.txt', 'coro_end_signature.txt'].sorted()
+  texts := ['function_attributes.txt', 'coro_end_signature.txt', 'triple.txt']
+  [runtime..., libuv..., mbedtls..., texts...].sorted()
 
 thinlto_entries := (cache: String): String[] ->
   directory := "#{cache}/#{LTO_CACHE}"
@@ -97,6 +98,7 @@ complete_runtime := (cache: String, name: String) ->
   return file_reasons unless file_reasons.is_empty()
   attributes := await read_text_or_throw("#{dir}/function_attributes.txt")
   coro_end_signature := await read_text_or_throw("#{dir}/coro_end_signature.txt")
+  triple := await read_text_or_throw("#{dir}/triple.txt")
   [
     reason_unless(
       '"target-cpu"=' in attributes
@@ -105,6 +107,10 @@ complete_runtime := (cache: String, name: String) ->
     reason_unless(
       coro_end_signature in CORO_END_SIGNATURES
       "not a signature in coro_end_signature.txt: #{coro_end_signature}"
+    )...
+    reason_unless(
+      /^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_.]+(-[a-z0-9_.]+)?$/.test(triple)
+      "not a triple in triple.txt: #{triple}"
     )...
   ]
 

@@ -2,8 +2,17 @@
 
 ## Overall architecture
 
-- The compiler writes `.ll` text, one file per module (see [per-module output](#per-module-output)), and has `clang` compile it and link it with the runtime.
+- The compiler writes `.ll` text, one file per module (see [per-module output](#per-module-output)), and has `clang` compile it and link it with the runtime, or compiles it itself with [its LLVM](#the-compilers-llvm).
 - The event loop is in the C core of the runtime (see [the event loop](iteration.md#the-event-loop)).
+
+### The compiler's LLVM
+
+- `shim/llvm.cpp`, built by `make shim` with LLVM's static libraries, is a library that the compiler loads with `uv_dlopen` when a build compiles modules (`runtime/llvm.c`), so that its other commands start without it. It is looked for beside the executable on Windows, and elsewhere in `../lib/lerta` from its directory.
+  - Why a library loaded on use: linking LLVM into the compiler slowed the start of every command.
+- It compiles each module's `.ll` as `clang -c` does, on as many threads as there are CPUs: with `-O`, through ThinLTO's pre-link pipeline into bitcode, and otherwise into an object. It is given the triple, the CPU and its features that clang compiles the runtime for, read from clang's IR (`compiler/runtime_cache.lerta`).
+- Its functions take and give C strings, so that it needs nothing of the runtime's.
+- A build uses it (`shim_compiles` in `compiler/llvm.lerta`) for the host or either half of `macos-universal`, without `LERTA_SANITIZE`, when its LLVM has the major version of clang's, as clang links what it writes; never with Apple's clang, whose version is not LLVM's. A library that is there but cannot be loaded is reported, and clang compiles the modules. Otherwise clang compiles the modules.
+  - Its objects are those of clang, but for their UUIDs, with and without `-O`. It built the compiler in 3.1 s rather than 6.3 s unoptimized, and in 11.5 s rather than 15.4 s with `-O` (x86-64 Mac, LLVM 23).
 
 ### Inlining the runtime
 

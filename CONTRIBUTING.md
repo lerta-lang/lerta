@@ -9,6 +9,7 @@ Before changing the language, read [Changing the language](#changing-the-languag
 | `compiler/` | The compiler (see [below](#the-compiler)) |
 | `std/` | The standard modules, in Lerta, which the compiler embeds |
 | `runtime/` | The C runtime, which the compiler embeds. For each system, `<system>.mk`, which make includes, lists the `platform_*.c` files and the libuv sources that the runtime is built from, with their flags and libraries; `mbedtls.mk` lists Mbed TLS's sources |
+| `shim/` | The compiler's LLVM, a C++ library that the compiler loads when it builds (see [the compiler's LLVM](docs/internals/architecture.md#the-compilers-llvm)) |
 | `seed/` | The seed, from which `make` builds the compiler (see [the bootstrap](docs/internals/architecture.md#bootstrap)) |
 | `LICENSE-MIT`, `LICENSE-APACHE` | Lerta's licenses (see [License](README.md#license)) |
 | `VERSION` | Lerta's version, on one line, as `0.1.0` or `0.2.0-dev`, which the compiler carries and [`lerta --version`](docs/reference/compiler.md#--version) prints |
@@ -46,6 +47,7 @@ make                   # bin/lerta, the compiler, built from the seed
 make TARGET=<target>   # bin/lerta-<target>, the compiler for another target
 make test-bootstrap    # checks that the compiler builds itself to the same IR (TARGET builds the stages for it)
 make seed              # rewrites the seed, only when needed (see the bootstrap)
+make shim              # the compiler's LLVM, with the LLVM that llvm-config names (LLVM_CONFIG=<path> for another, after removing lib/)
 make clean             # so that the next make builds the compiler from the seed again
 ```
 
@@ -75,6 +77,7 @@ make format            # lays out the .lerta files in the style (lerta fmt --fix
   - the tests of values of a directory are a few programs, one for each topic, of some hundreds of lines each, such as those of `tests/array/`, as each program is built once for each way the tests run it; one goes in a program of its own only where it cannot share one: a test that declares a name that the others use, or a test of something that depends on the whole program, such as whether any of its code takes out the items of a type.
 - A test keeps its expected-output files where the output is what it checks: compile errors and warnings, panics, the trace of an uncaught exception, what `print` writes, a `deinit` at exit, an exit code. An operation that throws is a test of values, with `assert_throws`, unless its trace is what the test checks.
 - The compilers that the tests run share the compiler's default [cache](docs/reference/compiler.md#cache), or the one that `LERTA_CACHE_DIR` names, with every other build and worktree. Each entry is keyed by what it is made from, so no build of another compiler or with other flags takes it. The cache only grows: run `bin/lerta clean` to free the space, or set `LERTA_CACHE_DIR` to an empty directory to test with an empty cache.
+- With the compiler's LLVM built (`make shim`) and the clang of the same LLVM first on `PATH`, `make test` builds through it; otherwise through clang.
 - `make check` checks the style of the tests too. Code that breaks the style on purpose, such as a test of a form that the style rewrites, keeps its form with `# fmt: skip` or `# fmt: off` (see [fmt](docs/reference/compiler.md#fmt)). A file that does not parse starts with `# fmt: off`.
 
 ### Testing other targets

@@ -424,6 +424,19 @@ char *lerta_c_string(const LertaString *s) {
   return result;
 }
 
+char **lerta_c_strings(const LertaArray *strings) {
+  char **c_strings = lerta_checked_calloc((size_t)strings->length + 1, sizeof(char *));
+  for (int64_t i = 0; i < strings->length; i++) {
+    c_strings[i] = lerta_c_string((const LertaString *)(intptr_t)lerta_word_item(strings, i));
+  }
+  return c_strings;
+}
+
+void lerta_free_c_strings(char **c_strings) {
+  for (char **string = c_strings; *string != NULL; string++) free(*string);
+  free(c_strings);
+}
+
 bool lerta_with_c_strings(const LertaString *a, const LertaString *b,
                           bool (*call)(const char *a, const char *b)) {
   char *c_a = lerta_c_string(a);

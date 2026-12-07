@@ -39,24 +39,6 @@ void lerta_exit(int64_t code) {
   lerta_os_exit(flushed || code != 0 ? (int)code : 1);
 }
 
-static char *c_string_item(const LertaArray *strings, int64_t index) {
-  return lerta_c_string((const LertaString *)(intptr_t)lerta_word_item(strings, index));
-}
-
-static void free_c_strings(char **c_strings) {
-  for (char **string = c_strings; *string != NULL; string++) free(*string);
-  free(c_strings);
-}
-
-// The strings as C strings, ending with NULL, which free_c_strings frees.
-static char **c_strings_of(const LertaArray *strings) {
-  char **c_strings = lerta_checked_calloc((size_t)strings->length + 1, sizeof(char *));
-  for (int64_t i = 0; i < strings->length; i++) {
-    c_strings[i] = c_string_item(strings, i);
-  }
-  return c_strings;
-}
-
 // A program that runs, and the timer that kills it once a stop has waited long enough; each
 // handle's data is the program. It is freed once std:process has freed it and its handles are
 // closed, which they are once it has exited.
@@ -260,9 +242,9 @@ static bool spawn(Program *program, char *file, char **args, char **env, const c
 int64_t lerta_program_run(const LertaArray *args, const LertaString *cwd, const LertaArray *env,
                           const LertaArray *streams, int64_t kill_after, int64_t socket,
                           bool listening) {
-  char **c_args = c_strings_of(args);
+  char **c_args = lerta_c_strings(args);
   char *file = lerta_os_program_file(c_args[0]);
-  char **c_env = env == NULL ? NULL : c_strings_of(env);
+  char **c_env = env == NULL ? NULL : lerta_c_strings(env);
   char *c_cwd = cwd == NULL ? NULL : lerta_c_string(cwd);
   Program *program = lerta_checked_calloc(1, sizeof(Program));
   program->kill_after = (uint64_t)kill_after;
@@ -273,9 +255,9 @@ int64_t lerta_program_run(const LertaArray *args, const LertaString *cwd, const 
     lerta_word_item(streams, 0), lerta_word_item(streams, 1), lerta_word_item(streams, 2)};
   bool spawned =
     file != NULL && spawn(program, file, c_args, c_env, c_cwd, handles, socket, listening);
-  free_c_strings(c_args);
+  lerta_free_c_strings(c_args);
   free(file);
-  if (c_env != NULL) free_c_strings(c_env);
+  if (c_env != NULL) lerta_free_c_strings(c_env);
   free(c_cwd);
   if (spawned) return (int64_t)(intptr_t)program;
   program->freed = true;

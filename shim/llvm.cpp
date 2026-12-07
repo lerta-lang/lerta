@@ -1,0 +1,191 @@
+// The compiler's LLVM: compiles the IR that the compiler writes, as clang compiles it, in the
+// compiler's own process, which loads this library only when it builds (runtime/llvm.c). Its
+// functions take and give plain C values, so that it needs nothing of the runtime's.
+#include <atomic>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "llvm/Analysis/TargetLibraryInfo.h"
+#include "llvm/Analysis/TargetTransformInfo.h"
+#include "llvm/Config/llvm-config.h"
+#include "llvm/IR/LLVMContext.h"
+#include "llvm/IR/LegacyPassManager.h"
+#include "llvm/IR/Module.h"
+#include "llvm/IR/Verifier.h"
+#include "llvm/IRReader/IRReader.h"
+#include "llvm/MC/TargetRegistry.h"
+#include "llvm/Passes/PassBuilder.h"
+#include "llvm/Support/SourceMgr.h"
+#include "llvm/Support/raw_ostream.h"
+#include "llvm/Target/TargetMachine.h"
+#include "llvm/TargetParser/Triple.h"
+#include "llvm/Transforms/IPO/ThinLTOBitcodeWriter.h"
+
+#define EXPORT extern "C" __attribute__((visibility("default")))
+
+using namespace llvm;
+
+// The targets that the compiler's runs build for: of the hosts, and of a universal macOS build.
+#define INITIALIZE(target)                 \
+  LLVMInitialize##target##TargetInfo();    \
+  LLVMInitialize##target##Target();        \
+  LLVMInitialize##target##TargetMC();      \
+  LLVMInitialize##target##AsmParser();     \
+  LLVMInitialize##target##AsmPrinter();
+
+#define DECLARE(target)                                \
+  extern "C" void LLVMInitialize##target##TargetInfo(); \
+  extern "C" void LLVMInitialize##target##Target();     \
+  extern "C" void LLVMInitialize##target##TargetMC();   \
+  extern "C" void LLVMInitialize##target##AsmParser();  \
+  extern "C" void LLVMInitialize##target##AsmPrinter();
+
+DECLARE(X86)
+DECLARE(AArch64)
+DECLARE(ARM)
+
+static void initialize_targets() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    INITIALIZE(X86)
+    INITIALIZE(AArch64)
+    INITIALIZE(ARM)
+  });
+}
+
+namespace {
+
+// What every module of a build is compiled for.
+struct Options {
+  Triple triple;
+  std::string cpu;
+  std::string features;
+  bool optimize;
+};
+
+// clang's for a program: position-independent code, as it gives executables by default, but on
+// Windows, where it leaves the model to the target.
+std::optional<Reloc::Model> relocation_model(const Triple &triple) {
+  if (triple.isOSWindows()) return std::nullopt;
+  return Reloc::PIC_;
+}
+
+std::unique_ptr<TargetMachine> target_machine(const Options &options, std::string &error) {
+  const Target *target = TargetRegistry::lookupTarget(options.triple, error);
+  if (target == nullptr) return nullptr;
+  TargetOptions target_options;
+  // As clang has it, rather than the old .ctors.
+  target_options.UseInitArray = true;
+  CodeGenOptLevel level = options.optimize ? CodeGenOptLevel::Default : CodeGenOptLevel::None;
+  return std::unique_ptr<TargetMachine>(target->createTargetMachine(
+      options.triple, options.cpu, options.features, target_options,
+      relocation_model(options.triple), std::nullopt, level));
+}
+
+// clang's tuning at -O2.
+PipelineTuningOptions tuning(bool optimize) {
+  PipelineTuningOptions tuning;
+  tuning.LoopUnrolling = optimize;
+  tuning.LoopInterleaving = optimize;
+  tuning.LoopVectorization = optimize;
+  tuning.SLPVectorization = optimize;
+  return tuning;
+}
+
+// As `clang -c` compiles a .ll: with optimization, into ThinLTO's bitcode, which the link
+// optimizes further (`-O2 -flto=thin`); without, into an object. An empty string if it succeeds.
+std::string compile(const char *ir_path, const char *object_path, const Options &options) {
+  LLVMContext context;
+  SMDiagnostic diagnostic;
+  std::unique_ptr<Module> module = parseIRFile(ir_path, diagnostic, context);
+  std::string error;
+  raw_string_ostream error_stream(error);
+  if (!module) {
+    diagnostic.print("lerta", error_stream);
+    return error;
+  }
+  // As clang does, so that IR that is wrong is an error rather than a crash.
+  if (verifyModule(*module, &error_stream)) return error;
+  std::unique_ptr<TargetMachine> machine = target_machine(options, error);
+  if (!machine) return error;
+  module->setTargetTriple(options.triple);
+  module->setDataLayout(machine->createDataLayout());
+
+  std::error_code code;
+  raw_fd_ostream output(object_path, code, sys::fs::OF_None);
+  if (code) return std::string(object_path) + ": " + code.message();
+
+  LoopAnalysisManager loops;
+  FunctionAnalysisManager functions;
+  CGSCCAnalysisManager cgscc;
+  ModuleAnalysisManager modules;
+  PassBuilder builder(machine.get(), tuning(options.optimize));
+  builder.registerModuleAnalyses(modules);
+  builder.registerCGSCCAnalyses(cgscc);
+  builder.registerFunctionAnalyses(functions);
+  builder.registerLoopAnalyses(loops);
+  builder.crossRegisterProxies(loops, functions, cgscc, modules);
+
+  if (options.optimize) {
+    ModulePassManager passes = builder.buildThinLTOPreLinkDefaultPipeline(OptimizationLevel::O2);
+    passes.addPass(ThinLTOBitcodeWriterPass(output, nullptr));
+    passes.run(*module, modules);
+  } else {
+    ModulePassManager passes = builder.buildO0DefaultPipeline(OptimizationLevel::O0);
+    passes.run(*module, modules);
+    legacy::PassManager codegen;
+    TargetLibraryInfoImpl library_info(options.triple);
+    codegen.add(new TargetLibraryInfoWrapperPass(library_info));
+    codegen.add(createTargetTransformInfoWrapperPass(machine->getTargetIRAnalysis()));
+    if (machine->addPassesToEmitFile(codegen, output, nullptr, CodeGenFileType::ObjectFile)) {
+      return "the target cannot write an object file";
+    }
+    codegen.run(*module);
+  }
+  output.close();
+  if (output.has_error()) return std::string(object_path) + ": " + output.error().message();
+  return error;
+}
+
+char *copy(const std::string &text) { return strdup(text.c_str()); }
+
+}  // namespace
+
+// The version of LLVM, as `23.1.4`.
+EXPORT const char *lerta_llvm_version(void) { return LLVM_VERSION_STRING; }
+
+// Compiles each of `count` IR files into the object file of the same index, on as many threads as
+// there are CPUs, for the triple, the CPU and its features. NULL if all succeed, else the error of
+// the first that failed, which lerta_llvm_free frees; no more are started after one has failed.
+EXPORT char *lerta_llvm_compile(int64_t count, const char *const *ir_paths,
+                                const char *const *object_paths, const char *triple,
+                                const char *cpu, const char *features, bool optimize) {
+  initialize_targets();
+  Options options{Triple(triple), cpu, features, optimize};
+  std::atomic<int64_t> next{0};
+  std::mutex failure_lock;
+  std::string failure;
+  std::atomic<bool> failed{false};
+  auto worker = [&] {
+    for (int64_t i; !failed && (i = next++) < count;) {
+      std::string error = compile(ir_paths[i], object_paths[i], options);
+      if (error.empty()) continue;
+      std::lock_guard<std::mutex> lock(failure_lock);
+      if (!failed) failure = error;
+      failed = true;
+    }
+  };
+  unsigned thread_count = std::max(1u, std::thread::hardware_concurrency());
+  std::vector<std::thread> threads;
+  for (unsigned i = 0; i < thread_count && i < (unsigned)count; i++) threads.emplace_back(worker);
+  for (std::thread &thread : threads) thread.join();
+  return failed ? copy(failure) : nullptr;
+}
+
+EXPORT void lerta_llvm_free(char *text) { free(text); }

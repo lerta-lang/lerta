@@ -109,7 +109,21 @@ build/build.ll: build/minilerta$(HOST_EXE) build/host_llvm.sed $(BUILD_TOOL_SOUR
 build/build$(HOST_EXE): build/build.ll $(RUNTIME) build/libuv/built build/mbedtls/built
 	$(call link_debug,$<,$@)
 
-clean:
-	rm -rf build bin
+# The compiler's LLVM (shim/llvm.cpp), which the compiler loads from where it looks for it, if it
+# is there (see runtime/llvm.c), built with the LLVM that LLVM_CONFIG names, only when asked.
+LLVM_CONFIG := llvm-config
+SHIM := $(if $(HOST_WINDOWS),bin/liblerta_llvm.dll,lib/lerta/liblerta_llvm.$(if $(filter macos,$(HOST_SYSTEM)),dylib,so))
+# The targets that it initializes.
+SHIM_COMPONENTS := core irreader passes bitwriter target codegen mc x86 aarch64 arm
 
-.PHONY: $(GOALS) test-targets test-target clean
+shim: $(SHIM)
+
+$(SHIM): shim/llvm.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) -shared -fvisibility=hidden $(shell $(LLVM_CONFIG) --cxxflags) $< -o $@ \
+	  $(shell $(LLVM_CONFIG) --ldflags --link-static --libs $(SHIM_COMPONENTS) --system-libs)
+
+clean:
+	rm -rf build bin lib
+
+.PHONY: $(GOALS) test-targets test-target shim clean
