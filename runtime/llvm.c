@@ -19,13 +19,16 @@ typedef const char *(*VersionFunction)(void);
 typedef char *(*CompileFunction)(int64_t count, const char *const *ir_paths,
                                  const char *const *object_paths, const char *triple,
                                  const char *cpu, const char *features, bool optimize);
+typedef int (*LinkFunction)(int64_t count, const char *const *args);
 typedef void (*FreeFunction)(char *text);
 
 static struct {
   bool tried;
   bool loaded;
+  char *path;
   VersionFunction version;
   CompileFunction compile;
+  LinkFunction link;
   FreeFunction free;
 } shim;
 
@@ -70,11 +73,24 @@ static bool load(void) {
     shim.loaded = uv_dlopen(path, &library) == 0 &&
                   found(&library, "lerta_llvm_version", (void **)&shim.version) &&
                   found(&library, "lerta_llvm_compile", (void **)&shim.compile) &&
+                  found(&library, "lerta_llvm_link", (void **)&shim.link) &&
                   found(&library, "lerta_llvm_free", (void **)&shim.free);
     if (!shim.loaded) report_unloadable(path, &library);
   }
-  free(path);
+  if (shim.loaded) {
+    shim.path = path;
+  } else {
+    free(path);
+  }
   return shim.loaded;
+}
+
+// The directory that holds the shim, or NULL if there is no shim.
+LertaString *lerta_llvm_dir(void) {
+  if (!load()) return NULL;
+  const char *end = shim.path + strlen(shim.path);
+  while (end > shim.path && !lerta_os_is_separator(end[-1])) end--;
+  return lerta_string_from_bytes((const uint8_t *)shim.path, (int64_t)(end - shim.path));
 }
 
 // The shim's version of LLVM, or NULL if there is no shim.
@@ -104,4 +120,12 @@ LertaString *lerta_llvm_compile(const LertaArray *ir_paths, const LertaArray *ob
   LertaString *result = lerta_string_from_c(error);
   shim.free(error);
   return result;
+}
+
+// See lerta_llvm_link of shim/llvm.cpp: whether the link succeeds. The shim must be loaded.
+bool lerta_llvm_link(const LertaArray *args) {
+  char **c_args = lerta_c_strings(args);
+  int code = shim.link(args->length, (const char *const *)c_args);
+  lerta_free_c_strings(c_args);
+  return code == 0;
 }

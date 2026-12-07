@@ -8,10 +8,13 @@ import
   compiler, mbedtls_build, system_build, read_text_or_throw, root_dir, host_executable_suffix
 from '../lib/lerta'
 import
-  CliRun, cli_work_dir, expect_left, expect_success, succeed, host_platform, host_triple,
-  host_target_name, new_cli_dir, new_cli_dirs, run_command, run_in_dir, run_in_new_dir
+  CliRun, clang_compiler, cli_work_dir, expect_left, expect_success, succeed, host_platform,
+  host_triple, host_target_name, new_cli_dir, new_cli_dirs, run_command, run_in_dir, run_in_new_dir
 from '../lib/cli'
-import is_dir, list_dir, make_dir, read_file, real_path, remove_tree, stat, write_file from 'std:io'
+import
+  is_dir, is_file, list_dir, make_dir, make_link, read_file, real_path, remove_tree, stat,
+  write_file
+from 'std:io'
 import process_id from 'std:process'
 import runtime_c_names from '../../compiler/platform_description'
 
@@ -88,7 +91,7 @@ module_objects := (cache: String, name: String): String[] ->
 
 build_in_cache := (cache: String, flags: String[]) ->
   env := { 'LERTA_CACHE_DIR': cache }
-  await run_in_new_dir(compiler, ['build', hello, '-o', 'hello', flags...], b'', env)
+  await run_in_new_dir(clang_compiler, ['build', hello, '-o', 'hello', flags...], b'', env)
 
 complete_runtime := (cache: String, name: String) ->
   dir := "#{cache}/#{name}"
@@ -120,7 +123,7 @@ ended_process_id := ->
   next_ended_process += 1
   program := "#{dir}/pid.lerta"
   await write_file(program, b"import process_id from 'std:process'\nprint process_id\n")
-  ran := await run_command(compiler, ['run', program], dir)
+  ran := await run_command(clang_compiler, ['run', program], dir)
   if ran.status != 0
     throw ValueError("the program could not report its process id: #{ran.stderr_text()}")
   ran.stdout_text().split("\n")[0]
@@ -151,7 +154,8 @@ many_modules := "#{root_dir}/tests/args/args.test.lerta"
 
 build_and_run := (cache: String, flags: String[], source: String) ->
   env := { 'LERTA_CACHE_DIR': cache }
-  built := await run_in_new_dir(compiler, ['build', source, '-o', 'program', flags...], b'', env)
+  built :=
+    await run_in_new_dir(clang_compiler, ['build', source, '-o', 'program', flags...], b'', env)
   succeed 'build', built.result
   ran := await run_command("#{built.cwd}/program#{host_executable_suffix}", [], built.cwd)
   succeed 'the built program', ran
@@ -186,6 +190,48 @@ cached_runtime_check := (flags: String[], kind: String, source: String) ->
         'the second build recompiled the standard modules'
       )...
       reason_unless(runtimes_in(cache).length == 1, 'the second build changed the cache')...
+    ]
+  )
+
+# The runtime that comes with the compiler's LLVM, if `make shim` has built it (see
+# docs/internals/architecture.md#the-compilers-llvm).
+shim_runtime_dir := "#{root_dir}/lib/lerta/runtime"
+
+# A directory for PATH that holds no clang, but xcrun, which the compiler's LLVM runs on macOS.
+path_without_clang := (name: String) ->
+  dir := new_cli_dir(name)
+  make_link '/usr/bin/xcrun', "#{dir}/xcrun" if is_file('/usr/bin/xcrun')
+  dir
+
+# A build by the compiler's LLVM needs no clang, and keeps only the objects of standard modules in
+# the cache, in a directory named after the runtime that it comes with, and reuses them. Without
+# it, it checks nothing.
+shim_module_cache_check := (flags: String[], kind: String) ->
+  title :=
+    "lerta build #{flags.join(' ')} with the compiler's LLVM needs no clang and keeps modules"
+  Check(name: title, run: ->
+    return [] unless is_dir(shim_runtime_dir)
+    cache := new_cli_dir("cache-shim-#{kind}")
+    env := { 'LERTA_CACHE_DIR': cache, 'PATH': path_without_clang("no-clang-#{kind}") }
+    args := ['build', many_modules, '-o', 'program', flags...]
+    build := -> run_in_new_dir(compiler, args, b'', env)
+    succeed 'build', (await build()).result
+    entries := runtimes_in(cache)
+    return ["expected one directory in #{cache}, found: #{entries}"] if entries.length != 1
+    name := entries[0]
+    runtime_name := await read_text_or_throw("#{shim_runtime_dir}/#{kind}/name.txt")
+    modules := module_objects(cache, name)
+    is_module := (entry: String) -> entry.starts_with(MODULE_PREFIX)
+    others := [entry for entry in list_dir("#{cache}/#{name}") when not is_module(entry)]
+    succeed 'second build', (await build()).result
+    kept_modules := module_objects(cache, name)
+    succeed 'clean', (await run_in_new_dir(compiler, ['clean'], b'', env)).result
+    [
+      compare_text('the directory', "#{runtime_name}-modules", name)...
+      reason_unless(not modules.is_empty(), "the build kept no standard module in #{name}")...
+      expect_left("the files of #{name} besides modules", [], others)...
+      reason_unless(kept_modules == modules, 'the second build recompiled the standard modules')...
+      expect_left('the cache after lerta clean', [], list_dir(cache))...
     ]
   )
 
@@ -265,11 +311,11 @@ cache_location_check := ->
   posix_check('lerta build uses XDG_CACHE_HOME and then HOME for its runtime cache', ->
     xdg := new_cli_dir('cache-xdg-home')
     xdg_env := { 'LERTA_CACHE_DIR': '', 'XDG_CACHE_HOME': xdg }
-    xdg_build := await run_in_new_dir(compiler, ['build', hello, '-o', 'hello'], b'', xdg_env)
+    xdg_build := await run_in_new_dir(clang_compiler, ['build', hello, '-o', 'hello'], b'', xdg_env)
     home := new_cli_dir('cache-home')
     home_env := { 'XDG_CACHE_HOME': '', 'HOME': home }
     home_build := await run_in_new_dir(
-      compiler
+      clang_compiler
       ['build', hello, '-o', 'hello']
       b''
       home_env
@@ -302,7 +348,14 @@ relative_cache_check := ->
     (cwd, temp) := new_cli_dirs()
     env := { 'LERTA_CACHE_DIR': 'cache' }
     build_in := (in_temp: String) ->
-      await run_in_dir(compiler, ['build', hello, '-o', 'hello', '-O'], cwd, in_temp, b'', env)
+      await run_in_dir(
+        clang_compiler
+        ['build', hello, '-o', 'hello', '-O']
+        cwd
+        in_temp
+        b''
+        env
+      )
     first := await build_in(temp)
     cache := "#{cwd}/cache"
     reasons := [
@@ -327,7 +380,7 @@ no_cache_location_check := ->
   Check(name: 'lerta build reports when no cache location is available', run: ->
     cwd := new_cli_dir('cache-no-location')
     ran := await run_command(
-      compiler
+      clang_compiler
       ['build', hello, '-o', 'hello']
       cwd
       b''
@@ -367,7 +420,12 @@ concurrent_builds_check := ->
     cache := new_cli_dir('cache-concurrent')
     env := { 'LERTA_CACHE_DIR': cache }
     builds := [
-      run_in_new_dir(compiler, ['build', hello, '-o', "#{cli_work_dir}/concurrent-#{i}"], b'', env)
+      run_in_new_dir(
+        clang_compiler
+        ['build', hello, '-o', "#{cli_work_dir}/concurrent-#{i}"]
+        b''
+        env
+      )
       for i in 0..4
     ]
     results := [await build for build in builds]
@@ -393,7 +451,7 @@ own_modules_check := ->
     other := "#{cli_work_dir}/other.lerta"
     await write_file(other, "print 'other'\n")
     env := { 'LERTA_CACHE_DIR': cache }
-    built := await run_in_new_dir(compiler, ['build', other, '-o', 'other'], b'', env)
+    built := await run_in_new_dir(clang_compiler, ['build', other, '-o', 'other'], b'', env)
     [
       expect_success('build of another program', built.result)...
       reason_unless(module_objects(cache, name) == modules, 'the build kept its own module')...
@@ -487,11 +545,12 @@ unremovable_staging_check := ->
 lto_link_flags_check := ->
   Check(name: 'the link gives each linker the devirtualization limit', run: ->
     expected :=
-      { system: 'macos', flag: '-Wl,-mllvm,-max-devirt-iterations=8' }
-      { system: 'windows', flag: '-Wl,-mllvm,-max-devirt-iterations=8' }
-      { system: 'linux', flag: '-Wl,-plugin-opt=-max-devirt-iterations=8' }
+      { system: 'macos', by_lld: false, flag: '-Wl,-mllvm,-max-devirt-iterations=8' }
+      { system: 'windows', by_lld: false, flag: '-Wl,-mllvm,-max-devirt-iterations=8' }
+      { system: 'linux', by_lld: false, flag: '-Wl,-plugin-opt=-max-devirt-iterations=8' }
+      { system: 'linux', by_lld: true, flag: '-Wl,-mllvm,-max-devirt-iterations=8' }
     missing := [
-      for e in expected when e.flag not in lto_link_flags(e.system, 'cache')
+      for e in expected when e.flag not in lto_link_flags(e.system, 'cache', e.by_lld)
         e.system
     ]
     reasons := ["no #{system} flag for the limit" for system in missing]
@@ -586,6 +645,9 @@ export checks :=
   cached_runtime_check([], 'debug', many_modules)
   cached_runtime_check(['-O'], 'release', many_modules)
   cached_runtime_check(['-O', '--memory-checks'], 'release-checked', hello)
+  shim_module_cache_check([], 'debug')
+  shim_module_cache_check(['-O'], 'release')
+  shim_module_cache_check(['-O', '--memory-checks'], 'release-checked')
   incomplete_runtime_check([], 'debug')
   incomplete_runtime_check(['-O'], 'release')
   invalid_target_check()

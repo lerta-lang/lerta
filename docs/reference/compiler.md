@@ -89,7 +89,7 @@ Usage errors:
 
 #### Linked files
 
-- The `<file>`s after the source are files that clang links with the program as it is given them, such as those that define the C functions of the program's own [externs](functions.md#c-functions):
+- The `<file>`s after the source are files that clang, or [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm) with lld, links with the program as it is given them, such as those that define the C functions of the program's own [externs](functions.md#c-functions):
 
 | Kind | Extensions |
 |---|---|
@@ -219,7 +219,7 @@ Without `-O`, or with `--memory-checks`, the program checks its memory.
 
 - Passes the flag to the linker, as clang's `-Wl,<flag>` does, so that a comma splits it into arguments: `--linker-flag -framework,AVFoundation` passes `-framework` and `AVFoundation`.
 - It may be given more than once; the flags go to the linker in the order given, after the program, the runtime and the [linked files](#linked-files), before the libraries.
-- What a flag means is the linker's own, the one that clang uses by default (see [ThinLTO](#thinlto)).
+- What a flag means is the linker's own (see [ThinLTO](#thinlto)).
 
 #### Temporary files
 
@@ -505,12 +505,13 @@ lerta verify <source>
 
 ### Names
 
-- Each compiled runtime is a directory of its object files, `function_attributes.txt` and `coro_end_signature.txt`, and of the objects of standard modules, `module-<hash>.o`, the hash being of the module's LLVM IR, in 16 hex digits as the runtime's.
+- Each compiled runtime is a directory of its object files, `function_attributes.txt`, `coro_end_signature.txt` and `triple.txt`, and of the objects of standard modules, `module-<hash>.o`, the hash being of the module's LLVM IR, in 16 hex digits as the runtime's.
 - It is named so that a person can tell them apart, such as `runtime-debug-arm64-apple-darwin25.6.0-clang17-3F9A2C1D8E4B7065`:
   - the kind: `debug`, or `release` with `-O`, or `release-checked` with `-O --memory-checks`;
   - the target, or without one the host's, as `clang --version` gives it;
   - clang's major version;
   - a hash of 64 bits, in 16 hex digits, of the runtime's sources, libuv's and Mbed TLS's, of clang's flags, of the names of the files it holds and of what `clang --version` prints, since `-flto` objects depend on clang's version.
+- A build by [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm), which comes with the runtime compiled, keeps only the objects of standard modules, in a directory named as the runtime that it comes with, with `-modules` added, as `runtime-release-x86_64-apple-darwin25.6.0-clang23-2A45C4CA1712E785-modules`.
 - A target that holds `/` or `\` would name a path: the build prints `not a target: <target>` and exits with code 1.
 
 ### Builds at once
@@ -528,6 +529,7 @@ lerta verify <source>
 
 - An optimized build has the linker keep what ThinLTO optimizes in `thinlto-devirt-8` in the cache directory, for every target.
 - The linker is the one that clang uses by default: ld64 for macOS, lld for Windows, and GNU ld with LLVM's plugin for Linux. A clang that links with lld for Linux fails an optimized build.
+- A build by [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm) links with its own lld instead, ld64.lld for macOS and ld.lld for Linux, in the same cache.
 - The name carries an option of LLVM's that the build gives the linker, which the linker leaves out of the keys of its entries, so that builds with another value of it share none.
 
 ### Removal

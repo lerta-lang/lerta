@@ -1,10 +1,11 @@
 # Building programs, and checking the files a build leaves.
 import Check, posix_check from '../lib/report'
-import compare_output, compare_text, expect_status from '../lib/expect'
+import compare_output, compare_text, expect_status, reason_unless from '../lib/expect'
 import compiler, root_dir, host_executable_suffix from '../lib/lerta'
 import
   expect_left, expect_success, succeed, hello_output, run_command, run_in_dir, run_in_new_dir,
-  cli_work_dir, new_cli_dir, new_cli_dirs, runtime_flags, host_platform, host_target_name
+  clang_compiler, cli_work_dir, new_cli_dir, new_cli_dirs, runtime_flags, host_platform,
+  host_target_name
 from '../lib/cli'
 import copy_file, is_file, list_dir, make_dir, make_link, read_file, write_file from 'std:io'
 import env from 'std:process'
@@ -205,12 +206,38 @@ no_clang_check := ->
   Check(name: 'lerta build removes temporary files when clang cannot be started', run: ->
     cache := new_cli_dir('no-clang-cache')
     env := { 'LERTA_CACHE_DIR': cache, 'PATH': cli_work_dir }
-    built := await run_in_new_dir(compiler, ['build', hello, '-o', 'hello'], b'', env)
+    built := await run_in_new_dir(clang_compiler, ['build', hello, '-o', 'hello'], b'', env)
     [
       expect_status(1, built.result.status)...
       expect_left('files left', [], built.left)...
       expect_left('files left in the temporary directory', [], built.left_in_temp)...
       expect_left('files left in the cache', [], list_dir(cache))...
+    ]
+  )
+
+# The link fails for a function that nothing defines, whether clang or the compiler's LLVM links.
+failed_link_check := ->
+  Check(name: 'lerta build removes temporary files when the link fails', run: ->
+    cache := new_cli_dir('failed-link-cache')
+    source := "#{new_cli_dir('failed-link')}/undefined.lerta"
+    await write_file(
+      source
+      "extern lerta_test_undefined: () -> Int\nprint lerta_test_undefined()\n"
+    )
+    built := await run_in_new_dir(
+      compiler
+      ['build', source, '-o', 'program']
+      b''
+      { 'LERTA_CACHE_DIR': cache }
+    )
+    [
+      expect_status(1, built.result.status)...
+      reason_unless(
+        'lerta_test_undefined' in built.result.stderr_text()
+        'the link named no symbol'
+      )...
+      expect_left('files left', [], built.left)...
+      expect_left('files left in the temporary directory', [], built.left_in_temp)...
     ]
   )
 
@@ -1080,6 +1107,7 @@ export checks: Check[] = [
   relative_temp_check()
   input_checks...
   no_clang_check()
+  failed_link_check()
   failed_target_check()
   optimized_runtime_check()
   kept_symbols_check()

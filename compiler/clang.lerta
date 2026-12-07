@@ -40,14 +40,17 @@ memory_check_flags := (memory_checks: Bool): String[] ->
 DEVIRT_ITERATIONS := 8
 
 # What the link of an optimized build is given for its link-time optimization: the cache, in `dir`,
-# and DEVIRT_ITERATIONS. For Linux, the options are GNU ld's LLVM plugin's, which clang uses by
-# default there, as lld takes none of them.
-export lto_link_flags := (system: String, dir: String) ->
+# and DEVIRT_ITERATIONS, for lld if `by_lld`. For Linux without lld, the options are GNU ld's LLVM
+# plugin's, which clang uses by default there, as lld takes none of them.
+export lto_link_flags := (system: String, dir: String, by_lld: Bool) ->
   devirt := "-max-devirt-iterations=#{DEVIRT_ITERATIONS}"
+  lld_flags := ["-Wl,--thinlto-cache-dir=#{dir}", "-Wl,-mllvm,#{devirt}"]
+  plugin_flags := ["-Wl,-plugin-opt,cache-dir=#{dir}", "-Wl,-plugin-opt=#{devirt}"]
   case system
     when 'macos' then ["-Wl,-cache_path_lto,#{dir}", "-Wl,-mllvm,#{devirt}"]
-    when 'windows' then ["-Wl,--thinlto-cache-dir=#{dir}", "-Wl,-mllvm,#{devirt}"]
-    else ["-Wl,-plugin-opt,cache-dir=#{dir}", "-Wl,-plugin-opt=#{devirt}"]
+    when 'windows' then lld_flags
+    else
+      by_lld then lld_flags else plugin_flags
 
 # What the link of an optimized build is given to drop the sections that nothing reaches, which the
 # link-time optimization leaves.

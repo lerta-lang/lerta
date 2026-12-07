@@ -110,18 +110,47 @@ build/build$(HOST_EXE): build/build.ll $(RUNTIME) build/libuv/built build/mbedtl
 	$(call link_debug,$<,$@)
 
 # The compiler's LLVM (shim/llvm.cpp), which the compiler loads from where it looks for it, if it
-# is there (see runtime/llvm.c), built with the LLVM that LLVM_CONFIG names, only when asked.
+# is there (see runtime/llvm.c), built with the LLVM that LLVM_CONFIG names, and its clang and lld,
+# which LLD_PREFIX holds, only when asked. It links with their shared libraries, as Homebrew has lld
+# in no other form.
 LLVM_CONFIG := llvm-config
+LLD_PREFIX = $(shell $(LLVM_CONFIG) --prefix)
 SHIM := $(if $(HOST_WINDOWS),bin/liblerta_llvm.dll,lib/lerta/liblerta_llvm.$(if $(filter macos,$(HOST_SYSTEM)),dylib,so))
-# The targets that it initializes.
-SHIM_COMPONENTS := core irreader passes bitwriter target codegen mc x86 aarch64 arm
 
-shim: $(SHIM)
+# The runtime that the shim links with, which LLVM's own clang compiles: the runtime cache of a build
+# of each kind, without the objects of the standard modules that the build keeps there too, with its
+# name and what `clang --version` prints, by which the compiler tells one of other sources.
+SHIM_RUNTIME := $(dir $(SHIM))runtime
+SHIM_RUNTIME_KINDS := debug release release-checked
+SHIM_CACHE := build/shim-cache
+
+shim: $(SHIM) $(SHIM_RUNTIME)/built
+
+# After the shim, which the probe builds load, and whose LLVM must be the clang's.
+$(SHIM_RUNTIME)/built: bin/lerta$(HOST_EXE) $(SHIM)
+	rm -rf $(SHIM_RUNTIME) $(SHIM_CACHE)
+	echo > build/shim-probe.lerta
+	bindir=$$($(LLVM_CONFIG) --bindir) || exit 1; \
+	for kind in $(SHIM_RUNTIME_KINDS); do \
+	  case $$kind in debug) flags= ;; release) flags=-O ;; *) flags='-O --memory-checks' ;; esac; \
+	  PATH="$$bindir:$$PATH" LERTA_CACHE_DIR=$(SHIM_CACHE)/$$kind \
+	    bin/lerta build build/shim-probe.lerta -o build/shim-probe $$flags && \
+	  mkdir -p $(SHIM_RUNTIME)/$$kind && \
+	  cached=$$(echo $(SHIM_CACHE)/$$kind/runtime-*) && \
+	  cp $$cached/* $(SHIM_RUNTIME)/$$kind/ && \
+	  rm -f $(SHIM_RUNTIME)/$$kind/module-*.o && \
+	  printf %s "$$(basename $$cached)" > $(SHIM_RUNTIME)/$$kind/name.txt && \
+	  "$$bindir/clang" --version > $(SHIM_RUNTIME)/$$kind/clang_version.txt || exit 1; \
+	done
+	rm -rf $(SHIM_CACHE) build/shim-probe build/shim-probe.lerta
+	touch $@
 
 $(SHIM): shim/llvm.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) -shared -fvisibility=hidden $(shell $(LLVM_CONFIG) --cxxflags) $< -o $@ \
-	  $(shell $(LLVM_CONFIG) --ldflags --link-static --libs $(SHIM_COMPONENTS) --system-libs)
+	$(CXX) -shared -fvisibility=hidden $(shell $(LLVM_CONFIG) --cxxflags) -I$(LLD_PREFIX)/include \
+	  $< -o $@ $(shell $(LLVM_CONFIG) --ldflags) -L$(LLD_PREFIX)/lib \
+	  -llldMachO -llldELF -llldCommon -lclang-cpp $(shell $(LLVM_CONFIG) --link-shared --libs) \
+	  -Wl,-rpath,$(shell $(LLVM_CONFIG) --libdir) -Wl,-rpath,$(LLD_PREFIX)/lib
 
 clean:
 	rm -rf build bin lib

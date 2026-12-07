@@ -1,22 +1,33 @@
-# The compiler's LLVM (shim/llvm.cpp), which compiles the modules' IR in the compiler's own process,
-# when it is installed beside the compiler (see runtime/llvm.c).
-import env, platform from 'std:process'
-import BuildKind, UNIVERSAL_TRIPLES from './clang'
-import CachedRuntime from './runtime_cache'
+# The compiler's LLVM (shim/llvm.cpp), which compiles the modules' IR and links the program in the
+# compiler's own process, when it is installed beside the compiler with the runtime that it links
+# with (see runtime/llvm.c).
+import Buffer from 'std:io'
+import env, platform, run from 'std:process'
+import BuildKind from './clang'
+import CompileError from './errors'
+import prebuilt_runtime, CachedRuntime from './runtime_cache'
 
+extern lerta_llvm_dir: () -> String?
 extern lerta_llvm_version: () -> String?
 extern lerta_llvm_compile: (String[], String[], String, String, String, Bool) -> String?
+extern lerta_llvm_link: (String[]) -> Bool
 
-# Whether the shim compiles the modules of a build of `kind`, for whose runtime it has what it
-# needs: a build for the host, or for either half of a universal macOS build, without the
-# sanitizers, which only clang adds. Its LLVM must be clang's, which links what it writes, by the
-# major version, which Apple's clang does not tell.
-export shim_compiles := (kind: BuildKind, runtime: CachedRuntime) ->
-  return false unless (env['LERTA_SANITIZE'] else '').is_empty()
-  is_host_built := kind.target == nil or (platform == 'macos' and kind.target in UNIVERSAL_TRIPLES)
-  return false unless is_host_built
-  version := lerta_llvm_version() else return false
-  version.split('.')[0] == runtime.llvm_major
+# The runtime that the shim builds with, for a build of `kind` linked with `linked_files`; nil if
+# clang builds it instead: for another target, with the sanitizers, which only clang adds, or with
+# files that clang compiles (see docs/reference/compiler.md#linked-files); or without the shim and
+# its runtime.
+export shim_runtime := (kind: BuildKind, linked_files: String[]) ->
+  return nil unless (env['LERTA_SANITIZE'] else '').is_empty()
+
+  # A build with any target, a universal macOS build being for two, takes clang's runtime, and the
+  # shim has no linker for Windows yet.
+  return nil if kind.target or platform == 'windows'
+  return nil if linked_files.any(is_compiled_by_clang)
+  dir := lerta_llvm_dir() else return nil
+  await prebuilt_runtime(kind, dir, lerta_llvm_version()!)
+
+is_compiled_by_clang := (file: String) ->
+  ['.c', '.m', '.ll'].any((suffix) -> file.ends_with(suffix))
 
 # Has the shim compile each IR file into the object of the same index, as `clang -c` does for the
 # runtime's triple and target attributes; the error of the first that fails, or nil.
@@ -33,3 +44,17 @@ attribute_value := (attributes: String, name: String) ->
   (_, rest) := attributes.split_once("\"#{name}\"=\"") else return ''
   (value, _) := rest.split_once('"')!
   value
+
+# Has the shim link as clang does with `args`, whose paths are absolute, for `system`; whether it
+# succeeds, after printing its messages. For macOS, the driver is given the SDK, which Apple's clang
+# finds by itself.
+export shim_link := (args: String[], system: String) ->
+  sdk_flags: String[] = system == 'macos' then ['-isysroot', await macos_sdk()] else []
+  lerta_llvm_link(sdk_flags + args)
+
+# The path of the macOS SDK of the Command Line Tools or of Xcode.
+macos_sdk := ->
+  output := Buffer()
+  ran := await run('xcrun', '--show-sdk-path', stdout: output)
+  throw CompileError('xcrun --show-sdk-path failed') if ran.code != 0
+  (output.text() else throw CompileError('xcrun --show-sdk-path is not valid UTF-8')).trim()

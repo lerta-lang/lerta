@@ -7,12 +7,14 @@
 
 ### The compiler's LLVM
 
-- `shim/llvm.cpp`, built by `make shim` with LLVM's static libraries, is a library that the compiler loads with `uv_dlopen` when a build compiles modules (`runtime/llvm.c`), so that its other commands start without it. It is looked for beside the executable on Windows, and elsewhere in `../lib/lerta` from its directory.
+- `shim/llvm.cpp`, built by `make shim` with the shared libraries of LLVM, clang and lld, is a library that the compiler loads with `uv_dlopen` when it builds (`runtime/llvm.c`), so that its other commands start without it. It is looked for beside the executable on Windows, and elsewhere in `../lib/lerta` from its directory.
   - Why a library loaded on use: linking LLVM into the compiler slowed the start of every command.
-- It compiles each module's `.ll` as `clang -c` does, on as many threads as there are CPUs: with `-O`, through ThinLTO's pre-link pipeline into bitcode, and otherwise into an object. It is given the triple, the CPU and its features that clang compiles the runtime for, read from clang's IR (`compiler/runtime_cache.lerta`).
+- It compiles each module's `.ll` as `clang -c` does, on as many threads as there are CPUs: with `-O`, through ThinLTO's pre-link pipeline into bitcode, and otherwise into an object. It is given the triple, the CPU and its features that the runtime was compiled for.
+- It links as clang does: clang's driver works out the linker's arguments from clang's, and lld links in the process, once in a process, as lld may not link again after a failure; the linker flags that a program is built with go to lld rather than to the system's linker, with `-O` optimizing the modules and the runtime with the same LLVM. For macOS, the build gives the driver the SDK that `xcrun` names.
 - Its functions take and give C strings, so that it needs nothing of the runtime's.
-- A build uses it (`shim_compiles` in `compiler/llvm.lerta`) for the host or either half of `macos-universal`, without `LERTA_SANITIZE`, when its LLVM has the major version of clang's, as clang links what it writes; never with Apple's clang, whose version is not LLVM's. A library that is there but cannot be loaded is reported, and clang compiles the modules. Otherwise clang compiles the modules.
-  - Its objects are those of clang, but for their UUIDs, with and without `-O`. It built the compiler in 3.1 s rather than 6.3 s unoptimized, and in 11.5 s rather than 15.4 s with `-O` (x86-64 Mac, LLVM 23).
+- `make shim` also has the clang of the same LLVM compile the runtime for each kind of build, in `runtime/<kind>` beside the library: the runtime cache of a build of each kind, without its standard modules, with the cached runtime's name and what that clang's `--version` prints (`prebuilt_runtime` in `compiler/runtime_cache.lerta`). A build takes it only if its name is the one that the compiler would give it, which a change of the runtime's sources changes (after one, `make shim` compiles it again), and its clang has the major version of the library's LLVM. A build keeps the objects of standard modules in the cache, in a directory of their own.
+- A build uses it (`shim_runtime` in `compiler/llvm.lerta`) for the host, not for `macos-universal`, whose runtimes are for two other targets, nor on Windows, where it has no linker yet; without `LERTA_SANITIZE` and C, Objective-C or LLVM IR files to link, when the library and the runtime for its kind are there; otherwise clang compiles and links. A library that is there but cannot be loaded is reported.
+  - It built the compiler in 2.8 s rather than 6.3 s unoptimized, and in 9.6 s rather than 15.4 s with `-O` (x86-64 Mac, LLVM 23).
 
 ### Inlining the runtime
 

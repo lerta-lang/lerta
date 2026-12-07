@@ -11,6 +11,13 @@
 #include <thread>
 #include <vector>
 
+#include "clang/Basic/Diagnostic.h"
+#include "clang/Basic/DiagnosticOptions.h"
+#include "clang/Driver/Compilation.h"
+#include "clang/Driver/Driver.h"
+#include "clang/Driver/Tool.h"
+#include "clang/Frontend/TextDiagnosticPrinter.h"
+#include "lld/Common/Driver.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/Config/llvm-config.h"
@@ -21,15 +28,21 @@
 #include "llvm/IRReader/IRReader.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Passes/PassBuilder.h"
+#include "llvm/Support/CrashRecoveryContext.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Target/TargetMachine.h"
+#include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
 #include "llvm/Transforms/IPO/ThinLTOBitcodeWriter.h"
 
 #define EXPORT extern "C" __attribute__((visibility("default")))
 
 using namespace llvm;
+
+LLD_HAS_DRIVER(macho)
+LLD_HAS_DRIVER(elf)
 
 // The targets that the compiler's runs build for: of the hosts, and of a universal macOS build.
 #define INITIALIZE(target)                 \
@@ -153,6 +166,40 @@ std::string compile(const char *ir_path, const char *object_path, const Options 
   return error;
 }
 
+// The linkers that lld runs, each for the name of its first argument.
+const lld::DriverDef LINKERS[] = {{lld::Darwin, &lld::macho::link}, {lld::Gnu, &lld::elf::link}};
+
+// The arguments, with the linker's name first, that clang's driver gives lld for a link of `args`,
+// or none if the driver fails, after it has written why. The arguments' strings live as long as the
+// driver does, which is to the end of the process.
+std::optional<std::vector<const char *>> linker_arguments(int64_t count, const char *const *args) {
+  static clang::DiagnosticOptions options;
+  static clang::TextDiagnosticPrinter printer(errs(), options);
+  static clang::DiagnosticsEngine diagnostics(new clang::DiagnosticIDs(), options, &printer, false);
+  static clang::driver::Driver driver("clang", sys::getDefaultTargetTriple(), diagnostics);
+  diagnostics.Reset();
+  // Its warnings are about the arguments that the compiler chose, such as which GCC installation
+  // it would pick on Linux, which the user cannot act on.
+  diagnostics.setIgnoreAllWarnings(true);
+
+  // The driver checks that the linker it names is there, though it only reads its arguments here:
+  // this process's executable is.
+  static std::string ld_path = "--ld-path=" + sys::fs::getMainExecutable(nullptr, nullptr);
+  std::vector<const char *> driver_args = {"clang", "-fuse-ld=lld", ld_path.c_str()};
+  driver_args.insert(driver_args.end(), args, args + count);
+  clang::driver::Compilation *compilation = driver.BuildCompilation(driver_args);
+  if (compilation == nullptr || compilation->containsError()) return std::nullopt;
+  for (const clang::driver::Command &job : compilation->getJobs()) {
+    if (!job.getCreator().isLinkJob()) continue;
+    bool is_darwin = compilation->getDefaultToolChain().getTriple().isOSDarwin();
+    std::vector<const char *> linker_args = {is_darwin ? "ld64.lld" : "ld.lld"};
+    linker_args.insert(linker_args.end(), job.getArguments().begin(), job.getArguments().end());
+    return linker_args;
+  }
+  errs() << "lerta: clang's driver gives no link\n";
+  return std::nullopt;
+}
+
 char *copy(const std::string &text) { return strdup(text.c_str()); }
 
 }  // namespace
@@ -186,6 +233,19 @@ EXPORT char *lerta_llvm_compile(int64_t count, const char *const *ir_paths,
   for (unsigned i = 0; i < thread_count && i < (unsigned)count; i++) threads.emplace_back(worker);
   for (std::thread &thread : threads) thread.join();
   return failed ? copy(failure) : nullptr;
+}
+
+// Links as clang links, given `args`, its arguments, with lld in this process. Writes the messages
+// of clang's driver and of lld to stderr; 0 if the link succeeds.
+EXPORT int lerta_llvm_link(int64_t count, const char *const *args) {
+  std::optional<std::vector<const char *>> linker_args = linker_arguments(count, args);
+  if (!linker_args) return 1;
+  // lld ends the process when it fails, unless it runs in a context that recovers, which takes
+  // over the signals of crashes, and so only while it links.
+  CrashRecoveryContext::Enable();
+  int code = lld::lldMain(*linker_args, outs(), errs(), LINKERS).retCode;
+  CrashRecoveryContext::Disable();
+  return code;
 }
 
 EXPORT void lerta_llvm_free(char *text) { free(text); }

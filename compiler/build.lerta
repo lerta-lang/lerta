@@ -8,7 +8,7 @@ import
   UNIVERSAL_TARGET, UNIVERSAL_TRIPLES
 from './clang'
 import generate from './codegen/codegen'
-import shim_compile, shim_compiles from './llvm'
+import shim_compile, shim_link, shim_runtime from './llvm'
 import check_program, write_ir from './compile'
 import CompileError from './errors'
 import base_name, is_absolute, join from 'std:path'
@@ -139,11 +139,14 @@ program_name := (source: String) ->
   is_given := source == STDIN_NAME
   is_given or stem.is_empty() then 'program' else stem
 
-# Has clang compile the program for the request's target in `dir`, into objects whose names relative
-# to it start with `prefix`, and link it there; the executable's path, or nil if clang fails.
+# Has the compiler's LLVM, or else clang, compile the program for the request's target in `dir`,
+# into objects whose names relative to it start with `prefix`, and link it; the executable's path,
+# or nil if it fails.
 link_executable := (request: BuildRequest, program: ProgramWide, dir: String, prefix: String) ->
   { kind } := request
-  runtime := await cached_runtime(kind, dir) else return nil
+  prebuilt := await shim_runtime(kind, request.linked_files)
+  by_shim := prebuilt != nil
+  runtime := prebuilt else await cached_runtime(kind, dir) else return nil
   { function_attributes, coro_end_signature } := runtime
   { traces, source_lines, eager_nan_checks, panic_on_assert } := request
   modules := generate
@@ -160,7 +163,7 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
       system: target_system(kind.target)
     }
   objects := await compile_modules(
-    { program, modules, runtime, kind, flags: runtime.flags }
+    { program, modules, runtime, kind, by_shim, flags: runtime.flags }
     dir
     prefix
   ) else return nil
@@ -169,11 +172,18 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
   compiles_c := request.linked_files.any((file) -> file.ends_with('.c') or file.ends_with('.m'))
   include_flags: String[] = compiles_c then ["-I#{await cached_include_dir()}"] else []
 
-  # The link runs in the temporary directory and names the modules' objects in it, and the paths it
-  # is given besides are under the directory the compiler runs in (see
-  # docs/internals/architecture.md#per-module-output).
+  # clang's link runs in the temporary directory and names the modules' objects in it, and the paths
+  # it is given besides are under the directory the compiler runs in (see
+  # docs/internals/architecture.md#per-module-output). The shim's runs in the compiler's process,
+  # which stays where it is, so it is given the objects' absolute paths.
   cwd := real_path('.')
   work_dir := real_path(dir)
+  var linked_objects = objects
+  if by_shim
+    linked_objects = [
+      for object in objects
+        link_path(work_dir, object)
+    ]
 
   executable := executable_path(request, dir)
 
@@ -182,8 +192,8 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
 
   lto_cache := join(real_path(cache_dir()), LTO_CACHE)
   system := target_system(kind.target)
-  optimized_link_flags :=
-    kind.optimize then lto_link_flags(system, lto_cache) + dead_code_link_flags(system)
+  lto_flags := lto_link_flags(system, lto_cache, by_shim)
+  optimized_link_flags := kind.optimize then lto_flags + dead_code_link_flags(system)
 
   # dsymutil (below) reads the debug information from the objects, which the link-time optimizer
   # makes in a directory that it removes unless told one.
@@ -202,7 +212,7 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
   # as the nesting limit allows (see docs/internals/execution.md#stack-overflow).
   stack_flags: String[] = system == 'windows' then ["-Wl,--stack,#{8 * 1024 * 1024}"] else []
   args := [
-    objects...
+    linked_objects...
     runtime.flags...
     include_flags...
     (optimized_link_flags else [])...
@@ -216,6 +226,9 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
     '-o'
     executable
   ]
+
+  if by_shim
+    return await shim_link(args, system) then executable
 
   # clang's driver for macOS, given a source to compile as it links with -flto, has the linker keep
   # what it optimizes in a directory under TMPDIR, which it never removes; under the temporary
@@ -278,11 +291,11 @@ compile_modules := (request: ModulesRequest, dir: String, prefix: String) ->
         "#{name}.o"
   ]
 
-# Compiles each `<path>.ll` into `<path>.o`: in the compiler's process if its LLVM can (see
-# shim_compiles), else by clang; false if clang fails for any, after printing its messages.
+# Compiles each `<path>.ll` into `<path>.o`: in the compiler's process if its LLVM builds the
+# program, else by clang; false if clang fails for any, after printing its messages.
 compiled_modules := (request: ModulesRequest, paths: String[]) ->
   { runtime, kind } := request
-  if shim_compiles(kind, runtime)
+  if request.by_shim
     ir_paths := ["#{path}.ll" for path in paths]
     object_paths := ["#{path}.o" for path in paths]
     error := shim_compile(ir_paths, object_paths, runtime, kind.optimize) else return true
@@ -295,10 +308,11 @@ compiled_modules := (request: ModulesRequest, paths: String[]) ->
   await run_clang_jobs([job(path) for path in paths])
 
 # The modules that compile_modules compiles: the IR of each of the program's modules, and the
-# runtime for the build's kind, with the flags of that kind.
+# runtime for the build's kind, with the flags of that kind, by the compiler's LLVM or by clang.
 struct ModulesRequest
   program: ProgramWide
   modules: String[][]
   runtime: CachedRuntime
   kind: BuildKind
+  by_shim: Bool
   flags: String[]

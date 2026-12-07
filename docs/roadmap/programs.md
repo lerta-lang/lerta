@@ -151,13 +151,11 @@ A page of the site where code is edited and run in the browser.
 
 ### LLVM in process
 
-Builds need no clang: the compiler's LLVM (see [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm)), which compiles the modules now, links them too, with the runtime built beforehand.
+[The compiler's LLVM](../internals/architecture.md#the-compilers-llvm) builds a program for the host on macOS and Linux without clang, and `make shim` builds it with an LLVM installed beforehand, clang among it. What is left, for builds to need no clang:
 
-- **Linking.** The library holds lld and clang's driver, which works out the link's command, as the C library's files and the dynamic linker, and lld links in the process.
-- **The runtime.** The runtime, libuv and Mbed TLS are compiled for the host's triple, for each kind of build (without `-O`, with it, and with it and the memory checks), when the compiler is built, and kept in the library with the target attributes that they are compiled with. A build writes them into [the cache](../reference/compiler.md#cache), as it now writes what clang compiles.
-- **Still clang:** a build for another target than the host's or `macos-universal`, `LERTA_SANITIZE`, and the C and Objective-C files linked with a program. Those files are compiled without `-flto=thin`, even with `-O`, as LLVM cannot read the bitcode of a newer clang.
+- **C, Objective-C and LLVM IR files** linked with a program, with which clang still builds the whole program: clang to compile them alone, without `-flto=thin`, even with `-O`, as LLVM cannot read the bitcode of a newer clang, and the compiler's LLVM to link them. A build for another target, and `LERTA_SANITIZE`, stay with clang.
+- **Windows:** the distribution holds mingw-w64's libraries that the link needs, and the compiler's LLVM builds there too.
 - **macOS** still needs Xcode's Command Line Tools, for the SDK that the link needs, and `dsymutil` and `lipo`.
-- **Windows:** the distribution holds mingw-w64's libraries that the link needs.
 - **LLVM.** A repository of its own builds LLVM, lld, clang's driver and a clang of the same version, which builds the runtime, for each host, in CI, with the targets X86, AArch64 and ARM alone and nothing linked from outside, and publishes them. `make shim` downloads the version that it names and checks its checksum; `LLVM_CONFIG` names another LLVM.
   - Windows: built with llvm-mingw, whose C++ library the library uses.
   - Linux: built on an old glibc, and the library links its C++ library statically.
