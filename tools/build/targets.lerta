@@ -3,10 +3,10 @@
 # image, or over SSH on another machine, whose tree is a copy of this one, sent for the run alone.
 import decode_llit, LlitError from '../../compiler/llit'
 import is_mingw, is_target_name, target_name_of_host, target_triple from '../../compiler/clang'
-import read_text, stat from 'std:io'
+import is_file, read_text, remove_file, stat from 'std:io'
 import env, platform, process_id, run from 'std:process'
 import BuildError, call, captured from './steps'
-import BUILD_TOOL, HARNESS_PROGRAM from './stages'
+import BUILD_TOOL, HARNESS_PROGRAM, HOST_COMPILER from './stages'
 
 SETTINGS := 'test-targets.llit'
 
@@ -92,17 +92,59 @@ selected := (targets: Map<String, Place>, named: String[]) ->
     chosen[target] = place if target in named
   chosen
 
-# The tests of the target here: make test's for the host's own, else the run tests and the
-# bootstrap built for it. A Windows target on another system runs under Wine, whose bootstrap
-# needs a clang for Windows on Wine's PATH, without which it fails.
+# The tests of the target here: make test's, for the host's own or for its 32-bit one (see
+# test_as_host); else the run tests and the bootstrap built for it (see test_built_for).
 export test_target := (target: String) ->
   unless is_target_name(target)
     throw BuildError(message: "no target #{target}", code: 2)
   print "started: #{target}"
-  host :=
-    target_name_of_host((await captured('clang', ['-print-target-triple'], b'')).text()!.trim())
+  host := await host_target()
   if target == host
     return await call('nice', BUILD_TOOL, 'test')
+  if is_32_bit_of(target, host)
+    await test_as_host(target)
+  else
+    await test_built_for(target)
+
+# The short name of the host's target, by the triple that clang builds for by default.
+host_target := ->
+  target_name_of_host((await captured('clang', ['-print-target-triple'], b'')).text()!.trim())
+
+# The 32-bit architecture that a 64-bit one runs programs of.
+ARCHITECTURES_32_BIT := { 'amd64': 'i386', 'arm64': 'armhf' }
+
+# Whether the target is the 32-bit one of the host's, of the same system, which most hosts run.
+export is_32_bit_of := (target: String, host: String?) ->
+  (system, architecture) := host?.split_once('-') else return false
+  architecture_32_bit := ARCHITECTURES_32_BIT[architecture] else return false
+  target == "#{system}-#{architecture_32_bit}"
+
+# make test, with clang building for the target where it is run without one, through
+# CCC_OVERRIDE_OPTIONS, which clang reads: the compiler, the harness and the programs that they
+# build are then the target's, as on a host of its own. minilerta and this program, which the
+# Makefile built for the host before, stay the host's, as minilerta writes IR, which does not
+# depend on the target; the objects of libuv and of Mbed TLS, which the programs are linked with,
+# are compiled again. The tree must be fresh, as the compiler and the harness of a run before would
+# be the host's, and the run leaves the objects the target's.
+test_as_host := (target: String) ->
+  if is_file(HOST_COMPILER) or is_file(HARNESS_PROGRAM)
+    throw BuildError(message: "#{target} #{AS_HOST_PLACES}", code: 2)
+
+  # `#` keeps clang from printing what it inserts, and `^` inserts it first, so that a --target
+  # given wins.
+  variables := { env..., 'CCC_OVERRIDE_OPTIONS': "# ^--target=#{target_triple(target)}" }
+  built := ['build/libuv/built', 'build/mbedtls/built']
+  for file in built
+    remove_file file if is_file(file)
+  return 1 if (await run('make', '--no-print-directory', built..., env: variables)).code != 0
+  (await run('nice', BUILD_TOOL, 'test', env: variables)).code
+
+AS_HOST_PLACES := "runs as the host's, in a fresh tree alone: run it over SSH or in Docker"
+
+# The run tests and the runtime checks built for the target, and its bootstrap. A Windows target on
+# another system runs under Wine, whose bootstrap needs a clang for Windows on Wine's PATH, without
+# which it fails.
+test_built_for := (target: String) ->
   return 1 if await call(BUILD_TOOL, 'bin/lerta') != 0 or await call(BUILD_TOOL, 'bin/test') != 0
   under_wine := is_mingw(target_triple(target)) and platform != 'windows'
 
@@ -156,6 +198,9 @@ remove_container := (container: String) ->
 run_here := (target: String) ->
   what := "#{target} here"
   try
+    if is_32_bit_of(target, await host_target())
+      print_error "#{target} #{AS_HOST_PLACES}"
+      return Outcome(what: "#{what}: #{AS_HOST_PLACES}", passed: false)
     Outcome(what, passed: await test_target(target) == 0)
   catch error: BuildError | IOError
     print_error error.message
@@ -173,10 +218,10 @@ run_on_host := (host: String, targets: String[]) ->
       for target in targets
     ]
 
-# The targets of the host, in a temporary directory there, which the tree is sent to once, and
-# which is removed however the run ends. A run that is stopped here, as by an interruption, goes on
-# there, where it would keep files of the directory in use, so the processes of the last run are
-# stopped first (see STOP_RUN).
+# The targets of the host, in a temporary directory there, which the tree is sent to once, each in
+# a copy of it, and which is removed however the run ends. A run that is stopped here, as by an
+# interruption, goes on there, where it would keep files of the directory in use, so the processes
+# of the last run are stopped first (see STOP_RUN).
 run_over_ssh := (host: String, targets: String[]) ->
   print "started: #{targets.join(', ')} over SSH (#{host})"
 
@@ -192,16 +237,19 @@ run_over_ssh := (host: String, targets: String[]) ->
 
     # The archive takes the standard input, so the command is an argument, without a quote or a
     # `$`, which cmd and a POSIX shell would read apart.
-    sent := await run('ssh', host, "bash -lc \"tar -xf - -C #{dir}\"", stdin: archive)
+    extract := "bash -lc \"mkdir #{dir}/tree && tar -xf - -C #{dir}/tree\""
+    sent := await run('ssh', host, extract, stdin: archive)
     throw BuildError("cannot send the tree to #{host}") if sent.code != 0
 
     for target in targets
-      # The ID is that of bash, whose process group, or tree on Windows, holds the run.
+      # Each target runs in a copy of the tree of its own, so that no two share a build, and one
+      # that runs as the host's has the fresh tree that it needs (see test_as_host). The ID is
+      # that of bash, whose process group, or tree on Windows, holds the run.
       script := """
-        cd #{dir} && echo $$ > #{PID_FILE} || exit 1
+        cd #{dir} && cp -r tree #{target} && echo $$ > #{PID_FILE} && cd #{target} || exit 1
         #{remote_test(target)}
         code=$?
-        rm -f #{PID_FILE}
+        rm -f ../#{PID_FILE}
         exit $code
         """
       code := (await run('ssh', host, REMOTE_BASH, stdin: script.binary)).code
