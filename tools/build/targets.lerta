@@ -98,7 +98,7 @@ export test_target := (target: String) ->
   unless is_target_name(target)
     throw BuildError(message: "no target #{target}", code: 2)
   print "started: #{target}"
-  host := await host_target()
+  host := await clang_target()
   if target == host
     return await call('nice', BUILD_TOOL, 'test')
   if is_32_bit_of(target, host)
@@ -106,9 +106,11 @@ export test_target := (target: String) ->
   else
     await test_built_for(target)
 
-# The short name of the host's target, by the triple that clang builds for by default.
-host_target := ->
-  target_name_of_host((await captured('clang', ['-print-target-triple'], b'')).text()!.trim())
+# The short name of the target that clang builds for by default, in the environment given, or in
+# this program's.
+clang_target := (variables: Map<String, String> = env) ->
+  triple := await captured('clang', ['-print-target-triple'], b'', env: variables)
+  target_name_of_host(triple.text()!.trim())
 
 # The 32-bit architecture that a 64-bit one runs programs of.
 ARCHITECTURES_32_BIT := { 'amd64': 'i386', 'arm64': 'armhf' }
@@ -130,14 +132,25 @@ test_as_host := (target: String) ->
   if is_file(HOST_COMPILER) or is_file(HARNESS_PROGRAM)
     throw BuildError(message: "#{target} #{AS_HOST_PLACES}", code: 2)
 
-  # `#` keeps clang from printing what it inserts, and `^` inserts it first, so that a --target
-  # given wins.
-  variables := { env..., 'CCC_OVERRIDE_OPTIONS': "# ^--target=#{target_triple(target)}" }
+  variables := { env..., 'CCC_OVERRIDE_OPTIONS': clang_overrides(target_triple(target)) }
+  if await clang_target(variables) != target
+    throw BuildError(
+      message: "#{target}: clang builds for another target through CCC_OVERRIDE_OPTIONS"
+      code: 2
+    )
+
   built := ['build/libuv/built', 'build/mbedtls/built']
   for file in built
     remove_file file if is_file(file)
   return 1 if (await run('make', '--no-print-directory', built..., env: variables)).code != 0
   (await run('nice', BUILD_TOOL, 'test', env: variables)).code
+
+# `#` keeps clang from printing what it inserts, and `^` inserts it first, so that a --target
+# given wins. The clang of llvm-mingw is a wrapper that passes a -target of its own after it, as an
+# argument apart, which is rewritten instead; no call here passes a triple of mingw that way.
+export clang_overrides := (triple: String) ->
+  overrides := "# ^--target=#{triple}"
+  is_mingw(triple) then "#{overrides} s/^[^-]*-w64-mingw32$/#{triple}/" else overrides
 
 AS_HOST_PLACES := "runs as the host's, in a fresh tree alone: run it over SSH or in Docker"
 
@@ -198,7 +211,7 @@ remove_container := (container: String) ->
 run_here := (target: String) ->
   what := "#{target} here"
   try
-    if is_32_bit_of(target, await host_target())
+    if is_32_bit_of(target, await clang_target())
       print_error "#{target} #{AS_HOST_PLACES}"
       return Outcome(what: "#{what}: #{AS_HOST_PLACES}", passed: false)
     Outcome(what, passed: await test_target(target) == 0)
