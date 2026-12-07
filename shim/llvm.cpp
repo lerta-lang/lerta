@@ -44,7 +44,7 @@ using namespace llvm;
 LLD_HAS_DRIVER(macho)
 LLD_HAS_DRIVER(elf)
 
-// The targets that the compiler's runs build for: of the hosts, and of a universal macOS build.
+// The targets of the hosts, which the shim builds for, and the only ones in llvm-prebuilt's archives.
 #define INITIALIZE(target)                 \
   LLVMInitialize##target##TargetInfo();    \
   LLVMInitialize##target##Target();        \
@@ -61,14 +61,12 @@ LLD_HAS_DRIVER(elf)
 
 DECLARE(X86)
 DECLARE(AArch64)
-DECLARE(ARM)
 
 static void initialize_targets() {
   static std::once_flag once;
   std::call_once(once, [] {
     INITIALIZE(X86)
     INITIALIZE(AArch64)
-    INITIALIZE(ARM)
   });
 }
 

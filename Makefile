@@ -110,12 +110,17 @@ build/build$(HOST_EXE): build/build.ll $(RUNTIME) build/libuv/built build/mbedtl
 	$(call link_debug,$<,$@)
 
 # The compiler's LLVM (shim/llvm.cpp), which the compiler loads from where it looks for it, if it
-# is there (see runtime/llvm.c), built with the LLVM that LLVM_CONFIG names, and its clang and lld,
-# which LLD_PREFIX holds, only when asked. It links with their shared libraries, as Homebrew has lld
-# in no other form.
-LLVM_CONFIG := llvm-config
-LLD_PREFIX = $(shell $(LLVM_CONFIG) --prefix)
-SHIM := $(if $(HOST_WINDOWS),bin/liblerta_llvm.dll,lib/lerta/liblerta_llvm.$(if $(filter macos,$(HOST_SYSTEM)),dylib,so))
+# is there (see runtime/llvm.c), built only when asked, with the static libraries of LLVM, clang and
+# lld in LLVM_DIR: by default those of the host's archive of lerta-lang/llvm-prebuilt, which is
+# downloaded once and checked against tools/llvm-prebuilt.sha256.
+LLVM_PREBUILT := 23.1.7-1
+HOST_ARCH := $(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(patsubst i%86,i386,$(shell uname -m))))
+LLVM_ARCHIVE := llvm-$(firstword $(subst -, ,$(LLVM_PREBUILT)))-$(HOST_SYSTEM)-$(HOST_ARCH)
+# Named after the release, so that another one is downloaded.
+LLVM_DIR := build/llvm-$(LLVM_PREBUILT)-$(HOST_SYSTEM)-$(HOST_ARCH)
+LLVM_CONFIG := $(LLVM_DIR)/bin/llvm-config
+HOST_MACOS := $(filter macos,$(HOST_SYSTEM))
+SHIM := $(if $(HOST_WINDOWS),bin/liblerta_llvm.dll,lib/lerta/liblerta_llvm.$(if $(HOST_MACOS),dylib,so))
 
 # The runtime that the shim links with, which LLVM's own clang compiles: the runtime cache of a build
 # of each kind, without the objects of the standard modules that the build keeps there too, with its
@@ -123,34 +128,63 @@ SHIM := $(if $(HOST_WINDOWS),bin/liblerta_llvm.dll,lib/lerta/liblerta_llvm.$(if 
 SHIM_RUNTIME := $(dir $(SHIM))runtime
 SHIM_RUNTIME_KINDS := debug release release-checked
 SHIM_CACHE := build/shim-cache
+# The SDK, which LLVM's clang, unlike Xcode's, does not find by itself.
+SHIM_SDKROOT := $(if $(HOST_MACOS),SDKROOT="$$(xcrun --show-sdk-path)")
 
 shim: $(SHIM) $(SHIM_RUNTIME)/built
 
-# After the shim, which the probe builds load, and whose LLVM must be the clang's.
+# Extracted aside and moved into place, so that an extraction cut short is done again.
+$(LLVM_CONFIG):
+	rm -rf build/llvm-download
+	mkdir -p build/llvm-download
+	curl -sSfL -o build/llvm-download/$(LLVM_ARCHIVE).tar.xz \
+	  https://github.com/lerta-lang/llvm-prebuilt/releases/download/$(LLVM_PREBUILT)/$(LLVM_ARCHIVE).tar.xz
+	cd build/llvm-download && grep ' $(LLVM_ARCHIVE).tar.xz$$' ../../tools/llvm-prebuilt.sha256 | \
+	  shasum -a 256 -c -
+	tar xf build/llvm-download/$(LLVM_ARCHIVE).tar.xz -C build/llvm-download
+	rm -rf $(LLVM_DIR)
+	mv build/llvm-download/$(LLVM_ARCHIVE) $(LLVM_DIR)
+	rm -rf build/llvm-download
+	touch $@
+
+# After the shim, which the probe builds load, and whose LLVM must be the clang's. Only the runtime
+# that a probe caches matters, which it caches before it links: the link of an optimized one may
+# fail, as it needs the LTO of the system's linker, GNU ld's plugin or Xcode's libLTO, which the
+# archive's LLVM lacks. Its output is shown only if the runtime is not there.
 $(SHIM_RUNTIME)/built: bin/lerta$(HOST_EXE) $(SHIM)
 	rm -rf $(SHIM_RUNTIME) $(SHIM_CACHE)
 	echo > build/shim-probe.lerta
-	bindir=$$($(LLVM_CONFIG) --bindir) || exit 1; \
+	bindir=$$(cd $(LLVM_DIR)/bin && pwd) || exit 1; \
 	for kind in $(SHIM_RUNTIME_KINDS); do \
 	  case $$kind in debug) flags= ;; release) flags=-O ;; *) flags='-O --memory-checks' ;; esac; \
-	  PATH="$$bindir:$$PATH" LERTA_CACHE_DIR=$(SHIM_CACHE)/$$kind \
-	    bin/lerta build build/shim-probe.lerta -o build/shim-probe $$flags && \
+	  PATH="$$bindir:$$PATH" LERTA_CACHE_DIR=$(SHIM_CACHE)/$$kind $(SHIM_SDKROOT) \
+	    bin/lerta build build/shim-probe.lerta -o build/shim-probe $$flags > build/shim-probe.log 2>&1 \
+	    || [ -n "$$flags" ] || { cat build/shim-probe.log; exit 1; }; \
+	  cached=$$(echo $(SHIM_CACHE)/$$kind/runtime-*); \
+	  [ -d "$$cached" ] || { cat build/shim-probe.log; exit 1; }; \
 	  mkdir -p $(SHIM_RUNTIME)/$$kind && \
-	  cached=$$(echo $(SHIM_CACHE)/$$kind/runtime-*) && \
 	  cp $$cached/* $(SHIM_RUNTIME)/$$kind/ && \
 	  rm -f $(SHIM_RUNTIME)/$$kind/module-*.o && \
 	  printf %s "$$(basename $$cached)" > $(SHIM_RUNTIME)/$$kind/name.txt && \
 	  "$$bindir/clang" --version > $(SHIM_RUNTIME)/$$kind/clang_version.txt || exit 1; \
 	done
-	rm -rf $(SHIM_CACHE) build/shim-probe build/shim-probe.lerta
+	rm -rf $(SHIM_CACHE) build/shim-probe build/shim-probe.lerta build/shim-probe.log
 	touch $@
 
-$(SHIM): shim/llvm.cpp
+# How the shim links: macOS's linker finds what each static library needs in the others by itself,
+# GNU ld only in a group; and on Linux, with the C++ library inside, as systems differ in theirs.
+comma := ,
+SHIM_GROUP_START := $(if $(HOST_MACOS),,-Wl$(comma)--start-group)
+SHIM_GROUP_END := $(if $(HOST_MACOS),,-Wl$(comma)--end-group)
+SHIM_LINK_FLAGS := $(if $(HOST_MACOS),-Wl$(comma)-dead_strip,-static-libstdc++ -static-libgcc \
+  -Wl$(comma)--exclude-libs$(comma)ALL -Wl$(comma)--gc-sections -Wl$(comma)-z$(comma)defs)
+# With all of clang's libraries, as its driver needs some that only the linker can tell.
+$(SHIM): shim/llvm.cpp $(LLVM_CONFIG)
 	@mkdir -p $(dir $@)
-	$(CXX) -shared -fvisibility=hidden $(shell $(LLVM_CONFIG) --cxxflags) -I$(LLD_PREFIX)/include \
-	  $< -o $@ $(shell $(LLVM_CONFIG) --ldflags) -L$(LLD_PREFIX)/lib \
-	  -llldMachO -llldELF -llldCommon -lclang-cpp $(shell $(LLVM_CONFIG) --link-shared --libs) \
-	  -Wl,-rpath,$(shell $(LLVM_CONFIG) --libdir) -Wl,-rpath,$(LLD_PREFIX)/lib
+	$(CXX) -shared -fPIC -fvisibility=hidden $$($(LLVM_CONFIG) --cxxflags) $< -o $@ \
+	  -L$(LLVM_DIR)/lib $(SHIM_GROUP_START) -llldMachO -llldELF -llldCommon $(LLVM_DIR)/lib/libclang*.a \
+	  $$($(LLVM_CONFIG) --link-static --libs) $(SHIM_GROUP_END) \
+	  $$($(LLVM_CONFIG) --link-static --system-libs) $(SHIM_LINK_FLAGS)
 
 clean:
 	rm -rf build bin lib

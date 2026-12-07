@@ -50,17 +50,21 @@ jobs:
         include:
           - target: linux-amd64
             runner: ubuntu-24.04
+            shim: true
           - target: linux-i386
             runner: ubuntu-24.04
             packages: gcc-multilib
           - target: linux-arm64
             runner: ubuntu-24.04-arm
+            shim: true
           - target: macos-arm64
             runner: macos-15
             # Of the two macOS targets, which it holds both of, tested as they are.
             also_released: macos-universal
+            shim: true
           - target: macos-amd64
             runner: macos-15-intel
+            shim: true
           - target: windows-amd64
             runner: windows-2025
             llvm_mingw: x86_64
@@ -102,6 +106,19 @@ jobs:
           echo "${!sha256_variable}  $RUNNER_TEMP/llvm-mingw.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/llvm-mingw.zip" -d "$RUNNER_TEMP"
           cygpath -w "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
+
+      # The archive of LLVM that the shim is built with, which changes only with its checksums.
+      - if: matrix.shim
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/llvm-*
+          key: llvm-${{ matrix.target }}-${{ hashFiles('tools/llvm-prebuilt.sha256') }}
+
+      # So that the tests' builds for the host go through the compiler's LLVM; those of the CLI
+      # checks that build through clang use a copy of the compiler that finds no shim.
+      - name: Build the compiler's LLVM
+        if: matrix.shim
+        run: make shim
 
       - name: Test
         run: make test-target TARGET=${{ matrix.target }}

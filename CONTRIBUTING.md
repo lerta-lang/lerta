@@ -47,7 +47,7 @@ make                   # bin/lerta, the compiler, built from the seed
 make TARGET=<target>   # bin/lerta-<target>, the compiler for another target
 make test-bootstrap    # checks that the compiler builds itself to the same IR (TARGET builds the stages for it)
 make seed              # rewrites the seed, only when needed (see the bootstrap)
-make shim              # the compiler's LLVM and its runtime, with the LLVM that llvm-config names (LLVM_CONFIG=<path> for another; LLD_PREFIX=<dir> for lld elsewhere, as Homebrew's)
+make shim              # the compiler's LLVM and its runtime, with llvm-prebuilt's archive for the host, downloaded once (LLVM_DIR=<dir> for another LLVM, with the static libraries of clang and lld in it too)
 make clean             # so that the next make builds the compiler from the seed again
 ```
 
