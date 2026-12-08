@@ -6,12 +6,16 @@ import
 from './ast'
 import compile_error, Located from './errors'
 import TextPart from './lexer/string_literal'
+import
+  ModuleFile, Package, package_file, package_of, package_root, PackageError, Packages,
+  starts_with_alias
+from './package'
 import Token, tokenize from './lexer/tokens'
 import parse, parse_partially from './parser/statement'
 import base_name, dir_name, join, relative from 'std:path'
 import
-  given_sources, is_standard_name, module_location, read_entry_source, read_source, standard_file,
-  SOURCE_EXTENSION, standard_import, standard_names, standard_source
+  given_sources, is_file_module, is_standard_name, module_location, read_entry_source, read_source,
+  standard_file, SOURCE_EXTENSION, standard_import, standard_names, standard_source
 from './source'
 
 export class Module
@@ -83,6 +87,7 @@ class Loader
     # with those that do; nil if it ends the loading.
     parse_errors: Located[]?
   private
+    packages := Packages(entry_path: @entry_path, cwd: @cwd)
     loaded: LoadingModule[] = []
 
     # The places of the modules by their keys (see load).
@@ -116,12 +121,27 @@ load_all := (loader: Loader) ->
   # which reports it as missing.
   entry := given.is_empty() then nil else given[module_key(entry_path)]
   source := entry?.source else await read_entry_source(entry_path)
-  await load(loader, module_key(entry_path), source, nil, entry?.program)
+  package := await entry_package(loader)
+  await load(loader, module_key(entry_path), source, nil, package, entry?.program)
 
   [
     for id in loader.order
       finished_module(loader, id)
   ]
+
+# The package of the entry module: that of the directory that its file is really in, which its
+# relative imports start from, or of the current one for a source that the command line gives. A
+# standard module is in none.
+entry_package := (loader: Loader): Promise<Package?> ->
+  { entry_path } := loader
+  return nil if is_standard_name(entry_path)
+  await package_of(loader.packages, dir_name(module_key(entry_path)))
+
+# The module that an import is of: its key, its package and how diagnostics name it.
+struct Importer
+  key: String
+  package: Package?
+  location: String
 
 # A module is known by its key: a standard module by its name, `std:name`, a source that the
 # command line gives by its name (see given_sources), and a file by its real path, so that one file
@@ -133,11 +153,13 @@ load := (
   key: String
   source: String
   display_path: String?
+  package: Package?
   parsed: Statement[]? = nil
 ): Promise<Int> ->
   location := module_location(loader.entry_path, display_path)
+  importer: Importer = { key, package, location }
   written := parsed else parsed_program(loader, tokenize(source, location), location)
-  program := await with_embedded(written, key, location)
+  program := await with_embedded(loader, written, importer)
   with_builtins := key == BUILTINS_MODULE then program else [builtins_import(), program...]
   id := loader.loaded.length
   module := LoadingModule(key, display_path, source, program: with_builtins)
@@ -145,7 +167,7 @@ load := (
   loader.by_key[key] = id
   for statement in with_builtins
     if statement is Import
-      module.imported[statement] = await visit(loader, statement, key, location)
+      module.imported[statement] = await visit(loader, statement, importer)
   module.index = loader.order.length
   loader.order.push id
   id
@@ -158,21 +180,22 @@ parsed_program := (loader: Loader, tokens: Token[], location: String) ->
 
 # The program with each import of a file, which has a type, made the declaration of its contents
 # (see embedded_declaration).
-with_embedded := (program: Statement[], key: String, location: String): Promise<Statement[]> ->
+with_embedded := (loader: Loader, program: Statement[], importer: Importer): Promise<Statement[]> ->
   [
     for statement in program
       if statement is Import and statement.type != nil
-        await embedded_declaration(statement, key, location)
+        await embedded_declaration(loader, statement, importer)
       else
         statement
   ]
 
 # `import './file' as NAME: Binary` or `: String`: `NAME: Binary = <the contents>`, a literal, as
 # the import's own declaration, exported if it is.
-embedded_declaration := (statement: Import, key: String, location: String) ->
+embedded_declaration := (loader: Loader, statement: Import, importer: Importer) ->
+  { location } := importer
   type := statement.type!
   is_text := embeds_text(type, location)
-  bytes := await embedded_contents(statement, key, location)
+  bytes := await embedded_contents(loader, statement, importer)
   { position } := statement
   value :=
     if is_text
@@ -192,42 +215,45 @@ embeds_text := (type: TypeName, location: String) ->
   { line, column } := type.position
   compile_error(location, line, column, 'a file is embedded as a Binary or a String')
 
-# The contents of the file that an import embeds, relative to the importing module, by its whole
-# name: of a file of std, which the compiler carries, for a module of std.
-embedded_contents := (statement: Import, key: String, location: String) ->
+# The contents of the file that an import embeds, by its whole name: relative to the importing
+# module, or of a package (see imported_file); for a module of std, of a file of std, which the
+# compiler carries.
+embedded_contents := (loader: Loader, statement: Import, importer: Importer) ->
   path := statement.module
-  is_relative := path.starts_with('./') or path.starts_with('../')
-  unless is_relative
-    import_error statement, location, 'a file is embedded by a path that starts with ./ or ../'
+  { key, location } := importer
+  by_path := 'a file is embedded by a path that starts with ./ or ../'
   if is_standard_name(key)
+    unless is_file_module(path)
+      import_error statement, location, by_path
     missing := "cannot find '#{path}' in std"
     return standard_file(key, path) else import_error(statement, location, missing)
-  file := join(dir_name(key), path)
-  unless is_file(file)
-    import_error statement, location, "cannot find '#{path}'"
-  await read_file(file)
+  file := await imported_file(loader, statement, importer, '', by_path, "cannot find '#{path}'")
+  await read_file(file.path)
 
 builtins_import := (): Statement ->
   Import(names: [], module: BUILTINS_MODULE, position: { line: 1, column: 1 })
 
-# The module that an import names, loaded if it is not yet: `std:name` is a standard module, and a
-# path that starts with `./` or `../` is a file relative to the importing one, `from` by its key:
-# for a module of std, a file of std (see standard_import). Other names are reserved. `location`
-# names the importing module in diagnostics.
-visit := (loader: Loader, statement: Import, from: String, location: String): Promise<Int> ->
+# The module that an import names, loaded if it is not yet: `std:name` is a standard module, and
+# any other name is a file (see imported_file): for a module of std, a file of std (see
+# standard_import).
+visit := (loader: Loader, statement: Import, importer: Importer): Promise<Int> ->
   module := statement.module
+  { location } := importer
   if is_standard_name(module)
     source := imported_standard_source(statement, location)
     return loaded(loader, module) else await load_standard(loader, module, source)
-  if is_standard_name(from)
-    return await visit_standard_file(loader, statement, from, location)
-  path := imported_file(statement, dir_name(from), location)
+  if is_standard_name(importer.key)
+    return await visit_standard_file(loader, statement, importer.key, location)
+  unknown := "unknown module '#{module}'; a file is imported by a path that starts with ./ or ../"
+  missing := "cannot find module '#{module}'"
+  { path, package } :=
+    await imported_file(loader, statement, importer, SOURCE_EXTENSION, unknown, missing)
   real := real_path(path)
   display_path := relative(dir_name(loader.entry_path), path, loader.cwd)
   return id if id := loaded(loader, real)
   if { source, program } := loader.given[real]
-    return await load(loader, real, source, display_path, program)
-  await load(loader, real, await read_source(path), display_path)
+    return await load(loader, real, source, display_path, package, program)
+  await load(loader, real, await read_source(path), display_path, package)
 
 # A file of std that a standard module imports by a relative path.
 visit_standard_file := (
@@ -241,7 +267,7 @@ visit_standard_file := (
 # formats, or else as the compiler carries it.
 load_standard := (loader: Loader, module: String, source: String): Promise<Int> ->
   given := loader.given[module]
-  await load(loader, module, given?.source else source, module, given?.program)
+  await load(loader, module, given?.source else source, module, nil, given?.program)
 
 # The place of the module of `key` if it is loaded. An import of a module whose imports are being
 # loaded closes a cycle (see close_cycle).
@@ -270,21 +296,53 @@ imported_standard_source := (statement: Import, location: String) ->
   message := "unknown module '#{statement.module}'; the standard modules are #{list}"
   import_error(statement, location, message)
 
-imported_file := (statement: Import, from: String, location: String) ->
-  module := statement.module
-  unless is_file_module(module)
-    message := "unknown module '#{module}'; a file is imported by a path that starts with ./ or ../"
-    import_error statement, location, message
-  path := module_file(module, from)
-  unless is_file(path)
-    import_error statement, location, "cannot find module '#{module}'"
-  path
+# The file that the import names (see named_file), which is there, and in the package that it is
+# to be in. `missing` is the error of a file that is not there.
+imported_file := (
+  loader: Loader, statement: Import, importer: Importer, extension: String, unknown: String,
+  missing: String
+) ->
+  { location } := importer
+  file := await named_file(loader, statement, importer, extension, unknown)
+  unless is_file(file.path)
+    import_error statement, location, missing
+  if where := misplaced(loader, file)
+    import_error statement, location, "'#{statement.module}' is #{where}"
+  file
 
-# Whether the module that an import names is a file, by a path relative to the importer's directory.
-export is_file_module := (module: String) -> module.starts_with('./') or module.starts_with('../')
+# The file that the import names, with `extension` after the name, which may not be there: one
+# relative to the importing module, of its package, by a path that starts with `./` or `../`; or one
+# of a package that the manifest of its package names, by an alias (see package_file). `unknown` is
+# the error of a name that is neither: one that starts with no alias, or any in a module that is in
+# no package, where no manifest names one.
+named_file := (
+  loader: Loader, statement: Import, importer: Importer, extension: String, unknown: String
+): Promise<ModuleFile> ->
+  module := statement.module
+  { key, package, location } := importer
+  if is_file_module(module)
+    return { package, path: module_file(module, dir_name(key), extension) }
+  own := package else import_error(statement, location, unknown)
+  unless starts_with_alias(module)
+    import_error statement, location, unknown
+  try
+    await package_file(loader.packages, own, module, extension)
+  catch error: PackageError
+    import_error(statement, location, error.message)
+
+# Where the file is, if not in the package that it is to be in: a directory with a manifest of its
+# own, under the root of a package, is of another.
+misplaced := (loader: Loader, file: ModuleFile): String? ->
+  # Empty for no package.
+  expected := file.package?.root else ''
+  actual := package_root(loader.packages, file.path) else ''
+  return nil if actual == expected
+  return 'outside the package' if actual.is_empty()
+  expected.is_empty() then 'in a package' else 'in another package'
 
 # The path of the file that the module names, from the importer's directory.
-export module_file := (module: String, from: String) -> join(from, "#{module}#{SOURCE_EXTENSION}")
+export module_file := (module: String, from: String, extension: String = SOURCE_EXTENSION) ->
+  join(from, "#{module}#{extension}")
 
 import_error := (statement: Import, location: String, message: String) ->
   { line, column } := statement.position

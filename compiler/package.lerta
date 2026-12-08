@@ -1,0 +1,140 @@
+# Packages (see docs/reference/modules.md#packages): a directory with a manifest is the root of the
+# package of the modules under it, down to the roots of other packages. The manifest names the
+# packages that those modules import from, each by an alias.
+import is_file, real_path from 'std:io'
+import decode_llit, LlitError from './llit'
+import CompileError from './errors'
+import dir_name, join, normalize, relative from 'std:path'
+import is_file_module, module_location, read_source from './source'
+
+export MANIFEST_NAME := 'package.llit'
+
+# What an alias stands for in a module's name, in the root of its package.
+EXPORTS := 'exports'
+
+struct Manifest
+  # The packages by their aliases: each a path from the root, which starts with `./` or `../`.
+  dependencies := Map<String, String>()
+
+export class Package
+  args
+    # The real path of its directory.
+    root: String
+
+    # The roots of the packages that its manifest names, by their aliases.
+    dependencies: Map<String, String>
+
+export class Packages
+  args
+    # The entry module's path and the current directory, which diagnostics name the manifests from,
+    # as they name the modules (see module_location).
+    entry_path: String
+    cwd: String
+  private
+    # The root of the package of each directory looked up, by its real path; empty for one in no
+    # package.
+    roots := Map<String, String>()
+
+    by_root := Map<String, Package>()
+
+# An import that names no module of a package, with the message of its error.
+export struct PackageError: Error
+
+# A file that an import names, and the package that it is to be in, or nil for none.
+export struct ModuleFile
+  path: String
+  package: Package?
+
+# The package of the directory, or nil if it is in none.
+export package_of := (packages: Packages, dir: String) ->
+  root := root_of(packages, canonical(dir)) else return nil
+  await package_at(packages, root)
+
+# The root of the package that the file is in, or nil if it is in none.
+export package_root := (packages: Packages, file: String) ->
+  root_of(packages, dir_name(canonical(file)))
+
+# The real path of a directory or a file, written as std:path writes a path, so that a root reads
+# alike however it is reached: on Windows the system writes `\` where dir_name writes `/`.
+canonical := (path: String) -> normalize(real_path(path))
+
+# The nearest directory, from the one of the real path up, that holds a manifest.
+root_of := (packages: Packages, dir: String): String? ->
+  return known.is_empty() then nil else known if known := packages.roots[dir]
+  parent := dir_name(dir)
+  root :=
+    if is_file(join(dir, MANIFEST_NAME))
+      dir
+    else if parent == dir
+      nil
+    else
+      root_of(packages, parent)
+  packages.roots[dir] = root else ''
+  root
+
+# The package of the root, its manifest read once. A manifest that is not one, or that names what is
+# no package, is an error of the manifest, wherever its package is imported from. An error of a
+# dependency names the manifest alone, without a line: decode_llit gives the values, not where they
+# are written.
+package_at := (packages: Packages, root: String) ->
+  return package if package := packages.by_root[root]
+  { entry_path, cwd } := packages
+  from_entry := relative(dir_name(entry_path), join(root, MANIFEST_NAME), cwd)
+  path := module_location(entry_path, from_entry)
+  manifest :=
+    try
+      decode_llit<Manifest>(await read_source(path), path)
+    catch error: LlitError
+      throw CompileError(error.message)
+  dependencies: Map<String, String>
+  for (alias, named) in manifest.dependencies
+    throw CompileError("#{path}: #{fault}") if fault := dependency_fault(root, alias, named)
+    dependencies[alias] = canonical(join(root, named))
+  package := Package(root, dependencies)
+  packages.by_root[root] = package
+  package
+
+# What is wrong with a dependency of the manifest of the root, or nil.
+dependency_fault := (root: String, alias: String, named: String) ->
+  return "'#{alias}' is not a name" unless is_alias(alias)
+  unless is_file_module(named)
+    return "'#{named}' does not start with ./ or ../, and packages are not fetched yet"
+  directory := join(root, named)
+  unless is_file(join(directory, MANIFEST_NAME))
+    return "'#{named}' is not a package: it has no #{MANIFEST_NAME}"
+  return "'#{named}' is the package itself" if canonical(directory) == root
+  nil
+
+# Whether the module's name starts with what may be an alias, before its first `/`.
+export starts_with_alias := (module: String) -> is_alias(module.split('/')[0])
+
+# An alias is written as a name is: in lower case, with digits and `_`, a digit not first.
+is_alias := (text: String) ->
+  is_letter := (c: Char) -> c in 'a'..='z' or c == '_'
+  chars := [c for c in text]
+  first := chars.first() else return false
+  is_letter(first) and chars.all((c) -> is_letter(c) or c in '0'..='9')
+
+# The file that the module's name, an alias and a path after it, gives with `extension` after it,
+# in the package that the importer's manifest names by the alias. The file may not be there.
+export package_file := (
+  packages: Packages, importer: Package, module: String, extension: String
+): Promise<ModuleFile> ->
+  names := module.split('/')
+  throw PackageError("'#{module}' has an empty name") if names.any((name) -> name.is_empty())
+  alias := names[0]
+  root := importer.dependencies[alias] else throw PackageError(unknown_package(alias, importer))
+  file := "#{EXPORTS}#{module.without_prefix(alias)!}#{extension}"
+
+  # A `..` would name a file that the package does not export, and so would the alias alone
+  # without an extension: the file `exports` beside the directory.
+  normal := normalize(file)
+  is_entry := not extension.is_empty() and normal == "#{EXPORTS}#{extension}"
+  is_exported := is_entry or normal.starts_with("#{EXPORTS}/")
+  throw PackageError("'#{module}' is outside the exports of its package") unless is_exported
+  { package: await package_at(packages, root), path: join(root, file) }
+
+unknown_package := (alias: String, importer: Package) ->
+  aliases := [each for (each, _) in importer.dependencies]
+  names := aliases.is_empty() then 'no package' else aliases.join(', ')
+  "unknown package '#{alias}'; #{MANIFEST_NAME} names #{names}"

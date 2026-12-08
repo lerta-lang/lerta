@@ -4,7 +4,7 @@ The planned design of packages, FFI, the standard library and tools.
 
 ## Packages
 
-A package is a directory of modules with a manifest, which other packages import from under a name of their own for it.
+More of [packages](../reference/modules.md#packages), which so far name each other by paths.
 
 ### Manifest
 
@@ -19,30 +19,11 @@ targets:
     linker_flags: ['-framework,AVFoundation']
 ```
 
-- **`package.llit`,** a text of [llit](../internals/llit.md), read as a type of the compiler's, so that a field it does not know is an error. It is no module.
-  - A module's package is that of the nearest directory, from its own up, that holds a manifest: the package's root. `build`, `test` and `lsp` find it so.
-  - An empty manifest only marks the root. A dependency whose directory holds none is an error, so that a package is one both where it is written and where it is imported.
-  - A program without a manifest builds as now, and cannot import a package.
-- **`dependencies`** maps an alias to a package: its URL and version, `<URL>@<version>`, or the path of one on the disk, starting with `./` or `../`, from the root, which has no version.
-  - An alias is written as a name is, and is known only in the package whose manifest declares it. A package imports only from the packages that its own manifest names.
-  - A dependency that no module of the package imports from is a warning, as an unused name is.
-- **Not in it:** a name, as the URL tells a package from another, and a version, as the tag is one (see [versions](#versions)).
+- **A dependency by its URL and version,** `<URL>@<version>`, beside one by a path, which has no version (see [versions](#versions)).
+- **A warning of a dependency that no module of the package imports from,** as of an unused name, once a command checks a whole package: a build sees one program, whose modules need not import what the package's tests do.
+- **Not in it:** a name, as the URL tells a package from another, and a version, as the tag is one.
 - It is also where the settings of the tools go, as the formatter's (see [open questions](#tools-1)).
-
-### Module names
-
-The alias stands for `exports` in the root of its package:
-
-| Name | Module |
-|---|---|
-| `'router'` | `exports.lerta` |
-| `'router/<path>'` | `exports/<path>.lerta` |
-
-- A package may have either, or both. Nothing else of it can be imported from another package.
-  - Why: most of a package is not for others, as its tests, its examples and how it is written, so what is for them is marked, rather than the rest.
-  - A module there exports what the others declare by [re-exports](../reference/modules.md#re-exports), which give the declarations themselves.
-- An [embedded file](../reference/modules.md#embedded-files) of another package is named so too: `import 'router/tables.bin' as TABLES: Binary` embeds `exports/tables.bin`.
-- A package's own modules import each other by relative names only, which may not lead out of its root.
+- `lsp` finds the modules that import from a package, as it finds those that import a file, and takes a manifest that is open and not saved yet as one, as it takes its text when the file is there.
 
 ### Extends
 
@@ -78,11 +59,11 @@ The alias stands for `exports` in the root of its package:
 
 ### Diagnostics
 
-- Warnings are reported, and `--werror` applies, only in the root's package and those it names by a path, not in fetched ones, which their user cannot change.
+- Warnings are reported, and `--werror` applies, only in the packages that are named by paths, as now, not in fetched ones, which their user cannot change.
 
 ### Order
 
-1. Without the network: the manifest, dependencies by path, module names, the scope of extends, C files, and where warnings are reported.
+1. Without the network, after the manifest and the module names, which [the reference](../reference/modules.md#packages) has: the scope of extends, and C files.
 2. Fetching and selection. Before it, whether an exported function writes its return type is decided (see [open questions](#compiler-and-ffi)), as it is about what packages show each other.
 3. `lerta add` and `lerta update`.
 

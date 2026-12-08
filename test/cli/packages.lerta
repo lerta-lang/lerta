@@ -1,0 +1,158 @@
+# Packages: the manifests whose errors have no line, which a run test's expected error needs, and
+# entry modules given in a way that the run tests, each built from a file of its own directory, do
+# not give them.
+import Check, posix_check from '../lib/report'
+import compare_output, expect_status from '../lib/expect'
+import compiler, root_dir from '../lib/lerta'
+import CliRun, new_cli_dir, run_command from '../lib/cli'
+import make_dir, make_link, write_file from 'std:io'
+
+# A package in `dir`/app that names another, in its directory `words`, whose export
+# `dir`/app/helper.lerta exports too.
+write_packages := (dir: String) ->
+  make_dir "#{dir}/app"
+  make_dir "#{dir}/app/words"
+  await write_file("#{dir}/app/package.llit", "dependencies:\n  'words': './words'\n")
+  await write_file("#{dir}/app/helper.lerta", "export WORD from 'words'\n")
+  await write_file("#{dir}/app/words/package.llit", '')
+  await write_file("#{dir}/app/words/exports.lerta", "export WORD := 'word'\n")
+
+prints_word := (ran: CliRun) ->
+  [
+    expect_status(0, ran.status)...
+    compare_output('stdout', b"word\n", ran.stdout)...
+    compare_output('stderr', b'', ran.stderr)...
+  ]
+
+# The package of an entry module given through a symbolic link is that of the file, whose
+# directory its relative imports start from, not that of the link.
+linked_entry := ->
+  dir := new_cli_dir('package-linked-entry')
+  await write_packages(dir)
+  await write_file("#{dir}/app/main.lerta", "import WORD from './helper'\n\nprint WORD\n")
+  make_dir "#{dir}/other"
+  make_link '../app/main.lerta', "#{dir}/other/link.lerta"
+  prints_word(await run_command(compiler, ['run', 'other/link.lerta'], dir))
+
+# So is that of one given through a link to its directory.
+linked_directory := ->
+  dir := new_cli_dir('package-linked-directory')
+  await write_packages(dir)
+  await write_file("#{dir}/app/main.lerta", "import WORD from './helper'\n\nprint WORD\n")
+  make_link 'app', "#{dir}/linked"
+  prints_word(await run_command(compiler, ['run', 'linked/main.lerta'], dir))
+
+# A file of `exports` that is a link to one in no package is not of the package that the alias
+# names.
+linked_export := ->
+  dir := new_cli_dir('package-linked-export')
+  await write_packages(dir)
+  await write_file("#{dir}/loose.lerta", "export LOOSE := 1\n")
+  make_dir "#{dir}/app/words/exports"
+  make_link '../../../loose.lerta', "#{dir}/app/words/exports/loose.lerta"
+  await write_file("#{dir}/app/main.lerta", "import LOOSE from 'words/loose'\n\nprint LOOSE\n")
+  ran := await run_command(compiler, ['run', 'app/main.lerta'], dir)
+  refused := "app/main.lerta:1:1: 'words/loose' is outside the package\n"
+  [expect_status(1, ran.status)..., compare_output('stderr', refused.binary, ran.stderr)...]
+
+# Nor is a file of the package's directory that is such a link of the package.
+linked_module := ->
+  dir := new_cli_dir('package-linked-module')
+  await write_packages(dir)
+  await write_file("#{dir}/loose.lerta", "export LOOSE := 1\n")
+  make_link '../loose.lerta', "#{dir}/app/link.lerta"
+  await write_file("#{dir}/app/main.lerta", "import LOOSE from './link'\n\nprint LOOSE\n")
+  ran := await run_command(compiler, ['run', 'app/main.lerta'], dir)
+  refused := "app/main.lerta:1:1: './link' is outside the package\n"
+  [expect_status(1, ran.status)..., compare_output('stderr', refused.binary, ran.stderr)...]
+
+# A manifest is read at each build: an alias names the package that the manifest names then.
+changed_manifest := ->
+  dir := new_cli_dir('package-changed-manifest')
+  await write_packages(dir)
+  make_dir "#{dir}/app/others"
+  await write_file("#{dir}/app/others/package.llit", '')
+  await write_file("#{dir}/app/others/exports.lerta", "export WORD := 'other'\n")
+  await write_file("#{dir}/app/main.lerta", "import WORD from 'words'\n\nprint WORD\n")
+  first := await run_command(compiler, ['run', 'app/main.lerta'], dir)
+  await write_file("#{dir}/app/package.llit", "dependencies:\n  'words': './others'\n")
+  second := await run_command(compiler, ['run', 'app/main.lerta'], dir)
+  [
+    prints_word(first)...
+    expect_status(0, second.status)...
+    compare_output('stdout', b"other\n", second.stdout)...
+  ]
+
+# A source given on standard input is in the package of the current directory.
+stdin_entry := ->
+  dir := new_cli_dir('package-stdin-entry')
+  await write_packages(dir)
+  source := b"import WORD from 'words'\n\nprint WORD\n"
+  prints_word(await run_command(compiler, ['run', '-'], "#{dir}/app", source))
+
+# The directories of the manifests that are refused, each with a main.lerta.
+MANIFESTS := "#{root_dir}/tests/package/lib/manifests"
+
+NOT_FETCHED := 'does not start with ./ or ../, and packages are not fetched yet'
+NOT_A_PACKAGE := "'./nothing' is not a package: it has no package.llit"
+
+# What `lerta verify main.lerta` reports in each directory of MANIFESTS, where the manifest is
+# named from: an error of a manifest names it and has no line.
+REFUSED :=
+  'alias_not_name': "package.llit: 'Geo-metry' is not a name"
+  'alias_digit_first': "package.llit: '1a' is not a name"
+  'alias_empty': "package.llit: '' is not a name"
+  'alias_not_ascii': "package.llit: 'géo' is not a name"
+  'not_fetched': "package.llit: 'github.com/lerta-lang/remote@1.0.0' #{NOT_FETCHED}"
+  'bare_path': "package.llit: 'lib/geometry' #{NOT_FETCHED}"
+  'dot': "package.llit: '.' #{NOT_FETCHED}"
+  'not_a_package': "package.llit: #{NOT_A_PACKAGE}"
+  # The manifest of the directory above the entry module's.
+  'not_a_package/deeper': "../package.llit: #{NOT_A_PACKAGE}"
+  'itself': "package.llit: './' is the package itself"
+  'itself_by_name': "package.llit: '../itself_by_name' is the package itself"
+  # The manifest of a package that the entry module imports from.
+  'unsound_dependency': "../../unsound/package.llit: #{NOT_A_PACKAGE}"
+  'not_utf8': "'package.llit' is not valid UTF-8"
+
+manifest_check := (dir: String, message: String) ->
+  Check(name: "lerta verify refuses the manifest of #{dir}", run: ->
+    ran := await run_command(compiler, ['verify', 'main.lerta'], "#{MANIFESTS}/#{dir}")
+    [
+      expect_status(1, ran.status)...
+      compare_output('stdout', b'', ran.stdout)...
+      compare_output('stderr', b"#{message}\n", ran.stderr)...
+    ]
+  )
+
+# The manifest of the current directory is named from there for a source on standard input too.
+refused_from_stdin := ->
+  ran := await run_command(compiler, ['run', '-'], "#{MANIFESTS}/alias_not_name", b"print 1\n")
+  refused := "#{REFUSED['alias_not_name']!}\n"
+  [expect_status(1, ran.status)..., compare_output('stderr', refused.binary, ran.stderr)...]
+
+entry_checks: Check[] =
+  posix_check('lerta run takes the package of an entry module from the file that a link names', ->
+    await linked_entry()
+  )
+  posix_check('lerta run takes the package of an entry module in a directory that a link names', ->
+    await linked_directory()
+  )
+  posix_check('lerta run refuses a module of exports/ that is a link to a file in no package', ->
+    await linked_export()
+  )
+  posix_check('lerta run refuses a module of a package that is a link to a file in no package', ->
+    await linked_module()
+  )
+  { name: 'lerta run - takes the package of the current directory', run: -> await stdin_entry() }
+  { name: 'lerta run reads the manifest again at each build', run: -> await changed_manifest() }
+  { name: 'lerta run - names a refused manifest from the current directory', run: ->
+    await refused_from_stdin()
+  }
+
+manifest_checks := [
+  for (dir, message) in REFUSED
+    manifest_check(dir, message)
+]
+
+export checks := entry_checks + manifest_checks

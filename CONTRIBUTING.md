@@ -27,6 +27,7 @@ Before changing the language, read [Changing the language](#changing-the-languag
 |---|---|
 | `lexer/`, `parser/` | Build the tree of `ast.lerta` |
 | `loader.lerta` | Reads the modules of a program |
+| `package.lerta` | Finds the packages of the modules, and the files that their manifests' aliases name |
 | `checker/` | Checks them |
 | `lower/` | Lowers the checked functions to Core |
 | `core/` | Core, the typed tree of a function that codegen emits LLVM IR from, and `dump-core` |

@@ -16,9 +16,9 @@ import argv, exit from 'std:process'
 | `'std:<name>'` | a [standard module](std.md) |
 | `'std:builtins'` | the module of the [builtins](builtins.md) |
 | `'./<path>'`, `'../<path>'` | another file, relative to the importing one, without the `.lerta` extension: `import Point from './lib/geometry'` |
+| `'<alias>'`, `'<alias>/<path>'` | a module of the [package](#packages) that the alias names |
 
 - A directory has no `index` resolution.
-- Other names are reserved.
 
 ### Import forms
 
@@ -64,7 +64,7 @@ import './notice.txt' as NOTICE: String
 
 - An import with a type after its name embeds the file in the program: the name is a top-level `const` of its contents, read as the program is compiled, which the program holds as a literal.
 - The type is `Binary` or `String`. A `String`'s file must be valid UTF-8.
-- The path starts with `./` or `../`, relative to the importing file, as a module's, but it is the file's whole name: no `.lerta` is added.
+- The path starts with `./` or `../`, relative to the importing file, as a module's, or with the alias of a [package](#packages), but it is the file's whole name: no `.lerta` is added.
 - `export './file' as NAME: Binary` embeds the file and exports the name, as `export` before the `const` would.
 - An unused name warns as an unused `const` does.
 - A standard module embeds a file of those that the compiler carries (see [embedded files](../internals/architecture.md#embedded-files)): std's sources and its tables, `.bin` files.
@@ -101,6 +101,53 @@ export unit := 1
 - `export 'module'` exports no name.
 - Both bring the module's extends, as an import does, and pass them on: an extend is also in effect in the modules that import one that exports from its module, by any export, and so on through modules that export from those.
 - `export` of names or of a module is at the top level, and takes no `as name` of the module, except to [embed a file](#embedded-files).
+
+## Packages
+
+```lerta
+dependencies:
+  'geometry': '../geometry'
+  'text': './vendor/text'
+```
+
+- **A package** is a directory that holds a manifest, `package.llit`, with the modules under it, but for a directory under it that holds a manifest of its own, which is another package. A module under no manifest is in no package.
+- **The manifest** is a text of [llit](../internals/llit.md): its fields, written as those of a [bracketless block](syntax.md#bracketless-blocks), with literals as their values. An empty one only makes its directory a package.
+  - `dependencies` maps an alias to a package: the path of its directory from the manifest's, starting with `./` or `../`.
+  - An alias is written as a name is: of lower-case letters, digits and `_`, with no digit first.
+  - A manifest is read when a module of its package is loaded. A field that it does not have, and a dependency that is no package, are errors then, whether or not a module imports from it.
+- **An alias** stands for `exports` in its package's directory:
+
+  | Name | Module |
+  |---|---|
+  | `'geometry'` | `exports.lerta` |
+  | `'geometry/<path>'` | `exports/<path>.lerta` |
+
+  - A package may have either, or both. Nothing else of it can be imported from another package, and the path names no file outside `exports`, as by a `..`.
+  - Why: most of a package is not for others, as its tests, its examples and how it is written, so what is for them is marked, rather than the rest.
+  - A module there exports what the others declare by [re-exports](#re-exports), which give the declarations themselves.
+  - An [embedded file](#embedded-files) is named so too: `import 'geometry/tables.bin' as TABLES: Binary` embeds `exports/tables.bin`. The alias alone names none.
+- **An alias is known only in the package whose manifest declares it,** so a module imports only from the packages that the manifest of its own package names, not from those that they name.
+  - Two aliases of one directory name one package, whose modules are loaded once.
+  - Packages may name each other, as modules may [import each other](#cycles).
+- **A relative path stays in the package:** it names no file of another package, nor of none, and a module in no package names no file of one.
+- A source given on standard input is in the package of the current directory, and an entry module given through a symbolic link in that of the file.
+
+| Error | Cause |
+|---|---|
+| `unknown module 'units'; a file is imported by a path that starts with ./ or ../` | The name starts with no alias, as `'names.txt'`, or the importing module is in no package. An embedded file's reads `a file is embedded by a path that starts with ./ or ../`. |
+| `unknown package 'units'; package.llit names geometry, text` | The manifest of the importing module's package does not have the alias. |
+| `cannot find module 'geometry'` | The package has no `exports.lerta`, or no such file in `exports/`. |
+| `'geometry/' has an empty name` | The name ends with `/`, or has two in a row. |
+| `'geometry/../src/shapes' is outside the exports of its package` | The path after the alias leads out of `exports`, or an embedded file is named by the alias alone. |
+| `'../other' is outside the package` | A relative path, or a path after an alias, names a file in no package. |
+| `'./vendor/text/exports' is in another package` | It names a file of another package than its own, or than the one that the alias names. |
+| `'./app/main' is in a package` | A module in no package names a file of one by a relative path. |
+| `package.llit: 'Geo-metry' is not a name` | An alias of the manifest. |
+| `package.llit: 'lib/text' does not start with ./ or ../, and packages are not fetched yet` | A dependency that is no such path. |
+| `package.llit: './text' is not a package: it has no package.llit` | A dependency's directory holds no manifest. |
+| `package.llit: './' is the package itself` | A dependency on the manifest's own package, whose modules import each other by relative paths. |
+
+- An error of the manifest's text, as a field that it does not have, is reported as [llit](../internals/llit.md) reports it, with its line and column.
 
 ## Top-level code and cycles
 

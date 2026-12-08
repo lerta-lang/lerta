@@ -1,6 +1,6 @@
 # llit
 
-llit (Lerta literals) is a text of data written as Lerta's literals, as a file of settings, whose name ends with `.llit`. `decode_llit` of `compiler/llit.lerta`, for the tools of the repository, reads it as std:json's `decode_json` reads JSON (see [std:serialize](../reference/std-data.md#stdserialize)).
+llit (Lerta literals) is a text of data written as Lerta's literals, as a file of settings, whose name ends with `.llit`. A package's [manifest](../reference/modules.md#packages) is one. `decode_llit` of `compiler/llit.lerta`, for the compiler and the tools of the repository, reads it as std:json's `decode_json` reads JSON (see [std:serialize](../reference/std-data.md#stdserialize)).
 
 ```lerta
 # The hosts by their names.
