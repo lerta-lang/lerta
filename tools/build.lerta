@@ -1,10 +1,11 @@
-# Builds the compiler, and checks and tests it, as the Makefile asks: `build <goal> [--target
-# <target>]`, where the goals are those that the Makefile names in GOALS. The Makefile builds this
-# program with minilerta, from the seed, so that only make and clang are needed (see
-# docs/internals/architecture.md#bootstrap). `build test-targets [<target>...]` runs the tests of
-# other targets, each where test-targets.llit says, and `build test-target <target>` those of one
-# here (see build/targets). `build embed <output> <path>...` writes the module that embeds the
-# files, as the build writes build/embedded.lerta, for the tests of it.
+# Builds the compiler, and checks and tests it, as the Makefile asks: `build <goal> [<option>...]
+# [<target>...]`, where the goals are those that the Makefile names in GOALS, and the options and
+# targets those of GOAL_SPEC. The Makefile builds this program with minilerta, from the seed, so
+# that only make and clang are needed (see docs/internals/architecture.md#bootstrap). `build
+# test-targets [<target>...]` runs the tests of other targets, each where test-targets.llit says,
+# and `build test-target --target <target>` those of one here (see build/targets). `build embed
+# <output> <path>...` writes the module that embeds the files, as the build writes
+# build/embedded.lerta, for the tests of it.
 import parse_args, parse_command from 'std:args'
 import all as all_of from 'std:async'
 import is_dir, list_dir, make_dir, real_path, remove_tree, stat from 'std:io'
@@ -60,25 +61,21 @@ COMMAND_SPEC :=
   test_target: { help: 'run the tests of the target here' }
   embed: { help: 'write the module that embeds the files' }
 
+# The Makefile gives every goal TARGET as --target, LLVM_DIR as --llvm-dir and TARGETS as
+# arguments; each goal refuses those it does not take.
 struct Goal
   target: String?
   built: Bool
   llvm_dir: String?
+  targets: String[] = []
 
 # The harness runs test-bootstrap --built beside checks that run stage2 and bin/lerta, which it
 # must not build again meanwhile.
 GOAL_SPEC :=
-  target: { help: 'the target, for all, test-bootstrap, shim and package, which needs one' }
+  target: { help: 'the target, for all, test-bootstrap and shim; package and test-target need one' }
   built: { help: 'for test-bootstrap: build no stage before stage3, and fail if stage2 is stale' }
   llvm_dir: { help: "for shim: the LLVM to build it with, rather than llvm-prebuilt's" }
-
-struct Targets
-  targets: String[] = []
-
-TARGETS_SPEC := { targets: { positional: true, value: 'target' } }
-
-struct Target
-  target: String
+  targets: { positional: true, value: 'target', help: 'for test-targets: the targets to test' }
 
 struct Embed
   output: String
@@ -190,6 +187,10 @@ goal_of := (args: String[], name: String) ->
     throw BuildError(message: "#{name} does not take --built", code: 2)
   if goal.llvm_dir != nil and name != 'shim'
     throw BuildError(message: "#{name} does not take --llvm-dir", code: 2)
+  if not goal.targets.is_empty() and name != 'test-targets'
+    throw BuildError(message: "make #{name} does not take TARGETS", code: 2)
+  if goal.target != nil and name == 'test-targets'
+    throw BuildError(message: 'make test-targets takes TARGETS, not TARGET', code: 2)
   goal
 
 try
@@ -199,7 +200,7 @@ try
   name := command.to_string().replace('_', '-')
 
   # A goal reads its arguments before it does anything, though most ignore the target.
-  is_goal := command not in [Command.embed, Command.test_targets, Command.test_target]
+  is_goal := command != embed
   goal := is_goal then goal_of(args, name)
 
   # Of the target that the goal gives, of the host if none.
@@ -230,10 +231,10 @@ try
       { output, paths } := parse_args<Embed>(args, EMBED_SPEC, name)
       await write_embedded(output, paths)
     when Command.test_targets
-      { targets } := parse_args<Targets>(args, TARGETS_SPEC, name)
-      exit await test_targets(targets)
+      exit await test_targets(goal!.targets)
     when Command.test_target
-      { target } := parse_args<Target>(args, { target: { positional: true } }, name)
+      target :=
+        goal!.target else throw BuildError(message: 'make test-target needs TARGET', code: 2)
       exit await test_target(target)
 catch error: BuildError
   print_error error.message

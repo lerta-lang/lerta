@@ -34,24 +34,20 @@ BUILD_TOOL_SOURCES := tools/build.lerta $(shell find tools/build compiler std si
 
 # The goals, which tools/build.lerta builds once the Makefile has built it from the seed: see
 # CONTRIBUTING.md. Each runs it, as it finds what to make again itself.
+# TARGETS is for test-targets, which runs the tests of the targets of test-targets.llit, or those
+# alone, each where it says, and TARGET for the others, test-target among them, which runs the tests
+# of that target here.
 GOALS := all bin/lerta bin/test test test-bootstrap seed check format bench bench-http site site-serve \
-  shim package
+  shim package test-targets test-target
 
 $(GOALS): build/build$(HOST_EXE)
-	@build/build $@ $(if $(TARGET),--target $(TARGET)) $(LLVM_DIR_OPTION)
+	@build/build $@ $(if $(TARGET),--target $(TARGET)) \
+	  $(if $(call given,LLVM_DIR),--llvm-dir $(LLVM_DIR)) $(if $(call given,TARGETS),$(TARGETS))
 
-# LLVM_DIR as `make shim LLVM_DIR=<dir>` gives it, not as the environment may, for CMake.
-LLVM_DIR_OPTION = $(if $(filter command line,$(origin LLVM_DIR)),--llvm-dir $(LLVM_DIR))
-
-# The targets of test-targets.llit, or those of TARGETS alone, each where it says, and the tests of
-# the target TARGET here, which test-targets runs wherever it runs one (see CONTRIBUTING.md).
-test-targets: build/build$(HOST_EXE)
-	$(if $(TARGET),$(error make test-targets takes TARGETS, not TARGET))
-	@build/build test-targets $(TARGETS)
-
-test-target: build/build$(HOST_EXE)
-	$(if $(TARGET),,$(error make test-target needs TARGET))
-	@build/build test-target $(TARGET)
+# Whether the variable is given to make, as `make shim LLVM_DIR=<dir>`, rather than taken from the
+# environment, where another tool may have it, as CMake has LLVM_DIR; for TARGETS, which every goal
+# but test-targets refuses, so that one in the environment stops none.
+given = $(filter command line,$(origin $(1)))
 
 # Goals run one at a time, even under -j, as each run of build/build makes what it needs in build/
 # and bin/, which another run would make at the same time.
@@ -116,4 +112,4 @@ build/build$(HOST_EXE): build/build.ll $(RUNTIME) build/libuv/built build/mbedtl
 clean:
 	rm -rf build bin lib
 
-.PHONY: $(GOALS) test-targets test-target clean
+.PHONY: $(GOALS) clean
