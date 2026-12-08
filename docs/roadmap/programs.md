@@ -13,10 +13,14 @@ dependencies:
   'router': 'github.com/foo/router@2.1.0'
   'shared': '../shared'
 linked_files: ['native/glue.c']
+c_flags: ['-DGLUE_THREADS=0']
 targets:
   'macos':
     linked_files: ['native/audio.m']
     linker_flags: ['-framework,AVFoundation']
+  'linux-amd64':
+    dependencies:
+      'binary': 'github.com/foo/router-linux-amd64@2.1.0'
 ```
 
 - **A dependency by its URL and version,** `<URL>@<version>`, beside one by a path, which has no version (see [versions](#versions)).
@@ -31,7 +35,7 @@ targets:
 - **Versions of different majors are different packages,** which a program may hold together, as their types are different: a package is told by its URL and major, and messages name it so, `github.com/foo/router@2`.
   - 0 is a major like any other: 0.3 and 0.4 are versions of one package.
   - Why not as Cargo, where they are two: most packages start there, and two versions held together, where neither author meant to break the other, give two types of one name.
-- **Selection** is Go's minimal version selection. The version a manifest writes is the least that its package needs; of each package, the build takes the greatest version that any manifest it reaches asks for, those of the versions not taken included, so that the order they are read in does not matter.
+- **Selection** is Go's minimal version selection. The version a manifest writes is the least that its package needs; of each package, the build takes the greatest version that any manifest it reaches asks for, those of the versions not taken included, and those for every target, so that neither the order they are read in nor the target matters.
   - Why: it needs no solver, and its result depends only on the manifests, not on what has been published since, so no file has to lock it. One version of a package and major means its types are never two.
   - A version is so raised only by a manifest. `lerta add <URL>[@<version>]` writes a dependency, of the greatest tag without a version, and `lerta update [<alias>]` raises one to the greatest tag of its major; only they read a repository's tags.
 
@@ -44,8 +48,17 @@ targets:
 ### C files
 
 - **`linked_files` and `linker_flags`** are what [`build`](../reference/compiler.md#linked-files) takes after the source and by `--linker-flag`, the files' paths from the root. They go to every build of a program that imports from the package, and of one in it.
-- **`targets`** maps the name of a system, `'linux'`, `'macos'` or `'windows'`, to the same two fields, added to the others for it.
+- **`c_flags`** are flags with which clang compiles the package's own `.c` and `.m` files, as `-D` and `-I` with a path from the root; not those of other packages, whose names they could clash with.
+- **`targets`** maps the name of a system, `'linux'`, `'macos'` or `'windows'`, or of a [target](../reference/compiler.md#--target-target), `'linux-amd64'`, to the same fields and `dependencies`, added to the others for it, those of both where both match.
+- **The C files of a package that no module imports from** are linked too, if a package that a module imports from depends on it for the target, directly or through others: a package that only carries objects or archives has no `exports`.
 - Nothing runs to find a library or to build one: a package carries the C sources it needs, or names a library of the system in a flag.
+  - Why: a library of the system needs its headers, as of a `-dev` package, on the machine that builds, and is not there for another target.
+  - Prebuilt objects and archives go in a package of their own for each target, which the package depends on under `targets`, so that a build fetches only those of its target, and the package's own tree stays sources that can be read. They suit a library whose sources are not published, or need tools to build.
+- **A compiled C file is kept in the [cache](../reference/compiler.md#cache),** by a hash of its contents, of the headers that it includes, as clang's `-MD` lists them, and of its flags, target, `-O`, clang's version and `lerta.h`, so that a build compiles it only the first time, or once it changes. With `-O`, the bitcode of `-flto=thin` is kept, and what inlines from it, as now, in the linker's cache.
+  - Why: an amalgamation, as SQLite's, takes seconds to compile, which every build, `run` and `test` would take again.
+  - It holds for every `.c`, `.m` and `.ll` file linked with a program, a package's or given to `build`. C files are compiled at once, as modules are.
+  - Not when a package is added: the target and `-O` are known only at a build.
+- A failure of clang or of the linker with a package's C files names the package, as a missing header or library tells that the machine lacks it.
 - `lerta add` and `lerta update` list the packages they bring that link C files, their dependencies' too, as the compiler does not check what those do.
 - Two majors of a package that define a C function of the same name fail to link, so a new major renames them.
 
@@ -55,7 +68,7 @@ targets:
 
 ### Order
 
-1. Without the network, after the manifest, the module names and the scope of extends, which [the reference](../reference/modules.md#packages) has: C files.
+1. Without the network, after the manifest, the module names and the scope of extends, which [the reference](../reference/modules.md#packages) has: the cache of compiled C files, then C files in the manifest.
 2. Fetching and selection. Before it, whether an exported function writes its return type is decided (see [open questions](#compiler-and-ffi)), as it is about what packages show each other.
 3. `lerta add` and `lerta update`.
 
@@ -64,7 +77,7 @@ Later:
 - a dependency on a commit without a tag, which has no order; until then, by a path to a clone;
 - a package in a directory of a repository other than its root; until then, such packages name each other by paths;
 - dependencies that only tests need, which a package's users need not fetch, decided with fetching;
-- flags for compiling the C files, and their objects kept in the cache, as a fetched tree does not change;
+- finding a library of the system by `pkg-config`;
 - a site that lists packages, with their [doc comments](language.md#syntax).
 
 ## C ABI / FFI
