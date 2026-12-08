@@ -15,13 +15,13 @@ DESCRIPTION := runtime/$(HOST_SYSTEM).mk
 include $(DESCRIPTION)
 include runtime/mbedtls.mk
 
-# Of libuv, the host's description, the headers, and the sources that it lists.
-LIBUV_HEADERS := $(shell find third_party/libuv/include third_party/libuv/src -name '*.h')
-LIBUV := $(DESCRIPTION) $(LIBUV_HEADERS) $(addprefix third_party/libuv/,$(LIBUV_SOURCES))
-# Of Mbed TLS, its description, the headers, and the sources that it lists; and the flags that find
-# the headers that the runtime includes.
-MBEDTLS_HEADERS := $(shell find third_party/mbedtls -name '*.h')
-MBEDTLS := runtime/mbedtls.mk $(MBEDTLS_HEADERS) $(addprefix third_party/mbedtls/,$(MBEDTLS_SOURCES))
+# Of libuv and of Mbed TLS, the description and the sources that it lists, and of Mbed TLS, its
+# configuration, which is Lerta's own (see runtime/mbedtls.mk); not their other headers, which an
+# update of a library changes with its sources (see make clean in CONTRIBUTING.md). And the flags
+# that find the headers of Mbed TLS that the runtime includes.
+LIBUV := $(DESCRIPTION) $(addprefix third_party/libuv/,$(LIBUV_SOURCES))
+MBEDTLS_CONFIG := include/mbedtls/mbedtls_config.h tf-psa-crypto/include/psa/crypto_config.h
+MBEDTLS := runtime/mbedtls.mk $(addprefix third_party/mbedtls/,$(MBEDTLS_SOURCES) $(MBEDTLS_CONFIG))
 MBEDTLS_INCLUDE_FLAGS := $(addprefix -Ithird_party/mbedtls/,$(MBEDTLS_PUBLIC_INCLUDES))
 # The host's: of platform_*.c, only those of its description.
 RUNTIME_C := $(filter-out runtime/platform_%.c,$(wildcard runtime/*.c)) \
