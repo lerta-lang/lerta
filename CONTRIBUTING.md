@@ -187,9 +187,10 @@ A release is made from a tag `v<version>` of a commit of `main` whose `VERSION` 
 
 1. Set `VERSION` to the version, such as `0.1.0`, and push the commit to `main`.
 2. Tag the commit `v0.1.0`, and push the tag.
-3. On the tag, `.github/workflows/release.yml` checks that the tag is `v` followed by `VERSION`, and waits for the [CI](#continuous-integration) run of the commit on `main`, so that the commit is tested once. Once its tests all pass, it makes a draft release of what that run packed: the compiler of each target that it tests, and of `macos-universal`, each alone, in `lerta-<version>-<target>.tar.gz`, or `.zip` for Windows (`tools/package.sh`), with their `SHA256SUMS`. If the CI run fails, and passes when run again, run the release again too.
+3. On the tag, `.github/workflows/release.yml` checks that the tag is `v` followed by `VERSION`, and waits for the [CI](#continuous-integration) run of the commit on `main`, so that the commit is tested once. Once its tests all pass, it makes a draft release of what that run packed: the compiler of each target that it tests, in `lerta-<version>-<target>.tar.gz`, or `.zip` for Windows (`tools/package.sh`), with their `SHA256SUMS`: `bin/lerta`, and for Linux and macOS, the compiler's LLVM in `lib/lerta`, built by `make shim TARGET=<target>`, with which the archive builds a program on a `PATH` without clang before it is packed. If the CI run fails, and passes when run again, run the release again too.
 4. Write the draft's notes by hand, and publish it.
-5. Set `VERSION` to the next version with `-dev`, such as `0.2.0-dev`.
+5. Update the formula of [lerta-lang/homebrew-tap](https://github.com/lerta-lang/homebrew-tap) to the version and its archives' checksums. For 0.3.0, also have it install `bin/lerta` and `lib/lerta`, which the archives hold from then on, rather than `lerta`, and drop clang from what its caveats ask for on Linux.
+6. Set `VERSION` to the next version with `-dev`, such as `0.2.0-dev`.
 
 ## Changing the language
 

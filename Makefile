@@ -111,16 +111,26 @@ build/build$(HOST_EXE): build/build.ll $(RUNTIME) build/libuv/built build/mbedtl
 
 # The compiler's LLVM (shim/llvm.cpp), which the compiler loads from where it looks for it, if it
 # is there (see runtime/llvm.c), built only when asked, with the static libraries of LLVM, clang and
-# lld in LLVM_DIR: by default those of the host's archive of lerta-lang/llvm-prebuilt, which is
-# downloaded once and checked against tools/llvm-prebuilt.sha256.
+# lld in LLVM_DIR: by default those of the archive of lerta-lang/llvm-prebuilt for the host, or for
+# TARGET, downloaded once and checked against tools/llvm-prebuilt.sha256. For the host, it is built
+# in lib/lerta, beside bin/lerta; for another TARGET that runs on the host, in build/shim/TARGET, as
+# a release holds it: lib/lerta, and bin/lerta, the compiler for TARGET, which makes its runtime.
+# `make shim-root` prints where.
 LLVM_PREBUILT := 23.1.7-1
 HOST_ARCH := $(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(patsubst i%86,i386,$(shell uname -m))))
-LLVM_ARCHIVE := llvm-$(firstword $(subst -, ,$(LLVM_PREBUILT)))-$(HOST_SYSTEM)-$(HOST_ARCH)
+HOST_TARGET := $(HOST_SYSTEM)-$(HOST_ARCH)
+SHIM_TARGET := $(or $(TARGET),$(HOST_TARGET))
+LLVM_ARCHIVE := llvm-$(firstword $(subst -, ,$(LLVM_PREBUILT)))-$(SHIM_TARGET)
 # Named after the release, so that another one is downloaded.
-LLVM_DIR := build/llvm-$(LLVM_PREBUILT)-$(HOST_SYSTEM)-$(HOST_ARCH)
+LLVM_DIR := build/llvm-$(LLVM_PREBUILT)-$(SHIM_TARGET)
 LLVM_CONFIG := $(LLVM_DIR)/bin/llvm-config
 HOST_MACOS := $(filter macos,$(HOST_SYSTEM))
-SHIM := $(if $(HOST_WINDOWS),bin/liblerta_llvm.dll,lib/lerta/liblerta_llvm.$(if $(HOST_MACOS),dylib,so))
+SHIM_ROOT := $(if $(filter $(HOST_TARGET),$(SHIM_TARGET)),.,build/shim/$(SHIM_TARGET))
+SHIM_COMPILER := $(SHIM_ROOT)/bin/lerta$(HOST_EXE)
+# The goal that makes the compiler for SHIM_TARGET: bin/lerta for the host, and for another target,
+# bin/lerta-TARGET, which the recipe copies.
+SHIM_COMPILER_GOAL := $(if $(filter .,$(SHIM_ROOT)),bin/lerta$(HOST_EXE),all)
+SHIM := $(if $(HOST_WINDOWS),bin/liblerta_llvm.dll,$(SHIM_ROOT)/lib/lerta/liblerta_llvm.$(if $(HOST_MACOS),dylib,so))
 
 # The runtime that the shim links with, which LLVM's own clang compiles: the runtime cache of a build
 # of each kind, without the objects of the standard modules that the build keeps there too, with its
@@ -128,10 +138,23 @@ SHIM := $(if $(HOST_WINDOWS),bin/liblerta_llvm.dll,lib/lerta/liblerta_llvm.$(if 
 SHIM_RUNTIME := $(dir $(SHIM))runtime
 SHIM_RUNTIME_KINDS := debug release release-checked
 SHIM_CACHE := build/shim-cache
-# The SDK, which LLVM's clang, unlike Xcode's, does not find by itself.
-SHIM_SDKROOT := $(if $(HOST_MACOS),SDKROOT="$$(xcrun --show-sdk-path)")
+# For macOS, the SDK, which LLVM's clang, unlike Xcode's, does not find by itself, and an old macOS
+# for the runtime, and so for the modules, whose triple is the runtime's, rather than the one that
+# makes it: no newer than the macOS that a program's link takes, the one it is built on.
+SHIM_MACOS_ENV := $(if $(HOST_MACOS),SDKROOT="$$(xcrun --show-sdk-path)" MACOSX_DEPLOYMENT_TARGET=11.0)
+# For linux-i386 on a 64-bit host.
+SHIM_ARCH_FLAGS := $(if $(filter %-i386,$(SHIM_TARGET)),-m32)
 
-shim: $(SHIM) $(SHIM_RUNTIME)/built
+SHIM_LICENSE := $(dir $(SHIM))LICENSE-LLVM.txt
+
+shim: $(SHIM) $(SHIM_RUNTIME)/built $(SHIM_LICENSE)
+
+$(SHIM_LICENSE): $(LLVM_CONFIG)
+	@mkdir -p $(dir $@)
+	cp $(LLVM_DIR)/LICENSE.TXT $@
+
+shim-root:
+	@echo $(SHIM_ROOT)
 
 # Extracted aside and moved into place, so that an extraction cut short is done again.
 $(LLVM_CONFIG):
@@ -140,7 +163,7 @@ $(LLVM_CONFIG):
 	curl -sSfL -o build/llvm-download/$(LLVM_ARCHIVE).tar.xz \
 	  https://github.com/lerta-lang/llvm-prebuilt/releases/download/$(LLVM_PREBUILT)/$(LLVM_ARCHIVE).tar.xz
 	cd build/llvm-download && grep ' $(LLVM_ARCHIVE).tar.xz$$' ../../tools/llvm-prebuilt.sha256 | \
-	  shasum -a 256 -c -
+	  $(if $(HOST_MACOS),shasum -a 256,sha256sum) -c -
 	tar xf build/llvm-download/$(LLVM_ARCHIVE).tar.xz -C build/llvm-download
 	rm -rf $(LLVM_DIR)
 	mv build/llvm-download/$(LLVM_ARCHIVE) $(LLVM_DIR)
@@ -150,15 +173,17 @@ $(LLVM_CONFIG):
 # After the shim, which the probe builds load, and whose LLVM must be the clang's. Only the runtime
 # that a probe caches matters, which it caches before it links: the link of an optimized one may
 # fail, as it needs the LTO of the system's linker, GNU ld's plugin or Xcode's libLTO, which the
-# archive's LLVM lacks. Its output is shown only if the runtime is not there.
-$(SHIM_RUNTIME)/built: bin/lerta$(HOST_EXE) $(SHIM)
+# archive's LLVM lacks. Its output is shown only if the runtime is not there. Made again when what
+# the runtime is, and so its name, may change: its sources, or the compiler's.
+$(SHIM_RUNTIME)/built: $(SHIM) $(RUNTIME) $(BUILD_TOOL_SOURCES) | $(SHIM_COMPILER_GOAL)
 	rm -rf $(SHIM_RUNTIME) $(SHIM_CACHE)
+	$(if $(filter .,$(SHIM_ROOT)),,mkdir -p $(dir $(SHIM_COMPILER)) && cp bin/lerta-$(TARGET)$(HOST_EXE) $(SHIM_COMPILER))
 	echo > build/shim-probe.lerta
 	bindir=$$(cd $(LLVM_DIR)/bin && pwd) || exit 1; \
 	for kind in $(SHIM_RUNTIME_KINDS); do \
 	  case $$kind in debug) flags= ;; release) flags=-O ;; *) flags='-O --memory-checks' ;; esac; \
-	  PATH="$$bindir:$$PATH" LERTA_CACHE_DIR=$(SHIM_CACHE)/$$kind $(SHIM_SDKROOT) \
-	    bin/lerta build build/shim-probe.lerta -o build/shim-probe $$flags > build/shim-probe.log 2>&1 \
+	  PATH="$$bindir:$$PATH" LERTA_CACHE_DIR=$(SHIM_CACHE)/$$kind $(SHIM_MACOS_ENV) \
+	    $(SHIM_COMPILER) build build/shim-probe.lerta -o build/shim-probe $$flags > build/shim-probe.log 2>&1 \
 	    || [ -n "$$flags" ] || { cat build/shim-probe.log; exit 1; }; \
 	  cached=$$(echo $(SHIM_CACHE)/$$kind/runtime-*); \
 	  [ -d "$$cached" ] || { cat build/shim-probe.log; exit 1; }; \
@@ -181,7 +206,7 @@ SHIM_LINK_FLAGS := $(if $(HOST_MACOS),-Wl$(comma)-dead_strip,-static-libstdc++ -
 # With all of clang's libraries, as its driver needs some that only the linker can tell.
 $(SHIM): shim/llvm.cpp $(LLVM_CONFIG)
 	@mkdir -p $(dir $@)
-	$(CXX) -shared -fPIC -fvisibility=hidden $$($(LLVM_CONFIG) --cxxflags) $< -o $@ \
+	$(CXX) -shared -fPIC -fvisibility=hidden $(SHIM_ARCH_FLAGS) $$($(LLVM_CONFIG) --cxxflags) $< -o $@ \
 	  -L$(LLVM_DIR)/lib $(SHIM_GROUP_START) -llldMachO -llldELF -llldCommon $(LLVM_DIR)/lib/libclang*.a \
 	  $$($(LLVM_CONFIG) --link-static --libs) $(SHIM_GROUP_END) \
 	  $$($(LLVM_CONFIG) --link-static --system-libs) $(SHIM_LINK_FLAGS)
@@ -189,4 +214,4 @@ $(SHIM): shim/llvm.cpp $(LLVM_CONFIG)
 clean:
 	rm -rf build bin lib
 
-.PHONY: $(GOALS) test-targets test-target shim clean
+.PHONY: $(GOALS) test-targets test-target shim shim-root clean

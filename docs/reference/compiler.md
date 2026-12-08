@@ -6,12 +6,19 @@
 
 ## Tools
 
-`build` and `run` have `clang` on the `PATH` compile and link, and so need what it needs on the host:
+`build` and `run` compile and link with the compiler's own LLVM, which the releases for Linux and macOS hold in `lib/lerta` beside `bin/lerta`, and need on the host:
+
+| Host | Needs |
+|---|---|
+| Linux | The C library's development files, and GCC's library: `libc6-dev` and `libgcc-<version>-dev` on Debian and Ubuntu |
+| macOS | Xcode's Command Line Tools (`xcode-select --install`) or Xcode, which have the SDK |
+
+Otherwise, they have `clang` on the `PATH` compile and link: without the compiler's LLVM, for another target, with `LERTA_SANITIZE` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#sanitizers-and-fuzzing)), or with C, Objective-C or LLVM IR files to link (see [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm)). They then need what clang needs on the host:
 
 | Host | Needs |
 |---|---|
 | Linux | `clang` (LLVM 15 or newer); GNU ld, with LLVM's plugin for `-O`; and the C library's development files, glibc's or musl's |
-| macOS | Xcode's Command Line Tools (`xcode-select --install`) or Xcode, which have `clang`, the linker and the SDK |
+| macOS | Xcode's Command Line Tools or Xcode, which have `clang`, the linker and the SDK |
 | Windows | A clang for Windows, mingw-w64 and lld, which [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) has all of |
 
 A build for another target needs more (see [`--target`](#--target-target)).

@@ -153,7 +153,6 @@ A page of the site where code is edited and run in the browser.
 
 [The compiler's LLVM](../internals/architecture.md#the-compilers-llvm) builds a program for the host on macOS and Linux without clang, and `make shim` builds it with the LLVM of [llvm-prebuilt](https://github.com/lerta-lang/llvm-prebuilt). What is left, for builds to need no clang:
 
-- **Releases** hold the compiler's LLVM and its runtime beside the compiler, for each target.
 - **C, Objective-C and LLVM IR files** linked with a program, with which clang still builds the whole program: clang to compile them alone, without `-flto=thin`, even with `-O`, as LLVM cannot read the bitcode of a newer clang, and the compiler's LLVM to link them. A build for another target, and `LERTA_SANITIZE`, stay with clang.
 - **Windows:** the distribution holds mingw-w64's libraries that the link needs, and the compiler's LLVM builds there too.
 - **macOS** still needs Xcode's Command Line Tools, for the SDK that the link needs, and `dsymutil` and `lipo`.
