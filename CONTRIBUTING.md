@@ -48,6 +48,7 @@ make TARGET=<target>   # bin/lerta-<target>, the compiler for another target
 make test-bootstrap    # checks that the compiler builds itself to the same IR (TARGET builds the stages for it)
 make seed              # rewrites the seed, only when needed (see the bootstrap)
 make shim              # the compiler's LLVM and its runtime, with llvm-prebuilt's archive for the host, downloaded once (LLVM_DIR=<dir> for another LLVM, with the static libraries of clang and lld in it too); on Windows, with llvm-mingw's clang on the PATH, of the same major version of LLVM
+make package TARGET=<target>  # build/release/lerta-<version>-<target>.tar.gz (.zip for Windows), the release of that target, with its compiler's LLVM
 make clean             # so that the next make builds the compiler from the seed again
 ```
 
@@ -187,7 +188,7 @@ A release is made from a tag `v<version>` of a commit of `main` whose `VERSION` 
 
 1. Set `VERSION` to the version, such as `0.1.0`, and push the commit to `main`.
 2. Tag the commit `v0.1.0`, and push the tag.
-3. On the tag, `.github/workflows/release.yml` checks that the tag is `v` followed by `VERSION`, and waits for the [CI](#continuous-integration) run of the commit on `main`, so that the commit is tested once. Once its tests all pass, it makes a draft release of what that run packed: the compiler of each target that it tests but `windows-i386` (see [the compiler's LLVM](docs/internals/architecture.md#the-compilers-llvm)), in `lerta-<version>-<target>.tar.gz`, or `.zip` for Windows (`tools/package.sh`), with their `SHA256SUMS`: `bin/lerta`, and the compiler's LLVM in `lib/lerta`, built by `make shim TARGET=<target>`, with which the archive builds a program on a `PATH` without clang before it is packed. If the CI run fails, and passes when run again, run the release again too.
+3. On the tag, `.github/workflows/release.yml` checks that the tag is `v` followed by `VERSION`, and waits for the [CI](#continuous-integration) run of the commit on `main`, so that the commit is tested once. Once its tests all pass, it makes a draft release of what that run packed: the compiler of each target that it tests but `windows-i386` (see [the compiler's LLVM](docs/internals/architecture.md#the-compilers-llvm)), in `lerta-<version>-<target>.tar.gz`, or `.zip` for Windows (`make package TARGET=<target>`), with their `SHA256SUMS`: `bin/lerta`, and the compiler's LLVM in `lib/lerta`, built by `make shim TARGET=<target>`, with which the archive builds a program on a `PATH` without clang before it is packed. If the CI run fails, and passes when run again, run the release again too.
 4. Write the draft's notes by hand, and publish it.
 5. Update the formula of [lerta-lang/homebrew-tap](https://github.com/lerta-lang/homebrew-tap) to the version and its archives' checksums. For 0.3.0, also have it install `bin/lerta` and `lib/lerta`, which the archives hold from then on, rather than `lerta`, and drop clang from what its caveats ask for on Linux.
 6. Set `VERSION` to the next version with `-dev`, such as `0.2.0-dev`.

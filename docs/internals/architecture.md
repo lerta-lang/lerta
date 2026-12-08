@@ -7,7 +7,7 @@
 
 ### The compiler's LLVM
 
-- `shim/llvm.cpp`, built by `make shim` with the static libraries of LLVM, clang and lld, is a library that the compiler loads with `uv_dlopen` when it builds (`runtime/llvm.c`), so that its other commands start without it. It is looked for in `../lib/lerta` from the executable's directory.
+- `shim/llvm.cpp`, built by `make shim` (`tools/build/shim.lerta`) with the static libraries of LLVM, clang and lld, is a library that the compiler loads with `uv_dlopen` when it builds (`runtime/llvm.c`), so that its other commands start without it. It is looked for in `../lib/lerta` from the executable's directory.
   - Why a library loaded on use: linking LLVM into the compiler slowed the start of every command, by 4 ms on Linux and 64 ms on macOS, as loading LLVM takes; loading the library takes a build 10 to 50 ms.
 - The libraries are those of the host's archive of [llvm-prebuilt](https://github.com/lerta-lang/llvm-prebuilt), which `make shim` downloads and checks against `tools/llvm-prebuilt.sha256`, or those in `LLVM_DIR`. The archive holds the targets of the hosts alone, X86 and AArch64, and nothing linked from outside; on Linux and Windows, the library links the C++ library statically.
 - It compiles each module's `.ll` as `clang -c` does, on as many threads as there are CPUs: with `-O`, through ThinLTO's pre-link pipeline into bitcode, and otherwise into an object. It is given the triple, the CPU and its features that the runtime was compiled for.

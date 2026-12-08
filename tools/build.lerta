@@ -18,6 +18,8 @@ import HOST_EXE from './build/inputs'
 import check_charts, write_charts from './build/charts'
 import check_samples from './build/samples'
 import BuildError, call, captured, shared_batches, step from './build/steps'
+import make_package from './build/package'
+import make_shim from './build/shim'
 import test_target, test_targets from './build/targets'
 
 # The goals, as the Makefile names them, and the commands of the other targets' tests and of the
@@ -35,6 +37,8 @@ enum Command
   bench_http
   site
   site_serve
+  shim
+  package
   test_targets
   test_target
   embed
@@ -50,6 +54,8 @@ COMMAND_SPEC :=
   bench_http: { help: 'run the benchmarks of std:http' }
   site: { help: 'write the website' }
   site_serve: { help: 'write the website and serve it' }
+  shim: { help: "build the compiler's LLVM, for the target if given" }
+  package: { help: 'pack the release of the target' }
   test_targets: { help: 'run the tests of the targets that test-targets.llit names' }
   test_target: { help: 'run the tests of the target here' }
   embed: { help: 'write the module that embeds the files' }
@@ -57,12 +63,14 @@ COMMAND_SPEC :=
 struct Goal
   target: String?
   built: Bool
+  llvm_dir: String?
 
 # The harness runs test-bootstrap --built beside checks that run stage2 and bin/lerta, which it
 # must not build again meanwhile.
 GOAL_SPEC :=
-  target: { help: 'the target, for all and test-bootstrap; the others but test and seed ignore it' }
+  target: { help: 'the target, for all, test-bootstrap, shim and package, which needs one' }
   built: { help: 'for test-bootstrap: build no stage before stage3, and fail if stage2 is stale' }
+  llvm_dir: { help: "for shim: the LLVM to build it with, rather than llvm-prebuilt's" }
 
 struct Targets
   targets: String[] = []
@@ -180,6 +188,8 @@ goal_of := (args: String[], name: String) ->
     throw BuildError(message: "make #{name} does not take TARGET#{hint}", code: 2)
   if goal.built and name != 'test-bootstrap'
     throw BuildError(message: "#{name} does not take --built", code: 2)
+  if goal.llvm_dir != nil and name != 'shim'
+    throw BuildError(message: "#{name} does not take --llvm-dir", code: 2)
   goal
 
 try
@@ -208,6 +218,11 @@ try
     when bench then await run_program('bench/run.lerta')
     when bench_http then await run_program('bench/http/run.lerta')
     when Command.site then await site()
+    when shim then await make_shim(goal!.target, goal!.llvm_dir)
+    when package
+      await make_package(
+        goal!.target else throw BuildError(message: 'make package needs TARGET', code: 2)
+      )
     when site_serve
       await site()
       await run_program('site/serve.lerta', '--', 'build/site')

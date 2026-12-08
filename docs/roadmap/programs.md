@@ -126,6 +126,10 @@ See [the reference](../reference/std-io.md#stdprocess).
   - There libuv makes the socket of the next connection before it comes, and stops listening for good when it cannot, which listening again does not undo. Only making the listener again could, closing its port meanwhile and losing the queued connections.
   - The failure ends the program instead, which a supervisor can restart. Windows has no small limit of sockets per process, so it comes only when the system runs out.
 
+### std:crypto
+
+- Hashes, SHA-256 first, from the Mbed TLS that the runtime has for TLS: `sha256(data)` of a `Binary` or a `String`, and a hasher that takes the data in parts, as a file read as it comes, for a download checked against its checksum, as the build checks llvm-prebuilt's archive with `sha256sum` now.
+
 ### Other
 
 - Formatting dates and times.
