@@ -25,14 +25,6 @@ targets:
 - It is also where the settings of the tools go, as the formatter's (see [open questions](#tools-1)).
 - `lsp` finds the modules that import from a package, as it finds those that import a file, and takes a manifest that is open and not saved yet as one, as it takes its text when the file is there.
 
-### Extends
-
-- In another package, an [extend](../reference/objects.md#extend) is in effect only if it is of a type that its own package declares: a class, a struct, an enum or an interface. Within a package, its scope is as now.
-- Why:
-  - An extend of a module passes through the modules that export from it, so one written for a package's own use, as of `String`, would be in effect wherever the package is imported.
-  - Two packages' extends that give a type the same method are an error where both are imported. A package that added a method to `String` in a new version would so break another package that imports it with a third, which its user cannot change.
-  - A method for a type of others is given as a function instead. Extends of them that are marked for export may be allowed later.
-
 ### Versions
 
 - **A version** is a tag of the package's repository, `v<major>.<minor>.<patch>`.
@@ -63,7 +55,7 @@ targets:
 
 ### Order
 
-1. Without the network, after the manifest and the module names, which [the reference](../reference/modules.md#packages) has: the scope of extends, and C files.
+1. Without the network, after the manifest, the module names and the scope of extends, which [the reference](../reference/modules.md#packages) has: C files.
 2. Fetching and selection. Before it, whether an exported function writes its return type is decided (see [open questions](#compiler-and-ffi)), as it is about what packages show each other.
 3. `lerta add` and `lerta update`.
 

@@ -7,19 +7,20 @@ from '../ast'
 import fail, fail_already_defined from './diagnostics'
 import declare_extend from './extend_declarations'
 import add_enums from './enums'
-import add_imported from './extensions'
+import add_imported, extended_type, ExtensionMethod from './extensions'
 import declare_externs from './externs'
 import declare_intrinsics from './intrinsics'
 import add_declared_function, add_function, add_generic_function from './functions'
 import make_generic_function from './generics'
 import add_imports, has_import from './imports'
+import Module from '../loader'
 import add_interfaces, resolve_interfaces from './interfaces'
 import add_members, add_objects from './object_types'
-import ProgramWide, Shared from './shared'
+import ProgramWide, Shared, type_symbol from './shared'
 import
   add_alias, module_resolver, names_type_or_import, resolve, resolve_aliases
 from './type_names'
-import format_type, FunctionType from '../types'
+import EnumType, format_type, FunctionType, InterfaceType, ObjectType from '../types'
 
 # The module's types (classes, structs and enums), interfaces, aliases and imports, which the
 # declarations of the modules in its import cycle may use before their own are complete.
@@ -70,7 +71,25 @@ add_imported_extends := (shared: Shared, run_before: Bool) ->
         continue if imported == module.index
         is_added := run_before then imported < module.index else imported > module.index
         if is_added
-          add_imported program, shared.extensions, program.shared[imported].own_methods, statement
+          methods := passed_methods(program, imported, module)
+          add_imported program, shared.extensions, methods, statement
+
+# The extends of the imported module that take effect in the importer: from another package, only
+# those of the types that it declares.
+passed_methods := (program: ProgramWide, imported: Int, importer: Module) ->
+  methods := program.shared[imported].own_methods
+  return methods if program.modules[imported].package == importer.package
+  is_passed := (method: ExtensionMethod) -> extends_own_type(program, method)
+  [method for method in methods when is_passed(method)]
+
+# Whether the method's extend extends a type declared in its own package, or its module is in no
+# package, as a standard module is.
+extends_own_type := (program: ProgramWide, method: ExtensionMethod) ->
+  package := program.modules[method.module_index].package else return true
+  type := extended_type(method)
+  return false unless type is ObjectType | InterfaceType | EnumType
+  declares := (module: Module) -> type_symbol(program, module.index, type.name) == type.symbol
+  program.modules.any((module) -> module.package == package and declares(module))
 
 # The imported module, and those whose extends it passes on: those it exports from, and theirs.
 extending_modules := (program: ProgramWide, imported: Int) ->

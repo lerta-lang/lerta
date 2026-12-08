@@ -284,6 +284,9 @@ print [1, 2].second()
 - An extend is in effect in the module that declares it and in the modules that import that module directly, by any import, `import 'module'` included (see [modules](modules.md)).
 - Through modules that export from it, and from one another, it is also in effect in each of those and in the modules that import one of them (see [exports](modules.md#exports)).
 - It goes no further through imports.
+- In another [package](modules.md#packages), it is in effect only if it is of a class, a struct, an enum or an interface that its own package declares; not of `String`, nor of an array or a map, whatever their elements.
+  - Why: two packages' extends that give a type the same method would otherwise be an error where both are imported, and a package that added a method to `String` in a new version would break another that imports it with a third, which its user cannot change.
+  - A method for a type of others is given as a function instead.
 
 ### Name conflicts
 

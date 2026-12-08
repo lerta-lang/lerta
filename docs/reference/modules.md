@@ -130,6 +130,7 @@ dependencies:
   - Two aliases of one directory name one package, whose modules are loaded once.
   - Packages may name each other, as modules may [import each other](#cycles).
 - **A relative path stays in the package:** it names no file of another package, nor of none, and a module in no package names no file of one.
+- **An [extend](objects.md#scope) of a package** is in effect in another only if it is of a type that its own package declares.
 - A source given on standard input is in the package of the current directory, and an entry module given through a symbolic link in that of the file.
 
 | Error | Cause |

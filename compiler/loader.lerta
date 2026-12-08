@@ -48,6 +48,9 @@ export class Module
     # none.
     cycle: Int[]
 
+    # The root of its package (see compiler/package.lerta); nil for one in none.
+    package: String?
+
 # Every module but std:builtins itself imports it, as `import 'std:builtins'`, for the builtin
 # functions and the methods of the builtin types that it gives.
 export BUILTINS_MODULE := 'std:builtins'
@@ -64,6 +67,7 @@ class LoadingModule
     display_path: String?
     source: String
     program: Statement[]
+    package: String?
   private
     imported: Map<Import, Int> = Map()
 
@@ -162,7 +166,7 @@ load := (
   program := await with_embedded(loader, written, importer)
   with_builtins := key == BUILTINS_MODULE then program else [builtins_import(), program...]
   id := loader.loaded.length
-  module := LoadingModule(key, display_path, source, program: with_builtins)
+  module := LoadingModule(key, display_path, source, program: with_builtins, package: package?.root)
   loader.loaded.push module
   loader.by_key[key] = id
   for statement in with_builtins
@@ -354,10 +358,10 @@ finished_module := (loader: Loader, id: Int) ->
   imported: Map<Import, Int>
   for (statement, place) in loading.imported
     imported[statement] = index_of(place)
-  { index, key, display_path, source, program } := loading
+  { index, key, display_path, source, program, package } := loading
   symbol_name := display_path else "./#{base_name(loader.entry_path)}"
   cycle := [index_of(place) for place in loading.cycle]
-  Module(index, display_path, symbol_name, key, source, program, imported, cycle)
+  Module(index, display_path, symbol_name, key, source, program, imported, cycle, package)
 
 export is_standard_module := (module: Module) ->
   return is_standard_name(path) if path := module.display_path
