@@ -6,12 +6,13 @@
 
 ## Tools
 
-`build` and `run` compile and link with the compiler's own LLVM, which the releases for Linux and macOS hold in `lib/lerta` beside `bin/lerta`, and need on the host:
+`build` and `run` compile and link with the compiler's own LLVM, which the releases hold in `lib/lerta` beside `bin/lerta`, and need on the host:
 
 | Host | Needs |
 |---|---|
 | Linux | The C library's development files, and GCC's library: `libc6-dev` and `libgcc-<version>-dev` on Debian and Ubuntu |
 | macOS | Xcode's Command Line Tools (`xcode-select --install`) or Xcode, which have the SDK |
+| Windows | Nothing more: the release holds mingw-w64's libraries too |
 
 Otherwise, they have `clang` on the `PATH` compile and link: without the compiler's LLVM, for another target, with `LERTA_SANITIZE` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#sanitizers-and-fuzzing)), or with C, Objective-C or LLVM IR files to link (see [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm)). They then need what clang needs on the host:
 

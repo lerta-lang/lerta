@@ -1,6 +1,5 @@
 // The compiler's LLVM (shim/llvm.cpp), a library that the compiler loads only when it builds, so
-// that its other commands start without it: beside the executable on Windows, as a DLL is, and
-// elsewhere in ../lib/lerta from its directory.
+// that its other commands start without it, in ../lib/lerta from the executable's directory.
 #include <stdlib.h>
 #include <string.h>
 
@@ -8,7 +7,8 @@
 #include "uv.h"
 
 #if defined(_WIN32)
-#define SHIM_PATH "liblerta_llvm.dll"
+// With backslashes, as libuv loads it with LOAD_WITH_ALTERED_SEARCH_PATH, which takes no others.
+#define SHIM_PATH "..\\lib\\lerta\\liblerta_llvm.dll"
 #elif defined(__APPLE__)
 #define SHIM_PATH "../lib/lerta/liblerta_llvm.dylib"
 #else

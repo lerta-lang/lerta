@@ -37,7 +37,7 @@ Almost all of the code was written by AI coding agents, directed by the author. 
 
 ## Getting started
 
-The compiler builds programs with its own LLVM on Linux and macOS, which need the C library's development files or Xcode's Command Line Tools, and with clang and llvm-mingw on Windows: [Tools](docs/reference/compiler.md#tools) lists what to install first.
+The compiler builds programs with its own LLVM, which needs the C library's development files on Linux and Xcode's Command Line Tools on macOS: [Tools](docs/reference/compiler.md#tools) lists what to install first.
 
 On macOS or Linux, [Homebrew](https://brew.sh/) installs the compiler:
 
@@ -45,7 +45,7 @@ On macOS or Linux, [Homebrew](https://brew.sh/) installs the compiler:
 brew install lerta-lang/tap/lerta
 ```
 
-Or download the compiler for your system from [the releases](https://github.com/lerta-lang/lerta/releases). Its archive, `lerta-<version>-<target>.tar.gz`, named by [the target](docs/reference/compiler.md#--target-target), or `.zip` on Windows, holds `bin/lerta` (`bin/lerta.exe` on Windows), which carries the standard library and the runtime, and for Linux and macOS, the compiler's LLVM in `lib/lerta`. Extract it into a directory, keeping `bin` and `lib` side by side, and put its `bin` on your `PATH`, or a link to `bin/lerta` in a directory on it. The macOS one is not signed, so if a browser downloaded it, run `xattr -dr com.apple.quarantine` on the extracted directory before running it.
+Or download the compiler for your system from [the releases](https://github.com/lerta-lang/lerta/releases). Its archive, `lerta-<version>-<target>.tar.gz`, named by [the target](docs/reference/compiler.md#--target-target), or `.zip` on Windows, holds `bin/lerta` (`bin/lerta.exe` on Windows), which carries the standard library and the runtime, and the compiler's LLVM in `lib/lerta`. Extract it into a directory, keeping `bin` and `lib` side by side, and put its `bin` on your `PATH`, or a link to `bin/lerta` in a directory on it. The macOS one is not signed, so if a browser downloaded it, run `xattr -dr com.apple.quarantine` on the extracted directory before running it.
 
 Write a program, `hello.lerta`:
 

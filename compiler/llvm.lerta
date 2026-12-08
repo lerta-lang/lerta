@@ -2,7 +2,7 @@
 # compiler's own process, when it is installed beside the compiler with the runtime that it links
 # with (see runtime/llvm.c).
 import Buffer from 'std:io'
-import env, platform, run from 'std:process'
+import env, run from 'std:process'
 import BuildKind from './clang'
 import CompileError from './errors'
 import prebuilt_runtime, CachedRuntime from './runtime_cache'
@@ -19,9 +19,8 @@ extern lerta_llvm_link: (String[]) -> Bool
 export shim_runtime := (kind: BuildKind, linked_files: String[]) ->
   return nil unless (env['LERTA_SANITIZE'] else '').is_empty()
 
-  # A build with any target, a universal macOS build being for two, takes clang's runtime, and the
-  # shim has no linker for Windows yet.
-  return nil if kind.target or platform == 'windows'
+  # A build with any target, a universal macOS build being for two, takes clang's runtime.
+  return nil if kind.target
   return nil if linked_files.any(is_compiled_by_clang)
   dir := lerta_llvm_dir() else return nil
   await prebuilt_runtime(kind, dir, lerta_llvm_version()!)
@@ -46,11 +45,21 @@ attribute_value := (attributes: String, name: String) ->
   value
 
 # Has the shim link as clang does with `args`, whose paths are absolute, for `system`; whether it
-# succeeds, after printing its messages. For macOS, the driver is given the SDK, which Apple's clang
-# finds by itself.
+# succeeds, after printing its messages.
 export shim_link := (args: String[], system: String) ->
-  sdk_flags: String[] = system == 'macos' then ['-isysroot', await macos_sdk()] else []
-  lerta_llvm_link(sdk_flags + args)
+  lerta_llvm_link(await system_link_flags(system) + args)
+
+# What the driver is given for `system` that a clang there has by itself: for macOS, the SDK, which
+# Apple's clang finds; for Windows, the configuration of llvm-mingw's clang, its mingw-w64 libraries
+# and compiler-rt's builtins, which the shim's directory holds (see the Makefile).
+system_link_flags := (system: String): Promise<String[]> ->
+  dir := lerta_llvm_dir()!
+  case system
+    when 'macos' then ['-isysroot', await macos_sdk()]
+    when 'windows'
+      mingw := "#{dir}mingw"
+      ["--config=#{mingw}/clang.cfg", '--sysroot', mingw, '-resource-dir', "#{dir}clang"]
+    else []
 
 # The path of the macOS SDK of the Command Line Tools or of Xcode.
 macos_sdk := ->

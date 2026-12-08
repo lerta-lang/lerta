@@ -37,12 +37,26 @@
 #include "llvm/TargetParser/Triple.h"
 #include "llvm/Transforms/IPO/ThinLTOBitcodeWriter.h"
 
+#if defined(_WIN32)
+#define EXPORT extern "C" __declspec(dllexport)
+#else
 #define EXPORT extern "C" __attribute__((visibility("default")))
+#endif
 
 using namespace llvm;
 
+// The linker of the host, the only system that the shim links for: lld picks it by the name of its
+// first argument, as ld.lld with `-m i386pep` or the like for MinGW.
+#if defined(_WIN32)
+LLD_HAS_DRIVER(mingw)
+const lld::DriverDef LINKERS[] = {{lld::MinGW, &lld::mingw::link}};
+#elif defined(__APPLE__)
 LLD_HAS_DRIVER(macho)
+const lld::DriverDef LINKERS[] = {{lld::Darwin, &lld::macho::link}};
+#else
 LLD_HAS_DRIVER(elf)
+const lld::DriverDef LINKERS[] = {{lld::Gnu, &lld::elf::link}};
+#endif
 
 // The targets of the hosts, which the shim builds for, and the only ones in llvm-prebuilt's archives.
 #define INITIALIZE(target)                 \
@@ -163,9 +177,6 @@ std::string compile(const char *ir_path, const char *object_path, const Options 
   if (output.has_error()) return std::string(object_path) + ": " + output.error().message();
   return error;
 }
-
-// The linkers that lld runs, each for the name of its first argument.
-const lld::DriverDef LINKERS[] = {{lld::Darwin, &lld::macho::link}, {lld::Gnu, &lld::elf::link}};
 
 // The arguments, with the linker's name first, that clang's driver gives lld for a link of `args`,
 // or none if the driver fails, after it has written why. The arguments' strings live as long as the
