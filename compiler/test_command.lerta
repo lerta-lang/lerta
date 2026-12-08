@@ -2,7 +2,7 @@
 # it in an empty directory of its own, as many at once as the jobs say, and reports each file as it
 # ends; a file that fails runs again alone, as many times as the retries say.
 import all, timeout, TimeoutError from 'std:async'
-import Buffer, is_dir, list_tree, make_temp_dir, remove_tree from 'std:io'
+import Buffer, is_dir, list_tree, make_temp_dir, remove_tree, stderr from 'std:io'
 import env, executable, exit, run from 'std:process'
 import monotonic from 'std:time'
 import join from 'std:path'
@@ -134,7 +134,15 @@ test_case := (each: Case, request: TestRequest, tests: Tests) ->
   try
     await built_and_run(each, request, tests, dir)
   finally
+    await removed_or_told(dir)
+
+# A directory that cannot be removed, as when Windows holds the file of a program that has just
+# ended, is left in the system's temporary directory, and does not end the run.
+removed_or_told := (dir: String) ->
+  try
     await remove_tree(dir)
+  catch error: IOError
+    await stderr.write("lerta test: #{error.message}, which is left there\n")
 
 built_and_run := (each: Case, request: TestRequest, tests: Tests, dir: String) ->
   executable_path := join(dir, 'test')

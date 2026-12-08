@@ -1,9 +1,9 @@
 # lerta test: which files it finds, how it reports them, and its options, on the files of
 # test/cli/test_command/files and test/cli/test_command/other_files, which lie outside tests/, as
 # make test runs lerta test there.
-import real_path from 'std:io'
+import real_path, remove_tree from 'std:io'
 import Check from '../lib/report'
-import compare_text, expect_status, lines from '../lib/expect'
+import compare_text, expect_status, lines, reason_unless from '../lib/expect'
 import compiler, root_dir from '../lib/lerta'
 import host_platform, new_cli_dir, run_command from '../lib/cli'
 
@@ -70,6 +70,29 @@ cancel_check := ->
     expected := ['143', '', 'running:', '      hangs.test.lerta > a group > hangs']
     shown := ran.stdout_text().replace(/  \d+\.\ds\n/, "\n")
     expect_status(0, ran.status) + compare_text('stdout', lines(expected), shown)
+  )
+
+# A test file's directory that cannot be removed is told on stderr, and passes, after which the
+# check unlocks and removes it by the path told. Not for root, who removes it all the same.
+unremovable_check := ->
+  Check(name: 'lerta test tells of a directory that it cannot remove, and goes on', run: ->
+    return [] if host_platform == 'windows'
+    return [] if (await run_command('id', ['-u'], OTHER_FILES)).stdout_text() == "0\n"
+    ran := await run_command(compiler, ['test', 'leaves_locked.test.lerta'], OTHER_FILES)
+    notice := ran.stderr_text().without_prefix('lerta test: cannot remove: ')
+    told := notice?.without_suffix(", which is left there\n")
+    if dir := told
+      await run_command('chmod', ['-R', '700', dir], OTHER_FILES)
+      await remove_tree(dir)
+    [
+      expect_status(0, ran.status)...
+      reason_unless(told != nil, "no directory told on stderr: #{ran.stderr_text()}")...
+      compare_text(
+        'stdout'
+        lines(['ok    leaves_locked.test.lerta', '', '1 passed, 0 failed'])
+        steady(ran.stdout_text())
+      )...
+    ]
   )
 
 export checks: Check[] =
@@ -274,6 +297,7 @@ export checks: Check[] =
     OTHER_FILES
   )
   cancel_check()
+  unremovable_check()
   test_check(
     'takes an event that follows what a test wrote without a line end'
     ['no_line_end.test.lerta']

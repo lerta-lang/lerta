@@ -5,7 +5,7 @@ import Client, fetch, Request, serve from 'std:http'
 import Reader from 'std:io'
 import listen_tcp, Socket from 'std:net'
 import monotonic, sleep from 'std:time'
-import at_exit from 'std:process'
+import at_exit, platform from 'std:process'
 import assert_rejects, describe, test from 'std:test'
 
 # A server that answers a request at /ok whole; gives the head and half the body at /half, and at
@@ -22,11 +22,13 @@ deaf: Socket[]
 
 serve_raw := (socket: Socket) ->
   try
+    # A line that is no request, as of a body that the client has written past a timeout, ends the
+    # connection, not the test.
     while line := await socket.reader.read_line()
       while field := await socket.reader.read_line()
         break if field.is_empty()
-      (_, rest) := line.split_once(' ')!
-      (path, _) := rest.split_once(' ')!
+      (_, rest) := line.split_once(' ') else break
+      (path, _) := rest.split_once(' ') else break
       if path == '/continue'
         await socket.write("HTTP/1.1 100 Continue\r\n\r\n")
         await read_chunks(socket)
@@ -68,6 +70,10 @@ url := (path: String) -> "http://127.0.0.1:#{listener.port}#{path}"
 fails_in_time := (message: String, step: () -> Promise) ->
   start := monotonic()
   await assert_rejects(IOError(message), step())
+  assert_in_time start
+
+# Passes if what began at `start` has ended in about the timeout, as fails_in_time says.
+assert_in_time := (start: Float) ->
   elapsed := monotonic() - start
   assert elapsed >= 0.25
   assert elapsed < 5.0
@@ -115,14 +121,24 @@ describe 'a fetch', ->
       await fetch(url('/deaf'), method: 'POST', body: endless, timeout: 0.3)
     )
 
-  test 'does not send again on a new connection a request whose write times out on a kept one', ->
+  test 'does not send again on a new connection a request that times out on a kept one', ->
     deafened := Client()
     assert (await (await deafened.fetch(url('/ok-then-deaf'))).text())! == 'ok'
     before := connections
     large := 'x'.repeat(64 * 1024 * 1024)
-    await fails_in_time('a write timed out', ->
-      await deafened.fetch(url('/'), method: 'PUT', body: large, timeout: 0.3)
-    )
+
+    # Windows may take the whole body into the buffers of the connection, so that the response is
+    # what times out; neither is sent again.
+    start := monotonic()
+    failure :=
+      try
+        await deafened.fetch(url('/'), method: 'PUT', body: large, timeout: 0.3)
+        'none'
+      catch error: IOError
+        error.message
+    assert_in_time start
+    response_timed_out := platform == 'windows' and failure == 'a response timed out'
+    assert failure == 'a write timed out' or response_timed_out
     assert connections == before
     deafened.close()
 
