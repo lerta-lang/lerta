@@ -102,9 +102,13 @@ write_c_packages := (dir: String) ->
   await write_file("#{dir}/app/own.c", "#ifdef FACTOR\n#error FACTOR\n#endif\nint own;\n")
   await write_file("#{dir}/app/main.lerta", "import twice from 'glue'\n\nprint twice(20)\n")
 
-  # A host without a short name gets NAMED from the flags of every target.
+  # A host without a short name gets NAMED from the flags of every target, and its entry is keyed
+  # linux-i386, which is neither its target nor `other` below.
   named_flag := host_target_name then '' else ", '-DNAMED=1'"
-  named_entry := "  '#{host_target_name else 'linux-armhf'}': { c_flags: ['-DNAMED=1'] }"
+  named_entry := "  '#{host_target_name else 'linux-i386'}': { c_flags: ['-DNAMED=1'] }"
+
+  # A target that is not the host's: its file is not there.
+  other := host_target_name == 'linux-armhf' then 'windows-arm64' else 'linux-armhf'
   systems := [
     for system in ['linux', 'macos', 'windows']
       "  '#{system}': { dependencies: { 'offset': '../offset' } }"
@@ -115,8 +119,7 @@ write_c_packages := (dir: String) ->
     'targets:'
     systems...
     named_entry
-    # Of no target that the checks run on: its file is not there.
-    "  'windows-arm64': { linked_files: ['missing.c'] }"
+    "  '#{other}': { linked_files: ['missing.c'] }"
   ]
   await write_file("#{dir}/glue/package.llit", lines(manifest_lines))
   await write_file("#{dir}/glue/exports.lerta", "export extern glue_twice as twice: (Int) -> Int\n")
