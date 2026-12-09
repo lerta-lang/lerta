@@ -3,9 +3,8 @@
 # links with, which `make shim` builds: for the host in lib/lerta, beside bin/lerta, and for another
 # target that runs on the host, in build/shim/<target>, as a release holds it, beside bin/lerta,
 # the compiler for that target, which makes the runtime.
-import fetch from 'std:http'
 import
-  copy_file, create, is_dir, is_file, list_dir, list_tree, make_dir, read_text, Reader, real_path,
+  copy_file, create, is_dir, is_file, list_dir, list_tree, make_dir, read_text, real_path,
   remove_tree, rename, write_file
 from 'std:io'
 import dir_name from 'std:path'
@@ -103,7 +102,11 @@ download_llvm := (shim: Shim) ->
   await remove_tree(work) if is_dir(work)
   make_dir work
   archive := "#{work}/#{name}.tar.xz"
-  await download(url, archive)
+
+  # With curl rather than std:http, so that the build tool, which the Makefile builds from the
+  # seed, needs no Mbed TLS. -f fails on an HTTP error, which a release asset that is not there
+  # gives.
+  await step('curl', '-fSL', '-o', archive, url)
   await check_sum(archive, name)
 
   # On Windows, Git's tar makes a symbolic link, as ld.lld.exe, by copying its target, which fails
@@ -116,19 +119,6 @@ download_llvm := (shim: Shim) ->
   await remove_tree(shim.llvm_dir) if is_dir(shim.llvm_dir)
   rename "#{work}/#{name}", shim.llvm_dir
   await remove_tree(work)
-
-# Writes what the URL gives into `path` as it comes, as an archive is too large to hold.
-download := (url: String, path: String) ->
-  print "fetch #{url}"
-  response := await fetch(url)
-  throw BuildError("#{url} gave #{response.status}") if response.status != 200
-  file := create(path)
-
-  # A client's response has its body as a Reader; a Body may be whole only as a server gives it.
-  body := response.body
-  throw BuildError("#{url} gave a body that is not read as it comes") unless body is Reader
-  await file.write(chunk) while chunk := await body.read(1 << 20)
-  await file.end()
 
 # Checks the archive against its line of the checksums, with the system's tool, until std has
 # SHA-256 (see std:crypto in docs/roadmap/programs.md).

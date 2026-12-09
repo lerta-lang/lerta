@@ -22,7 +22,6 @@ MINILERTA := "build/minilerta#{HOST_EXE}"
 HOST_LLVM_SED := 'build/host_llvm.sed'
 
 LIBUV_BUILT := 'build/libuv/built'
-MBEDTLS_BUILT := 'build/mbedtls/built'
 STAGE1 := "build/stage1#{HOST_EXE}"
 export HOST_COMPILER := "bin/lerta#{HOST_EXE}"
 export HARNESS_PROGRAM := "bin/test#{HOST_EXE}"
@@ -38,14 +37,11 @@ minilerta_ir := (source: String, output: String) ->
 # clang compiles the IR far faster without optimization than the program loses running
 # unoptimized, and each such program runs little.
 link_debug := (ir: String, output: String) ->
-  { host_build, mbedtls, runtime_c } := await inputs()
+  { host_build, runtime_c } := await inputs()
 
-  # The objects that the Makefile compiles into build/libuv and build/mbedtls, which it empties
-  # first, so that they hold those of the descriptions alone.
-  objects_in := (dir: String) ->
-    ["#{dir}/#{name}" for name in list_dir(dir) when name.ends_with('.o')].sorted()
-
-  mbedtls_includes := ["-Ithird_party/mbedtls/#{dir}" for dir in mbedtls.public_includes]
+  # The Makefile empties build/libuv first, so that it holds the objects of the description alone.
+  libuv_objects :=
+    ["build/libuv/#{name}" for name in list_dir('build/libuv') when name.ends_with('.o')]
   libraries := ["-l#{library}" for library in ['m', host_build.libraries...]]
   await step(
     'clang'
@@ -54,10 +50,8 @@ link_debug := (ir: String, output: String) ->
     '-D'
     'LERTA_DEBUG'
     '-Ithird_party/libuv/include'
-    mbedtls_includes...
     runtime_c...
-    objects_in('build/libuv')...
-    objects_in('build/mbedtls')...
+    libuv_objects.sorted()...
     libraries...
     '-o'
     output
@@ -69,7 +63,7 @@ minilerta_program := (source: String, ir: String, output: String, sources: Strin
   { embedded, runtime } := await inputs()
   if is_stale(ir, [MINILERTA, HOST_LLVM_SED, sources..., embedded...])
     await minilerta_ir(source, ir)
-  await link_debug(ir, output) if is_stale(output, [ir, runtime..., LIBUV_BUILT, MBEDTLS_BUILT])
+  await link_debug(ir, output) if is_stale(output, [ir, runtime..., LIBUV_BUILT])
 
 # The module is written afresh each time and compared, as its files' times cannot tell one removed
 # or renamed; one the same as before is left as it is, so that what is built from it is not built

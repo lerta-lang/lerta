@@ -13,18 +13,13 @@ HOST_EXE := $(if $(HOST_WINDOWS),.exe)
 # What the host builds the runtime with (see compiler/platform_description.lerta).
 DESCRIPTION := runtime/$(HOST_SYSTEM).mk
 include $(DESCRIPTION)
-include runtime/mbedtls.mk
 
-# Of libuv and of Mbed TLS, the description and the sources that it lists, and of Mbed TLS, its
-# configuration, which is Lerta's own (see runtime/mbedtls.mk); not their other headers, which an
-# update of a library changes with its sources (see make clean in CONTRIBUTING.md). And the flags
-# that find the headers of Mbed TLS that the runtime includes.
+# Of libuv, the description and the sources that it lists; not its headers, which an update of
+# libuv changes with its sources (see make clean in CONTRIBUTING.md).
 LIBUV := $(DESCRIPTION) $(addprefix third_party/libuv/,$(LIBUV_SOURCES))
-MBEDTLS_CONFIG := include/mbedtls/mbedtls_config.h tf-psa-crypto/include/psa/crypto_config.h
-MBEDTLS := runtime/mbedtls.mk $(addprefix third_party/mbedtls/,$(MBEDTLS_SOURCES) $(MBEDTLS_CONFIG))
-MBEDTLS_INCLUDE_FLAGS := $(addprefix -Ithird_party/mbedtls/,$(MBEDTLS_PUBLIC_INCLUDES))
-# The host's: of platform_*.c, only those of its description.
-RUNTIME_C := $(filter-out runtime/platform_%.c,$(wildcard runtime/*.c)) \
+# The host's: of platform_*.c, only those of its description. Not tls.c, as tools/build/inputs.lerta
+# says for its runtime_c.
+RUNTIME_C := $(filter-out runtime/platform_%.c runtime/tls.c,$(wildcard runtime/*.c)) \
   $(addprefix runtime/,$(PLATFORM_SOURCES))
 RUNTIME := $(wildcard runtime/*.c runtime/*.h runtime/*.mk)
 # What tools/build.lerta is built from: itself, the compiler's modules and the site's, some of
@@ -83,10 +78,10 @@ build/seed.ll: seed/minilerta.ll build/host_llvm.sed
 # clang compiles the IR far faster without optimization than the program loses running unoptimized,
 # and each such program runs little.
 link_debug = clang -Wno-override-module $(1) -D LERTA_DEBUG -Ithird_party/libuv/include \
-  $(MBEDTLS_INCLUDE_FLAGS) $(RUNTIME_C) build/libuv/*.o build/mbedtls/*.o \
+  $(RUNTIME_C) build/libuv/*.o \
   $(addprefix -l,m $(LIBRARIES)) -o $(2)
 
-build/minilerta$(HOST_EXE): build/seed.ll $(RUNTIME) build/libuv/built build/mbedtls/built
+build/minilerta$(HOST_EXE): build/seed.ll $(RUNTIME) build/libuv/built
 	$(call link_debug,build/seed.ll,$@)
 
 build/libuv/built: $(LIBUV)
@@ -95,20 +90,12 @@ build/libuv/built: $(LIBUV)
 	  -I../../third_party/libuv/src -w $(addprefix ../../third_party/libuv/,$(LIBUV_SOURCES))
 	touch $@
 
-# No two of its sources share a name, so their objects can share a directory.
-build/mbedtls/built: $(MBEDTLS)
-	@rm -rf build/mbedtls && mkdir -p build/mbedtls
-	cd build/mbedtls && clang -c -w \
-	  $(addprefix -I../../third_party/mbedtls/,$(MBEDTLS_PUBLIC_INCLUDES) $(MBEDTLS_PRIVATE_INCLUDES)) \
-	  $(addprefix ../../third_party/mbedtls/,$(MBEDTLS_SOURCES))
-	touch $@
-
 build/build.ll: build/minilerta$(HOST_EXE) build/host_llvm.sed $(BUILD_TOOL_SOURCES)
 	build/minilerta tools/build.lerta > $@.unfixed || { rm -f $@.unfixed; exit 1; }
 	sed -f build/host_llvm.sed $@.unfixed > $@
 	rm $@.unfixed
 
-build/build$(HOST_EXE): build/build.ll $(RUNTIME) build/libuv/built build/mbedtls/built
+build/build$(HOST_EXE): build/build.ll $(RUNTIME) build/libuv/built
 	$(call link_debug,$<,$@)
 
 clean:

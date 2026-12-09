@@ -5,8 +5,8 @@ import CompileError from '../../compiler/errors'
 import NOTICES from '../../compiler/license'
 import VERSION_PATH from '../../compiler/version'
 import
-  described_build, described_mbedtls, description_path, MBEDTLS_DESCRIPTION_PATH, MbedTLSBuild,
-  PlatformBuild, runtime_c_names, SYSTEMS
+  described_build, described_mbedtls, description_path, MBEDTLS_DESCRIPTION_PATH, PlatformBuild,
+  runtime_c_names, SYSTEMS
 from '../../compiler/platform_description'
 import files_under, sorted_once from './files'
 import BuildError from './steps'
@@ -18,13 +18,12 @@ export EMBEDDED_MODULE := 'build/embedded.lerta'
 
 # The files that the build reads, found in the repository, which it runs from:
 struct Inputs
-  # what the host builds the runtime with, and Mbed TLS with (see
-  # compiler/platform_description.lerta);
+  # what the host builds the runtime with (see compiler/platform_description.lerta);
   host_build: PlatformBuild
-  mbedtls: MbedTLSBuild
 
   # the runtime's files, the descriptions among them, and the C files that the host compiles of
-  # them;
+  # them for the programs that minilerta builds: not tls.c, as none of them uses TLS, and the
+  # Makefile builds no Mbed TLS for them;
   runtime: String[]
   runtime_c: String[]
 
@@ -54,7 +53,8 @@ find_inputs := ->
   host_build := builds.find((build) -> build.system == platform.to_string())!
   runtime := files_in('runtime', ['.c', '.h', '.mk'])
   runtime_names := [path.without_prefix('runtime/')! for path in runtime]
-  runtime_c := ["runtime/#{name}" for name in runtime_c_names(runtime_names, host_build)]
+  runtime_c :=
+    ["runtime/#{name}" for name in runtime_c_names(runtime_names, host_build) when name != 'tls.c']
   libuv_sources: String[]
   for build in builds
     libuv_sources.append ["third_party/libuv/#{source}" for source in build.libuv_sources]
@@ -67,7 +67,6 @@ find_inputs := ->
   mbedtls_files := files_under('third_party/mbedtls', ['.h']) + mbedtls_sources
   Inputs(
     host_build
-    mbedtls
     runtime
     runtime_c
     embedded: sorted_once(files_under('std', ['.lerta', '.bin']) + runtime + libuv + mbedtls_files)
