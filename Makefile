@@ -29,8 +29,10 @@ RUNTIME_C := $(filter-out runtime/platform_%.c,$(wildcard runtime/*.c)) \
 RUNTIME := $(wildcard runtime/*.c runtime/*.h runtime/*.mk)
 # What tools/build.lerta is built from: itself, the compiler's modules and the site's, some of
 # which it imports, and std, which minilerta reads. Not the version and the license notices, which
-# two of those modules embed: the tool uses only their paths.
-BUILD_TOOL_SOURCES := tools/build.lerta $(shell find tools/build compiler std site -name '*.lerta')
+# two of those modules embed: the tool uses only their paths. The pattern is in double quotes, as
+# make on Windows runs a command with no characters special to the shell without the shell, and
+# its own splitting keeps single quotes as part of the pattern.
+BUILD_TOOL_SOURCES := tools/build.lerta $(shell find tools/build compiler std site -name "*.lerta")
 
 # The goals, which tools/build.lerta builds once the Makefile has built it from the seed: see
 # CONTRIBUTING.md. Each runs it, as it finds what to make again itself.
