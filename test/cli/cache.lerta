@@ -1,6 +1,6 @@
 # Runtime caches are isolated, complete, reused, and selected from the documented environment.
 import LTO_CACHE, lto_link_flags from '../../compiler/clang'
-import join from 'std:path'
+import join, normalize from 'std:path'
 import rule_dependencies from '../../compiler/linked_cache'
 import texts_hash from '../../compiler/runtime_cache'
 import Check, posix_check from '../lib/report'
@@ -662,7 +662,7 @@ linked_c_check := (flags: String[], kind: String) ->
         b"#include <stdint.h>\n#include \"value.h\"\nint64_t glue_value(void) { return VALUE; }\n"
       await write_file("#{dir}/glue.c", glue)
       await write_file("#{dir}/main.lerta", b"extern glue_value: () -> Int\nprint glue_value()\n")
-      source := real_path("#{dir}/glue.c")
+      source := normalize(real_path("#{dir}/glue.c"))
       args := ['run', flags..., 'main.lerta', 'glue.c']
       first := await run_command(clang_compiler, args, dir)
       succeed 'the first run', first
@@ -694,7 +694,7 @@ broken_linked_c_check := ->
     await write_file("#{dir}/glue.c", b"int glue_value(void) { return }\n")
     await write_file("#{dir}/main.lerta", b"extern glue_value: () -> Int\nprint glue_value()\n")
     ran := await run_command(clang_compiler, ['run', 'main.lerta', 'glue.c'], dir)
-    kept := await linked_objects(real_path("#{dir}/glue.c"))
+    kept := await linked_objects(normalize(real_path("#{dir}/glue.c")))
     [
       reason_unless(ran.status == 1, "expected exit status 1, got #{ran.status}")...
       reason_unless(kept.is_empty(), "the failed build kept: #{kept}")...
