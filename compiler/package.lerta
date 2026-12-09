@@ -1,10 +1,14 @@
 # Packages (see docs/reference/modules.md#packages): a directory with a manifest is the root of the
 # package of the modules under it, down to the roots of other packages. The manifest names the
-# packages that those modules import from, each by an alias.
+# packages that those modules import from, each by an alias, and the C files and flags that a
+# program of those modules is built with.
 import is_file, real_path from 'std:io'
+import is_target_name from './clang'
+import is_linked_file from './linked_cache'
 import decode_llit, LlitError from './llit'
 import CompileError from './errors'
-import dir_name, join, normalize, relative from 'std:path'
+import dir_name, is_absolute, join, normalize, relative from 'std:path'
+import SYSTEMS, target_name, target_system from './platform_description'
 import is_file_module, module_location, read_source from './source'
 
 export MANIFEST_NAME := 'package.llit'
@@ -16,13 +20,30 @@ struct Manifest
   # The packages by their aliases: each a path from the root, which starts with `./` or `../`.
   dependencies := Map<String, String>()
 
+  # What `build` is given after the source, paths from the root, and by `--linker-flag`.
+  linked_files: String[] = []
+  linker_flags: String[] = []
+
+  # The flags with which clang compiles the package's own C and Objective-C files; an `-I<path>`'s
+  # path is from the root.
+  c_flags: String[] = []
+
+  # More of the fields above, but `targets`, by the system or the target name that they are for.
+  targets := Map<String, Manifest>()
+
 export class Package
   args
     # The real path of its directory.
     root: String
 
-    # The roots of the packages that its manifest names, by their aliases.
+    # The roots of the packages that its manifest names for the target, by their aliases.
     dependencies: Map<String, String>
+
+    # The fields of its manifest for the target, `linked_files` as absolute paths and the paths of
+    # `c_flags` as their own.
+    linked_files: String[]
+    linker_flags: String[]
+    c_flags: String[]
 
 export class Packages
   args
@@ -30,12 +51,21 @@ export class Packages
     # as they name the modules (see module_location).
     entry_path: String
     cwd: String
+
+    # The target that the manifests are read for, as a triple or UNIVERSAL_TARGET, or the host's if
+    # nil.
+    target: String?
   private
     # The root of the package of each directory looked up, by its real path; empty for one in no
     # package.
     roots := Map<String, String>()
 
     by_root := Map<String, Package>()
+
+    # The target's short name (see target_name), found once a manifest names one, as the host's runs
+    # clang, which a command that builds nothing need not.
+    var named = false
+    var name: String?
 
 # An import that names no module of a package, with the message of its error.
 export struct PackageError: Error
@@ -73,7 +103,7 @@ root_of := (packages: Packages, dir: String): String? ->
   root
 
 # The package of the root, its manifest read once. A manifest that is not one, or that names what is
-# no package, is an error of the manifest, wherever its package is imported from. An error of a
+# no package, is an error of the manifest, wherever its package is reached from. An error of a
 # dependency names the manifest alone, without a line: decode_llit gives the values, not where they
 # are written.
 package_at := (packages: Packages, root: String) ->
@@ -86,13 +116,82 @@ package_at := (packages: Packages, root: String) ->
       decode_llit<Manifest>(await read_source(path), path)
     catch error: LlitError
       throw CompileError(error.message)
+  check := (fault: String?) -> throw CompileError("#{path}: #{found}") if found := fault
+  check part_fault(manifest)
+  parts := [manifest]
+  for (key, part) in manifest.targets
+    check target_fault(key, part)
+    check part_fault(part)
+    parts.push part if await matches_target(packages, key)
   dependencies: Map<String, String>
-  for (alias, named) in manifest.dependencies
-    throw CompileError("#{path}: #{fault}") if fault := dependency_fault(root, alias, named)
-    dependencies[alias] = canonical(join(root, named))
-  package := Package(root, dependencies)
+  for part in parts
+    for (alias, named) in part.dependencies
+      check alias in dependencies then "'#{alias}' is named again under targets"
+      check dependency_fault(root, alias, named)
+      dependencies[alias] = canonical(join(root, named))
+    for file in part.linked_files
+      check not is_file(join(root, file)) then "'#{file}' is not a file"
+  linked_files := [
+    for part in parts
+      for file in part.linked_files
+        join(root, file)
+  ]
+  linker_flags := [
+    for part in parts
+      for flag in part.linker_flags
+        flag
+  ]
+  c_flags := [
+    for part in parts
+      for flag in part.c_flags
+        rooted_flag(root, flag)
+  ]
+  package := Package(root, dependencies, linked_files, linker_flags, c_flags)
   packages.by_root[root] = package
   package
+
+# What is wrong with an entry of the manifest's `targets`, or nil.
+target_fault := (key: String, part: Manifest) ->
+  return "'#{key}' in targets is neither a system nor a target" unless is_target(key)
+  return "targets under targets '#{key}'" unless part.targets.is_empty()
+  nil
+
+is_target := (key: String) -> key in SYSTEMS or is_target_name(key)
+
+# Whether the entry of `targets` of the key is for the target of the packages.
+matches_target := (packages: Packages, key: String) ->
+  return target_system(packages.target) == key if key in SYSTEMS
+  unless packages.named
+    packages.name = await target_name(packages.target)
+    packages.named = true
+  key == packages.name
+
+# What is wrong with the manifest or an entry of its `targets` for every target, or nil: a linked
+# file of a kind that clang does not link, or an `-I` apart from its path, which is not rooted.
+part_fault := (part: Manifest) ->
+  if file := part.linked_files.find((file) -> not is_linked_file(file))
+    return "'#{file}' is not a file that clang links"
+  '-I' in part.c_flags then "'-I' is apart from its path"
+
+# The flag with the path of an `-I` from the root.
+rooted_flag := (root: String, flag: String) ->
+  dir := flag.without_prefix('-I') else return flag
+  is_absolute(dir) then flag else "-I#{join(root, dir)}"
+
+# The packages whose C files and flags a program is linked with, of the roots of its modules'
+# packages: those and the packages that they depend on, directly or through others, each once.
+export linked_packages := (packages: Packages, roots: String[]) ->
+  reached: Map<String, Package>
+  for root in roots
+    await reach(packages, root, reached)
+  [package for (_, package) in reached]
+
+reach := (packages: Packages, root: String, reached: Map<String, Package>): Promise ->
+  return if root in reached
+  package := await package_at(packages, root)
+  reached[root] = package
+  for (_, dependency) in package.dependencies
+    await reach(packages, dependency, reached)
 
 # What is wrong with a dependency of the manifest of the root, or nil.
 dependency_fault := (root: String, alias: String, named: String) ->

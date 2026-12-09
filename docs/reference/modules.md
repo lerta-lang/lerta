@@ -108,13 +108,22 @@ export unit := 1
 dependencies:
   'geometry': '../geometry'
   'text': './vendor/text'
+linked_files: ['native/glue.c']
+c_flags: ['-Inative/include', '-DGLUE_THREADS=0']
+targets:
+  'macos':
+    linked_files: ['native/audio.m']
+    linker_flags: ['-framework,AVFoundation']
 ```
 
 - **A package** is a directory that holds a manifest, `package.llit`, with the modules under it, but for a directory under it that holds a manifest of its own, which is another package. A module under no manifest is in no package.
 - **The manifest** is a text of [llit](../internals/llit.md): its fields, written as those of a [bracketless block](syntax.md#bracketless-blocks), with literals as their values. An empty one only makes its directory a package.
   - `dependencies` maps an alias to a package: the path of its directory from the manifest's, starting with `./` or `../`.
   - An alias is written as a name is: of lower-case letters, digits and `_`, with no digit first.
-  - A manifest is read when a module of its package is loaded. A field that it does not have, and a dependency that is no package, are errors then, whether or not a module imports from it.
+  - `linked_files` and `linker_flags` are what [`build`](compiler.md#linked-files) takes after the source and by [`--linker-flag`](compiler.md#--linker-flag-flag), the files' paths from the manifest's directory. A build links them, a file that two packages give once, with every program that has a module in the package, or in a package that depends on it, directly or through others, whether or not a module imports from it: a package that only carries C files has no `exports`.
+  - `c_flags` are flags with which clang compiles the package's own `.c` and `.m` files, not those of other packages, as `-D` and `-I`; the path of `-I<path>`, written as one flag, is from the manifest's directory.
+  - `targets` maps the name of a system, `'linux'`, `'macos'` or `'windows'`, or of a [target](compiler.md#--target-target), as `'linux-amd64'`, to more of the fields above but `targets`, which add to the others for a build for it, those of both where both match. Without `--target`, they are matched against the host's, as they are by the commands that build nothing. A `macos-universal` build matches only `'macos'`.
+  - A manifest is read when a module of its package is loaded, or when a build links the files of its package. A field that it does not have, and a dependency that is no package, are errors then, whether or not a module imports from it.
 - **An alias** stands for `exports` in its package's directory:
 
   | Name | Module |
@@ -147,6 +156,14 @@ dependencies:
 | `package.llit: 'lib/text' does not start with ./ or ../, and packages are not fetched yet` | A dependency that is no such path. |
 | `package.llit: './text' is not a package: it has no package.llit` | A dependency's directory holds no manifest. |
 | `package.llit: './' is the package itself` | A dependency on the manifest's own package, whose modules import each other by relative paths. |
+| `package.llit: 'text' is named again under targets` | An alias of `targets` that the manifest, or another entry that matches the target, names too. |
+| `package.llit: 'linux-sparc' in targets is neither a system nor a target` | A key of `targets`. |
+| `package.llit: targets under targets 'linux'` | An entry of `targets` with `targets` of its own. |
+| `package.llit: 'native/glue.c' is not a file` | A linked file that is not there, for a target that the entry of `targets` matches. |
+| `package.llit: 'notes.txt' is not a file that clang links` | A linked file of none of the [kinds](compiler.md#linked-files). |
+| `package.llit: '-I' is apart from its path` | A flag `-I` followed by its path as another flag of `c_flags`. |
+
+- A build that fails to compile or to link while it links the files or flags of packages ends with a note that names them, as a header or a library that is missing tells that the machine lacks what a package needs.
 
 - An error of the manifest's text, as a field that it does not have, is reported as [llit](../internals/llit.md) reports it, with its line and column.
 

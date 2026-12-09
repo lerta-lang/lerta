@@ -2,9 +2,9 @@
 # entry modules given in a way that the run tests, each built from a file of its own directory, do
 # not give them.
 import Check, posix_check from '../lib/report'
-import compare_output, expect_status from '../lib/expect'
+import compare_output, expect_status, lines, reason_unless from '../lib/expect'
 import compiler, root_dir from '../lib/lerta'
-import CliRun, new_cli_dir, run_command from '../lib/cli'
+import CliRun, host_target_name, new_cli_dir, run_command from '../lib/cli'
 import make_dir, make_link, write_file from 'std:io'
 
 # A package in `dir`/app that names another, in its directory `words`, whose export
@@ -90,6 +90,98 @@ stdin_entry := ->
   source := b"import WORD from 'words'\n\nprint WORD\n"
   prints_word(await run_command(compiler, ['run', '-'], "#{dir}/app", source))
 
+# A package `glue` in `dir` whose manifest links a C file, compiled with its flags, and, for every
+# system, depends on `offset`, which has no exports and links the C file that glue's calls. The
+# program, in `dir`/app, links a C file of its own, which none of glue's flags reaches.
+write_c_packages := (dir: String) ->
+  make_dir "#{dir}/app"
+  make_dir "#{dir}/glue"
+  make_dir "#{dir}/glue/include"
+  make_dir "#{dir}/offset"
+  await write_file("#{dir}/app/package.llit", "dependencies:\n  'glue': '../glue'\n")
+  await write_file("#{dir}/app/own.c", "#ifdef FACTOR\n#error FACTOR\n#endif\nint own;\n")
+  await write_file("#{dir}/app/main.lerta", "import twice from 'glue'\n\nprint twice(20)\n")
+
+  # A host without a short name gets NAMED from the flags of every target.
+  named_flag := host_target_name then '' else ", '-DNAMED=1'"
+  named_entry := "  '#{host_target_name else 'linux-armhf'}': { c_flags: ['-DNAMED=1'] }"
+  systems := [
+    for system in ['linux', 'macos', 'windows']
+      "  '#{system}': { dependencies: { 'offset': '../offset' } }"
+  ]
+  manifest_lines := [
+    "linked_files: ['glue.c']"
+    "c_flags: ['-Iinclude', '-DFACTOR=2'#{named_flag}]"
+    'targets:'
+    systems...
+    named_entry
+    # Of no target that the checks run on: its file is not there.
+    "  'windows-arm64': { linked_files: ['missing.c'] }"
+  ]
+  await write_file("#{dir}/glue/package.llit", lines(manifest_lines))
+  await write_file("#{dir}/glue/exports.lerta", "export extern glue_twice as twice: (Int) -> Int\n")
+  glue_lines :=
+    '#include <stdint.h>'
+    '#include "glue.h"'
+    'int64_t glue_offset(void);'
+    'int64_t glue_twice(int64_t n) { return n * FACTOR + NAMED + glue_offset(); }'
+  await write_file("#{dir}/glue/glue.c", lines(glue_lines))
+  await write_file("#{dir}/glue/include/glue.h", "#include <stdint.h>\n")
+  await write_file("#{dir}/offset/package.llit", "linked_files: ['offset.c']\n")
+  await write_file(
+    "#{dir}/offset/offset.c"
+    "#include <stdint.h>\nint64_t glue_offset(void) { return 1; }\n"
+  )
+
+# A program links the C files of the packages that it imports from and of those that they depend
+# on for its target, each compiled with its own package's flags, and once a file that the command
+# line gives too.
+c_files := ->
+  dir := new_cli_dir('package-c-files')
+  await write_c_packages(dir)
+  ran := await run_command(compiler, ['run', 'app/main.lerta', 'app/own.c', 'offset/offset.c'], dir)
+  [
+    expect_status(0, ran.status)...
+    compare_output('stdout', b"42\n", ran.stdout)...
+    compare_output('stderr', b'', ran.stderr)...
+  ]
+
+# A failed compile of a package's C file is followed by a note that names the packages that the
+# build links C files of.
+failed_c_file := ->
+  dir := new_cli_dir('package-failed-c-file')
+  await write_c_packages(dir)
+  await write_file("#{dir}/offset/offset.c", "#error broken\n")
+  ran := await run_command(compiler, ['run', 'app/main.lerta'], dir)
+  note := "note: the build links C files or flags of the packages glue, offset\n"
+  [
+    expect_status(1, ran.status)...
+    reason_unless('broken' in ran.stderr_text(), 'clang does not tell the error')...
+    reason_unless(ran.stderr_text().ends_with(note), "stderr does not end with: #{note}")...
+  ]
+
+# A linker flag of a package's manifest reaches the link: one that the linker refuses fails it, and
+# the note names the package.
+refused_linker_flag := ->
+  dir := new_cli_dir('package-refused-linker-flag')
+  await write_c_packages(dir)
+  manifest := "linked_files: ['offset.c']\nlinker_flags: ['--no-such-flag-of-lerta']\n"
+  await write_file("#{dir}/offset/package.llit", manifest)
+  ran := await run_command(compiler, ['run', 'app/main.lerta'], dir)
+  note := "note: the build links C files or flags of the packages glue, offset\n"
+  [
+    expect_status(1, ran.status)...
+    reason_unless(ran.stderr_text().ends_with(note), "stderr does not end with: #{note}")...
+  ]
+
+# A build reads the manifest of a package that its own depends on, though no module imports from
+# it, as it may link C files.
+unimported_dependency := ->
+  dir := "#{MANIFESTS}/unsound_unimported"
+  ran := await run_command(compiler, ['run', 'main.lerta'], dir)
+  refused := "../../unsound/package.llit: #{NOT_A_PACKAGE}\n"
+  [expect_status(1, ran.status)..., compare_output('stderr', refused.binary, ran.stderr)...]
+
 # The directories of the manifests that are refused, each with a main.lerta.
 MANIFESTS := "#{root_dir}/tests/package/lib/manifests"
 
@@ -114,6 +206,12 @@ REFUSED :=
   # The manifest of a package that the entry module imports from.
   'unsound_dependency': "../../unsound/package.llit: #{NOT_A_PACKAGE}"
   'not_utf8': "'package.llit' is not valid UTF-8"
+  'unknown_target': "package.llit: 'linux-sparc' in targets is neither a system nor a target"
+  'nested_targets': "package.llit: targets under targets 'linux'"
+  'named_again': "package.llit: 'geometry' is named again under targets"
+  'missing_linked_file': "package.llit: 'missing.c' is not a file"
+  'not_linked_file': "package.llit: 'notes.txt' is not a file that clang links"
+  'split_include': "package.llit: '-I' is apart from its path"
 
 manifest_check := (dir: String, message: String) ->
   Check(name: "lerta verify refuses the manifest of #{dir}", run: ->
@@ -148,6 +246,12 @@ entry_checks: Check[] =
   { name: 'lerta run reads the manifest again at each build', run: -> await changed_manifest() }
   { name: 'lerta run - names a refused manifest from the current directory', run: ->
     await refused_from_stdin()
+  }
+  { name: 'lerta run links the C files of packages with their flags', run: -> await c_files() }
+  { name: 'lerta run names the packages of a failed C file', run: -> await failed_c_file() }
+  { name: 'lerta run links the linker flags of packages', run: -> await refused_linker_flag() }
+  { name: 'lerta run reads the manifest of a package that nothing imports from', run: ->
+    await unimported_dependency()
   }
 
 manifest_checks := [

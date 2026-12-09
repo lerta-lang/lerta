@@ -12,7 +12,8 @@ import cached_objects from './linked_cache'
 import shim_compile, shim_link, shim_runtime from './llvm'
 import check_program, write_ir from './compile'
 import CompileError from './errors'
-import base_name, is_absolute, join from 'std:path'
+import linked_packages, Package, Packages from './package'
+import base_name, is_absolute, join, relative from 'std:path'
 import is_standard_name, SOURCE_EXTENSION, STDIN_NAME from './source'
 import target_system from './platform_description'
 import
@@ -29,6 +30,13 @@ export struct BuildRequest
   linker_flags: String[]
   output: String?
   kind: BuildKind
+
+  # The flags with which clang compiles those of `linked_files` that a package gives, besides those
+  # of every file, by the file (see with_packages).
+  c_flags := Map<String, String[]>()
+
+  # The packages whose files or flags the build links, as paths, which a failed build names.
+  packages: String[] = []
 
   # `--werror`: a warning stops the build, as an error does.
   warnings_as_errors: Bool
@@ -57,8 +65,10 @@ export build_and_run := (request: BuildRequest, args: String[]) -> build_then(re
 # which holds the IR and, without an output, the executable, is still there. Exits with 0 or the
 # code that the executable exits with. clang's messages go to stderr as clang writes them, and its
 # failure exits with code 1.
-build_then := (request: BuildRequest, run_args: String[]?) ->
-  program := await check_program(request.source, request.warnings_as_errors)
+build_then := (given: BuildRequest, run_args: String[]?) ->
+  packages := Packages(entry_path: given.source, cwd: real_path('.'), target: given.kind.target)
+  program := await check_program(given.source, given.warnings_as_errors, packages)
+  request := await with_packages(given, program, packages)
   reject_input_as_output request, program
   reject_objective_c_off_macos request
   dir := make_temp_dir()
@@ -72,6 +82,41 @@ build_then := (request: BuildRequest, run_args: String[]?) ->
   # take.
   in_range := code in 0..=255
   exit in_range then code else 255
+
+# The request with the files and flags of the packages that the program is linked with (see
+# linked_packages), whose manifests `packages` read, after its own. A file that two packages give is
+# linked once, with the flags of the first, and one that the command line gives too as it gives it.
+with_packages := (request: BuildRequest, program: ProgramWide, packages: Packages) ->
+  roots := [module.package for module in program.modules when module.package != nil]
+  return request if roots.is_empty()
+  cwd := real_path('.')
+  linked := await linked_packages(packages, roots)
+  given := [real_path(file) for file in request.linked_files when is_file(file)]
+  c_flags: Map<String, String[]>
+  for package in linked
+    for file in package.linked_files
+      is_new := file not in c_flags and real_path(file) not in given
+      c_flags[file] = package.c_flags if is_new
+  links := (package: Package) ->
+    not package.linked_files.is_empty() or not package.linker_flags.is_empty()
+  linking := [
+    for package in linked when links(package)
+      relative(cwd, package.root, cwd)
+  ]
+  files := [file for (file, _) in c_flags]
+  flags := [
+    for package in linked
+      for flag in package.linker_flags
+        flag
+  ]
+  packaged: BuildRequest = {
+    request...
+    linked_files: request.linked_files + files
+    linker_flags: request.linker_flags + flags
+    c_flags
+    packages: linking
+  }
+  packaged
 
 # The output would replace a file that the build reads, which another path may name: a module,
 # whose key is its real path, or a linked file.
@@ -97,7 +142,11 @@ build_in_dir := (request: BuildRequest, program: ProgramWide, dir: String, run_a
     executable = await build_universal(request, program, dir)
   else
     executable = await link_executable(request, program, dir, '')
-  return 1 unless executable
+  unless executable
+    unless request.packages.is_empty()
+      print_error
+        "note: the build links C files or flags of the packages #{request.packages.join(', ')}"
+    return 1
 
   # On macOS, the debug information stays in the object files, which are removed, so dsymutil
   # copies it beside the executable first; it reads their paths from the executable, as the link
@@ -206,7 +255,10 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
     for file in request.linked_files
       link_path(cwd, file)
   ]
-  compile_flags := [runtime.flags..., include_flags...]
+  compile_flags := [
+    for file in request.linked_files
+      [runtime.flags..., include_flags..., (request.c_flags[file] else [])...]
+  ]
   linked := await cached_objects(given, runtime, compile_flags, work_dir, prefix) else return nil
   runtime_objects := [real_path(object) for object in runtime.objects]
   linker_flags := ["-Wl,#{flag}" for flag in request.linker_flags]

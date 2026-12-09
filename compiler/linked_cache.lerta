@@ -7,20 +7,28 @@ import run_clang_jobs from './clang'
 import base_name, dir_name, join from 'std:path'
 import contents_hash, keep_module_object, texts_hash, CachedRuntime from './runtime_cache'
 
+# The files that clang links with the program, as it takes them.
+LINKED_EXTENSIONS := ['.c', '.m', '.o', '.ll', '.a', '.obj', '.lib']
+
+export is_linked_file := (path: String) -> LINKED_EXTENSIONS.any(path.ends_with)
+
 # Whether clang compiles the file, rather than the link taking it as it is.
 export is_compiled_by_clang := (file: String) ->
   ['.c', '.m', '.ll'].any((suffix) -> file.ends_with(suffix))
 
 # The files to link in place of `files`, whose paths are absolute: each that clang compiles, as its
-# object in the cache, compiled with `flags` in `temp_dir` first if the cache has none of its
+# object in the cache, compiled with its `flags` in `temp_dir` first if the cache has none of its
 # contents; nil if clang fails for any, after printing its messages. Objects compiled meanwhile take
 # names that start with `prefix` in `temp_dir`.
 export cached_objects := (
-  files: String[], runtime: CachedRuntime, flags: String[], temp_dir: String, prefix: String
+  files: String[], runtime: CachedRuntime, flags: String[][], temp_dir: String, prefix: String
 ) ->
   slots := [
-    for file in files
-      is_compiled_by_clang(file) then slot_of(runtime, file, flags)
+    for file at i in files
+      if is_compiled_by_clang(file)
+        slot_of(runtime, file, flags[i])
+      else
+        nil
   ]
   found: String?[] = [
     for slot in slots
@@ -36,7 +44,7 @@ export cached_objects := (
   temp_of := (i: Int) -> join(temp_dir, "#{prefix}linked#{i}")
   jobs := [
     for i in missing
-      compile_job(slots[i]!, flags, temp_of(i))
+      compile_job(slots[i]!, temp_of(i))
   ]
   linked := -> [object else file for (file, object) in files.zip(found)]
   return linked() if missing.is_empty()
@@ -55,11 +63,12 @@ export cached_objects := (
 # of those contents (see contents_key).
 struct Slot
   source: String
+  flags: String[]
   path: String
 
 slot_of := (runtime: CachedRuntime, file: String, flags: String[]): Slot ->
   name := "c-#{texts_hash([real_path(file), flags...])}"
-  { source: file, path: join(runtime.module_dir, name) }
+  { source: file, flags, path: join(runtime.module_dir, name) }
 
 deps_path := (slot: Slot) -> "#{slot.path}.deps"
 
@@ -84,8 +93,8 @@ contents_key := (files: String[]) ->
 
 # `clang -c` of the source into `<temp>.o`, writing the headers that it includes, but those of the
 # system, into `<temp>.d`, as a make rule of the target `o`.
-compile_job := (slot: Slot, flags: String[], temp: String) ->
-  { source } := slot
+compile_job := (slot: Slot, temp: String) ->
+  { source, flags } := slot
   dependency_flags: String[] =
     if source.ends_with('.ll')
       []

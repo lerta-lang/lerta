@@ -12,12 +12,7 @@ More of [packages](../reference/modules.md#packages), which so far name each oth
 dependencies:
   'router': 'github.com/foo/router@2.1.0'
   'shared': '../shared'
-linked_files: ['native/glue.c']
-c_flags: ['-DGLUE_THREADS=0']
 targets:
-  'macos':
-    linked_files: ['native/audio.m']
-    linker_flags: ['-framework,AVFoundation']
   'linux-amd64':
     dependencies:
       'binary': 'github.com/foo/router-linux-amd64@2.1.0'
@@ -47,15 +42,12 @@ targets:
 
 ### C files
 
-- **`linked_files` and `linker_flags`** are what [`build`](../reference/compiler.md#linked-files) takes after the source and by `--linker-flag`, the files' paths from the root. They go to every build of a program that imports from the package, and of one in it.
-- **`c_flags`** are flags with which clang compiles the package's own `.c` and `.m` files, as `-D` and `-I` with a path from the root; not those of other packages, whose names they could clash with.
-- **`targets`** maps the name of a system, `'linux'`, `'macos'` or `'windows'`, or of a [target](../reference/compiler.md#--target-target), `'linux-amd64'`, to the same fields and `dependencies`, added to the others for it, those of both where both match.
-- **The C files of a package that no module imports from** are linked too, if a package that a module imports from depends on it for the target, directly or through others: a package that only carries objects or archives has no `exports`.
+The [manifest](../reference/modules.md#packages) gives a package's C files and flags, for every target or some.
+
 - Nothing runs to find a library or to build one: a package carries the C sources it needs, or names a library of the system in a flag.
   - Why: a library of the system needs its headers, as of a `-dev` package, on the machine that builds, and is not there for another target.
   - Prebuilt objects and archives go in a package of their own for each target, which the package depends on under `targets`, so that a build fetches only those of its target, and the package's own tree stays sources that can be read. They suit a library whose sources are not published, or need tools to build.
 - A package's C files are compiled when a program is built, not when the package is added, as only a build knows the target and `-O`, and kept in the [cache](../reference/compiler.md#cache) as any linked file is.
-- A failure of clang or of the linker with a package's C files names the package, as a missing header or library tells that the machine lacks it.
 - `lerta add` and `lerta update` list the packages they bring that link C files, their dependencies' too, as the compiler does not check what those do.
 - Two majors of a package that define a C function of the same name fail to link, so a new major renames them.
 
@@ -65,9 +57,8 @@ targets:
 
 ### Order
 
-1. Without the network, after the manifest, the module names and the scope of extends, which [the reference](../reference/modules.md#packages) has, and the [cache](../reference/compiler.md#cache) of compiled C files: C files in the manifest.
-2. Fetching and selection. Before it, whether an exported function writes its return type is decided (see [open questions](#compiler-and-ffi)), as it is about what packages show each other.
-3. `lerta add` and `lerta update`.
+1. Fetching and selection. Before it, whether an exported function writes its return type is decided (see [open questions](#compiler-and-ffi)), as it is about what packages show each other.
+2. `lerta add` and `lerta update`.
 
 Later:
 

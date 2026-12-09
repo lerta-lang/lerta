@@ -109,6 +109,7 @@ Usage errors:
 
 - With `-O`, clang compiles `.c`, `.m` and `.ll` files with `-O2 -flto=thin` as it does the program. Objects and archives built without it link too.
 - clang compiles `.c` and `.m` files with the flag that [`cflags`](#cflags) prints, so that they may include `lerta.h`.
+- The [manifest of a package](modules.md#packages) adds the files and flags of its package to every build of a program that it reaches.
 - clang compiles each `.c`, `.m` and `.ll` file into an object kept in the [cache](#cache), which a later build links instead while neither the file nor a header that it includes has changed.
 - clang compiles `.m` files without ARC, as it is given no `-fobjc-arc`. The frameworks they use are linked with [`--linker-flag`](#--linker-flag-flag), as `--linker-flag -framework,AVFoundation`.
 - While a program that links Apple's frameworks, which load CoreFoundation, or loads one later, waits, as in a `sleep`, the main thread's run loop runs, so that blocks on the main dispatch queue, timers, delegates and notifications reach it, on the main thread. The program still ends when its own work does, whatever the run loop has left.
