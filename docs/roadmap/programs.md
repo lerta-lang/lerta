@@ -112,7 +112,7 @@ See [the reference](../reference/std-io.md#stdprocess).
 
 ### std:async
 
-- `all_settled`, which waits for every promise, rejected ones too (see [the reference](../reference/std.md#stdasync)).
+- A method of arrays of promises, beside `awaited`, that waits for every promise, rejected ones too (see [the reference](../reference/std.md#stdasync)).
 
 ### std:net and std:http
 
@@ -192,8 +192,8 @@ The rest of [`lerta lsp`](../reference/compiler.md#lsp):
 
 ### std
 
-- Whether an error that rejects `all` of [std:async](../reference/std.md#stdasync) cancels the other promises, and is settled once they have ended, as `race` and `timeout` are. Now it leaves them going on.
-- The names that `all`, `race` and `timeout` of std:async are defined by, `gathered`, `first_settled` and `settled_within`, which a module that imports it sees on its arrays of promises.
+- Whether an error that rejects `awaited` of [std:async](../reference/std.md#stdasync) cancels the other promises, and is settled once they have ended, as `race` and `timeout` are. Now it leaves them going on.
+- The name `settled_within`, which `timeout` of std:async is defined by, and which a module that imports it sees on its arrays of promises.
 - Whether a cancel of `run` stops the programs that the program started too, through a group of processes (a job object on Windows).
 - Whether the runtime checks keep running `script` for a terminal, or `std:process` gives one (a pty).
 - Whether `remainder` of [std:math](../reference/std.md#stdmath) is renamed, as it is C's `fmod` rather than its `remainder`.

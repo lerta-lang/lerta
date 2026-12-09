@@ -28,14 +28,14 @@ A function that awaits returns a `Promise` of its result, with no `async` to wri
 ## Several promises
 
 ```lerta
-import all, timeout, TimeoutError from 'std:async'
+import timeout, TimeoutError from 'std:async'
 import sleep from 'std:time'
 
 square := (n: Int) ->
   await sleep(n.to_float() / 100)
   n * n
 
-print await all([square(n) for n in 1..4])
+print await [square(n) for n in 1..4].awaited()
 
 try
   await timeout(square(100), 0.05)
@@ -48,7 +48,7 @@ catch error: TimeoutError
 too slow
 ```
 
-`all` waits for every promise. `timeout` waits for one promise, for at most the time given, and cancels the work that it gives up on.
+`awaited` waits for every promise of an array, as `race` does for the first to be settled. `timeout` waits for one promise, for at most the time given, and cancels the work that it gives up on.
 
 ## Files and programs
 

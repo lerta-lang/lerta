@@ -68,14 +68,6 @@ settled_by := <T>(fired: Promise, outcome: Outcome<T>): Promise<T> ->
 ## error that it ends with, which nothing awaits, ends the program, as that of any promise dropped.
 export spawn := <T>(task: Promise<T>) -> return
 
-## The value of each promise, in their order, once all are resolved, or nothing for promises without
-## a value; the error of the first that is rejected, at once.
-export all := <T>(promises: Promise<T>[]) -> await promises.gathered()
-
-## The value or the error of the first of the promises to be settled, or nothing for promises
-## without a value. The others are cancelled then.
-export race := <T>(promises: Promise<T>[]) -> await promises.first_settled()
-
 ## The value or the error of the promise, or nothing for one without a value, if it is settled
 ## within the seconds; a TimeoutError otherwise, which cancels it.
 export timeout := <T>(promise: Promise<T>, seconds: Float) ->
@@ -89,11 +81,13 @@ expired := <T>(seconds: Float): Promise<T> ->
   await sleep(seconds)
   throw TimeoutError(message: "timed out after #{seconds} seconds")
 
-# The promises that have a value are awaited through the extend of Promise<T>[], and those without
-# one, by the extend of Promise[], which gives them its methods before the generic one does, as
-# promises of true that all_valued makes of them.
+# Arrays of promises have awaited and race of these extends: those of promises that have a value of
+# the extend of Promise<T>[], and those without one of the extend of Promise[], which gives them its
+# methods before the generic one does, and awaits them as promises of true that all_valued makes.
 extend<T> Promise<T>[]
-  gathered := (): Promise<T[]> ->
+  ## The value of each promise, in their order, once all are resolved; the error of the first that
+  ## is rejected, at once.
+  awaited := (): Promise<T[]> ->
     all_values := Deferred<T[]>()
     boxes: T[][] = [[] for _ in @]
     var left = @length
@@ -116,7 +110,9 @@ extend<T> Promise<T>[]
       promise.cancel() for promise in @
       throw error
 
-  first_settled := (): Promise<T> ->
+  ## The value or the error of the first of the promises to be settled. The others are cancelled
+  ## then.
+  race := (): Promise<T> ->
     first := Deferred<T>()
     settle := (promise: Promise<T>) ->
       try
@@ -133,12 +129,15 @@ extend<T> Promise<T>[]
       # as a read that still holds its Reader would.
       await done for done in settling
 
-  settled_within := (seconds: Float) -> await [@[0], expired<T>(seconds)].first_settled()
+  settled_within := (seconds: Float) -> await [@[0], expired<T>(seconds)].race()
 
 extend Promise[]
-  gathered := (): Promise -> await all_valued(@).gathered()
+  ## Once all the promises are resolved; the error of the first that is rejected, at once.
+  awaited := (): Promise -> await all_valued(@).awaited()
 
-  first_settled := (): Promise -> await all_valued(@).first_settled()
+  ## The error of the first of the promises to be settled, if it is rejected. The others are
+  ## cancelled then.
+  race := (): Promise -> await all_valued(@).race()
 
   settled_within := (seconds: Float): Promise -> await all_valued(@).settled_within(seconds)
 

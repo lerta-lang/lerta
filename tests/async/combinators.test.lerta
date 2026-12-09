@@ -3,7 +3,7 @@
 # of time. Each is settled once the promises it cancels have ended, cleanup that awaits included,
 # and cancels those it was given once it is cancelled, with a value or without one. spawn lets a
 # promise's work go on without awaiting it.
-import all, race, spawn, Signal, timeout, TimeoutError from 'std:async'
+import spawn, Signal, timeout, TimeoutError from 'std:async'
 import read_file, write_file from 'std:io'
 import monotonic, sleep from 'std:time'
 import assert_rejects, describe, test from 'std:test'
@@ -88,7 +88,7 @@ cancelled := <T>(promise: Promise<T>) ->
   catch error: CancelledError
     error.message
 
-waiting_all := -> await all([slow_void()])
+waiting_awaited := -> await [slow_void()].awaited()
 
 var sum = 0
 
@@ -96,38 +96,41 @@ add := (n: Int): Promise<Int> ->
   sum += n
   n
 
-describe 'all', ->
+describe 'awaited', ->
   test 'gives the values in order once all are resolved', ->
-    assert await all([after(0.03, 1), after(0.01, 2), after(0.02, 3)]) == [1, 2, 3]
+    assert await [after(0.03, 1), after(0.01, 2), after(0.02, 3)].awaited() == [1, 2, 3]
     none: Promise<Int>[]
-    assert await all(none) == []
+    assert await none.awaited() == []
 
   test 'of promises without a value gives none once all are resolved', ->
     dir := new_dir()
-    await all([write_file("#{dir}/a.txt", b'a'), write_file("#{dir}/b.txt", b'b')])
+    await [write_file("#{dir}/a.txt", b'a'), write_file("#{dir}/b.txt", b'b')].awaited()
     text := (await read_file("#{dir}/a.txt")).text()! + (await read_file("#{dir}/b.txt")).text()!
     assert text == 'ab'
     none: Promise[]
-    await all(none)
+    await none.awaited()
 
   test 'gives the first error', ->
     await assert_rejects(
       ValueError('first')
-      all([after(0.05, 1), fail_after(0.01, 'first'), fail_after(0.02, 'second')])
+      [after(0.05, 1), fail_after(0.01, 'first'), fail_after(0.02, 'second')].awaited()
     )
-    await assert_rejects(ValueError('failed'), all([sleep(0.3), fail_void_after(0.01, 'failed')]))
+    await assert_rejects(
+      ValueError('failed')
+      [sleep(0.3), fail_void_after(0.01, 'failed')].awaited()
+    )
     await sleep(0.05)
 
   test 'gives the first error at once, and leaves the others going on', ->
     seen = []
     others := going_on()
-    await assert_rejects(ValueError('failed'), all([fail_text_after(0.01, 'failed'), others]))
+    await assert_rejects(ValueError('failed'), [fail_text_after(0.01, 'failed'), others].awaited())
     seen.push 'rejected'
     assert await others == 'went on'
     others_void := going_on_void()
     await assert_rejects(
       ValueError('failed without a value')
-      all([fail_void_after(0.01, 'failed without a value'), others_void])
+      [fail_void_after(0.01, 'failed without a value'), others_void].awaited()
     )
     seen.push 'rejected'
     await others_void
@@ -136,35 +139,35 @@ describe 'all', ->
 describe 'race', ->
   test 'gives the first to be settled, and cancels those that lose', ->
     seen = []
-    assert await race([after(0.03, 1), after(0.01, 2), fail_after(0.02, 'lost')]) == 2
-    await assert_rejects(ValueError('won'), race([after(0.03, 1), fail_after(0.01, 'won')]))
-    seen.push await race([slow(), fast()])
-    await race([slow_void(), sleep(0.01)])
-    await race([sleep(0.01), fail_void_after(0.3, 'lost')])
-    await assert_rejects(ValueError('won'), race([sleep(0.3), fail_void_after(0.01, 'won')]))
+    assert await [after(0.03, 1), after(0.01, 2), fail_after(0.02, 'lost')].race() == 2
+    await assert_rejects(ValueError('won'), [after(0.03, 1), fail_after(0.01, 'won')].race())
+    seen.push await [slow(), fast()].race()
+    await [slow_void(), sleep(0.01)].race()
+    await [sleep(0.01), fail_void_after(0.3, 'lost')].race()
+    await assert_rejects(ValueError('won'), [sleep(0.3), fail_void_after(0.01, 'won')].race())
     await sleep(0.05)
     assert seen == ['slow cleaned up', 'fast', 'slow_void cleaned up']
 
   test 'is settled once those that lose have ended their cleanup', ->
     seen = []
-    seen.push await race([slow_cleanup('race'), fast()])
-    await race([slow_void_cleanup('race without a value'), sleep(0.01)])
+    seen.push await [slow_cleanup('race'), fast()].race()
+    await [slow_void_cleanup('race without a value'), sleep(0.01)].race()
     seen.push 'raced'
     assert seen == ['race cleaned up', 'fast', 'race without a value cleaned up', 'raced']
 
   # And a winner's error comes after the cleanup.
   test 'ends nothing for a loser that throws in its cleanup', ->
     seen = []
-    seen.push await race([throwing_cleanup(), fast()])
+    seen.push await [throwing_cleanup(), fast()].race()
     await assert_rejects(
       ValueError('failed')
-      race([slow_cleanup('loser of a failure'), fail_text_after(0.01, 'failed')])
+      [slow_cleanup('loser of a failure'), fail_text_after(0.01, 'failed')].race()
     )
     assert seen == ['fast', 'loser of a failure cleaned up']
 
   test 'cancelled is settled once those it cancels have ended their cleanup', ->
     seen = []
-    racing := race([slow_cleanup('cancelled'), slow_cleanup('also cancelled')])
+    racing := [slow_cleanup('cancelled'), slow_cleanup('also cancelled')].race()
     await sleep(0.01)
     racing.cancel()
     try
@@ -209,14 +212,14 @@ describe 'timeout', ->
     assert
       seen == ['timeout cleaned up', 'rejected', 'timeout without a value cleaned up', 'rejected']
 
-describe 'all, race and timeout cancelled', ->
+describe 'awaited, race and timeout cancelled', ->
   test 'cancel the promises they were given', ->
     seen = []
     started := monotonic()
-    seen.push await cancelled(all([slow(), slow()]))
-    seen.push await cancelled(race([slow(), slow()]))
+    seen.push await cancelled([slow(), slow()].awaited())
+    seen.push await cancelled([slow(), slow()].race())
     seen.push await cancelled(timeout(slow(), 5))
-    seen.push await cancelled(waiting_all())
+    seen.push await cancelled(waiting_awaited())
     assert
       seen ==
         [

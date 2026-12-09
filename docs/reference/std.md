@@ -91,10 +91,10 @@ The usage message also shows the sample after an option's help, as `(e.g. 2026-1
 | `Deferred<T>` | A class of a promise and what settles it, apart (below). |
 | `Signal` | A `Deferred` of a promise of no value (below). |
 | `spawn<T>(task: Promise<T>)` | Lets the work of a promise go on without awaiting it (below). |
-| `all<T>(promises: Promise<T>[])` | A promise of the values of all the promises (below). |
-| `race<T>(promises: Promise<T>[])` | A promise of the outcome of the first promise settled (below). |
 | `timeout<T>(promise: Promise<T>, seconds: Float)` | A promise of the outcome of a promise settled in time (below). |
 | `TimeoutError` | The error of `timeout`, a struct of one field, `message`. |
+
+- Its extends give arrays of promises `awaited()`, a promise of the values of all the promises, and `race()`, one of the outcome of the first promise settled (below).
 
 ### Deferred
 
@@ -115,25 +115,25 @@ The usage message also shows the sample after an option's help, as `(e.g. 2026-1
 - The work goes on as any started does, the call that made the promise having run up to its first `await`.
 - An error it ends with, which nothing awaits, ends the program, as that of any promise dropped (see [functions that await](functions.md#functions-that-await)).
 
-### all, race and timeout
+### awaited, race and timeout
 
-| Call | Of `Promise<T>[]` or `Promise<T>` | Of `Promise[]` or `Promise` |
+| Call | Of promises with a value, `Promise<T>` | Of promises without one, `Promise` |
 |---|---|---|
-| `all(promises)` | A `Promise<T[]>` of the value of each promise, in their order, once all are resolved. | A `Promise` without a value, resolved once all are. |
-| `race(promises)` | A `Promise<T>` of the value or the error of the first promise to be settled. | A `Promise` without a value. |
+| `promises.awaited()` | A `Promise<T[]>` of the value of each promise, in their order, once all are resolved. | A `Promise` without a value, resolved once all are. |
+| `promises.race()` | A `Promise<T>` of the value or the error of the first promise to be settled. | A `Promise` without a value. |
 | `timeout(promise, seconds)` | A `Promise<T>` of its value or its error if it is settled within the seconds. | A `Promise` without a value. |
 
-- **all.** The error of the first promise that is rejected rejects it at once. That error leaves the others going on.
+- **awaited.** The error of the first promise that is rejected rejects it at once. That error leaves the others going on.
 - **race.** The others are then cancelled, and it is settled once they have ended. Of no promises, it is never settled.
 - **timeout.** If the promise is not settled in time, it is cancelled and, once it has ended, a `TimeoutError` rejects it: `timed out after <seconds> seconds`. For seconds below 0, the error of `sleep` rejects it instead.
 - A promise that goes on after `race` or `timeout` cancels it, as a write in progress does, delays them as long.
 - They await each of the promises, so that the error of one that is rejected after the outcome is decided ends nothing.
 - Cancelled, they cancel the promises they were given (see [cancellation](functions.md#cancellation)).
 - Promises with a value and without one are not mixed, as an array holds items of one type.
-- `all` of promises of a `T?` that no array holds is an error (see [optional values](types.md#optional-values)).
-- **Extends.** They are generic functions that call the methods `gathered`, `first_settled` and `settled_within` of an extend of `Promise<T>[]` and one of `Promise[]`.
-  - Those extends are in effect where `std:async` is imported (see [objects](objects.md#extend)), so those names are taken there.
-  - `timeout` passes its promise in an array of one, as a `Promise` cannot be extended.
+- `awaited` of promises of a `T?` that no array holds is an error (see [optional values](types.md#optional-values)).
+- **Extends.** `awaited` and `race` are methods of an extend of `Promise<T>[]` and one of `Promise[]`, which give each its own result type. `timeout` is a generic function that calls their method `settled_within`.
+  - Those extends are in effect where `std:async` is imported (see [objects](objects.md#extend)), so the names `awaited`, `race` and `settled_within` are taken there on arrays of promises.
+  - `timeout` passes its promise in an array of one, as a `Promise` cannot be extended. `timeout(promises.awaited(), seconds)` waits for several.
 
 ## std:math
 

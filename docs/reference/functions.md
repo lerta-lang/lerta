@@ -265,7 +265,7 @@ A function that does not await, but whose return type is a `Promise`, written or
 
 - A body whose promise has been settled but which has not resumed yet throws on resuming, and that promise's value or error is dropped for it. An error so dropped does not end the program when the promise is released, though another `await` of the promise still takes it.
 - A promise already settled is not changed.
-- `all`, `race` and `timeout` cancel the promises they were given (see [std:async](std.md#stdasync)).
+- `awaited`, `race` and `timeout` cancel the promises they were given (see [std:async](std.md#stdasync)).
 - A `Promise` that a cancel has gone through ends nothing when it is dropped rejected with a `CancelledError`, as nothing need take that of work that was given up. These still end the program as any uncaught error does:
   - another error that rejects it, as one that a `finally` block throws;
   - a `CancelledError` that a program throws in a `Promise` that no cancel has gone through.
