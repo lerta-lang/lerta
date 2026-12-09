@@ -129,7 +129,7 @@
 
 ### Mbed TLS
 
-- TLS is Mbed TLS's (v4.1.2, an LTS release, `third_party/mbedtls`), which the compiler carries and compiles into the runtime's cache as it does libuv, from the sources and with the headers that `runtime/mbedtls.mk` lists for every system. Its warnings are silenced; the runtime's files take only its public headers. Its objects are linked as libuv's are: an optimized build drops it from a program that makes no TLS connection, and an unoptimized one holds all of it, some 660 KB.
+- TLS is Mbed TLS's (v4.1.2, an LTS release, `third_party/mbedtls`), which the compiler carries and compiles into the runtime's cache as it does libuv, from the sources and with the headers that `compiler/mbedtls.lerta` lists for every system. Its warnings are silenced; the runtime's files take only its public headers. Its objects are linked as libuv's are: an optimized build drops it from a program that makes no TLS connection, and an unoptimized one holds all of it, some 660 KB.
 - Its configuration is Lerta's own, in place of its `include/mbedtls/mbedtls_config.h` and `tf-psa-crypto/include/psa/crypto_config.h`: TLS 1.2 and 1.3, client and server, over streams, with what they need alone. Its sources that compile to nothing under it are left out of `third_party/mbedtls`, and so are its headers that nothing includes.
 - Its random numbers come from the system's (`getrandom`, `getentropy` or `BCryptGenRandom`), which Windows links `bcrypt` for, and its store of roots `crypt32`.
 - Why Mbed TLS:

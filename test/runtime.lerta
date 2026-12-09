@@ -5,13 +5,13 @@ import build_flags, target_flags from '../compiler/clang'
 import Check, in_slot, jobs, select, SuiteChecks from './lib/report'
 import compare_text, expect_status, lines, reason_unless from './lib/expect'
 import
-  exit_in_time, mbedtls_build, system_build, OUTPUT_LIMIT, root_dir, SetupError, shown_text,
-  suite_dir
+  exit_in_time, system_build, OUTPUT_LIMIT, root_dir, SetupError, shown_text, suite_dir
 from './lib/lerta'
 import timeout from 'std:async'
 import Buffer from 'std:io'
 import encode_json from 'std:json'
 import env as process_env, platform, run from 'std:process'
+import MBEDTLS from '../compiler/mbedtls'
 import runtime_c_names, target_system from '../compiler/platform_description'
 import clang_default_triple from '../compiler/runtime_cache'
 import host_target, Target from './lib/target'
@@ -101,11 +101,10 @@ var runtime = Runtime(c_files: [], objects: [], includes: [], libraries: [], def
 # the libraries that the description lists.
 set_up_runtime := ->
   build := await system_build(target_system(target.triple))
-  mbedtls := await mbedtls_build()
   default_triple := await clang_default_triple()
   { libuv_sources, libuv_flags, libraries } := build
   mbedtls_includes := (dirs: String[]) -> ["-I#{mbedtls_dir}/#{dir}" for dir in dirs]
-  includes := ["-I#{libuv_dir}/include", mbedtls_includes(mbedtls.public_includes)...]
+  includes := ["-I#{libuv_dir}/include", mbedtls_includes(MBEDTLS.public_includes)...]
 
   # The objects of the sources, compiled with the flags into the directory `name` of work_dir.
   objects := (name: String, dir: String, sources: String[], flags: String[]) ->
@@ -117,9 +116,9 @@ set_up_runtime := ->
     ["#{objects_dir}/#{file}" for file in list_dir(objects_dir)]
 
   libuv_includes := ["-I#{libuv_dir}/include", "-I#{libuv_dir}/src"]
-  mbedtls_flags := mbedtls_includes(mbedtls.public_includes + mbedtls.private_includes)
+  mbedtls_flags := mbedtls_includes(MBEDTLS.public_includes + MBEDTLS.private_includes)
   libuv_objects := await objects('libuv', libuv_dir, libuv_sources, libuv_flags + libuv_includes)
-  mbedtls_objects := await objects('mbedtls', mbedtls_dir, mbedtls.sources, mbedtls_flags)
+  mbedtls_objects := await objects('mbedtls', mbedtls_dir, MBEDTLS.sources, mbedtls_flags)
   c_files := ["#{runtime_dir}/#{file}" for file in runtime_c_names(list_dir(runtime_dir), build)]
   runtime = {
     c_files

@@ -8,10 +8,9 @@ import env, is_running, platform, process_id, run from 'std:process'
 import embedded_source, EMBEDDED_PATHS from '../build/embedded'
 import build_flags, BuildKind, run_clang_jobs from './clang'
 import CompileError from './errors'
+import MBEDTLS from './mbedtls'
 import PlatformBuild, runtime_c_names from './platform_description'
-import
-  mbedtls_build, platform_build, THIRD_PARTY_PATHS, write_third_party_sources
-from './third_party'
+import platform_build, THIRD_PARTY_PATHS, write_third_party_sources from './third_party'
 import base_name, dir_name, join from 'std:path'
 
 RUNTIME_PATHS := [path for path in EMBEDDED_PATHS when path.starts_with('runtime/')]
@@ -263,7 +262,12 @@ cached_runtime_name := (
   kind_name := runtime_kind_name(kind)
   target_name := kind.target else default_triple(clang_version)
   clang_name := "clang#{major_version(clang_version) else 'unknown'}"
-  hash := runtime_hash([clang_version, flags.join(' '), cached_file_names(build)...])
+
+  # Mbed TLS's include directories change the objects, and no file that the compiler carries holds
+  # them; its sources change the objects' names already. Each list apart, as the runtime's own
+  # files take the public ones alone.
+  includes := [MBEDTLS.public_includes.join(' '), MBEDTLS.private_includes.join(' ')]
+  hash := runtime_hash([clang_version, flags.join(' '), cached_file_names(build)..., includes...])
   "runtime-#{kind_name}-#{target_name}-#{clang_name}-#{hash}"
 
 runtime_kind_name := (kind: BuildKind) ->
@@ -335,7 +339,7 @@ library_object_names := (library: String, sources: String[]) ->
 object_names := (build: PlatformBuild) ->
   runtime := [object_name(path) for path in c_paths(build)]
   libuv := library_object_names('libuv', build.libuv_sources)
-  runtime + libuv + library_object_names('mbedtls', mbedtls_build().sources)
+  runtime + libuv + library_object_names('mbedtls', MBEDTLS.sources)
 
 cached_file_names := (build: PlatformBuild) ->
   [object_names(build)..., ATTRIBUTES_FILE, CORO_END_FILE, TRIPLE_FILE]
@@ -359,7 +363,6 @@ compile_runtime := (
   await write_third_party_sources(third_party_dir)
   libuv_dir := join(third_party_dir, 'libuv')
   mbedtls_dir := join(third_party_dir, 'mbedtls')
-  mbedtls := mbedtls_build()
   includes := (dir: String, includes: String[]) ->
     ["-I#{join(dir, include)}" for include in includes]
 
@@ -367,7 +370,7 @@ compile_runtime := (
   # where they are; libuv's own flags, and the directories of Mbed TLS's other headers, are for
   # their sources, whose warnings are not the program's, which a build prints.
   libuv_includes := includes(libuv_dir, ['include', 'src'])
-  flags := kind_flags + libuv_includes + includes(mbedtls_dir, mbedtls.public_includes)
+  flags := kind_flags + libuv_includes + includes(mbedtls_dir, MBEDTLS.public_includes)
   runtime_job := (path: String) ->
     ['-c', flags..., join(source_dir, base_name(path)), '-o', join(staging_dir, object_name(path))]
   library_job := (library: String, dir: String, library_flags: String[]) ->
@@ -376,11 +379,11 @@ compile_runtime := (
       ['-c', flags..., library_flags..., '-w', join(dir, path), '-o', object]
   libuv_job := library_job('libuv', libuv_dir, build.libuv_flags)
   mbedtls_job :=
-    library_job('mbedtls', mbedtls_dir, includes(mbedtls_dir, mbedtls.private_includes))
+    library_job('mbedtls', mbedtls_dir, includes(mbedtls_dir, MBEDTLS.private_includes))
 
   runtime_jobs := [runtime_job(path) for path in c_paths(build)]
   libuv_jobs := [libuv_job(path) for path in build.libuv_sources]
-  jobs := runtime_jobs + libuv_jobs + [mbedtls_job(path) for path in mbedtls.sources]
+  jobs := runtime_jobs + libuv_jobs + [mbedtls_job(path) for path in MBEDTLS.sources]
   return false unless await run_clang_jobs(jobs)
   ir := await clang_probe_ir(flags, temp_dir) else return false
   await write_file(join(staging_dir, ATTRIBUTES_FILE), function_attributes(ir))

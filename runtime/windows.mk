@@ -2,7 +2,7 @@
 # reads: the runtime's platform_*.c files, relative to runtime/, and libuv's (third_party/libuv,
 # v1.53.0) source files, relative to its root, the flags of the compiler for those and the
 # libraries to link with: libuv's, from its CMakeLists.txt, and those of Mbed TLS (see
-# runtime/mbedtls.mk) and of the runtime's own platform functions; a word on each line.
+# compiler/mbedtls.lerta) and of the runtime's own platform functions; a word on each line.
 
 PLATFORM_SOURCES := \
   platform_windows.c

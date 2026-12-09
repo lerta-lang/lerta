@@ -8,7 +8,7 @@ Before changing the language, read [Changing the language](#changing-the-languag
 |---|---|
 | `compiler/` | The compiler (see [below](#the-compiler)) |
 | `std/` | The standard modules, in Lerta, which the compiler embeds |
-| `runtime/` | The C runtime, which the compiler embeds. For each system, `<system>.mk`, which make includes, lists the `platform_*.c` files and the libuv sources that the runtime is built from, with their flags and libraries; `mbedtls.mk` lists Mbed TLS's sources |
+| `runtime/` | The C runtime, which the compiler embeds. For each system, `<system>.mk`, which make includes, lists the `platform_*.c` files and the libuv sources that the runtime is built from, with their flags and libraries |
 | `shim/` | The compiler's LLVM, a C++ library that the compiler loads when it builds (see [the compiler's LLVM](docs/internals/architecture.md#the-compilers-llvm)) |
 | `seed/` | The seed, from which `make` builds the compiler (see [the bootstrap](docs/internals/architecture.md#bootstrap)) |
 | `LICENSE-MIT`, `LICENSE-APACHE` | Lerta's licenses (see [License](README.md#license)) |
