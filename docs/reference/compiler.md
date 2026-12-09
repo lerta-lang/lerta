@@ -14,7 +14,7 @@
 | macOS | Xcode's Command Line Tools (`xcode-select --install`) or Xcode, which have the SDK |
 | Windows | Nothing more: the release holds mingw-w64's libraries too |
 
-Otherwise, they have `clang` on the `PATH` compile and link: without the compiler's LLVM, for another target, with `LERTA_SANITIZE` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#sanitizers-and-fuzzing)), or with C, Objective-C or LLVM IR files to link (see [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm)). They then need what clang needs on the host:
+Otherwise, they have `clang` on the `PATH` compile and link: without the compiler's LLVM, for another target, with `LERTA_SANITIZE` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#sanitizers-and-fuzzing)). They then need what clang needs on the host:
 
 | Host | Needs |
 |---|---|
@@ -97,7 +97,7 @@ Usage errors:
 
 #### Linked files
 
-- The `<file>`s after the source are files that clang, or [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm) with lld, links with the program as it is given them, such as those that define the C functions of the program's own [externs](functions.md#c-functions):
+- The `<file>`s after the source are files that clang, or [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm) with lld, compiles as clang does and links with the program as it is given them, such as those that define the C functions of the program's own [externs](functions.md#c-functions):
 
 | Kind | Extensions |
 |---|---|
@@ -107,11 +107,11 @@ Usage errors:
 | Objects | `.o`, `.obj` |
 | Archives | `.a`, `.lib` |
 
-- With `-O`, clang compiles `.c`, `.m` and `.ll` files with `-O2 -flto=thin` as it does the program. Objects and archives built without it link too.
-- clang compiles `.c` and `.m` files with the flag that [`cflags`](#cflags) prints, so that they may include `lerta.h`.
+- With `-O`, `.c`, `.m` and `.ll` files are compiled with `-O2 -flto=thin` as the program is. Objects and archives built without it link too.
+- `.c` and `.m` files are compiled with the flag that [`cflags`](#cflags) prints, so that they may include `lerta.h`.
 - The [manifest of a package](modules.md#packages) adds the files and flags of its package to every build of a program that it reaches.
-- clang compiles each `.c`, `.m` and `.ll` file into an object kept in the [cache](#cache), which a later build links instead while neither the file nor a header that it includes has changed.
-- clang compiles `.m` files without ARC, as it is given no `-fobjc-arc`. The frameworks they use are linked with [`--linker-flag`](#--linker-flag-flag), as `--linker-flag -framework,AVFoundation`.
+- Each `.c`, `.m` and `.ll` file is compiled into an object kept in the [cache](#cache), which a later build links instead while neither the file nor a header that it includes has changed.
+- `.m` files are compiled without ARC, as with clang given no `-fobjc-arc`. The frameworks they use are linked with [`--linker-flag`](#--linker-flag-flag), as `--linker-flag -framework,AVFoundation`.
 - While a program that links Apple's frameworks, which load CoreFoundation, or loads one later, waits, as in a `sleep`, the main thread's run loop runs, so that blocks on the main dispatch queue, timers, delegates and notifications reach it, on the main thread. The program still ends when its own work does, whatever the run loop has left.
 - A `.m` file for a target other than macOS is not compiled: the build prints `'<file>' is Objective-C, which links only for macOS` and exits with code 1.
 

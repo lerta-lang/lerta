@@ -1,10 +1,12 @@
-// The compiler's LLVM: compiles the IR that the compiler writes, as clang compiles it, in the
-// compiler's own process, which loads this library only when it builds (runtime/llvm.c). Its
-// functions take and give plain C values, so that it needs nothing of the runtime's.
+// The compiler's LLVM: compiles the IR that the compiler writes, and the C, Objective-C and IR
+// files linked with a program, as clang compiles them, and links, in the compiler's own process,
+// which loads this library only when it builds (runtime/llvm.c). Its functions take and give plain
+// C values, so that it needs nothing of the runtime's.
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -13,9 +15,12 @@
 
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticOptions.h"
+#include "clang/CodeGen/CodeGenAction.h"
 #include "clang/Driver/Compilation.h"
 #include "clang/Driver/Driver.h"
 #include "clang/Driver/Tool.h"
+#include "clang/Frontend/CompilerInstance.h"
+#include "clang/Frontend/CompilerInvocation.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 #include "lld/Common/Driver.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
@@ -209,6 +214,78 @@ std::optional<std::vector<const char *>> linker_arguments(int64_t count, const c
   return std::nullopt;
 }
 
+// Runs `task` for each index below `count`, on as many threads as there are CPUs; whether it
+// succeeds for all. No more are started after one has failed.
+bool run_in_parallel(int64_t count, const std::function<bool(int64_t)> &task) {
+  std::atomic<int64_t> next{0};
+  std::atomic<bool> failed{false};
+  auto worker = [&] {
+    for (int64_t i; !failed && (i = next++) < count;) {
+      if (!task(i)) failed = true;
+    }
+  };
+  unsigned thread_count = std::max(1u, std::thread::hardware_concurrency());
+  std::vector<std::thread> threads;
+  for (unsigned i = 0; i < thread_count && i < (unsigned)count; i++) threads.emplace_back(worker);
+  for (std::thread &thread : threads) thread.join();
+  return !failed;
+}
+
+// What clang's compiler writes: with `-flto=thin`, bitcode, which the link optimizes further;
+// without, an object. Null for any other.
+std::unique_ptr<clang::FrontendAction> emit_action(const clang::CompilerInvocation &invocation) {
+  switch (invocation.getFrontendOpts().ProgramAction) {
+  case clang::frontend::EmitBC:
+    return std::make_unique<clang::EmitBCAction>();
+  case clang::frontend::EmitObj:
+    return std::make_unique<clang::EmitObjAction>();
+  default:
+    return nullptr;
+  }
+}
+
+// Compiles as `clang` does with `args`: clang's driver works out the arguments of its compiler, as
+// a process of clang's compiler would take them, and this process compiles with them. Its messages
+// go to `messages`; whether it succeeds.
+bool compile_file(ArrayRef<const char *> args, std::string &messages) {
+  raw_string_ostream stream(messages);
+  clang::DiagnosticOptions options;
+  // The messages go to stderr later, which colors them only if it is a terminal.
+  bool colors = errs().has_colors();
+  options.setShowColors(colors ? clang::ShowColorsKind::On : clang::ShowColorsKind::Off);
+  clang::TextDiagnosticPrinter printer(stream, options);
+  clang::DiagnosticsEngine diagnostics(new clang::DiagnosticIDs(), options, &printer, false);
+  clang::driver::Driver driver("clang", sys::getDefaultTargetTriple(), diagnostics);
+  std::vector<const char *> driver_args = {"clang"};
+  driver_args.insert(driver_args.end(), args.begin(), args.end());
+  std::unique_ptr<clang::driver::Compilation> compilation(driver.BuildCompilation(driver_args));
+  if (!compilation || compilation->containsError()) return false;
+  for (const clang::driver::Command &job : compilation->getJobs()) {
+    // A process of clang's compiler takes them after `-cc1`.
+    ArrayRef<const char *> compiler_args = ArrayRef(job.getArguments()).drop_front();
+    auto invocation = std::make_shared<clang::CompilerInvocation>();
+    if (!clang::CompilerInvocation::CreateFromArgs(*invocation, compiler_args, diagnostics)) {
+      return false;
+    }
+    // The driver has a process of clang's compiler leave its memory for the system to free as it
+    // ends, which this one does not.
+    invocation->getFrontendOpts().DisableFree = false;
+    std::unique_ptr<clang::FrontendAction> action = emit_action(*invocation);
+    if (!action) {
+      stream << "lerta: clang's driver gives a compilation other than into an object\n";
+      return false;
+    }
+    clang::CompilerInstance compiler(invocation);
+    // A printer of its own, as clang's compiler has, which counts its own warnings, not the
+    // driver's.
+    compiler.createDiagnostics(new clang::TextDiagnosticPrinter(stream, options), true);
+    // Where it counts the warnings and errors.
+    compiler.setVerboseOutputStream(stream);
+    if (!compiler.ExecuteAction(*action)) return false;
+  }
+  return true;
+}
+
 char *copy(const std::string &text) { return strdup(text.c_str()); }
 
 }  // namespace
@@ -224,24 +301,36 @@ EXPORT char *lerta_llvm_compile(int64_t count, const char *const *ir_paths,
                                 const char *cpu, const char *features, bool optimize) {
   initialize_targets();
   Options options{Triple(triple), cpu, features, optimize};
-  std::atomic<int64_t> next{0};
   std::mutex failure_lock;
   std::string failure;
-  std::atomic<bool> failed{false};
-  auto worker = [&] {
-    for (int64_t i; !failed && (i = next++) < count;) {
-      std::string error = compile(ir_paths[i], object_paths[i], options);
-      if (error.empty()) continue;
-      std::lock_guard<std::mutex> lock(failure_lock);
-      if (!failed) failure = error;
-      failed = true;
-    }
-  };
-  unsigned thread_count = std::max(1u, std::thread::hardware_concurrency());
-  std::vector<std::thread> threads;
-  for (unsigned i = 0; i < thread_count && i < (unsigned)count; i++) threads.emplace_back(worker);
-  for (std::thread &thread : threads) thread.join();
-  return failed ? copy(failure) : nullptr;
+  bool succeeded = run_in_parallel(count, [&](int64_t i) {
+    std::string error = compile(ir_paths[i], object_paths[i], options);
+    if (error.empty()) return true;
+    std::lock_guard<std::mutex> lock(failure_lock);
+    if (failure.empty()) failure = error;
+    return false;
+  });
+  return succeeded ? nullptr : copy(failure);
+}
+
+// Compiles files as clang does with each of `count` lists of arguments, given one after another in
+// `args`, with their lengths in `arg_counts`, on as many threads as there are CPUs. Writes the
+// messages of each to stderr once it ends; 0 if all succeed. No more are started after one has
+// failed.
+EXPORT int lerta_llvm_compile_files(int64_t count, const int64_t *arg_counts,
+                                    const char *const *args) {
+  initialize_targets();
+  std::vector<int64_t> starts = {0};
+  for (int64_t i = 0; i < count; i++) starts.push_back(starts.back() + arg_counts[i]);
+  std::mutex output_lock;
+  bool succeeded = run_in_parallel(count, [&](int64_t i) {
+    std::string messages;
+    bool compiled = compile_file(ArrayRef(args + starts[i], (size_t)arg_counts[i]), messages);
+    std::lock_guard<std::mutex> lock(output_lock);
+    errs() << messages;
+    return compiled;
+  });
+  return succeeded ? 0 : 1;
 }
 
 // Links as clang links, given `args`, its arguments, with lld in this process. Writes the messages

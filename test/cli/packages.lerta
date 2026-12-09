@@ -177,6 +177,24 @@ refused_linker_flag := ->
     reason_unless(ran.stderr_text().ends_with(note), "stderr does not end with: #{note}")...
   ]
 
+# A C flag of a package's manifest reaches the compiler: one that it does not know fails the build,
+# with its message, and the note names the package.
+refused_c_flag := ->
+  dir := new_cli_dir('package-refused-c-flag')
+  await write_c_packages(dir)
+  manifest := "linked_files: ['offset.c']\nc_flags: ['-fno-such-flag-of-lerta']\n"
+  await write_file("#{dir}/offset/package.llit", manifest)
+  ran := await run_command(compiler, ['run', 'app/main.lerta'], dir)
+  note := "note: the build links C files or flags of the packages glue, offset\n"
+  [
+    expect_status(1, ran.status)...
+    reason_unless(
+      '-fno-such-flag-of-lerta' in ran.stderr_text()
+      'stderr does not name the flag'
+    )...
+    reason_unless(ran.stderr_text().ends_with(note), "stderr does not end with: #{note}")...
+  ]
+
 # A build reads the manifest of a package that its own depends on, though no module imports from
 # it, as it may link C files.
 unimported_dependency := ->
@@ -253,6 +271,7 @@ entry_checks: Check[] =
   { name: 'lerta run links the C files of packages with their flags', run: -> await c_files() }
   { name: 'lerta run names the packages of a failed C file', run: -> await failed_c_file() }
   { name: 'lerta run links the linker flags of packages', run: -> await refused_linker_flag() }
+  { name: 'lerta run compiles with the C flags of packages', run: -> await refused_c_flag() }
   { name: 'lerta run reads the manifest of a package that nothing imports from', run: ->
     await unimported_dependency()
   }

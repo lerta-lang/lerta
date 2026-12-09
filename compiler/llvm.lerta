@@ -1,28 +1,26 @@
-# The compiler's LLVM (shim/llvm.cpp), which compiles the modules' IR and links the program in the
-# compiler's own process, when it is installed beside the compiler with the runtime that it links
-# with (see runtime/llvm.c).
+# The compiler's LLVM (shim/llvm.cpp), which compiles the modules' IR and the files linked with the
+# program, and links it, in the compiler's own process, when it is installed beside the compiler
+# with the runtime that it links with (see runtime/llvm.c).
 import Buffer from 'std:io'
 import env, run from 'std:process'
 import BuildKind from './clang'
 import CompileError from './errors'
-import is_compiled_by_clang from './linked_cache'
 import prebuilt_runtime, CachedRuntime from './runtime_cache'
 
 extern lerta_llvm_dir: () -> String?
 extern lerta_llvm_version: () -> String?
 extern lerta_llvm_compile: (String[], String[], String, String, String, Bool) -> String?
+extern lerta_llvm_compile_files: (Int[], String[]) -> Bool
 extern lerta_llvm_link: (String[]) -> Bool
 
-# The runtime that the shim builds with, for a build of `kind` linked with `linked_files`; nil if
-# clang builds it instead: for another target, with the sanitizers, which only clang adds, or with
-# files that clang compiles (see docs/reference/compiler.md#linked-files); or without the shim and
-# its runtime.
-export shim_runtime := (kind: BuildKind, linked_files: String[]) ->
+# The runtime that the shim builds with, for a build of `kind`; nil if clang builds it instead: for
+# another target, or with the sanitizers, which only clang adds; or without the shim and its
+# runtime.
+export shim_runtime := (kind: BuildKind) ->
   return nil unless (env['LERTA_SANITIZE'] else '').is_empty()
 
   # A build with any target, a universal macOS build being for two, takes clang's runtime.
   return nil if kind.target
-  return nil if linked_files.any(is_compiled_by_clang)
   dir := lerta_llvm_dir() else return nil
   await prebuilt_runtime(kind, dir, lerta_llvm_version()!)
 
@@ -42,22 +40,35 @@ attribute_value := (attributes: String, name: String) ->
   (value, _) := rest.split_once('"')!
   value
 
+# Has the shim compile files as clang does with each list of arguments in `jobs`, whose paths are
+# absolute, for `system`; false if it fails for any, after printing its messages.
+export shim_compile_files := (jobs: String[][], system: String) ->
+  flags := await system_flags(system)
+  lerta_llvm_compile_files([flags.length + job.length for job in jobs], [
+    for job in jobs
+      for arg in flags + job
+        arg
+  ])
+
 # Has the shim link as clang does with `args`, whose paths are absolute, for `system`; whether it
 # succeeds, after printing its messages.
 export shim_link := (args: String[], system: String) ->
-  lerta_llvm_link(await system_link_flags(system) + args)
+  lerta_llvm_link(await system_flags(system) + args)
 
-# What the driver is given for `system` that a clang there has by itself: for macOS, the SDK, which
-# Apple's clang finds; for Windows, the configuration of llvm-mingw's clang, its mingw-w64 libraries
-# and compiler-rt's builtins, which the shim's directory holds (see tools/build/shim.lerta).
-system_link_flags := (system: String): Promise<String[]> ->
+# What the driver is given for `system` that a clang there has by itself: clang's resource
+# directory, with its headers, which the shim's directory holds (see tools/build/shim.lerta); for
+# macOS, the SDK, which Apple's clang finds; for Windows, the configuration of llvm-mingw's clang
+# and its mingw-w64 headers and libraries, which the shim's directory holds too, with compiler-rt's
+# builtins in the resource directory.
+system_flags := (system: String): Promise<String[]> ->
   dir := lerta_llvm_dir()!
+  resource := ['-resource-dir', "#{dir}clang"]
   case system
-    when 'macos' then ['-isysroot', await macos_sdk()]
+    when 'macos' then [resource..., '-isysroot', await macos_sdk()]
     when 'windows'
       mingw := "#{dir}mingw"
-      ["--config=#{mingw}/clang.cfg", '--sysroot', mingw, '-resource-dir', "#{dir}clang"]
-    else []
+      [resource..., "--config=#{mingw}/clang.cfg", '--sysroot', mingw]
+    else resource
 
 # The path of the macOS SDK of the Command Line Tools or of Xcode.
 macos_sdk := ->

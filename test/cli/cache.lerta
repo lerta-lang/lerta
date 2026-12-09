@@ -202,7 +202,10 @@ shim_runtime_dir := "#{root_dir}/lib/lerta/runtime"
 # A directory for PATH that holds no clang, but xcrun, which the compiler's LLVM runs on macOS.
 path_without_clang := (name: String) ->
   dir := new_cli_dir(name)
-  make_link '/usr/bin/xcrun', "#{dir}/xcrun" if is_file('/usr/bin/xcrun')
+
+  # Made once, as a check that failed runs again in the same directory.
+  needs_xcrun := is_file('/usr/bin/xcrun') and not is_file("#{dir}/xcrun")
+  make_link '/usr/bin/xcrun', "#{dir}/xcrun" if needs_xcrun
   dir
 
 # A build by the compiler's LLVM needs no clang, and keeps only the objects of standard modules in
@@ -650,63 +653,160 @@ cflags_check := ->
     ]
   )
 
+# Who compiles the linked files: clang, or the compiler's LLVM, on a PATH without clang, if `make
+# shim` has built it.
+struct LinkedCompiler
+  name: String
+  by_shim: Bool
+
+  # The compiler and the environment that it runs in for the check `name`, or nil without the shim.
+  setup := (name: String): LinkedSetup? ->
+    unless @by_shim
+      return { command: clang_compiler, env: Map() }
+    return nil unless is_dir(shim_runtime_dir)
+    { command: compiler, env: { 'PATH': path_without_clang("no-clang-#{name}") } }
+
+  suffix := -> @by_shim then '-shim' else ''
+
+struct LinkedSetup
+  command: String
+  env: Map<String, String>
+
+BY_CLANG := LinkedCompiler(name: 'clang', by_shim: false)
+BY_SHIM := LinkedCompiler(name: "the compiler's LLVM", by_shim: true)
+
 # A linked C file is compiled into the runtime's directory of the cache once, and again, in place of
 # the object of its earlier contents, once a header that it includes changes.
-linked_c_check := (flags: String[], kind: String) ->
-  Check(
-    name: "lerta run #{flags.join(' ')} keeps a linked C file's object until it changes"
-    run: ->
-      dir := new_cli_dir("linked-c-#{kind}")
-      await write_file("#{dir}/value.h", b"#define VALUE 1\n")
-      glue :=
-        b"#include <stdint.h>\n#include \"value.h\"\nint64_t glue_value(void) { return VALUE; }\n"
-      await write_file("#{dir}/glue.c", glue)
-      await write_file("#{dir}/main.lerta", b"extern glue_value: () -> Int\nprint glue_value()\n")
-      source := normalize(real_path("#{dir}/glue.c"))
-      args := ['run', flags..., 'main.lerta', 'glue.c']
-      first := await run_command(clang_compiler, args, dir)
-      succeed 'the first run', first
-      objects := await linked_objects(source)
-      return ["expected one object of glue.c, found: #{objects}"] if objects.length != 1
-      written := stat(objects[0])!.modified_time
-      second := await run_command(clang_compiler, args, dir)
-      succeed 'the second run', second
-      is_kept := stat(objects[0])?.modified_time == written
-      await write_file("#{dir}/value.h", b"#define VALUE 2\n")
-      third := await run_command(clang_compiler, args, dir)
-      succeed 'the run after the header changed', third
-      after := await linked_objects(source)
-      [
-        compare_text('first stdout', "1\n", first.stdout_text())...
-        reason_unless(is_kept, 'the second run compiled glue.c again')...
-        compare_text('stdout after the header changed', "2\n", third.stdout_text())...
-        reason_unless(
-          after.length == 1
-          "expected one object of glue.c at last, found: #{after}"
-        )...
-      ]
+linked_c_check := (flags: String[], kind: String, by: LinkedCompiler) ->
+  title :=
+    "lerta run #{flags.join(' ')} by #{by.name} keeps a linked C file's object until it changes"
+  Check(name: title, run: ->
+    name := "linked-c-#{kind}#{by.suffix()}"
+    { command, env } := by.setup(name) else return []
+    dir := new_cli_dir(name)
+    await write_file("#{dir}/value.h", b"#define VALUE 1\n")
+    glue :=
+      b"#include <stdint.h>\n#include \"value.h\"\nint64_t glue_value(void) { return VALUE; }\n"
+    await write_file("#{dir}/glue.c", glue)
+    await write_file("#{dir}/main.lerta", b"extern glue_value: () -> Int\nprint glue_value()\n")
+    source := normalize(real_path("#{dir}/glue.c"))
+    args := ['run', flags..., 'main.lerta', 'glue.c']
+    first := await run_command(command, args, dir, b'', env)
+    succeed 'the first run', first
+    objects := await linked_objects(source)
+    return ["expected one object of glue.c, found: #{objects}"] if objects.length != 1
+    written := stat(objects[0])!.modified_time
+    is_bitcode := is_bitcode_file(await read_file(objects[0]))
+    second := await run_command(command, args, dir, b'', env)
+    succeed 'the second run', second
+    is_kept := stat(objects[0])?.modified_time == written
+    await write_file("#{dir}/value.h", b"#define VALUE 2\n")
+    third := await run_command(command, args, dir, b'', env)
+    succeed 'the run after the header changed', third
+    after := await linked_objects(source)
+    [
+      compare_text('first stdout', "1\n", first.stdout_text())...
+      reason_unless(
+        is_bitcode == ('-O' in flags)
+        "glue.c's object is #{is_bitcode then '' else 'not '}bitcode"
+      )...
+      reason_unless(is_kept, 'the second run compiled glue.c again')...
+      compare_text('stdout after the header changed', "2\n", third.stdout_text())...
+      reason_unless(after.length == 1, "expected one object of glue.c at last, found: #{after}")...
+    ]
   )
 
-# A linked C file that clang fails to compile fails the build and leaves nothing in the cache.
-broken_linked_c_check := ->
-  Check(name: 'lerta run keeps nothing of a linked C file that does not compile', run: ->
-    dir := new_cli_dir('linked-c-broken')
+# Whether the contents are LLVM's bitcode, which -O compiles into for the link to optimize with the
+# program: as it is, or in the wrapper that Apple's systems have it in.
+is_bitcode_file := (contents: Binary) ->
+  contents.starts_with(b"BC\xC0\xDE") or contents.starts_with(b"\xDE\xC0\x17\x0B")
+
+# A linked C file that fails to compile fails the build, with the compiler's message, and leaves
+# nothing in the cache.
+broken_linked_c_check := (by: LinkedCompiler) ->
+  title := "lerta run by #{by.name} keeps nothing of a linked C file that does not compile"
+  Check(name: title, run: ->
+    name := "linked-c-broken#{by.suffix()}"
+    { command, env } := by.setup(name) else return []
+    dir := new_cli_dir(name)
     await write_file("#{dir}/glue.c", b"int glue_value(void) { return }\n")
     await write_file("#{dir}/main.lerta", b"extern glue_value: () -> Int\nprint glue_value()\n")
-    ran := await run_command(clang_compiler, ['run', 'main.lerta', 'glue.c'], dir)
+    ran := await run_command(command, ['run', 'main.lerta', 'glue.c'], dir, b'', env)
     kept := await linked_objects(normalize(real_path("#{dir}/glue.c")))
     [
       reason_unless(ran.status == 1, "expected exit status 1, got #{ran.status}")...
+      reason_unless(
+        ran.stderr_text().contains('glue.c:1:')
+        "the compiler's message names no line of glue.c: #{ran.stderr_text()}"
+      )...
       reason_unless(kept.is_empty(), "the failed build kept: #{kept}")...
     ]
   )
+
+# The compiler's LLVM compiles linked C, LLVM IR and, for macOS, Objective-C files, with the headers
+# of clang's resource directory and of the system, without clang; with -O, into bitcode that the
+# link optimizes with the program. Without it, it checks nothing.
+shim_linked_files_check := (flags: String[], kind: String) ->
+  Check(
+    name: "lerta run #{flags.join(' ')} with the compiler's LLVM compiles C, IR and Objective-C"
+    run: ->
+      return [] unless is_dir(shim_runtime_dir)
+      dir := new_cli_dir("shim-linked-#{kind}")
+      await write_file("#{dir}/glue.c", SHIM_GLUE_C)
+      await write_file("#{dir}/twice.ll", SHIM_GLUE_LL)
+      files := ['glue.c', 'twice.ll']
+      externs := ['extern glue_size: () -> Int', 'extern twice: (Int) -> Int']
+      calls := ['print glue_size()', 'print twice(21)']
+      var expected = "8\n42\n"
+      var linker_flags: String[]
+      if host_platform == 'macos'
+        await write_file("#{dir}/name.m", SHIM_GLUE_M)
+        files.push 'name.m'
+        externs.push 'extern name_length: () -> Int'
+        calls.push 'print name_length()'
+        expected += "5\n"
+        linker_flags = ['--linker-flag', '-framework,Foundation']
+      await write_file("#{dir}/main.lerta", [externs..., calls...].join("\n"))
+      env := { 'PATH': path_without_clang("no-clang-linked-#{kind}") }
+      args := ['run', flags..., linker_flags..., 'main.lerta', files...]
+      ran := await run_command(compiler, args, dir, b'', env)
+      [expect_success('run', ran)..., compare_text('stdout', expected, ran.stdout_text())...]
+  )
+
+# Includes stddef.h, which clang's resource directory has, and stdint.h, which includes the C
+# library's.
+SHIM_GLUE_C := '''
+  #include <stddef.h>
+  #include <stdint.h>
+
+  int64_t glue_size(void) { return (int64_t)offsetof(struct { char c[8]; int8_t end; }, end); }
+  '''
+
+SHIM_GLUE_LL := '''
+  define i64 @twice(i64 %x) {
+    %twice = mul i64 %x, 2
+    ret i64 %twice
+  }
+  '''
+
+SHIM_GLUE_M := '''
+  #import <Foundation/Foundation.h>
+  #include <stdint.h>
+
+  int64_t name_length(void) {
+    @autoreleasepool {
+      return (int64_t)[@"lerta" length];
+    }
+  }
+  '''
 
 # The objects that the shared cache keeps of the C file: those of each slot whose list of the files
 # that it was compiled from starts with it.
 linked_objects := (source: String) ->
   found: String[]
   for runtime in list_dir(cache_dir)
-    continue unless runtime.starts_with('runtime-')
+    # A runtime that another check's build is compiling, which may go meanwhile, holds none.
+    continue if not runtime.starts_with('runtime-') or '.staging-' in runtime
     dir := "#{cache_dir}/#{runtime}"
     for entry in list_dir(dir)
       slot := entry.without_suffix('.deps') else continue
@@ -718,9 +818,14 @@ linked_objects := (source: String) ->
 
 export checks :=
   cflags_check()
-  linked_c_check([], 'debug')
-  linked_c_check(['-O'], 'release')
-  broken_linked_c_check()
+  linked_c_check([], 'debug', BY_CLANG)
+  linked_c_check(['-O'], 'release', BY_CLANG)
+  broken_linked_c_check(BY_CLANG)
+  linked_c_check([], 'debug', BY_SHIM)
+  linked_c_check(['-O'], 'release', BY_SHIM)
+  broken_linked_c_check(BY_SHIM)
+  shim_linked_files_check([], 'debug')
+  shim_linked_files_check(['-O'], 'release')
   lto_link_flags_check()
   texts_hash_check()
   rule_dependencies_check()

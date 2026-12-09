@@ -19,6 +19,8 @@ typedef const char *(*VersionFunction)(void);
 typedef char *(*CompileFunction)(int64_t count, const char *const *ir_paths,
                                  const char *const *object_paths, const char *triple,
                                  const char *cpu, const char *features, bool optimize);
+typedef int (*CompileFilesFunction)(int64_t count, const int64_t *arg_counts,
+                                    const char *const *args);
 typedef int (*LinkFunction)(int64_t count, const char *const *args);
 typedef void (*FreeFunction)(char *text);
 
@@ -28,6 +30,7 @@ static struct {
   char *path;
   VersionFunction version;
   CompileFunction compile;
+  CompileFilesFunction compile_files;
   LinkFunction link;
   FreeFunction free;
 } shim;
@@ -73,6 +76,7 @@ static bool load(void) {
     shim.loaded = uv_dlopen(path, &library) == 0 &&
                   found(&library, "lerta_llvm_version", (void **)&shim.version) &&
                   found(&library, "lerta_llvm_compile", (void **)&shim.compile) &&
+                  found(&library, "lerta_llvm_compile_files", (void **)&shim.compile_files) &&
                   found(&library, "lerta_llvm_link", (void **)&shim.link) &&
                   found(&library, "lerta_llvm_free", (void **)&shim.free);
     if (!shim.loaded) report_unloadable(path, &library);
@@ -120,6 +124,15 @@ LertaString *lerta_llvm_compile(const LertaArray *ir_paths, const LertaArray *ob
   LertaString *result = lerta_string_from_c(error);
   shim.free(error);
   return result;
+}
+
+// See lerta_llvm_compile_files of shim/llvm.cpp: whether all succeed. The shim must be loaded.
+bool lerta_llvm_compile_files(const LertaArray *arg_counts, const LertaArray *args) {
+  char **c_args = lerta_c_strings(args);
+  int code = shim.compile_files(arg_counts->length, (const int64_t *)arg_counts->items,
+                                (const char *const *)c_args);
+  lerta_free_c_strings(c_args);
+  return code == 0;
 }
 
 // See lerta_llvm_link of shim/llvm.cpp: whether the link succeeds. The shim must be loaded.

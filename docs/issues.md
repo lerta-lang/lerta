@@ -9,3 +9,7 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 ## A build may remove a linked object that another build is about to link
 
 *Unverified.* `remove_other_objects` in `compiler/linked_cache.lerta` removes a linked file's objects of other contents once it keeps its own. A build that ran at the same time and found one of those in the cache, but has not linked it yet, fails to link: two builds of one C file, one started before and one after a header of it changed. To fix: remove only objects older than some age, or keep the one that a build found by linking a copy of it.
+
+## The compiler's LLVM ignores some of clang's flags for linked files
+
+`compile_file` in `shim/llvm.cpp` runs clang's compiler on the arguments that clang's driver gives it, but not as `cc1_main` does, so a flag that only `cc1_main` acts on does nothing: `c_flags: ['-mllvm', '-inline-threshold=1000']`, or `-Xclang -load`, builds as if it were not there, while a build by clang takes it. A flag with which the driver gives more than one job fails: `-save-temps` stops the build with `clang's driver gives a compilation other than into an object`. To fix: refuse such flags with a message that names them, or have clang compile the files that a build gives them; `-mllvm` cannot be given to one file alone, as LLVM's options are the process's and files compile at once.

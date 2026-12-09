@@ -57,8 +57,9 @@ copy_release_files := (from: String, to: String) ->
     make_dir dir_name(target) unless is_dir(dir_name(target))
     await copy_file("#{from}/#{path}", target)
 
-# Builds and runs a program with the compiler in the release's directory, on a PATH without clang,
-# so that it goes through the compiler's LLVM: on macOS with xcrun alone, which finds the SDK.
+# Builds and runs a program, linked with a C file, with the compiler in the release's directory, on
+# a PATH without clang, so that it goes through the compiler's LLVM: on macOS with xcrun alone,
+# which finds the SDK.
 check_without_clang := (dir: String, exe: String) ->
   print "check the compiler in #{dir} without clang"
   compiler := real_path("#{dir}/bin/lerta#{exe}")
@@ -67,13 +68,28 @@ check_without_clang := (dir: String, exe: String) ->
     path := "#{check_dir}/path"
     make_dir path
     make_link '/usr/bin/xcrun', "#{path}/xcrun" if platform == 'macos'
-    await write_file("#{check_dir}/hello.lerta", "print 'hello'\n")
+    await write_file("#{check_dir}/hello.lerta", HELLO_LERTA)
+    await write_file("#{check_dir}/hello.c", HELLO_C)
     variables := { env..., 'PATH': path, 'LERTA_CACHE_DIR': "#{check_dir}/cache" }
-    built := await run(compiler, 'build', 'hello.lerta', '-O', cwd: check_dir, env: variables)
+    built :=
+      await run(compiler, 'build', 'hello.lerta', 'hello.c', '-O', cwd: check_dir, env: variables)
     throw BuildError("the release in #{dir} cannot build without clang") if built.code != 0
     output := Buffer()
     ran := await run("#{check_dir}/hello#{exe}", cwd: check_dir, stdout: output)
-    if ran.code != 0 or (output.text() else '').trim() != 'hello'
+    if ran.code != 0 or (output.text() else '').trim() != '42'
       throw BuildError("what the release in #{dir} built does not run")
   finally
     await remove_tree(check_dir)
+
+HELLO_LERTA := '''
+  extern hello_count: () -> Int
+  print hello_count()
+  '''
+
+# Includes a header of clang's resource directory, stddef.h, and one of the C library, stdint.h.
+HELLO_C := '''
+  #include <stddef.h>
+  #include <stdint.h>
+
+  int64_t hello_count(void) { return (int64_t)offsetof(struct { char c[42]; int8_t end; }, end); }
+  '''

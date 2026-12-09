@@ -66,6 +66,9 @@ export make_shim := (target: String?, llvm_dir: String?) ->
   await link_library(shim)
   await copy_if_stale("#{shim.llvm_dir}/LICENSE.TXT", "#{shim.dir()}/LICENSE-LLVM.txt")
   mingw := platform == 'windows' then await copy_mingw(shim)
+
+  # After llvm-mingw's files, which replace the resource directory.
+  await copy_resource_headers(shim)
   await make_runtime(shim, mingw)
   shim
 
@@ -177,6 +180,76 @@ link_library := (shim: Shim) ->
     platform_link.flags...
   )
 
+# The headers of clang's resource directory, such as stddef.h, which the C library leaves to the
+# compiler, into lib/lerta/clang/include, which the shim gives clang's driver as its resource
+# directory (see system_flags in compiler/llvm.lerta): but those that no file compiled for the
+# shim's target includes, as they are for other architectures, told by the start of their paths:
+# of the 15 MB of LLVM 23's, they leave 3.6 MB for x86. Copied afresh into an empty directory when
+# the LLVM or this program changes, so that none is left of an earlier LLVM or of a list that
+# kept it.
+copy_resource_headers := (shim: Shim) ->
+  config := shim.llvm_config()
+  copied := "#{shim.dir()}/clang/include"
+  mark := "#{copied}/built"
+  return unless is_stale(mark, [config, 'tools/build/shim.lerta'])
+  version := (await llvm_config_words(config, '--version'))[0]
+  include := "#{shim.llvm_dir}/lib/clang/#{version.split('.')[0]}/include"
+  await remove_tree(copied) if is_dir(copied)
+  print "cp -R #{include} #{copied}"
+  is_other_host := shim.architecture() == 'arm64' then is_x86_header else is_arm_header
+  for path in list_tree(include)
+    continue if FOREIGN_HEADERS.any(path.starts_with) or is_other_host(path)
+    target := "#{copied}/#{path}"
+    make_dir dir_name(target) unless is_dir(dir_name(target))
+    await copy_file("#{include}/#{path}", target)
+  await write_file(mark, '')
+
+# The starts of the paths of the resource headers for architectures of no host: GPUs, PowerPC, IBM
+# Z, Hexagon, RISC-V, LoongArch, MIPS, WebAssembly, and HLSL's shaders.
+FOREIGN_HEADERS :=
+  '__clang_cuda'
+  '__clang_gpu'
+  '__clang_hip'
+  '__clang_spirv'
+  'amdgpuintrin'
+  'amdhsa'
+  'cuda_wrappers/'
+  'gpuintrin'
+  'llvm_libc_wrappers/'
+  'llvm_offload_wrappers/'
+  'nvptxintrin'
+  'opencl'
+  'openmp_wrappers/'
+  'spirvintrin'
+  'altivec'
+  'amo.h'
+  'htmintrin'
+  'htmxlintrin'
+  'ppc_wrappers/'
+  's390intrin'
+  'vecintrin'
+  'zos_wrappers/'
+  'hexagon'
+  'hvx_'
+  'andes'
+  'riscv'
+  'sifive'
+  'larchintrin'
+  'lasxintrin'
+  'lsxintrin'
+  'msa.h'
+  'wasm'
+  'hlsl'
+is_arm_header := (path: String) -> path.starts_with('arm')
+
+# Most are named `<feature>intrin.h`; intrin.h is not one, as it includes ARM's or x86's, as MSVC's
+# does.
+is_x86_header := (path: String) ->
+  is_intrinsics := path.ends_with('intrin.h') and path != 'intrin.h'
+  is_intrinsics or X86_HEADERS.any(path.starts_with)
+
+X86_HEADERS := ['__wmmintrin_', 'cpuid.h', 'mm3dnow.h', 'mm_malloc.h']
+
 # What llvm-config prints for the options, as words.
 llvm_config_words := (config: String, args: String...) ->
   [
@@ -227,9 +300,9 @@ mingw_architecture := (shim: Shim) ->
     else 'aarch64'
 
 # For Windows, where the shim links with what llvm-mingw has, which the compiler's clang is, and
-# its clang compiles the runtime: its mingw-w64 libraries, as the sysroot that the shim gives
-# clang's driver, with the configuration of that clang, and compiler-rt's builtins, in the
-# resource directory that it gives it (see system_link_flags in compiler/llvm.lerta). Copied again
+# its clang compiles the runtime: its mingw-w64 headers and libraries, as the sysroot that the shim
+# gives clang's driver, with the configuration of that clang, and compiler-rt's builtins, in the
+# resource directory that it gives it (see system_flags in compiler/llvm.lerta). Copied again
 # when llvm-mingw is another, which its directory and clang's version tell; gives that directory.
 copy_mingw := (shim: Shim) ->
   mingw := mingw_dir()
@@ -244,6 +317,7 @@ copy_mingw := (shim: Shim) ->
     await remove_tree(dir) if is_dir(dir)
 
   # With mingw-w64's licenses, in share/mingw32; compiler-rt's is LLVM's.
+  await copy_tree("#{mingw}/#{triple}/include", "#{shim.dir()}/mingw/#{triple}/include")
   await copy_tree("#{mingw}/#{triple}/lib", "#{shim.dir()}/mingw/#{triple}/lib")
   await copy_tree("#{mingw}/#{triple}/share/mingw32", "#{shim.dir()}/mingw/#{triple}/share/mingw32")
   await copy_if_stale(

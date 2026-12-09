@@ -3,29 +3,29 @@
 # that it includes changes (see docs/reference/compiler.md#cache). The headers of the system are not
 # counted, as they are not for the runtime.
 import is_file, list_dir, read_file, real_path, remove_tree, stat, write_file from 'std:io'
-import run_clang_jobs from './clang'
 import base_name, dir_name, join, normalize from 'std:path'
 import contents_hash, keep_module_object, texts_hash, CachedRuntime from './runtime_cache'
 
-# The files that clang links with the program, as it takes them.
+# The files that are linked with the program, as clang takes them.
 LINKED_EXTENSIONS := ['.c', '.m', '.o', '.ll', '.a', '.obj', '.lib']
 
 export is_linked_file := (path: String) -> LINKED_EXTENSIONS.any(path.ends_with)
 
-# Whether clang compiles the file, rather than the link taking it as it is.
-export is_compiled_by_clang := (file: String) ->
-  ['.c', '.m', '.ll'].any((suffix) -> file.ends_with(suffix))
+# Whether the file is compiled, rather than the link taking it as it is.
+is_compiled := (file: String) -> ['.c', '.m', '.ll'].any((suffix) -> file.ends_with(suffix))
 
-# The files to link in place of `files`, whose paths are absolute: each that clang compiles, as its
+# The files to link in place of `files`, whose paths are absolute: each that is compiled, as its
 # object in the cache, compiled with its `flags` in `temp_dir` first if the cache has none of its
-# contents; nil if clang fails for any, after printing its messages. Objects compiled meanwhile take
-# names that start with `prefix` in `temp_dir`.
+# contents, by `compile`, which is given the arguments of clang for each and prints the messages;
+# nil if it fails for any. Objects compiled meanwhile take names that start with `prefix` in
+# `temp_dir`.
 export cached_objects := (
-  files: String[], runtime: CachedRuntime, flags: String[][], temp_dir: String, prefix: String
+  files: String[], runtime: CachedRuntime, flags: String[][],
+  compile: (String[][]) -> Promise<Bool>, temp_dir: String, prefix: String
 ) ->
   slots := [
     for file at i in files
-      if is_compiled_by_clang(file)
+      if is_compiled(file)
         slot_of(runtime, file, flags[i])
       else
         nil
@@ -49,11 +49,11 @@ export cached_objects := (
   linked := -> [object else file for (file, object) in files.zip(found)]
   return linked() if missing.is_empty()
 
-  # The time of a file written before clang starts, by the clock of the files' own system.
+  # The time of a file written before the compilation starts, by the clock of the files' own system.
   start := join(temp_dir, "#{prefix}linked-start")
   await write_file(start, b'')
   started := stat(start)!.modified_time
-  return nil unless await run_clang_jobs(jobs)
+  return nil unless await compile(jobs)
   for i in missing
     found[i] = await keep_compiled(slots[i]!, temp_of(i), temp_dir, started)
   linked()
@@ -95,8 +95,8 @@ contents_key := (files: String[]) ->
   ]
   contents_hash(contents)
 
-# `clang -c` of the source into `<temp>.o`, writing the headers that it includes, but those of the
-# system, into `<temp>.d`, as a make rule of the target `o`.
+# The arguments of `clang -c` of the source into `<temp>.o`, writing the headers that it includes,
+# but those of the system, into `<temp>.d`, as a make rule of the target `o`.
 compile_job := (slot: Slot, temp: String) ->
   { source, flags } := slot
   dependency_flags: String[] =
@@ -110,7 +110,7 @@ compile_job := (slot: Slot, temp: String) ->
 
 # Keeps the object that compile_job wrote at `temp`, by the contents that it was compiled from, with
 # the list of the headers, and removes the slot's objects of other contents; the kept object's path.
-# One whose files changed after `started`, while clang may have read them, is linked from `temp`
+# One whose files changed after `started`, while they may have been read, is linked from `temp`
 # alone, as the contents that it was compiled from are not known.
 keep_compiled := (slot: Slot, temp: String, temp_dir: String, started: Float) ->
   rule := "#{temp}.d"
