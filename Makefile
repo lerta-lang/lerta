@@ -10,24 +10,26 @@ HOST_SYSTEM := $(if $(filter Darwin,$(UNAME)),macos,$(if $(filter MINGW% MSYS%,$
 HOST_WINDOWS := $(filter windows,$(HOST_SYSTEM))
 # What a program built for the host ends with; that shell runs it without.
 HOST_EXE := $(if $(HOST_WINDOWS),.exe)
-# What the host builds the runtime with (see compiler/platform_description.lerta).
-DESCRIPTION := runtime/$(HOST_SYSTEM).mk
+# What the host builds libuv with (see compiler/platform_description.lerta).
+DESCRIPTION := third_party/libuv_$(HOST_SYSTEM).mk
 include $(DESCRIPTION)
 
 # Of libuv, the description and the sources that it lists; not its headers, which an update of
 # libuv changes with its sources (see make clean in CONTRIBUTING.md).
 LIBUV := $(DESCRIPTION) $(addprefix third_party/libuv/,$(LIBUV_SOURCES))
-# The host's: of platform_*.c, only those of its description. Not tls.c, as tools/build/inputs.lerta
-# says for its runtime_c.
+# The host's: of platform_*.c, its own, as compiler/platform_description.lerta chooses it. Not
+# tls.c, as tools/build/inputs.lerta says for its runtime_c.
 RUNTIME_C := $(filter-out runtime/platform_%.c runtime/tls.c,$(wildcard runtime/*.c)) \
-  $(addprefix runtime/,$(PLATFORM_SOURCES))
-RUNTIME := $(wildcard runtime/*.c runtime/*.h runtime/*.mk)
+  runtime/platform_$(if $(HOST_WINDOWS),windows,posix).c
+RUNTIME := $(wildcard runtime/*.c runtime/*.h)
 # What tools/build.lerta is built from: itself, the compiler's modules and the site's, some of
-# which it imports, and std, which minilerta reads. Not the version and the license notices, which
-# two of those modules embed: the tool uses only their paths. The pattern is in double quotes, as
-# make on Windows runs a command with no characters special to the shell without the shell, and
-# its own splitting keeps single quotes as part of the pattern.
-BUILD_TOOL_SOURCES := tools/build.lerta $(shell find tools/build compiler std site -name "*.lerta")
+# which it imports, the description of Mbed TLS, which the compiler imports, and std, which
+# minilerta reads. Not the version and the license notices, which two of those modules embed: the
+# tool uses only their paths. The pattern is in double quotes, as make on Windows runs a command
+# with no characters special to the shell without the shell, and its own splitting keeps single
+# quotes as part of the pattern.
+BUILD_TOOL_SOURCES := tools/build.lerta third_party/mbedtls.lerta \
+  $(shell find tools/build compiler std site -name "*.lerta")
 
 # The goals, which tools/build.lerta builds once the Makefile has built it from the seed: see
 # CONTRIBUTING.md. Each runs it, as it finds what to make again itself.
@@ -79,7 +81,7 @@ build/seed.ll: seed/minilerta.ll build/host_llvm.sed
 # and each such program runs little.
 link_debug = clang -Wno-override-module $(1) -D LERTA_DEBUG -Ithird_party/libuv/include \
   $(RUNTIME_C) build/libuv/*.o \
-  $(addprefix -l,m $(LIBRARIES)) -o $(2)
+  $(addprefix -l,m $(LIBUV_LIBRARIES)) -o $(2)
 
 build/minilerta$(HOST_EXE): build/seed.ll $(RUNTIME) build/libuv/built
 	$(call link_debug,build/seed.ll,$@)

@@ -1,50 +1,50 @@
-# What runtime/<system>.mk describes: which of the runtime's platform_*.c files, and which of
-# libuv's sources, with which flags and libraries, the system builds the runtime with. Apart from
-# compiler/libuv.lerta, which reads the descriptions from the files that the compiler carries, so
-# that tools/build.lerta, which writes those, reads them too.
+# What third_party/libuv_<system>.mk describes: which of libuv's sources, with which flags and
+# libraries, the system builds it with; and which of the runtime's platform_*.c files it compiles.
+# Apart from compiler/third_party.lerta, which reads the descriptions from the files that the
+# compiler carries, so that tools/build.lerta, which writes those, reads them too.
 import platform from 'std:process'
 import clang_host_triple, is_mingw, triple_architecture from './clang'
 import CompileError from './errors'
+import MBEDTLS from '../third_party/mbedtls'
 
 # The systems, as target_system names them, that the runtime is built for.
 export SYSTEMS := ['macos', 'linux', 'windows']
 
-export description_path := (system: String) -> "runtime/#{system}.mk"
+export description_path := (system: String) -> "third_party/libuv_#{system}.mk"
 
-# What one system builds the runtime with: its platform_*.c files, relative to runtime/, libuv's
-# source files, relative to libuv's root, the flags of the compiler for those, and the libraries to
-# link with, libuv's and the runtime's own.
+# What one system builds libuv with: its source files, relative to its root, the flags of the
+# compiler for those, and the libraries to link with.
 export struct PlatformBuild
   system: String
-  platform_sources: String[]
   libuv_sources: String[]
   libuv_flags: String[]
   libraries: String[]
 
-# What the system's description, its text, gives it. Each variable must be set, and only to
-# platform_*.c files in PLATFORM_SOURCES, which the runtime's other files are compiled besides.
+# What the system's description, its text, gives it. Each variable must be set.
 export described_build := (description: String, system: String) ->
-  path := description_path(system)
-  value := variables_of(description, path, PLATFORM_VARIABLES)
-  platform_sources := value('PLATFORM_SOURCES')
-  is_platform_file := (source: String) -> source.starts_with('platform_') and source.ends_with('.c')
-  if stray := platform_sources.find((source) -> not is_platform_file(source))
-    throw CompileError("#{path}: not a platform_*.c file: #{stray}")
+  value := variables_of(description, description_path(system), LIBUV_VARIABLES)
   PlatformBuild(
     system
-    platform_sources
     libuv_sources: value('LIBUV_SOURCES')
     libuv_flags: value('LIBUV_FLAGS')
-    libraries: value('LIBRARIES')
+    libraries: value('LIBUV_LIBRARIES')
   )
 
-# The runtime's C files that the build compiles, of the names of the runtime's files: those that
-# are not platform_*.c, which are for all systems, and the build's own.
-export runtime_c_names := (names: String[], build: PlatformBuild) ->
-  is_shared := (name: String) -> name.ends_with('.c') and not name.starts_with('platform_')
-  [name for name in names when is_shared(name)] + build.platform_sources
+LIBUV_VARIABLES := ['LIBUV_SOURCES', 'LIBUV_FLAGS', 'LIBUV_LIBRARIES']
 
-PLATFORM_VARIABLES := ['PLATFORM_SOURCES', 'LIBUV_SOURCES', 'LIBUV_FLAGS', 'LIBRARIES']
+# What a program links with for the runtime, libuv and Mbed TLS. The programs that minilerta builds,
+# which have no TLS, link with libuv's alone.
+export runtime_libraries := (build: PlatformBuild) ->
+  build.libraries + (MBEDTLS.libraries[build.system] else [])
+
+# The runtime's C files that the system compiles, of the names of the runtime's files: those that
+# are not platform_*.c, which are for all systems, and its own, as the Makefile chooses it too.
+export runtime_c_names := (names: String[], system: String) ->
+  is_shared := (name: String) -> name.ends_with('.c') and not name.starts_with('platform_')
+  [name for name in names when is_shared(name)] + [platform_source(system)]
+
+platform_source := (system: String) ->
+  system == 'windows' then 'platform_windows.c' else 'platform_posix.c'
 
 # The words of each of the variables, which the description sets once by `:=` on a line of its
 # own, which a `\` at the end of a line goes on past, their names and words apart by spaces or tabs,

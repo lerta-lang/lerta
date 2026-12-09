@@ -136,7 +136,7 @@ So `make` after a change to the compiler skips minilerta's long build of `compil
 
 ### Embedded files
 
-- The compiler carries std's sources and tables, its `.lerta` and `.bin` files at any depth, `runtime/*.c`, `runtime/*.h`, `runtime/*.mk` and the sources of libuv and Mbed TLS, by [the imports that embed them](../reference/modules.md#embedded-files), in the generated module `build/embedded.lerta`.
+- The compiler carries std's sources and tables, its `.lerta` and `.bin` files at any depth, `runtime/*.c`, `runtime/*.h`, the sources of libuv and Mbed TLS and libuv's descriptions, `third_party/libuv_*.mk`, by [the imports that embed them](../reference/modules.md#embedded-files), in the generated module `build/embedded.lerta`.
 - `build/build` writes the module (`tools/build/embed.lerta`) from the files that it finds in those directories, so no list of them is written by hand.
 - A `.bin` file is embedded as a `Binary`, which `embedded_bytes` gives, and the others as text, which `embedded_source` gives. The loader embeds a file that a standard module embeds from it (`standard_file` in `compiler/source.lerta`).
 - The loader reads a standard module from it, and `build` writes the runtime from it for clang to compile into [the cache](../reference/compiler.md#cache).

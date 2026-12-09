@@ -11,7 +11,9 @@ import is_stale, sorted_once from '../../tools/build/files'
 import bootstrap_for from '../../tools/build/stages'
 import SETTINGS_USAGE from '../../tools/build/targets'
 import CompileError from '../../compiler/errors'
-import described_build, runtime_c_names from '../../compiler/platform_description'
+import
+  described_build, PlatformBuild, runtime_c_names, runtime_libraries
+from '../../compiler/platform_description'
 import
   BuildError, command_line_batches, piped_to_file, shared_batches
 from '../../tools/build/steps'
@@ -184,24 +186,44 @@ DESCRIPTION := """
   \tb.c
 
   LIBUV_FLAGS := -x\x20\x20
-  PLATFORM_SOURCES:=platform_p.c
-  LIBRARIES :=
+  LIBUV_LIBRARIES:=
   """
 
 description_check := Check(name: 'described_build takes the variables', run: ->
   build := described_build(DESCRIPTION, 'linux')
   [
-    compare_text('platform', "['platform_p.c']", "#{build.platform_sources}")...
     compare_text('sources', "['a.c', 'b.c']", "#{build.libuv_sources}")...
     compare_text('flags', "['-x']", "#{build.libuv_flags}")...
     compare_text('libraries', '[]', "#{build.libraries}")...
-    compare_text(
-      'runtime'
-      "['a.c', 'platform_p.c']"
-      "#{runtime_c_names(['a.c', 'a.h', 'platform_p.c', 'platform_q.c', 'linux.mk'], build)}"
-    )...
   ]
 )
+
+runtime_c_check :=
+  Check(name: 'runtime_c_names takes the shared C files and the platform file', run: ->
+    names := ['a.c', 'a.h', 'platform_posix.c', 'platform_windows.c']
+    [
+      compare_text('linux', "['a.c', 'platform_posix.c']", "#{runtime_c_names(names, 'linux')}")...
+      compare_text(
+        'windows'
+        "['a.c', 'platform_windows.c']"
+        "#{runtime_c_names(names, 'windows')}"
+      )...
+    ]
+  )
+
+runtime_libraries_check :=
+  Check(name: "runtime_libraries takes libuv's, and those of Mbed TLS on Windows", run: ->
+    build := (system: String) ->
+      PlatformBuild(system, libuv_sources: [], libuv_flags: [], libraries: ['uv'])
+    [
+      compare_text('linux', "['uv']", "#{runtime_libraries(build('linux'))}")...
+      compare_text(
+        'windows'
+        "['uv', 'bcrypt', 'crypt32']"
+        "#{runtime_libraries(build('windows'))}"
+      )...
+    ]
+  )
 
 # The error that the description gives, or `no error`.
 description_error := (description: String) ->
@@ -217,63 +239,58 @@ description_error_check := Check
     [
       compare_text(
         'no variable'
-        'runtime/linux.mk: not a variable: LIBUV_SOURCES = a.c'
+        'third_party/libuv_linux.mk: not a variable: LIBUV_SOURCES = a.c'
         description_error("LIBUV_SOURCES = a.c\n")
       )...
       compare_text(
         'two :='
-        'runtime/linux.mk: not a variable: LIBUV_SOURCES := a.c := b.c'
+        'third_party/libuv_linux.mk: not a variable: LIBUV_SOURCES := a.c := b.c'
         description_error("LIBUV_SOURCES := a.c := b.c\n")
       )...
       compare_text(
         'set again'
-        'runtime/linux.mk: set again: LIBUV_SOURCES'
+        'third_party/libuv_linux.mk: set again: LIBUV_SOURCES'
         description_error("LIBUV_SOURCES := a.c\nLIBUV_SOURCES := b.c\n")
       )...
       compare_text(
         'a reference'
-        'runtime/linux.mk: a reference in LIBUV_FLAGS'
+        'third_party/libuv_linux.mk: a reference in LIBUV_FLAGS'
         description_error("LIBUV_FLAGS := -DX=$(Y)\n")
       )...
       compare_text(
         '+='
-        'runtime/linux.mk: not a variable: LIBUV_SOURCES += a.c'
+        'third_party/libuv_linux.mk: not a variable: LIBUV_SOURCES += a.c'
         description_error("LIBUV_SOURCES += a.c\n")
       )...
       compare_text(
         '::='
-        'runtime/linux.mk: not a variable: LIBUV_SOURCES ::= a.c'
+        'third_party/libuv_linux.mk: not a variable: LIBUV_SOURCES ::= a.c'
         description_error("LIBUV_SOURCES ::= a.c\n")
       )...
       compare_text(
         'export'
-        'runtime/linux.mk: not a variable: export LIBUV_SOURCES := a.c'
+        'third_party/libuv_linux.mk: not a variable: export LIBUV_SOURCES := a.c'
         description_error("export LIBUV_SOURCES := a.c\n")
       )...
       compare_text(
         'a comment after a value'
-        'runtime/linux.mk: a comment in LIBUV_SOURCES'
+        'third_party/libuv_linux.mk: a comment in LIBUV_SOURCES'
         description_error("LIBUV_SOURCES := a.c # b\n")
       )...
       compare_text(
         'no such variable'
-        'runtime/linux.mk: not a variable of it: LIBUV_SOURCES_all'
+        'third_party/libuv_linux.mk: not a variable of it: LIBUV_SOURCES_all'
         description_error("LIBUV_SOURCES_all := a.c\n")
       )...
       compare_text(
         '?='
-        'runtime/linux.mk: not a variable: LIBUV_SOURCES ?= a.c'
+        'third_party/libuv_linux.mk: not a variable: LIBUV_SOURCES ?= a.c'
         description_error("LIBUV_SOURCES ?= a.c\n")
       )...
       compare_text(
         'left out'
-        'runtime/linux.mk: no PLATFORM_SOURCES'
+        'third_party/libuv_linux.mk: no LIBUV_FLAGS'
         description_error("LIBUV_SOURCES := a.c\n")
-      )...
-      compare_text(
-        'no platform file'
-        'runtime/linux.mk: not a platform_*.c file: array.c'
-        description_error("PLATFORM_SOURCES := array.c\n")
       )...
     ]
 
@@ -514,6 +531,8 @@ export checks: Check[] =
   order_check
   bootstrap_check
   description_check
+  runtime_c_check
+  runtime_libraries_check
   description_error_check
   { name: 'sorted_once sorts the paths and keeps each once', run: ->
     compare_text('paths', "['a', 'b', 'c']", "#{sorted_once(['c', 'a', 'b', 'a', 'c'])}")

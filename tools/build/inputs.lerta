@@ -3,7 +3,7 @@ import list_dir, read_text from 'std:io'
 import platform from 'std:process'
 import CompileError from '../../compiler/errors'
 import NOTICES from '../../compiler/license'
-import MBEDTLS from '../../compiler/mbedtls'
+import MBEDTLS from '../../third_party/mbedtls'
 import VERSION_PATH from '../../compiler/version'
 import
   described_build, description_path, PlatformBuild, runtime_c_names, SYSTEMS
@@ -16,23 +16,27 @@ export HOST_EXE := platform == 'windows' then '.exe' else ''
 
 export EMBEDDED_MODULE := 'build/embedded.lerta'
 
+# What the compiler imports of third_party, which it does not carry.
+MBEDTLS_PATH := 'third_party/mbedtls.lerta'
+
 # The files that the build reads, found in the repository, which it runs from:
 struct Inputs
-  # what the host builds the runtime with (see compiler/platform_description.lerta);
+  # what the host builds libuv with (see compiler/platform_description.lerta);
   host_build: PlatformBuild
 
-  # the runtime's files, the descriptions among them, and the C files that the host compiles of
-  # them for the programs that minilerta builds: not tls.c, as none of them uses TLS, and the
-  # Makefile builds no Mbed TLS for them;
+  # the runtime's files, and the C files that the host compiles of them for the programs that
+  # minilerta builds: not tls.c, as none of them uses TLS, and the Makefile builds no Mbed TLS for
+  # them;
   runtime: String[]
   runtime_c: String[]
 
   # the files that the compiler carries in build/embedded.lerta: std's sources and tables at any
   # depth, as the seed finds them (see tools/build/embed.lerta), the runtime's, and libuv's and
-  # Mbed TLS's: their headers, and the sources that a description lists;
+  # Mbed TLS's: their headers, the sources that a description lists, and libuv's descriptions;
   embedded: String[]
 
-  # the compiler's, with the texts that it imports: its version and the license notices;
+  # the compiler's, with what it imports: the description of Mbed TLS, its version and the license
+  # notices;
   sources: String[]
 
   # the Lerta test harnesses', with the site's modules, some of which they import, which minilerta
@@ -51,16 +55,21 @@ var read_inputs: Promise<Inputs>?
 find_inputs := ->
   builds := [await read_build(system) for system in SYSTEMS]
   host_build := builds.find((build) -> build.system == platform.to_string())!
-  runtime := files_in('runtime', ['.c', '.h', '.mk'])
+  runtime := files_in('runtime', ['.c', '.h'])
   runtime_names := [path.without_prefix('runtime/')! for path in runtime]
-  runtime_c :=
-    ["runtime/#{name}" for name in runtime_c_names(runtime_names, host_build) when name != 'tls.c']
+  runtime_c := [
+    "runtime/#{name}"
+    for name in runtime_c_names(runtime_names, host_build.system)
+    when name != 'tls.c'
+  ]
   libuv_sources: String[]
   for build in builds
     libuv_sources.append ["third_party/libuv/#{source}" for source in build.libuv_sources]
   include_headers := files_under('third_party/libuv/include', ['.h'])
   imported_texts := [VERSION_PATH] + [path for (path, _) in NOTICES]
-  libuv := include_headers + files_under('third_party/libuv/src', ['.h']) + libuv_sources
+  descriptions := [description_path(system) for system in SYSTEMS]
+  libuv :=
+    descriptions + include_headers + files_under('third_party/libuv/src', ['.h']) + libuv_sources
   mbedtls_sources := ["third_party/mbedtls/#{source}" for source in MBEDTLS.sources]
   mbedtls_files := files_under('third_party/mbedtls', ['.h']) + mbedtls_sources
   Inputs(
@@ -68,7 +77,12 @@ find_inputs := ->
     runtime
     runtime_c
     embedded: sorted_once(files_under('std', ['.lerta', '.bin']) + runtime + libuv + mbedtls_files)
-    sources: [files_under('compiler', ['.lerta'])..., EMBEDDED_MODULE, imported_texts...]
+    sources: [
+      files_under('compiler', ['.lerta'])...
+      MBEDTLS_PATH
+      EMBEDDED_MODULE
+      imported_texts...
+    ]
     harness: files_under('test', ['.lerta']) + files_under('site', ['.lerta'])
   )
 

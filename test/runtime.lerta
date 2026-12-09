@@ -11,8 +11,8 @@ import timeout from 'std:async'
 import Buffer from 'std:io'
 import encode_json from 'std:json'
 import env as process_env, platform, run from 'std:process'
-import MBEDTLS from '../compiler/mbedtls'
-import runtime_c_names, target_system from '../compiler/platform_description'
+import MBEDTLS from '../third_party/mbedtls'
+import runtime_c_names, runtime_libraries, target_system from '../compiler/platform_description'
 import clang_default_triple from '../compiler/runtime_cache'
 import host_target, Target from './lib/target'
 import no_wine_prefixes, start_wine_prefixes, wine_env from './lib/wine'
@@ -102,7 +102,7 @@ var runtime = Runtime(c_files: [], objects: [], includes: [], libraries: [], def
 set_up_runtime := ->
   build := await system_build(target_system(target.triple))
   default_triple := await clang_default_triple()
-  { libuv_sources, libuv_flags, libraries } := build
+  { libuv_sources, libuv_flags } := build
   mbedtls_includes := (dirs: String[]) -> ["-I#{mbedtls_dir}/#{dir}" for dir in dirs]
   includes := ["-I#{libuv_dir}/include", mbedtls_includes(MBEDTLS.public_includes)...]
 
@@ -119,12 +119,13 @@ set_up_runtime := ->
   mbedtls_flags := mbedtls_includes(MBEDTLS.public_includes + MBEDTLS.private_includes)
   libuv_objects := await objects('libuv', libuv_dir, libuv_sources, libuv_flags + libuv_includes)
   mbedtls_objects := await objects('mbedtls', mbedtls_dir, MBEDTLS.sources, mbedtls_flags)
-  c_files := ["#{runtime_dir}/#{file}" for file in runtime_c_names(list_dir(runtime_dir), build)]
+  c_files :=
+    ["#{runtime_dir}/#{file}" for file in runtime_c_names(list_dir(runtime_dir), build.system)]
   runtime = {
     c_files
     objects: libuv_objects + mbedtls_objects
     includes
-    libraries
+    libraries: runtime_libraries(build)
     default_triple
   }
 

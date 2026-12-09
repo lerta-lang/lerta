@@ -1,10 +1,7 @@
-# How Linux builds the runtime, which make includes and compiler/platform_description.lerta
-# reads: the runtime's platform_*.c files, relative to runtime/, and libuv's (third_party/libuv,
-# v1.53.0) source files, relative to its root, the flags of the compiler for those and the
-# libraries to link with: libuv's, from its CMakeLists.txt; a word on each line.
-
-PLATFORM_SOURCES := \
-  platform_posix.c
+# How macOS builds libuv (third_party/libuv, v1.53.0), which the runtime is built on, which make
+# includes and compiler/platform_description.lerta reads: its source files, relative to its root,
+# the flags of the compiler for those and the libraries to link with, from its CMakeLists.txt; a
+# word on each line.
 
 LIBUV_SOURCES := \
   src/fs-poll.c \
@@ -38,19 +35,19 @@ LIBUV_SOURCES := \
   src/unix/tty.c \
   src/unix/udp.c \
   src/unix/proctitle.c \
-  src/unix/linux.c \
-  src/unix/procfs-exepath.c \
-  src/unix/random-getrandom.c \
-  src/unix/random-sysctl-linux.c
+  src/unix/bsd-ifaddrs.c \
+  src/unix/kqueue.c \
+  src/unix/random-getentropy.c \
+  src/unix/darwin-proctitle.c \
+  src/unix/darwin.c \
+  src/unix/fsevents.c
 
 LIBUV_FLAGS := \
   -fno-strict-aliasing \
   -D_FILE_OFFSET_BITS=64 \
   -D_LARGEFILE_SOURCE \
-  -D_GNU_SOURCE \
-  -D_POSIX_C_SOURCE=200112
+  -D_DARWIN_UNLIMITED_SELECT=1 \
+  -D_DARWIN_USE_64_BIT_INODE=1
 
-LIBRARIES := \
-  pthread \
-  dl \
-  rt
+LIBUV_LIBRARIES := \
+  pthread
