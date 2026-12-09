@@ -109,6 +109,7 @@ Usage errors:
 
 - With `-O`, clang compiles `.c`, `.m` and `.ll` files with `-O2 -flto=thin` as it does the program. Objects and archives built without it link too.
 - clang compiles `.c` and `.m` files with the flag that [`cflags`](#cflags) prints, so that they may include `lerta.h`.
+- clang compiles each `.c`, `.m` and `.ll` file into an object kept in the [cache](#cache), which a later build links instead while neither the file nor a header that it includes has changed.
 - clang compiles `.m` files without ARC, as it is given no `-fobjc-arc`. The frameworks they use are linked with [`--linker-flag`](#--linker-flag-flag), as `--linker-flag -framework,AVFoundation`.
 - While a program that links Apple's frameworks, which load CoreFoundation, or loads one later, waits, as in a `sleep`, the main thread's run loop runs, so that blocks on the main dispatch queue, timers, delegates and notifications reach it, on the main thread. The program still ends when its own work does, whatever the run loop has left.
 - A `.m` file for a target other than macOS is not compiled: the build prints `'<file>' is Objective-C, which links only for macOS` and exits with code 1.
@@ -123,7 +124,7 @@ Usage errors:
 
 - Optimizes, including across the modules and the runtime (link-time optimization, ThinLTO), each module on a thread of its own.
 - The linker keeps what it has optimized in [the cache](#cache), so that a build optimizes again only the modules that have changed, and those that inline from them.
-- A `.c`, `.m` or `.ll` file linked with the program is an exception: clang compiles it into a temporary file of its own, which every build optimizes again, as it does what inlines from it.
+- A `.c`, `.m` or `.ll` file linked with the program is optimized as a module is, from its object in the cache (see [linked files](#linked-files)).
 - The link drops the code and the data that nothing reaches (`-dead_strip` on macOS, `--gc-sections` elsewhere).
 
 #### Memory checks
@@ -490,6 +491,7 @@ lerta verify <source>
 - The runtime, with [libuv](../internals/platforms.md#libuv) and [Mbed TLS](../internals/platforms.md#mbed-tls), whose sources the compiler carries, is compiled once for each kind of build and kept in a cache. A build only links it, with the system's libraries that they need.
 - An executable holds Lerta's runtime and standard modules, libuv, Mbed TLS, and tables made from the Unicode Character Database: given to others, it goes with the notice of whichever of Lerta's licenses its distributor follows, `LICENSE-MIT` or `LICENSE-APACHE`, libuv's, `third_party/libuv/LICENSE` and `third_party/libuv/LICENSE-extra`, Mbed TLS's, `third_party/mbedtls/LICENSE`, and Unicode's, `third_party/ucd/LICENSE`, which [`license`](#license) prints.
 - The runtime's directory keeps the object of each standard module that a build compiles too, which a later build of the same module's code links instead of compiling it again (see [Names](#names)). A program's own modules are compiled each time, so that the cache does not grow with each change of them.
+- It keeps the object of each `.c`, `.m` and `.ll` file that a build links, too, by the file's path, and that of its contents and of the headers that it includes, but those of the system, which are not counted for the runtime either. A build of other contents replaces it, so that the cache does not grow with each change.
 - A build that links a `.c` or `.m` file keeps the runtime's header there too (see [`cflags`](#cflags)), and an optimized build what ThinLTO optimizes.
 
 ### Where
@@ -519,6 +521,7 @@ lerta verify <source>
   - the target, or without one the host's, as `clang --version` gives it;
   - clang's major version;
   - a hash of 64 bits, in 16 hex digits, of the runtime's sources, libuv's and Mbed TLS's, of clang's flags, of the names of the files it holds and of what `clang --version` prints, since `-flto` objects depend on clang's version.
+- The object of a linked file is `c-<slot>-<hash>.o` there, the slot being a hash of the file's real path and of clang's flags, and the hash one of the contents of the file and of its headers, which `c-<slot>.deps` lists, one path a line, the file first. A header that would now be found first by another directory of `-I`, without a listed file changing, is not seen until `lerta clean` removes the object.
 - A build by [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm), which comes with the runtime compiled, keeps only the objects of standard modules, in a directory named as the runtime that it comes with, with `-modules` added, as `runtime-release-x86_64-apple-darwin25.6.0-clang23-2A45C4CA1712E785-modules`.
 - A target that holds `/` or `\` would name a path: the build prints `not a target: <target>` and exits with code 1.
 
@@ -530,7 +533,7 @@ lerta verify <source>
 - A build killed meanwhile leaves its staging directory. The next build that compiles the same runtime removes it, as it does that of any process that is no longer running.
   - Since it judges that by process IDs, which are those of its own system, a cache must not be shared with builds on another system or in another container, whose staging directories it would take as left.
 - If the rename fails other than because another build has put the same runtime there, the build prints `cannot move the compiled runtime into the cache: <path>` and exits with code 1.
-- A standard module's object is written beside its place, named after it with `.staging-<process ID>-<name>` added, as a runtime's staging directory is, and renamed into place. A build killed meanwhile leaves that file, which only takes space.
+- A standard module's object, and a linked file's with its list of headers, is written beside its place, named after it with `.staging-<process ID>-<name>` added, as a runtime's staging directory is, and renamed into place. A build killed meanwhile leaves that file, which only takes space.
 - A compiled runtime that has lost some of its files is not compiled again, since a build may be linking with the others: the build prints `the cached runtime <path> is incomplete: remove it` and exits with code 1.
 
 ### ThinLTO

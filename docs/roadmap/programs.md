@@ -54,10 +54,7 @@ targets:
 - Nothing runs to find a library or to build one: a package carries the C sources it needs, or names a library of the system in a flag.
   - Why: a library of the system needs its headers, as of a `-dev` package, on the machine that builds, and is not there for another target.
   - Prebuilt objects and archives go in a package of their own for each target, which the package depends on under `targets`, so that a build fetches only those of its target, and the package's own tree stays sources that can be read. They suit a library whose sources are not published, or need tools to build.
-- **A compiled C file is kept in the [cache](../reference/compiler.md#cache),** by a hash of its contents, of the headers that it includes, as clang's `-MD` lists them, and of its flags, target, `-O`, clang's version and `lerta.h`, so that a build compiles it only the first time, or once it changes. With `-O`, the bitcode of `-flto=thin` is kept, and what inlines from it, as now, in the linker's cache.
-  - Why: an amalgamation, as SQLite's, takes seconds to compile, which every build, `run` and `test` would take again.
-  - It holds for every `.c`, `.m` and `.ll` file linked with a program, a package's or given to `build`. C files are compiled at once, as modules are.
-  - Not when a package is added: the target and `-O` are known only at a build.
+- A package's C files are compiled when a program is built, not when the package is added, as only a build knows the target and `-O`, and kept in the [cache](../reference/compiler.md#cache) as any linked file is.
 - A failure of clang or of the linker with a package's C files names the package, as a missing header or library tells that the machine lacks it.
 - `lerta add` and `lerta update` list the packages they bring that link C files, their dependencies' too, as the compiler does not check what those do.
 - Two majors of a package that define a C function of the same name fail to link, so a new major renames them.
@@ -68,7 +65,7 @@ targets:
 
 ### Order
 
-1. Without the network, after the manifest, the module names and the scope of extends, which [the reference](../reference/modules.md#packages) has: the cache of compiled C files, then C files in the manifest.
+1. Without the network, after the manifest, the module names and the scope of extends, which [the reference](../reference/modules.md#packages) has, and the [cache](../reference/compiler.md#cache) of compiled C files: C files in the manifest.
 2. Fetching and selection. Before it, whether an exported function writes its return type is decided (see [open questions](#compiler-and-ffi)), as it is about what packages show each other.
 3. `lerta add` and `lerta update`.
 

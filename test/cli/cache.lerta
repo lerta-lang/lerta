@@ -1,11 +1,13 @@
 # Runtime caches are isolated, complete, reused, and selected from the documented environment.
 import LTO_CACHE, lto_link_flags from '../../compiler/clang'
 import join from 'std:path'
+import rule_dependencies from '../../compiler/linked_cache'
 import texts_hash from '../../compiler/runtime_cache'
 import Check, posix_check from '../lib/report'
 import compare_text, expect_status, reason_unless from '../lib/expect'
 import
-  compiler, mbedtls_build, system_build, read_text_or_throw, root_dir, host_executable_suffix
+  cache_dir, compiler, mbedtls_build, system_build, read_text_or_throw, root_dir,
+  host_executable_suffix
 from '../lib/lerta'
 import
   CliRun, clang_compiler, cli_work_dir, expect_left, expect_success, succeed, host_platform,
@@ -570,6 +572,18 @@ texts_hash_check := ->
     )
   )
 
+# The files of a make rule that clang writes: spaces and continued lines separate them, `\ ` is a
+# space in one, `\#` a `#`, `$$` a `$`, and another backslash is a path's own, as on Windows.
+rule_dependencies_check := ->
+  Check(name: "a linked C file's headers are read from clang's make rule", run: ->
+    rule := "o: /a/glue.c \\\n  /a/my\\ dir/x.h C:\\b\\y.h \\\r\n /a/$$z.h /a/b\\#c.h\n"
+    compare_text(
+      'dependencies'
+      '/a/glue.c|/a/my dir/x.h|C:\b\y.h|/a/$z.h|/a/b#c.h'
+      rule_dependencies(rule).join('|')
+    )
+  )
+
 # `lerta clean` removes what builds keep in the cache, by their names, and leaves anything else
 # there; without a cache directory, it removes nothing and makes none.
 clean_check := ->
@@ -636,10 +650,80 @@ cflags_check := ->
     ]
   )
 
+# A linked C file is compiled into the runtime's directory of the cache once, and again, in place of
+# the object of its earlier contents, once a header that it includes changes.
+linked_c_check := (flags: String[], kind: String) ->
+  Check(
+    name: "lerta run #{flags.join(' ')} keeps a linked C file's object until it changes"
+    run: ->
+      dir := new_cli_dir("linked-c-#{kind}")
+      await write_file("#{dir}/value.h", b"#define VALUE 1\n")
+      glue :=
+        b"#include <stdint.h>\n#include \"value.h\"\nint64_t glue_value(void) { return VALUE; }\n"
+      await write_file("#{dir}/glue.c", glue)
+      await write_file("#{dir}/main.lerta", b"extern glue_value: () -> Int\nprint glue_value()\n")
+      source := real_path("#{dir}/glue.c")
+      args := ['run', flags..., 'main.lerta', 'glue.c']
+      first := await run_command(clang_compiler, args, dir)
+      succeed 'the first run', first
+      objects := await linked_objects(source)
+      return ["expected one object of glue.c, found: #{objects}"] if objects.length != 1
+      written := stat(objects[0])!.modified_time
+      second := await run_command(clang_compiler, args, dir)
+      succeed 'the second run', second
+      is_kept := stat(objects[0])?.modified_time == written
+      await write_file("#{dir}/value.h", b"#define VALUE 2\n")
+      third := await run_command(clang_compiler, args, dir)
+      succeed 'the run after the header changed', third
+      after := await linked_objects(source)
+      [
+        compare_text('first stdout', "1\n", first.stdout_text())...
+        reason_unless(is_kept, 'the second run compiled glue.c again')...
+        compare_text('stdout after the header changed', "2\n", third.stdout_text())...
+        reason_unless(
+          after.length == 1
+          "expected one object of glue.c at last, found: #{after}"
+        )...
+      ]
+  )
+
+# A linked C file that clang fails to compile fails the build and leaves nothing in the cache.
+broken_linked_c_check := ->
+  Check(name: 'lerta run keeps nothing of a linked C file that does not compile', run: ->
+    dir := new_cli_dir('linked-c-broken')
+    await write_file("#{dir}/glue.c", b"int glue_value(void) { return }\n")
+    await write_file("#{dir}/main.lerta", b"extern glue_value: () -> Int\nprint glue_value()\n")
+    ran := await run_command(clang_compiler, ['run', 'main.lerta', 'glue.c'], dir)
+    kept := await linked_objects(real_path("#{dir}/glue.c"))
+    [
+      reason_unless(ran.status == 1, "expected exit status 1, got #{ran.status}")...
+      reason_unless(kept.is_empty(), "the failed build kept: #{kept}")...
+    ]
+  )
+
+# The objects that the shared cache keeps of the C file: those of each slot whose list of the files
+# that it was compiled from starts with it.
+linked_objects := (source: String) ->
+  found: String[]
+  for runtime in list_dir(cache_dir)
+    continue unless runtime.starts_with('runtime-')
+    dir := "#{cache_dir}/#{runtime}"
+    for entry in list_dir(dir)
+      slot := entry.without_suffix('.deps') else continue
+      files := (await read_text_or_throw("#{dir}/#{entry}")).split("\n")
+      continue unless files[0] == source
+      is_object := (name: String) -> name.starts_with("#{slot}-") and name.ends_with('.o')
+      found.append ["#{dir}/#{name}" for name in list_dir(dir) when is_object(name)]
+  found
+
 export checks :=
   cflags_check()
+  linked_c_check([], 'debug')
+  linked_c_check(['-O'], 'release')
+  broken_linked_c_check()
   lto_link_flags_check()
   texts_hash_check()
+  rule_dependencies_check()
   clean_check()
   own_modules_check()
   cached_runtime_check([], 'debug', many_modules)

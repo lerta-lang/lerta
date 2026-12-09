@@ -35,6 +35,7 @@
   - Why: one large module would be optimized on one thread, and would gain little over full LTO.
 - A standard module's object is kept in the runtime's directory of the cache, by the hash of its IR, and linked by a later build whose IR of it is the same (`cached_module_object` in `compiler/runtime_cache.lerta`; see [the cache](../reference/compiler.md#cache)). The IR is generated each time, since a standard module's IR can differ from one program to another.
   - Why: compiling the standard modules took most of a small program's build, about 0.4 s of its 0.6 s of CPU time.
+- A linked `.c`, `.m` or `.ll` file is compiled alone, at once with the others, and its object kept there too, by its path and the contents of it and of its headers, which clang's `-MMD` lists (`compiler/linked_cache.lerta`).
 - `dump-llvm` prints the modules as one, which declares nothing of its own, so that the seed is one `.ll` and `make test-bootstrap` compares one.
   - Of that one module, it keeps only the functions and globals that `@lerta_main` reaches through the names in their text (`keep_reached` in `compiler/codegen/ir_linking.lerta`). A module of `build` keeps all of its own, as others may use them, and its IR so depends on nothing else (see [What a module's IR depends on](#what-a-modules-ir-depends-on)).
 

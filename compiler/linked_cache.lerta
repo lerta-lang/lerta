@@ -1,0 +1,147 @@
+# Compiles the C, Objective-C and LLVM IR files linked with a program into objects kept in the
+# runtime's directory of the cache, so that a build compiles a file again only once it or a header
+# that it includes changes (see docs/reference/compiler.md#cache). The headers of the system are not
+# counted, as they are not for the runtime.
+import is_file, list_dir, read_file, real_path, remove_tree, stat, write_file from 'std:io'
+import run_clang_jobs from './clang'
+import base_name, dir_name, join from 'std:path'
+import contents_hash, keep_module_object, texts_hash, CachedRuntime from './runtime_cache'
+
+# Whether clang compiles the file, rather than the link taking it as it is.
+export is_compiled_by_clang := (file: String) ->
+  ['.c', '.m', '.ll'].any((suffix) -> file.ends_with(suffix))
+
+# The files to link in place of `files`, whose paths are absolute: each that clang compiles, as its
+# object in the cache, compiled with `flags` in `temp_dir` first if the cache has none of its
+# contents; nil if clang fails for any, after printing its messages. Objects compiled meanwhile take
+# names that start with `prefix` in `temp_dir`.
+export cached_objects := (
+  files: String[], runtime: CachedRuntime, flags: String[], temp_dir: String, prefix: String
+) ->
+  slots := [
+    for file in files
+      is_compiled_by_clang(file) then slot_of(runtime, file, flags)
+  ]
+  found: String?[] = [
+    for slot in slots
+      if slot
+        await cached_object(slot)
+      else
+        nil
+  ]
+  missing := [
+    for slot at i in slots when slot != nil and found[i] == nil
+      i
+  ]
+  temp_of := (i: Int) -> join(temp_dir, "#{prefix}linked#{i}")
+  jobs := [
+    for i in missing
+      compile_job(slots[i]!, flags, temp_of(i))
+  ]
+  linked := -> [object else file for (file, object) in files.zip(found)]
+  return linked() if missing.is_empty()
+
+  # The time of a file written before clang starts, by the clock of the files' own system.
+  start := join(temp_dir, "#{prefix}linked-start")
+  await write_file(start, b'')
+  started := stat(start)!.modified_time
+  return nil unless await run_clang_jobs(jobs)
+  for i in missing
+    found[i] = await keep_compiled(slots[i]!, temp_of(i), temp_dir, started)
+  linked()
+
+# Where the cache keeps what it has of one file compiled with some flags: the headers that it
+# includes, in `<path>.deps`, and its object of each contents, in `<path>-<hash>.o`, the hash being
+# of those contents (see contents_key).
+struct Slot
+  source: String
+  path: String
+
+slot_of := (runtime: CachedRuntime, file: String, flags: String[]): Slot ->
+  name := "c-#{texts_hash([real_path(file), flags...])}"
+  { source: file, path: join(runtime.module_dir, name) }
+
+deps_path := (slot: Slot) -> "#{slot.path}.deps"
+
+object_path := (slot: Slot, key: String) -> "#{slot.path}-#{key}.o"
+
+# The object of the file's contents and those of the headers that it included when it was last
+# compiled, if the cache has it.
+cached_object := (slot: Slot) ->
+  deps := deps_path(slot)
+  return nil unless is_file(deps)
+  key := await contents_key(lines_of(await read_file(deps))) else return nil
+  object := object_path(slot, key)
+  is_file(object) then object
+
+# The hash of the contents of the files, the source first and then its headers; nil if one is gone.
+contents_key := (files: String[]) ->
+  contents := [
+    for file in files
+      is_file(file) then await read_file(file) else return nil
+  ]
+  contents_hash(contents)
+
+# `clang -c` of the source into `<temp>.o`, writing the headers that it includes, but those of the
+# system, into `<temp>.d`, as a make rule of the target `o`.
+compile_job := (slot: Slot, flags: String[], temp: String) ->
+  { source } := slot
+  dependency_flags: String[] =
+    if source.ends_with('.ll')
+      []
+    else
+      ['-MMD', '-MT', 'o', '-MF', "#{temp}.d"]
+
+  # clang warns that a .ll without a target triple is given one.
+  ['-Wno-override-module', '-c', source, flags..., dependency_flags..., '-o', "#{temp}.o"]
+
+# Keeps the object that compile_job wrote at `temp`, by the contents that it was compiled from, with
+# the list of the headers, and removes the slot's objects of other contents; the kept object's path.
+# One whose files changed after `started`, while clang may have read them, is linked from `temp`
+# alone, as the contents that it was compiled from are not known.
+keep_compiled := (slot: Slot, temp: String, temp_dir: String, started: Float) ->
+  rule := "#{temp}.d"
+  headers: String[] = is_file(rule) then rule_dependencies((await read_file(rule)).text()!) else []
+  files := [slot.source] + [header for header in headers when header != slot.source]
+  is_unchanged := (file: String) -> stat(file)?.modified_time else started < started
+
+  # Read before the times are, so that a change after it shows as one after `started`.
+  key := await contents_key(files) else return "#{temp}.o"
+  return "#{temp}.o" unless files.all(is_unchanged)
+  object := object_path(slot, key)
+  await keep_module_object("#{temp}.o", object, temp_dir)
+  list := "#{temp}.deps"
+  await write_file(list, files.join("\n"))
+  await keep_module_object(list, deps_path(slot), temp_dir)
+  await remove_other_objects(slot, object)
+  object
+
+# Removes the slot's objects but `kept`, as a build of other contents of the file left them; one
+# that a build links meanwhile, as on Windows, stays.
+remove_other_objects := (slot: Slot, kept: String) ->
+  dir := dir_name(slot.path)
+  start := "#{base_name(slot.path)}-"
+  for name in list_dir(dir)
+    path := join(dir, name)
+    is_other := name.starts_with(start) and name.ends_with('.o') and path != kept
+    continue unless is_other
+    try
+      await remove_tree(path)
+    catch _
+      continue
+
+lines_of := (contents: Binary) -> (contents.text() else '').split("\n")
+
+# The files that a make rule of the target `o`, as clang's -MF writes it, depends on: separated by
+# spaces and by lines that end with `\`, with a space in a path written `\ `, a `#` as `\#` and a
+# `$` as `$$`; a backslash before anything else is a path's own, as on Windows.
+export rule_dependencies := (rule: String) ->
+  body := rule.without_prefix('o:') else rule
+  joined := body.replace("\\\r\n", ' ').replace("\\\n", ' ')
+
+  # NUL is in no path.
+  spaces_kept := joined.replace('\ ', "\0")
+  [
+    for part in spaces_kept.split_whitespace()
+      part.replace("\0", ' ').replace('\#', '#').replace('$$', '$')
+  ]

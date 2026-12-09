@@ -281,7 +281,6 @@ version_line_value := (clang_version: String, prefix: String) ->
 # The major version, from the first line, as 17 in `clang version 17.0.0`.
 major_version := (clang_version: String) -> /^.*?\bversion (\d+)/.find(clang_version)?.group(1)
 
-# FNV-1a of 64 bits.
 FNV_OFFSET_BASIS: UInt64 = 0xCBF29CE484222325
 FNV_PRIME: UInt64 = 0x100000001B3
 
@@ -293,12 +292,26 @@ runtime_hash := (texts_besides_sources: String[]) ->
 # The texts' hash as 16 hex digits, wide enough that two keys do not take one runtime by chance.
 # Each text ends with a byte that no UTF-8 text holds, so that the texts' bounds count.
 export texts_hash := (texts: String[]) ->
-  var hash = FNV_OFFSET_BASIS
-  mix := (byte: UInt64) -> hash = (hash ^ byte).wrapping_mul(FNV_PRIME)
+  hash := Fnv()
   for text in texts
-    mix byte.to_uint64() for byte in text.binary
-    mix 0xFF
-  hash.to_hex(16).to_upper()
+    hash.add text.binary
+    hash.mix 0xFF
+  hash.to_string()
+
+# The same of any contents, each after its length, as any byte may be in them.
+export contents_hash := (contents: Binary[]) ->
+  hash := Fnv()
+  for each in contents
+    hash.add b"#{each.length}:"
+    hash.add each
+  hash.to_string()
+
+# FNV-1a of 64 bits.
+class Fnv
+  private var value = FNV_OFFSET_BASIS
+  mix := (byte: UInt64) -> @value = (@value ^ byte).wrapping_mul(FNV_PRIME)
+  add := (bytes: Binary) -> @mix byte.to_uint64() for byte in bytes
+  to_string := -> @value.to_hex(16).to_upper()
 
 # The runtime's C files that the build compiles.
 c_paths := (build: PlatformBuild) ->
