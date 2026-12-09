@@ -6,6 +6,7 @@ import Identifier, Position from '../ast'
 import ProgramWide from '../checker/shared'
 import CompileError from '../errors'
 import format_source from '../format/format'
+import is_manifest from '../package'
 import is_standard_name, open_texts, read_source, text_key from '../source'
 import
   characters, check_file, LSPPosition, LSPRange, name_range, source_position
@@ -62,7 +63,7 @@ REFERENCE_LIMIT := 1000
 # The edit that writes the document in the style, of its whole text, or none if it is so already;
 # nil if it does not parse.
 export formatting_edits := (documents: Documents, params: DocumentParams) ->
-  path := path_of_uri(params.text_document.uri) else return nil
+  path := code_path(params.text_document.uri) else return nil
   text := open_texts[text_key(path)] else return nil
   try
     formatted := (await format_source(text, path)).text
@@ -157,7 +158,7 @@ export references := (documents: Documents, params: ReferenceParams): Promise<Lo
 # What may be written where a name is being written, from a check of the document's text with the
 # checker's own name there (see complete.lerta), whose diagnostics are not published.
 export completion := (documents: Documents, params: PositionParams): Promise<CompletionItem[]> ->
-  path := path_of_uri(params.text_document.uri) else return []
+  path := code_path(params.text_document.uri) else return []
   key := text_key(path)
   text := open_texts[key] else return []
   return [] unless is_file(path)
@@ -177,11 +178,17 @@ export completion := (documents: Documents, params: PositionParams): Promise<Com
 
 # The position in the document, in the program of an open document that holds it.
 cursor_at := (documents: Documents, document: TextDocument, position: LSPPosition) ->
-  path := path_of_uri(document.uri) else return nil
+  path := code_path(document.uri) else return nil
   program := documents.program_of(path) else return nil
   module_index := module_at(program, path) else return nil
   at := await source_position(path, position, documents.encoding)
   Cursor(path, program, module_index, at)
+
+# The path of the document that a request is about, if it is code: a manifest, which the server
+# reads for the packages, is none, and no request answers about it.
+code_path := (uri: String) ->
+  path := path_of_uri(uri) else return nil
+  is_manifest(path) then nil else path
 
 # Where the file writes the name, if it is not a standard module, and still writes it there.
 written_location := (documents: Documents, location: String, name: Identifier) ->

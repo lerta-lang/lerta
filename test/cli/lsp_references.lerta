@@ -61,6 +61,37 @@ program_references_check := ->
       )...
     ]
 
+package_references_check := ->
+  Check(
+    name: 'lerta lsp finds references in the files of the workspace that import a package'
+    run: ->
+      dir := new_cli_dir('lsp-references-package')
+      make_dir "#{dir}/app"
+      make_dir "#{dir}/geo"
+      exports := "#{dir}/geo/exports.lerta"
+      main := "#{dir}/app/main.lerta"
+      exports_text := "export area := 1\n"
+      await write_file("#{dir}/app/package.llit", "dependencies:\n  'geo': '../geo'\n")
+      await write_file("#{dir}/geo/package.llit", '')
+      await write_file(exports, exports_text)
+      await write_file(main, "import area from 'geo'\nprint area\n")
+
+      # An import that its manifest does not name leaves the file out of the users, not the others.
+      await write_file("#{dir}/app/other.lerta", "import area from 'nowhere'\nprint area\n")
+      exports_uri := uri_of(exports)
+      main_uri := uri_of(main)
+      messages :=
+        did_open(exports_uri, exports_text)
+        references_request(exports_uri, 0, 7, 1)
+      .join()
+      ran := await workspace_session(dir, messages)
+      area := [(main_uri, 0, 7, 11), (main_uri, 1, 6, 10), (exports_uri, 0, 7, 11)]
+      [
+        expect_status(0, ran.status)...
+        exact_responses(ran.stdout_text(), [locations_fragment(1, area)])...
+      ]
+  )
+
 workspace_references_check := ->
   Check
     name: 'lerta lsp finds references in the files of the workspace that import the file'
@@ -402,6 +433,7 @@ limit_check := ->
 export checks :=
   program_references_check()
   workspace_references_check()
+  package_references_check()
   indirect_references_check()
   failed_entry_check()
   failed_entries_check()

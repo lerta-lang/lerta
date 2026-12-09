@@ -22,7 +22,6 @@ targets:
 - **A warning of a dependency that no module of the package imports from,** as of an unused name, once a command checks a whole package: a build sees one program, whose modules need not import what the package's tests do.
 - **Not in it:** a name, as the URL tells a package from another, and a version, as the tag is one.
 - It is also where the settings of the tools go, as the formatter's (see [open questions](#tools-1)).
-- `lsp` finds the modules that import from a package, as it finds those that import a file, and takes a manifest that is open and not saved yet as one, as it takes its text when the file is there.
 
 ### Versions
 

@@ -416,6 +416,48 @@ changed_import_reasons := (name: String, uri_for: (String) -> String) ->
     )...
   ]
 
+# A manifest that is open is read as its text, though no file has it yet, and is neither checked
+# as a program nor answered about: the open documents are checked again when it changes, and when it
+# closes, without it.
+unsaved_manifest_check := ->
+  Check
+    name: 'lerta lsp reads an open manifest as its text, and checks the documents again'
+    run: ->
+      dir := new_cli_dir('lsp-unsaved-manifest')
+      make_dir "#{dir}/words"
+      await write_file("#{dir}/words/package.llit", b'')
+      await write_file("#{dir}/words/exports.lerta", b"export WORD := 'word'\n")
+      await write_file("#{dir}/main.lerta", b'')
+      main := uri_of("#{dir}/main.lerta")
+      words := uri_of("#{dir}/words/exports.lerta")
+      manifest := uri_of("#{dir}/package.llit")
+      messages :=
+        did_open(main, "import WORD from 'words'\nprint WORD\n")
+        did_open(manifest, '')
+        did_change(manifest, "dependencies:\n  'words': './words'\n")
+        formatting_request(manifest, 1)
+        did_close(manifest)
+      .join()
+      ran := await session(dir, messages)
+      unknown := "unknown package 'words'; package.llit names no package"
+      unknown_module :=
+        "unknown module 'words'; a file is imported by a path that starts with ./ or ../"
+      [
+        expect_status(0, ran.status)...
+        exact_messages(
+          ran.stdout_text()
+          [
+            published_diagnostics(main, [diagnostic_body(0, 0, 1, unknown_module)])
+            published_diagnostics(main, [diagnostic_body(0, 0, 1, unknown)])
+            published_diagnostics(main, [])
+            published_diagnostics(words, [])
+            '{"jsonrpc":"2.0","id":1,"result":null}'
+            published_diagnostics(words, [])
+            published_diagnostics(main, [diagnostic_body(0, 0, 1, unknown_module)])
+          ]
+        )...
+      ]
+
 close_unsaved_import_check := ->
   Check name: 'lerta lsp uses an imported document file again when it closes', run: ->
     dir := new_cli_dir('lsp-close-unsaved-import')
@@ -1469,6 +1511,7 @@ export checks :=
   changed_import_check()
   client_spelled_import_check()
   close_unsaved_import_check()
+  unsaved_manifest_check()
   hover_definition_check()
   declaration_definition_check()
   alias_hover_check()

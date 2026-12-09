@@ -2,6 +2,7 @@
 # modules they are, and the diagnostics of those checks, which it publishes.
 import is_file from 'std:io'
 import ProgramWide from '../checker/shared'
+import is_manifest from '../package'
 import open_texts, text_key from '../source'
 import check_file, LSPDiagnostic, PositionEncoding from './diagnostics'
 import notify from './protocol'
@@ -37,21 +38,28 @@ export class Documents
   # A document that is no file yet is formatted, but not checked: a program's modules are files.
   # One whose file is gone keeps the diagnostics of its last check until it is closed, but not its
   # program, whose positions its new text no longer has; the open documents that import it are
-  # checked again, from its new text.
+  # checked again, from its new text. A manifest is no program, and may change the package of any
+  # open document, which is checked again.
   set_text := (uri: String, text: String) ->
     path := path_of_uri(uri) else return
     open_texts[text_key(path)] = text
     @uris[text_key(path)] = uri
+    return await @check_all() if is_manifest(path)
     unless is_file(path)
       @programs.remove path
       await @check(doc) for doc in @importers(path)
       return
     await @check(doc) for doc in [path, @importers(path)...]
 
-  # Its importers' checks, which took its text, are made again, from the file.
+  # Its importers' checks, which took its text, are made again, from the file, as are all of them
+  # for a manifest.
   close := (uri: String) ->
     path := path_of_uri(uri) else return
     open_texts.remove text_key(path)
+    if is_manifest(path)
+      await @check_all()
+      @uris.remove text_key(path)
+      return
     files := @found[path]?.keys().to_array() else []
     @found.remove path
     @programs.remove path
@@ -90,6 +98,11 @@ export class Documents
       files := [file for file in before when file not in found]
       files.append found.keys().to_array()
       await @publish(file) for file in files
+
+    # Those whose files are gone keep their last checks, as set_text leaves them.
+    check_all := ->
+      docs := [doc for doc in @found.keys() when is_file(doc)]
+      await @check(doc) for doc in docs
 
     # Publishes the diagnostics that the open documents' checks found in the file, each once.
     publish := (file: String) ->

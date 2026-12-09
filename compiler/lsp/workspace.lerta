@@ -1,9 +1,10 @@
 # The files of a workspace, for finding the references to a declaration in those that no open
 # document's program holds: which of them import which, and the entry modules to check for them.
-import is_file, list_tree from 'std:io'
+import is_file, list_tree, real_path from 'std:io'
 import Import from '../ast'
 import CompileError from '../errors'
 import module_file from '../loader'
+import package_file, package_of, PackageError, Packages, starts_with_alias from '../package'
 import tokenize from '../lexer/tokens'
 import parse_partially from '../parser/statement'
 import is_file_module, read_source, SOURCE_EXTENSION, text_key from '../source'
@@ -62,15 +63,21 @@ export entries_for := (users: Users, covered: Set<String>, failed: Set<String>) 
   entries
 
 # The files under the roots, but in directories whose names start with `.`, as `.git`, and those
-# that are not valid UTF-8; a root that cannot be listed has none.
+# that are not valid UTF-8; a root that cannot be listed has none. The manifests of their packages
+# are read once, for the host.
 import_graph := (roots: String[]) ->
   graph := ImportGraph(sources: Map(), imports: Map())
-  for path in lerta_files(roots)
+  paths := lerta_files(roots)
+  first := paths.first() else return graph
+
+  # The entry path names the manifests in errors, which are not shown.
+  packages := Packages(entry_path: first, cwd: real_path('.'), target: nil)
+  for path in paths
     key := text_key(path)
     continue if key in graph.sources
     source := await source_of(path) else continue
     graph.sources[key] = source
-    graph.imports[key] = imported_files(path, source)
+    graph.imports[key] = await imported_files(packages, path, source)
   graph
 
 lerta_files := (roots: String[]) ->
@@ -94,7 +101,7 @@ source_of := (path: String) ->
     nil
 
 # The files that the source of the file at the path imports, of its statements that parse.
-imported_files := (path: String, source: String): String[] ->
+imported_files := (packages: Packages, path: String, source: String): Promise<String[]> ->
   statements :=
     try
       parse_partially(tokenize(source, path), path).statements
@@ -105,10 +112,22 @@ imported_files := (path: String, source: String): String[] ->
     continue unless statement is Import
 
     # One with a type embeds a file, rather than importing a module.
-    continue if statement.type or not is_file_module(statement.module)
-    imported := module_file(statement.module, dir_name(path))
+    continue if statement.type
+    imported := await imported_file(packages, path, statement.module) else continue
     files.push text_key(imported) if is_file(imported)
   files
+
+# The file of the module that the file at the path imports, by a relative path or from a package
+# that its manifest names; nil if the import names none, as a load would report.
+imported_file := (packages: Packages, path: String, module: String) ->
+  dir := dir_name(path)
+  return module_file(module, dir) if is_file_module(module)
+  return nil unless starts_with_alias(module)
+  try
+    importer := await package_of(packages, dir) else return nil
+    (await package_file(packages, importer, module, SOURCE_EXTENSION)).path
+  catch _: CompileError | PackageError
+    nil
 
 importers_of := (graph: ImportGraph) ->
   importers: Map<String, String[]>

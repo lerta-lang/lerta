@@ -19,9 +19,14 @@ function activate(context) {
   const servers = new Map()
   const holders = new Map()
 
-  // Only the documents of files: a program's modules are files, and the server reads no others.
+  // Only the documents of files: a program's modules are files, and the server reads no others. A
+  // package's manifest goes to the server too, which reads it as the text being written, though it
+  // checks no program of it; other llit files are none of its.
+  const isManifest = document =>
+    document.languageId === 'llit' && path.basename(document.uri.fsPath) === 'package.llit'
   const isLerta = document =>
-    vscode.workspace.isTrusted && document.languageId === 'lerta' && document.uri.scheme === 'file'
+    vscode.workspace.isTrusted && (document.languageId === 'lerta' || isManifest(document)) &&
+    document.uri.scheme === 'file'
 
   function start(command) {
     const child = spawn(command, ['lsp'], { stdio: ['pipe', 'pipe', 'pipe'] })
@@ -139,7 +144,7 @@ function activate(context) {
   function sendOpen(server, document) {
     const uri = document.uri.toString()
     holders.set(uri, server)
-    const textDocument = { uri, languageId: 'lerta', version: document.version, text: document.getText() }
+    const textDocument = { uri, languageId: document.languageId, version: document.version, text: document.getText() }
     notify(server, 'textDocument/didOpen', { textDocument })
   }
 

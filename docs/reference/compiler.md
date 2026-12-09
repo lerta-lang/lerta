@@ -305,6 +305,7 @@ A language server, of the [Language Server Protocol](https://microsoft.github.io
 - It takes a document's whole text on each change (`TextDocumentSyncKind.Full`).
 - It reads the open documents' texts in place of their files, for each program that holds them.
 - A document of a URI that is not `file:` is left alone.
+- A package's [manifest](modules.md#packages), `package.llit`, is read as its text too, but is checked as no program: when it is opened, changed or closed, every open document is checked again, as it may change their packages.
 - One that is no file yet is formatted, but not checked.
 
 #### Positions
@@ -343,7 +344,7 @@ A language server, of the [Language Server Protocol](https://microsoft.github.io
 #### References
 
 - `textDocument/references` gives the names that lead to the declaration that the name at the position leads to, as `textDocument/definition` finds it, or is, and the declaration too if `context.includeDeclaration` is true.
-- It looks in the programs of the open documents, and, for a declaration that other modules may name, a top-level name that its module exports or a member of a class, struct, interface, enum or extend, in the files of the workspace: those under the folders that the client gives to `initialize` (`workspaceFolders`, or else `rootUri`), but in directories whose names start with `.`. Of those, it checks the programs that hold the files that import the declaration's file, directly or not, and write its name, from the texts of the open documents and from the other files.
+- It looks in the programs of the open documents, and, for a declaration that other modules may name, a top-level name that its module exports or a member of a class, struct, interface, enum or extend, in the files of the workspace: those under the folders that the client gives to `initialize` (`workspaceFolders`, or else `rootUri`), but in directories whose names start with `.`. Of those, it checks the programs that hold the files that import the declaration's file, directly or not, by a path or from its package, and write its name, from the texts of the open documents and from the other files.
 - A name that leads to the declaration under another name, as one that a module exports under an alias, is found only in a file that writes the declaration's name too.
 - It gives nothing for a declaration in a standard module, or one that no name leads to.
 - It stops checking programs once it has found 1000 names, and gives the first 1000 by file, line and column.
