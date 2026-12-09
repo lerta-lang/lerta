@@ -18,6 +18,7 @@
 #include "clang/CodeGen/CodeGenAction.h"
 #include "clang/Driver/Compilation.h"
 #include "clang/Driver/Driver.h"
+#include "clang/Driver/DriverDiagnostic.h"
 #include "clang/Driver/Tool.h"
 #include "clang/Frontend/CompilerInstance.h"
 #include "clang/Frontend/CompilerInvocation.h"
@@ -255,6 +256,11 @@ bool compile_file(ArrayRef<const char *> args, std::string &messages) {
   options.setShowColors(colors ? clang::ShowColorsKind::On : clang::ShowColorsKind::Off);
   clang::TextDiagnosticPrinter printer(stream, options);
   clang::DiagnosticsEngine diagnostics(new clang::DiagnosticIDs(), options, &printer, false);
+  // On Linux clang's driver warns of which GCC installation future releases would pick, which the
+  // user cannot act on. Unlike linker_arguments, which ignores all the driver's warnings, it ignores
+  // only this one, as the others here are about the user's arguments.
+  diagnostics.setSeverity(clang::diag::warn_drv_gcc_install_dir_libstdcxx,
+                          clang::diag::Severity::Ignored, clang::SourceLocation());
   clang::driver::Driver driver("clang", sys::getDefaultTargetTriple(), diagnostics);
   std::vector<const char *> driver_args = {"clang"};
   driver_args.insert(driver_args.end(), args.begin(), args.end());
