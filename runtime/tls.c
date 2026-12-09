@@ -1,3 +1,6 @@
+// For the timeout of the fetches that building a chain makes on Windows (see system_trusts_chain).
+#define CERT_CHAIN_PARA_HAS_EXTRA_FIELDS
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -9,11 +12,111 @@
 
 #include "internal.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#include <wincrypt.h>
+#endif
+
 // TLS sessions of Mbed TLS for std:net, which reads and writes the connection itself: a session
 // takes what comes from its peer, and gives what is to go to it, as bytes in memory, so that it
 // neither waits nor knows the event loop. A configuration holds what its sessions share, the
 // trusted certificates of a client or the certificate and key of a server, and outlives them, as
 // std holds it while they live.
+
+// The PEM text of the certificates that the system trusts, which the caller frees, and its length
+// in `length`, where the system keeps them out of files, as Windows does; NULL where they are in
+// files, as on POSIX systems, which std reads.
+static uint8_t *system_root_certificates(int64_t *length);
+
+// Whether the system trusts the chain of certificates that a TLS server presents, its own first,
+// each in DER, for a client that trusts the system's certificates: on Windows, whose store holds
+// only the roots that it has fetched, and which fetches the others as it checks a chain; false on
+// POSIX systems, whose files hold all of theirs.
+static bool system_trusts_chain(const uint8_t *const *certificates, const size_t *lengths,
+                                size_t count);
+
+#ifdef _WIN32
+
+// The certificates of the store of trusted roots, each written as PEM, one after another.
+static uint8_t *system_root_certificates(int64_t *length) {
+  HCERTSTORE store = CertOpenSystemStoreW(0, L"ROOT");
+  if (store == NULL) return lerta_checked_calloc(1, 1);
+  uint8_t *pem = NULL;
+  DWORD used = 0;
+  const CERT_CONTEXT *certificate = NULL;
+  while ((certificate = CertEnumCertificatesInStore(store, certificate)) != NULL) {
+    DWORD flags = CRYPT_STRING_BASE64HEADER;
+    DWORD size = 0;
+    if (!CryptBinaryToStringA(certificate->pbCertEncoded, certificate->cbCertEncoded, flags, NULL,
+                              &size)) {
+      continue;
+    }
+    pem = lerta_checked_realloc(pem, used + size);
+    if (CryptBinaryToStringA(certificate->pbCertEncoded, certificate->cbCertEncoded, flags,
+                             (char *)pem + used, &size)) {
+      used += size;
+    }
+  }
+  CertCloseStore(store, 0);
+  *length = used;
+  return pem != NULL ? pem : lerta_checked_calloc(1, 1);
+}
+
+// The chain is built from the server's certificate through those it presented, as for a server's
+// authentication, and checked by the policy of TLS without a name, which Mbed TLS checks. Building
+// it may fetch a root or a certificate of the chain over the network, which the program waits for,
+// as the handshake runs on the event loop: each fetch for at most CHAIN_FETCH_MILLISECONDS.
+enum { CHAIN_FETCH_MILLISECONDS = 5000 };
+
+static bool system_trusts_chain(const uint8_t *const *certificates, const size_t *lengths,
+                                size_t count) {
+  HCERTSTORE presented = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
+  if (presented == NULL) return false;
+  const CERT_CONTEXT *server = NULL;
+  for (size_t i = 0; i < count; i++) {
+    CertAddEncodedCertificateToStore(presented, X509_ASN_ENCODING, certificates[i],
+                                     (DWORD)lengths[i], CERT_STORE_ADD_ALWAYS,
+                                     i == 0 ? &server : NULL);
+  }
+  bool trusted = false;
+  if (server != NULL) {
+    LPSTR usages[] = { szOID_PKIX_KP_SERVER_AUTH };
+    CERT_CHAIN_PARA para = { .cbSize = sizeof(para) };
+    para.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
+    para.RequestedUsage.Usage.cUsageIdentifier = 1;
+    para.RequestedUsage.Usage.rgpszUsageIdentifier = usages;
+    para.dwUrlRetrievalTimeout = CHAIN_FETCH_MILLISECONDS;
+    const CERT_CHAIN_CONTEXT *chain = NULL;
+    if (CertGetCertificateChain(NULL, server, NULL, presented, &para, 0, NULL, &chain)) {
+      SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl = { .cbSize = sizeof(ssl), .dwAuthType = AUTHTYPE_SERVER };
+      CERT_CHAIN_POLICY_PARA policy = { .cbSize = sizeof(policy), .pvExtraPolicyPara = &ssl };
+      CERT_CHAIN_POLICY_STATUS status = { .cbSize = sizeof(status) };
+      trusted = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &policy, &status) &&
+                status.dwError == 0;
+      CertFreeCertificateChain(chain);
+    }
+    CertFreeCertificateContext(server);
+  }
+  CertCloseStore(presented, 0);
+  return trusted;
+}
+
+#else
+
+static uint8_t *system_root_certificates(int64_t *length) {
+  (void)length;
+  return NULL;
+}
+
+static bool system_trusts_chain(const uint8_t *const *certificates, const size_t *lengths,
+                                size_t count) {
+  (void)certificates;
+  (void)lengths;
+  (void)count;
+  return false;
+}
+
+#endif
 
 LERTA_STATIC_STRING(cannot_start, "cannot start TLS");
 LERTA_STATIC_STRING(no_certificates, "no certificate in the trusted certificates");
@@ -206,7 +309,7 @@ static bool system_trusts(const mbedtls_x509_crt *server) {
     lengths[i] = certificate->raw.len;
     i++;
   }
-  bool trusted = lerta_os_trusts_chain(certificates, lengths, count);
+  bool trusted = system_trusts_chain(certificates, lengths, count);
   free(certificates);
   free(lengths);
   return trusted;
@@ -233,7 +336,7 @@ static bool names_address(const mbedtls_x509_crt *certificate, const Session *se
 // certificate waits until then. There the server's certificate is checked for the address of the
 // host, which Mbed TLS is not given (see lerta_tls_session). And a chain that the system's
 // certificates do not root is asked of the system, as Windows keeps only the roots that it has
-// fetched (see lerta_os_trusts_chain): where no trusted root was found and the system trusts a
+// fetched (see system_trusts_chain): where no trusted root was found and the system trusts a
 // chain of its own, as through a root that it fetches, what Mbed TLS found of its chain goes, and
 // what it found of the server's certificate alone stays, as that it has expired.
 static int verify_peer(void *context, mbedtls_x509_crt *certificate, int depth, uint32_t *flags) {
@@ -372,7 +475,7 @@ void lerta_tls_close_notify(int64_t pointer) {
 
 LertaString *lerta_tls_system_roots(void) {
   int64_t length = 0;
-  uint8_t *pem = lerta_os_root_certificates(&length);
+  uint8_t *pem = system_root_certificates(&length);
   if (pem == NULL) return NULL;
   LertaString *roots = lerta_string_from_bytes(pem, length);
   free(pem);

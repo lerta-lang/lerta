@@ -233,18 +233,6 @@ char *lerta_os_program_file(const char *command) {
   return strdup(command);
 }
 
-bool lerta_os_trusts_chain(const uint8_t *const *certificates, const size_t *lengths, size_t count) {
-  (void)certificates;
-  (void)lengths;
-  (void)count;
-  return false;
-}
-
-uint8_t *lerta_os_root_certificates(int64_t *length) {
-  (void)length;
-  return NULL;
-}
-
 void *lerta_os_map_region(int64_t size) {
   if ((uint64_t)size > SIZE_MAX - LERTA_REGION_SIZE) return NULL;
   size_t mapped_size = (size_t)(size + LERTA_REGION_SIZE);

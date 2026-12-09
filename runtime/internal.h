@@ -394,15 +394,5 @@ bool lerta_os_same_env_name(const char *a, const char *b);
 // docs/reference/std-io.md#stdprocess); NULL if there is none, or if it is a batch file on Windows.
 // The caller frees it.
 char *lerta_os_program_file(const char *command);
-// The PEM text of the certificates that the system trusts for TLS, which the caller frees, and its
-// length in `length`, where the system keeps them out of files, as Windows does; NULL where they are
-// in files, as on POSIX systems, which std reads.
-uint8_t *lerta_os_root_certificates(int64_t *length);
-
-// Whether the system trusts the chain of certificates that a TLS server presents, its own first, each
-// in DER, for a client that trusts the system's certificates: on Windows, whose store holds only the
-// roots that it has fetched, and which fetches the others as it checks a chain; false on POSIX
-// systems, whose files hold all of theirs.
-bool lerta_os_trusts_chain(const uint8_t *const *certificates, const size_t *lengths, size_t count);
 
 #endif

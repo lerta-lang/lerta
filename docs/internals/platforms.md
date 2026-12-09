@@ -73,7 +73,7 @@
   - The handshake runs in a task of its own that `start_tls` spawns with the session, which nothing awaits: the reads, the writes and `connect_tls` each wait on a `Signal` of their own, which the task fires as it ends. So a cancel of one of them fails only its own wait, where one that went down to a shared handshake would fail all that wait on it. The task keeps its failure for them rather than reject, so that a server's socket dropped without a read ends nothing; a close ends it, as it fails its read of the `Handle`.
   - A read answers at once what the peer asks after the handshake, as new keys, by writing what the session gives.
   - A `TLSConfig` holds the runtime's configuration, which its sessions hold. The client's of the system's certificates is made once and kept.
-  - The system's trusted certificates come from a platform function (`lerta_os_root_certificates`) on Windows, as PEM of its store of roots, and from the files that std reads elsewhere.
+  - The system's trusted certificates come from the store of roots on Windows, as PEM, and from the files that std reads elsewhere; Windows also checks a chain whose roots its store lacks, fetching them. `runtime/tls.c` does both itself, with crypt32 (see below).
 - **UDP.** A `UDPSocket` holds a `Udp` of `runtime/udp.c`, which holds its libuv handle, as a `Handle` does its stream, and is freed as one is.
   - A receive stops libuv's receives at the first datagram, as a read does, into a buffer of the `Udp` that any datagram fits. Its sender is kept in the `Udp` for `std:net` to read, as a promise gives one value.
   - A send parses a numeric host at once (`uv_ip4_addr`, `uv_ip6_addr`), and resolves a name on the thread pool unless it is the name, and the port, that the `Udp` resolved last, within a second.
@@ -94,8 +94,8 @@
 
 - In the runtime, what differs between systems is a small set of functions, declared together in `runtime/internal.h`:
   - `runtime/platform.c` implements those that libuv makes the same on every system, through its synchronous file system calls and its functions of the system.
-  - `runtime/platform_posix.c` and `runtime/platform_windows.c` implement the rest, which libuv lacks, or has not synchronously, or not as the runtime needs: the stack and the memory, the standard streams, the arguments, the file of the command of `run`, how the program ends, the system's name (which libuv tells as Linux under Wine), the certificates that the system trusts for TLS, where it keeps them out of files, and the copy of a file (libuv's copy removes the file it was replacing if it fails, and copies the size that the file had when it began).
-- The compiler compiles of the `platform_*.c` files only those that `runtime/<system>.mk` lists for the system, so no file of the runtime tests the system with the preprocessor. The rest of the runtime is shared and calls no system functions.
+  - `runtime/platform_posix.c` and `runtime/platform_windows.c` implement the rest, which libuv lacks, or has not synchronously, or not as the runtime needs: the stack and the memory, the standard streams, the arguments, the file of the command of `run`, how the program ends, the system's name (which libuv tells as Linux under Wine), and the copy of a file (libuv's copy removes the file it was replacing if it fails, and copies the size that the file had when it began).
+- The compiler compiles of the `platform_*.c` files only those that `runtime/<system>.mk` lists for the system, so they test no system with the preprocessor. The rest of the runtime is shared and calls no system functions, but for two files that test it so: `runtime/llvm.c`, for the name of the shim's library, and `runtime/tls.c`, for the system's certificates on Windows, which the build of minilerta leaves out with Mbed TLS, so that the Makefile needs neither crypt32 nor a file of its own for them.
 
 ### Windows
 

@@ -1,13 +1,9 @@
-// For the timeout of the fetches that building a chain makes (see lerta_os_trusts_chain).
-#define CERT_CHAIN_PARA_HAS_EXTRA_FIELDS
-
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <uv.h>
 #include <windows.h>
-#include <wincrypt.h>
 
 #include "internal.h"
 
@@ -399,69 +395,6 @@ char *lerta_os_program_file(const char *command) {
     return NULL;
   }
   return file;
-}
-
-// The certificates of the store of trusted roots, each written as PEM, one after another.
-uint8_t *lerta_os_root_certificates(int64_t *length) {
-  HCERTSTORE store = CertOpenSystemStoreW(0, L"ROOT");
-  if (store == NULL) return lerta_checked_calloc(1, 1);
-  uint8_t *pem = NULL;
-  DWORD used = 0;
-  const CERT_CONTEXT *certificate = NULL;
-  while ((certificate = CertEnumCertificatesInStore(store, certificate)) != NULL) {
-    DWORD flags = CRYPT_STRING_BASE64HEADER;
-    DWORD size = 0;
-    if (!CryptBinaryToStringA(certificate->pbCertEncoded, certificate->cbCertEncoded, flags, NULL,
-                              &size)) {
-      continue;
-    }
-    pem = lerta_checked_realloc(pem, used + size);
-    if (CryptBinaryToStringA(certificate->pbCertEncoded, certificate->cbCertEncoded, flags,
-                             (char *)pem + used, &size)) {
-      used += size;
-    }
-  }
-  CertCloseStore(store, 0);
-  *length = used;
-  return pem != NULL ? pem : lerta_checked_calloc(1, 1);
-}
-
-// The chain is built from the server's certificate through those it presented, as for a server's
-// authentication, and checked by the policy of TLS without a name, which Mbed TLS checks. Building
-// it may fetch a root or a certificate of the chain over the network, which the program waits for,
-// as the handshake runs on the event loop: each fetch for at most CHAIN_FETCH_MILLISECONDS.
-enum { CHAIN_FETCH_MILLISECONDS = 5000 };
-
-bool lerta_os_trusts_chain(const uint8_t *const *certificates, const size_t *lengths, size_t count) {
-  HCERTSTORE presented = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
-  if (presented == NULL) return false;
-  const CERT_CONTEXT *server = NULL;
-  for (size_t i = 0; i < count; i++) {
-    CertAddEncodedCertificateToStore(presented, X509_ASN_ENCODING, certificates[i],
-                                     (DWORD)lengths[i], CERT_STORE_ADD_ALWAYS,
-                                     i == 0 ? &server : NULL);
-  }
-  bool trusted = false;
-  if (server != NULL) {
-    LPSTR usages[] = { szOID_PKIX_KP_SERVER_AUTH };
-    CERT_CHAIN_PARA para = { .cbSize = sizeof(para) };
-    para.RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
-    para.RequestedUsage.Usage.cUsageIdentifier = 1;
-    para.RequestedUsage.Usage.rgpszUsageIdentifier = usages;
-    para.dwUrlRetrievalTimeout = CHAIN_FETCH_MILLISECONDS;
-    const CERT_CHAIN_CONTEXT *chain = NULL;
-    if (CertGetCertificateChain(NULL, server, NULL, presented, &para, 0, NULL, &chain)) {
-      SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl = { .cbSize = sizeof(ssl), .dwAuthType = AUTHTYPE_SERVER };
-      CERT_CHAIN_POLICY_PARA policy = { .cbSize = sizeof(policy), .pvExtraPolicyPara = &ssl };
-      CERT_CHAIN_POLICY_STATUS status = { .cbSize = sizeof(status) };
-      trusted = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &policy, &status) &&
-                status.dwError == 0;
-      CertFreeCertificateChain(chain);
-    }
-    CertFreeCertificateContext(server);
-  }
-  CertCloseStore(presented, 0);
-  return trusted;
 }
 
 void *lerta_os_map_region(int64_t size) {
