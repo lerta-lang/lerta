@@ -4,11 +4,16 @@ import
   Call, Cast, Declaration, Expression, Extend, FunctionLiteral, Identifier, Member,
   MemberDeclaration, NamedType, Parameter, Statement, TypeDeclaration, TypeName
 from '../ast'
-import NodeFacts from '../checker/shared'
+import NodeFacts, Shared from '../checker/shared'
+import named_type, union_alias_names from '../checker/type_names'
 import declared_inferable, return_inferable from './inferable'
 import places_of from './places'
-import TYPE_ANNOTATIONS from './rules'
-import format_type, Type from '../types'
+import EXPORTED_RETURN_TYPES, TYPE_ANNOTATIONS from './rules'
+import
+  ArrayType, EnumType, format_type, format_type_naming, FunctionType, InterfaceType, IterType,
+  MapType, nominal_symbol, ObjectType, OptionalType, PromiseType, RecordType, SimpleType, TupleType,
+  Type, TypeParameterType, UnionType
+from '../types'
 import OPENING_BRACKETS from '../lexer/tokens'
 import Change, Edit from './edits'
 import Tokens from './tokens'
@@ -27,7 +32,7 @@ export annotating_of := (program: Statement[], typed: Typed?): Annotating? ->
 export annotation_edits := (tokens: Tokens, value: Expression, annotating: Annotating): Edit?[] ->
   { typed, functions } := annotating
   if value is FunctionLiteral
-    function_types(tokens, value, typed, functions)
+    [function_types(tokens, value, typed, functions)..., exported_return(tokens, value, annotating)]
   else
     []
 
@@ -213,6 +218,7 @@ left_out_return := (
 ) ->
   return nil if function.return_type == nil
   { facts, program } := typed
+  return nil if function in program.public_functions
   last := function.body.last() as Expression?
   results := [(facts.results[function] else [])..., (last then [last] else [])...]
   return nil if results.any((value) -> has_expected_parts(value, facts))
@@ -227,6 +233,58 @@ left_out_return := (
   change := Change(from, to: tokens.start(arrow), text: bare then '' else ' ')
 
   tokens.edit_at(TYPE_ANNOTATIONS, tokens.start(close + 1), [change])
+
+# `(x: Int): T ->` for `(x: Int) ->`, and `(): T ->` for `->`, of a function that its package
+# exports (see Exported return types); only reported where the type is not known, as in a generic
+# function, or where the module does not name its parts as they are.
+exported_return := (tokens: Tokens, function: FunctionLiteral, annotating: Annotating) ->
+  { program } := annotating.typed
+  return nil if function.return_type != nil or function not in program.public_functions
+  reported := tokens.report(EXPORTED_RETURN_TYPES, function.position)
+  text := inferred_return(function, annotating) else return reported
+  open := tokens.at(function.position) else return reported
+  at := tokens.start(open)
+  if tokens.is_kind(open, '->')
+    return tokens.edit_at(EXPORTED_RETURN_TYPES, at, [{ from: at, to: at, text: "(): #{text} " }])
+  close := tokens.matching(open) else return reported
+  end := tokens.end(close)
+  tokens.edit_at(EXPORTED_RETURN_TYPES, at, [{ from: end, to: end, text: ": #{text}" }])
+
+# The return type that the checking gave the function, as the module names it, a union by an alias
+# of it; nil where it cannot.
+inferred_return := (function: FunctionLiteral, annotating: Annotating) ->
+  { typed, functions } := annotating
+  { program, facts, module_index } := typed
+  return nil if function in functions.generic or not function.type_params.is_empty()
+  type := (facts.types[function] as FunctionType?)?.result else return nil
+  names := union_alias_names(program, module_index)
+  return nil unless is_nameable(type, program.shared[module_index], names)
+  named := format_type_naming(type, names)
+
+  # `-> (Int) -> Int` would read as a function of no parameters.
+  type is FunctionType and type not in names then "(#{named})" else named
+
+# Whether the type is written by names that the module gives its parts: of its own types, its
+# imports' and std:builtins', and of the aliases of unions in `names`; not by a type parameter.
+is_nameable := (type: Type, shared: Shared, names: Map<Type, String>): Bool ->
+  return true if type in names
+  nameable := (part: Type) -> is_nameable(part, shared, names)
+  names_itself := (name: String) -> nominal_symbol(named_type(shared, name)) == nominal_symbol(type)
+  case type
+    when SimpleType then true
+    when ObjectType then names_itself(type.name) and type.args.all(nameable)
+    when InterfaceType then names_itself(type.name) and type.args.all(nameable)
+    when EnumType then names_itself(type.name)
+    when ArrayType then nameable(type.element)
+    when IterType then nameable(type.item)
+    when PromiseType then nameable(type.value)
+    when MapType then nameable(type.key) and nameable(type.value)
+    when OptionalType then nameable(type.inner)
+    when RecordType then type.fields.all((field) -> nameable(field.type))
+    when TupleType then type.items.all(nameable)
+    when UnionType then type.members.all(nameable)
+    when FunctionType then type.params.all(nameable) and nameable(type.result)
+    when TypeParameterType then false
 
 # The `->` after a type that holds none outside its brackets, from `from`.
 arrow_after := (tokens: Tokens, from: Int) ->

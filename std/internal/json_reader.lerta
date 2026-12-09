@@ -19,51 +19,52 @@ export class JSONReader
 
     field_keys := FieldKeys(@keys)
 
-  read_bool := ->
+  read_bool := (): Bool ->
     return true if @read_literal('true')
     return false if @read_literal('false')
     @fail_expected('a Bool')
 
-  read_nil := -> @read_literal('null')
+  read_nil := (): Bool -> @read_literal('null')
 
   # A Char is written as a string of it alone.
-  read_char := ->
+  read_char := (): Char ->
     text := @read_string()
     chars := [c for c in text]
     @fail "expected a Char, found #{quoted(text)}" if chars.length != 1
     chars[0]
 
   # An enum's member is written as a string of its name.
-  read_member := (enum_name: String) -> @read_string()
+  read_member := (enum_name: String): String -> @read_string()
 
   # A tuple is written as an array of its items.
-  begin_tuple := (count: Int) -> @begin_array()
+  begin_tuple := (count: Int): void -> @begin_array()
 
   # A set is written as an array of its items.
-  begin_set := -> @begin_array()
+  begin_set := (): void -> @begin_array()
 
   # A map of other keys than Strings is written as an array of its entries, each an array of its
   # key and its value.
-  begin_entries := -> @begin_array()
-  next_entry := ->
+  begin_entries := (): void -> @begin_array()
+  next_entry := (): Bool ->
     return false unless @next_item()
     @begin_tuple 2
     @next_tuple_item 2
     true
-  entry_value := -> @next_tuple_item 2
-  end_entry := -> @end_tuple 2
-  fail_duplicate := -> @fail 'the same as one before'
+  entry_value := (): void -> @next_tuple_item 2
+  end_entry := (): void -> @end_tuple 2
+  fail_duplicate := (): never -> @fail 'the same as one before'
 
   # A map and a record are written as objects, of a key for each entry or field.
-  begin_map := -> @begin_object()
-  read_key := -> @next_key()
-  begin_record := -> @begin_object()
-  read_field := -> @next_key()
+  begin_map := (): void -> @begin_object()
+  read_key := (): String? -> @next_key()
+  begin_record := (): void -> @begin_object()
+  read_field := (): String? -> @next_key()
 
   # Whether the key read is that of the field, as write_field writes it.
-  is_field := (key: String, name: String) -> key == @field_keys.key(name)
+  is_field := (key: String, name: String): Bool -> key == @field_keys.key(name)
 
-  fail_missing_field := (name: String) -> @fail "missing the key #{quoted(@field_keys.key(name))}"
+  fail_missing_field := (name: String): never ->
+    @fail "missing the key #{quoted(@field_keys.key(name))}"
 
   # A number that `parse` reads as what `expected` names, as `an Int8`, or gives nil for.
   private read_number := <T>(expected: String, parse: (String) -> T?): T ->
@@ -81,7 +82,7 @@ export class JSONReader
 
   # Its digits are read on their own, as a UInt64 may be above the largest Int; `-0` reads as 0, as
   # it does for the other integer types.
-  read_uint64 := ->
+  read_uint64 := (): UInt64 ->
     number := @number() else @fail_expected('a UInt64')
     out_of_range := -> @fail "expected a UInt64, found #{number}"
     digits := number.without_prefix('-')
@@ -96,9 +97,9 @@ export class JSONReader
     value
 
   # A number that is not finite as a Float32 is no Float32.
-  read_float32 := -> @read_number('a Float32', finite_float32)
+  read_float32 := (): Float32 -> @read_number('a Float32', finite_float32)
 
-  read_binary := ->
+  read_binary := (): Binary ->
     @skip_space()
     @fail_expected 'a Binary' if @peek() != b'"'
     at := @at
@@ -108,9 +109,9 @@ export class JSONReader
     @fail('expected a Binary, found a string that is not base64')
 
   # A number that is not finite as a Float is no Float.
-  read_float := -> @read_number('a Float', String.parse_float)
+  read_float := (): Float -> @read_number('a Float', String.parse_float)
 
-  read_string := ->
+  read_string := (): String ->
     @skip_space()
     @fail_expected 'a String' if @peek() != b'"'
     @at += 1
@@ -133,10 +134,10 @@ export class JSONReader
     text
 
   # Reads `[` of an array, whose items next_item then starts.
-  begin_array := -> @begin(b'[', 'an array')
+  begin_array := (): void -> @begin(b'[', 'an array')
 
   # Whether another item of the innermost array follows, which it then starts reading.
-  next_item := ->
+  next_item := (): Bool ->
     level := @levels.last()!
     count := level.count
     return false unless @has_next(b']')
@@ -206,7 +207,7 @@ export class JSONReader
     @fail "expected an array of #{count} items, found more" if @next_item()
 
   # The string just read names no member of the enum.
-  fail_member := (enum_name: String, text: String) ->
+  fail_member := (enum_name: String, text: String): never ->
     @fail "expected a member of #{enum_name}, found #{quoted(text)}"
 
   private begin := (open: Byte, expected: String) ->
@@ -218,7 +219,7 @@ export class JSONReader
 
   # Whether another item or key of the innermost array or object follows, after the `,` that it
   # reads; at the end, it reads `close`.
-  has_next := (close: Byte) ->
+  has_next := (close: Byte): Bool ->
     @skip_space()
     level := @levels.last()!
     if @peek() == close
@@ -297,10 +298,10 @@ export class JSONReader
 
     peek := -> @bytes.get(@at)
 
-  fail_value := (error: Error) -> @fail error.message
-  fail_expected := (expected: String) -> @fail "expected #{expected}, found #{@found()}"
+  fail_value := (error: Error): never -> @fail error.message
+  fail_expected := (expected: String): never -> @fail "expected #{expected}, found #{@found()}"
 
-  fail := (message: String) -> throw JSONError("#{path_of(@levels)}: #{message}")
+  fail := (message: String): never -> throw JSONError("#{path_of(@levels)}: #{message}")
 
   # What is where the reader is, as an error says it.
   private found := ->

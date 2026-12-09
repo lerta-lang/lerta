@@ -56,7 +56,7 @@ The [manifest](../reference/modules.md#packages) gives a package's C files and f
 
 ### Order
 
-1. Fetching and selection. Before it, whether an exported function writes its return type is decided (see [open questions](#compiler-and-ffi)), as it is about what packages show each other.
+1. Fetching and selection.
 2. `lerta add` and `lerta update`.
 
 Later:
@@ -211,7 +211,6 @@ The rest of [`lerta lsp`](../reference/compiler.md#lsp):
 - What a C function declared to return `Float` does when it returns NaN: throw at the boundary, as an operation does, or leave it to the caller.
 - How to keep the repository small as the seed is refreshed (`seed/minilerta.ll`, see [bootstrap](../internals/architecture.md#bootstrap)): refreshing only at milestones, or keeping the seed outside the history, as with Git LFS or as a release asset.
 - How to hold type information for separate compilation (interface files).
-- Whether an exported function must write its return type, which `fmt --fix` could insert, at least when it returns a `Promise`, an `Iter` or an optional. Why: an `await` or a `yield` in a body changes the function's type, so its signature does not show whether it is async; the style now leaves an inferable type out.
 
 ### Tools
 

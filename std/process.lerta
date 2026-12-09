@@ -52,7 +52,7 @@ holds_nul := (text: String) -> "\0" in text
 ## functions of `at_exit` that have not run yet run first; one of them that calls `exit` ends there,
 ## and the others still run, after which the program ends with the code that it gave.
 # POSIX systems keep only 8 bits of an exit code, so a code outside 0 to 255 would be misread.
-export exit := (code: Int) ->
+export exit := (code: Int): never ->
   throw ValueError('exit code out of range (0 to 255)') unless code in 0..=255
   run_exit_functions_now()
   lerta_exit code
@@ -60,7 +60,7 @@ export exit := (code: Int) ->
 ## Adds a function that the program awaits as it ends, once its top-level code has ended, or as
 ## `exit` is called: the last one added first, each after the one before has ended. A program that
 ## an uncaught error or a signal ends runs none.
-export at_exit := (f: () -> Promise) -> add_exit_function f
+export at_exit := (f: () -> Promise): void -> add_exit_function f
 
 ## Runs the program of the command with the arguments and gives how it ended: what it reads as its
 ## standard input, where its standard output and error go, a Writer that they are copied to as they
@@ -79,7 +79,7 @@ export run := (
     kill_after = 5.0
     socket: Listener | Socket?
   }
-) ->
+): Promise<Exit> ->
   throw ValueError('stdout cannot be Output.STDOUT') if is_output(stdout, STDOUT)
   throw ValueError('kill a program after a negative time') if kill_after < 0
   check_env env
@@ -147,7 +147,7 @@ export run := (
   await end_writers(output.sink, errors.sink, copies)
   throw error if error := copies.error
   return Exit(status) if status >= 0
-  Exit(code: 128 - status, signal: -status)
+  { code: 128 - status, signal: -status }
 
 # A program that runs, which runs on, if it has not ended, once nothing holds it.
 class Program
@@ -352,7 +352,7 @@ export program := program_name(lerta_program_path().lossy_text())
 
 ## The absolute path of the program's executable file, as the system tells it, through which the
 ## program may run itself again.
-export executable := ->
+export executable := (): String ->
   lerta_executable()?.text() else throw IOError('cannot read the path of the program')
 
 program_name := (path: String) ->
@@ -376,12 +376,12 @@ extern lerta_is_running: (Int) -> Bool
 
 ## Whether a process of the ID is running.
 # The ID is checked first, since the system takes 0 and the negative IDs for groups of processes.
-export is_running := (id: Int) -> id > 0 and id <= MAX_PROCESS_ID and lerta_is_running(id)
+export is_running := (id: Int): Bool -> id > 0 and id <= MAX_PROCESS_ID and lerta_is_running(id)
 
 MAX_PROCESS_ID := 2147483647
 
 ## The absolute path of the current directory, which the paths of the program start from.
-export cwd := ->
+export cwd := (): String ->
   failure := 'cannot read the current directory'
   path := lerta_current_dir() else throw IOError(failure)
   path.text() else throw IOError("#{failure}, as its path is not valid UTF-8")

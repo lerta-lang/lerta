@@ -16,7 +16,7 @@ import bytes_of from './utf8'
 # one.
 export response_bytes := (
   response: Response, framing: { keep_alive: Bool, method: String, chunked: Bool, length: Int? }
-) ->
+): Binary ->
   { status, body } := response
   { keep_alive, method, chunked, length } := framing
   throw ValueError("not a final status: #{status}") unless status in 200..=599
@@ -43,7 +43,7 @@ export response_bytes := (
 # The length that the handler gives a body that is a Reader, in its Content-Length, which it is
 # then sent with rather than in chunks; nil if it gives none. Throws a ValueError for one that is
 # not a length, or that is given twice.
-export reader_length := (response: Response) ->
+export reader_length := (response: Response): Int? ->
   values := response.headers.get_all('content-length')
   return nil if values.is_empty()
   throw ValueError('content-length given twice') if values.length > 1
@@ -54,7 +54,7 @@ export reader_length := (response: Response) ->
 # A handler need not give a 304 the body that a 200 would have, to give its length.
 has_length := (status: Int) -> status not in [204, 304]
 
-export has_body := (status: Int, method: String) -> has_length(status) and method != 'HEAD'
+export has_body := (status: Int, method: String): Bool -> has_length(status) and method != 'HEAD'
 
 # Writes the bytes of `body` as they come (see JoinedReads): of a `length`, as they are, up to it;
 # without one, each write a chunk of its own when `chunked`, or else as they are, which the end of
@@ -64,7 +64,7 @@ export has_body := (status: Int, method: String) -> has_length(status) and metho
 # one that ends before it, or goes on after it, cannot be followed by another response.
 export write_body := (
   connection: Connection, body: Reader, framing: { chunked: Bool, length: Int? }
-) ->
+): Promise<Bool> ->
   { chunked, length } := framing
   reads := JoinedReads(body)
   var left = length else INT_MAX

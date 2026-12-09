@@ -41,16 +41,16 @@ require_names := (failure: String, paths: String...) ->
   throw IOError("#{failure}#{paths[0]}") if paths.any(names_nothing)
 
 ## The contents of the file.
-export read_file := (path: String) ->
+export read_file := (path: String): Promise<Binary> ->
   failure := 'cannot read file: '
   require_names failure, path
   await lerta_read_file(path) else throw IOError("#{failure}#{path}")
 
 ## The contents of a file as text, or nil if they are not valid UTF-8.
-export read_text := (path: String) -> (await read_file(path)).text()
+export read_text := (path: String): Promise<String?> -> (await read_file(path)).text()
 
 ## Writes the data to the file, made or emptied first; a String as its UTF-8.
-export write_file := (path: String, data: String | Binary) ->
+export write_file := (path: String, data: String | Binary): Promise ->
   failure := 'cannot write file: '
   require_names failure, path
   throw IOError("#{failure}#{path}") unless await lerta_write_file(path, bytes_of(data))
@@ -58,7 +58,7 @@ export write_file := (path: String, data: String | Binary) ->
 ## A Reader of the file, read in chunks on the event loop (see
 ## docs/reference/std-io.md#open-and-create).
 # Opening is one system call, so it does not await (see docs/roadmap/runtime.md#concurrency).
-export open := (path: String) ->
+export open := (path: String): Reader ->
   failure := 'cannot open file: '
   require_names failure, path
   pointer := lerta_open_reader(path)
@@ -67,7 +67,7 @@ export open := (path: String) ->
   Reader(read_chunk: -> await file.read_chunk(), on_close: -> file.close())
 
 ## A Writer of the file, emptied or made (see docs/reference/std-io.md#open-and-create).
-export create := (path: String) ->
+export create := (path: String): FileWriter ->
   failure := 'cannot create file: '
   require_names failure, path
   pointer := lerta_open_file(path)
@@ -122,14 +122,14 @@ export class FileWriter
     # after which it finds whether it failed.
     var writing: Promise?
 
-  write := (data: String | Binary) ->
+  write := (data: String | Binary): Promise ->
     @check_open()
     @buffer += bytes_of(data)
     await @flush() if @buffer.length >= FILE_BUFFER_SIZE
 
   # The file is closed even if the rest cannot be written, or the end is cancelled, after the write
   # under way.
-  end := ->
+  end := (): Promise ->
     @ending = @ending else @close_out()
     await @ending!
 
@@ -141,7 +141,7 @@ export class FileWriter
       lerta_open_file_end @file.pointer, @buffer
       @buffer = b''
 
-  flush := ->  ## Resolves once all that was written before it is in the file.
+  flush := (): Promise ->  ## Resolves once all that was written before it is in the file.
     @check_open()
     await @write_out()
 
@@ -165,25 +165,25 @@ export class FileWriter
 
     write_failure := -> IOError("cannot write file: #{@path}")
 
-  deinit := -> lerta_open_file_free(@file.pointer, @buffer)
+  deinit := (): void -> lerta_open_file_free(@file.pointer, @buffer)
 
 ## Whether the path names a file.
-export is_file := (path: String) -> kind_at(path) == FILE
+export is_file := (path: String): Bool -> kind_at(path) == FILE
 
 ## Whether the path names a directory.
-export is_dir := (path: String) -> kind_at(path) == DIR
+export is_dir := (path: String): Bool -> kind_at(path) == DIR
 
 # The kind of what the path names, or nil if nothing is there or its status cannot be read.
 kind_at := (path: String) -> stat(path)?.kind
 
 ## The absolute path, with symbolic links resolved.
-export real_path := (path: String) ->
+export real_path := (path: String): String ->
   failure := "cannot resolve path: #{path}"
   require_names 'cannot resolve path: ', path
   path_text(lerta_resolve_path(path) else throw IOError(failure), failure)
 
 ## Makes a new, empty directory for temporary files; gives its path.
-export make_temp_dir := ->
+export make_temp_dir := (): String ->
   failure := 'cannot make a temporary directory'
   path_text(lerta_make_temp_dir() else throw IOError(failure), failure)
 
@@ -193,7 +193,7 @@ path_text := (bytes: Binary, failure: String) ->
 
 # A path whose last part is `.` or `..` is refused before anything is removed, as the directory it
 # names cannot be removed by it, though what is in it could be.
-export remove_tree := (path: String) ->
+export remove_tree := (path: String): Promise ->
   failure := 'cannot remove: '
   require_names failure, path
   throw IOError("#{failure}#{path}") if ends_with_dots(path)
@@ -214,7 +214,7 @@ ends_with_dots := (path: String) ->
 # An empty path names no directory. Each directory that ends before a separator is made first,
 # whether or not that succeeds, since a parent that cannot be made, such as a drive or a network
 # share on Windows, may be there; only the whole path decides.
-export make_dir := (path: String) ->
+export make_dir := (path: String): void ->
   failure := 'cannot make directory: '
   require_names failure, path
   throw IOError(failure) if path.is_empty()
@@ -224,25 +224,25 @@ export make_dir := (path: String) ->
   throw IOError("#{failure}#{path}") unless lerta_make_one_dir(bytes)
 
 ## Removes the file.
-export remove_file := (path: String) ->
+export remove_file := (path: String): void ->
   failure := 'cannot remove file: '
   require_names failure, path
   throw IOError("#{failure}#{path}") unless lerta_remove_file(path)
 
 ## Moves the file or directory to the new path.
-export rename := (from: String, to: String) ->
+export rename := (from: String, to: String): void ->
   failure := 'cannot rename: '
   require_names failure, from, to
   throw IOError("#{failure}#{from}") unless lerta_rename_path(from, to)
 
 ## Makes a symbolic link to the target.
-export make_link := (target: String, path: String) ->
+export make_link := (target: String, path: String): void ->
   failure := 'cannot make link: '
   require_names failure, path, target
   throw IOError("#{failure}#{path}") unless lerta_symlink(target, path)
 
 ## Copies the file, replacing one at `to`.
-export copy_file := (from: String, to: String) ->
+export copy_file := (from: String, to: String): Promise ->
   failure := 'cannot copy file: '
   require_names failure, from, to
   throw IOError("#{failure}#{from}") unless await lerta_copy_file(from, to)
@@ -262,7 +262,7 @@ export struct FileStatus
 
 ## The status of what the path names, through symbolic links, or nil if nothing is there or its
 ## status cannot be read.
-export stat := (path: String) ->
+export stat := (path: String): FileStatus? ->
   return nil if names_nothing(path)
   fields: Int[]
   lerta_status_fields path, fields
@@ -272,7 +272,7 @@ export stat := (path: String) ->
   kinds := [FileKind.FILE, DIR, OTHER]
 
   modified_time := fields[2].to_float() / 1000000000.0
-  FileStatus(modified_time, kind: kinds[fields[0]], size: fields[1])
+  { modified_time, kind: kinds[fields[0]], size: fields[1] }
 
 extern lerta_stream_write: (Int, Binary) -> Promise
 extern lerta_stream_flush: (Int) -> Promise
@@ -340,7 +340,7 @@ export class Buffer
     @ended = true
     return
 
-  text := -> @binary.text()
+  text := (): String? -> @binary.text()
 
 ## A Reader that reads what its Writer writes: a write is resolved once the reader has taken its
 ## chunk, and the reader reads nil once the writer has ended and all has been taken, or throws the
@@ -583,7 +583,7 @@ extern lerta_dir_names: (String) -> Binary[]?
 
 ## The names in the directory.
 # An empty path is refused, as Windows would read `\*` in it as the root of the drive.
-export list_dir := (path: String) ->
+export list_dir := (path: String): String[] ->
   failure := 'cannot list directory: '
   require_names failure, path
   throw IOError(failure) if path.is_empty()
@@ -596,7 +596,7 @@ export list_dir := (path: String) ->
 
 ## The files under the directory, at any depth, as paths from it (see list_tree in
 ## docs/reference/std-io.md).
-export list_tree := (path: String, enters: (String) -> Bool = (_) -> true) ->
+export list_tree := (path: String, enters: (String) -> Bool = (_) -> true): String[] ->
   tree_files(path, '', [], enters)
 
 # The files under `dir`, as paths after `prefix`; none of a directory that the real paths of those
@@ -640,19 +640,19 @@ export class Reader
   ## With `crlf`, only "\r\n" ends a line, as network protocols have it: a "\n" without a "\r"
   ## before it, or a "\r" that no "\n" follows, throws a ValueError, which takes the line, as one
   ## for a line that is not UTF-8 does.
-  read_line := (max: Int = INT_MAX, crlf = false) ->
+  read_line := (max: Int = INT_MAX, crlf = false): Promise<String?> ->
     throw ValueError("read a line of a negative count of bytes: #{max}") if max < 0
     return line if line := @buffered_line(max, crlf)
     await @exclusive(-> await @line(max, crlf))
 
   ## The bytes there are to read, at most `max`, waiting for some only if there are none; nil at the
   ## end. A `max` of 0 takes none, and tells only whether the end has come.
-  read := (max: Int) ->
+  read := (max: Int): Promise<Binary?> ->
     throw ValueError("read a negative count of bytes: #{max}") if max < 0
     await @exclusive(-> await @some(max))
 
   ## `count` bytes, or nil at the end. An IOError if the end comes after some of them.
-  read_exactly := (count: Int) ->
+  read_exactly := (count: Int): Promise<Binary?> ->
     throw ValueError("read a negative count of bytes: #{count}") if count < 0
     await @exclusive(->
       bytes := await @part(count) else return nil
@@ -664,9 +664,9 @@ export class Reader
     )
 
   ## All that is left.
-  read_all := -> await @exclusive(-> await @rest())
+  read_all := (): Promise<Binary> -> await @exclusive(-> await @rest())
 
-  close := -> on_close() if on_close := @on_close
+  close := (): void -> on_close() if on_close := @on_close
 
   private
     exclusive := <T>(read: () -> Promise<T>): Promise<T> ->

@@ -14,14 +14,14 @@ export extern lerta_monotonic_time as monotonic: () -> Float
 
 ## Waits for the seconds while other code runs. A sleep of 0 only lets others go first; a time
 ## past what an Int holds is the longest there is; a negative one throws a ValueError.
-export sleep := (seconds: Float) ->
+export sleep := (seconds: Float): Promise ->
   throw ValueError('sleep for a negative time') if seconds < 0
   held_sleep(seconds)
 
 ## The seconds that local time is ahead of UTC at the time; a ValueError for a time out of range.
 # The whole second that holds the time, as a second of local time starts on one of UTC's: a time
 # before the epoch goes down, not toward zero.
-export utc_offset := (at: Float = time()) ->
+export utc_offset := (at: Float = time()): Int ->
   out_of_range := ValueError("no UTC offset for the time #{at}")
   seconds := floor(at).to_int() else throw out_of_range
   offset := lerta_utc_offset(seconds)
@@ -47,71 +47,78 @@ export struct LocalDateTime
   offset: Int
 
   ## The time now.
-  static now := -> LocalDateTime.at(time())
+  static now := (): LocalDateTime -> LocalDateTime.at(time())
 
   ## The time of the seconds since the Unix epoch, as `time` gives them.
-  static at := (seconds: Float) ->
+  static at := (seconds: Float): LocalDateTime ->
     offset := utc_offset(seconds)
     { year, month, day, hour, minute, second } := calendar_fields(seconds, offset)
-    LocalDateTime(year, month, day, hour, minute, second, offset)
+    { year, month, day, hour, minute, second, offset }
 
   ## The time of the date and the time of day, `LocalDateTime.of(2026, 12, 1, hour: 10)`; nil for a
   ## date or a time of day that is none. A second of 60, a leap second, is taken as the first of
   ## the next minute. Of a time that summer time's end makes twice, the first; of one that its
   ## start skips, the time as many seconds later as it skips.
-  static of := (year: Int, month: Int, day: Int, { hour = 0, minute = 0, second = 0.0 }) ->
+  static of := (
+    year: Int
+    month: Int
+    day: Int
+    { hour = 0, minute = 0, second = 0.0 }
+  ): LocalDateTime? ->
     shifted := shifted_seconds(year, month, day, { hour, minute, second }) else return nil
     LocalDateTime.at(local_seconds(shifted))
 
   ## The time that ISO 8601 text tells, in local time; nil for other text or a time that is none.
   ## Without an offset, the text tells a time of local time, as `of` takes it.
-  static parse := (text: String) ->
+  static parse := (text: String): LocalDateTime? ->
     { shifted, offset } := read_iso(text) else return nil
     return LocalDateTime.at(shifted - given.to_float()) if given := offset
     LocalDateTime.at(local_seconds(shifted))
 
   ## The day of the week, 0 for Sunday to 6 for Saturday.
-  weekday := -> weekday(@year, @month, @day)
+  weekday := (): Int -> weekday(@year, @month, @day)
 
   ## The seconds since the Unix epoch, as `time` gives them.
-  time := -> seconds_of(@year, @month, @day, @clock()) - @offset.to_float()
+  time := (): Float -> seconds_of(@year, @month, @day, @clock()) - @offset.to_float()
 
   ## The date some days later, or earlier for a negative count, at the same time of day, as `of`
   ## takes it: the offset is that of the new date.
-  add_day := (count: Int) -> local_on(@, added_days(@year, @month, @day, count))
+  add_day := (count: Int): LocalDateTime -> local_on(@, added_days(@year, @month, @day, count))
 
   ## The date some months later, or earlier, at the same time of day, likewise: on the last day of
   ## the month if it has not the day, as 2026-01-31 one month later is 2026-02-28.
-  add_month := (count: Int) -> local_on(@, added_months(@year, @month, @day, count))
+  add_month := (count: Int): LocalDateTime -> local_on(@, added_months(@year, @month, @day, count))
 
   ## 00:00 of its date: with add_day, `LocalDateTime.now().add_day(1).start_of_day()` is the start
   ## of tomorrow.
-  start_of_day := -> LocalDateTime.of(@year, @month, @day) else throw ValueError("no date: #{@}")
+  start_of_day := (): LocalDateTime ->
+    LocalDateTime.of(@year, @month, @day) else throw ValueError("no date: #{@}")
 
   ## 00:00 of the first day of its month.
-  start_of_month := -> LocalDateTime.of(@year, @month, 1) else throw ValueError("no date: #{@}")
+  start_of_month := (): LocalDateTime ->
+    LocalDateTime.of(@year, @month, 1) else throw ValueError("no date: #{@}")
 
   ## The days of its month, 28 to 31.
-  days_in_month := -> days_in_month(@year, @month)
+  days_in_month := (): Int -> days_in_month(@year, @month)
 
   ## Before or after the other as they pass.
-  compare := (other: LocalDateTime) -> @time().compare(other.time())
+  compare := (other: LocalDateTime): Ordering -> @time().compare(other.time())
 
   ## The time in UTC.
-  to_utc := -> UTCDateTime.at(@time())
+  to_utc := (): UTCDateTime -> UTCDateTime.at(@time())
 
   ## The time as ISO 8601 writes it, `2026-12-01T10:00:00.250+09:00`: the milliseconds only if
   ## not 0, `Z` for an offset of 0, and a year outside 0 to 9999 in six digits after its sign.
-  to_string := -> "#{fields_text(@year, @month, @day, @clock())}#{offset_text(@offset)}"
+  to_string := (): String -> "#{fields_text(@year, @month, @day, @clock())}#{offset_text(@offset)}"
 
   ## Converted as the text of to_string, to the millisecond, as by std:json.
-  serialize := -> @to_string()
+  serialize := (): String -> @to_string()
 
-  static deserialize := (text: String) ->
+  static deserialize := (text: String): LocalDateTime ->
     LocalDateTime.parse(text) else throw ValueError("not a date and time of ISO 8601: #{text}")
 
   ## Its time of day.
-  clock := -> Clock(hour: @hour, minute: @minute, second: @second)
+  clock := (): Clock -> { hour: @hour, minute: @minute, second: @second }
 
 ## A time in the calendar of UTC: its date and its time of day. Times are ordered as they pass.
 export struct UTCDateTime
@@ -123,65 +130,72 @@ export struct UTCDateTime
   second: Float
 
   ## The time now.
-  static now := -> UTCDateTime.at(time())
+  static now := (): UTCDateTime -> UTCDateTime.at(time())
 
   ## The time of the seconds since the Unix epoch, as `time` gives them.
-  static at := (seconds: Float) ->
+  static at := (seconds: Float): UTCDateTime ->
     { year, month, day, hour, minute, second } := calendar_fields(seconds, 0)
-    UTCDateTime(year, month, day, hour, minute, second)
+    { year, month, day, hour, minute, second }
 
   ## The time of the date and the time of day, `UTCDateTime.of(2026, 12, 1, hour: 10)`; nil for a
   ## date or a time of day that is none. A second of 60, a leap second, is taken as the first of
   ## the next minute.
-  static of := (year: Int, month: Int, day: Int, { hour = 0, minute = 0, second = 0.0 }) ->
+  static of := (
+    year: Int
+    month: Int
+    day: Int
+    { hour = 0, minute = 0, second = 0.0 }
+  ): UTCDateTime? ->
     shifted := shifted_seconds(year, month, day, { hour, minute, second }) else return nil
     UTCDateTime.at(shifted)
 
   ## The time that ISO 8601 text tells, in UTC; nil for other text or a time that is none. Without
   ## an offset, the text tells a time of UTC.
-  static parse := (text: String) ->
+  static parse := (text: String): UTCDateTime? ->
     { shifted, offset } := read_iso(text) else return nil
     UTCDateTime.at(shifted - (offset else 0).to_float())
 
   ## The day of the week, 0 for Sunday to 6 for Saturday.
-  weekday := -> weekday(@year, @month, @day)
+  weekday := (): Int -> weekday(@year, @month, @day)
 
   ## The seconds since the Unix epoch, as `time` gives them.
-  time := -> seconds_of(@year, @month, @day, @clock())
+  time := (): Float -> seconds_of(@year, @month, @day, @clock())
 
   ## The date some days later, or earlier for a negative count, at the same time of day.
-  add_day := (count: Int) -> utc_on(@, added_days(@year, @month, @day, count))
+  add_day := (count: Int): UTCDateTime -> utc_on(@, added_days(@year, @month, @day, count))
 
   ## The date some months later, or earlier, at the same time of day: on the last day of the month
   ## if it has not the day, as 2026-01-31 one month later is 2026-02-28.
-  add_month := (count: Int) -> utc_on(@, added_months(@year, @month, @day, count))
+  add_month := (count: Int): UTCDateTime -> utc_on(@, added_months(@year, @month, @day, count))
 
   ## 00:00 of its date.
-  start_of_day := -> UTCDateTime.of(@year, @month, @day) else throw ValueError("no date: #{@}")
+  start_of_day := (): UTCDateTime ->
+    UTCDateTime.of(@year, @month, @day) else throw ValueError("no date: #{@}")
 
   ## 00:00 of the first day of its month.
-  start_of_month := -> UTCDateTime.of(@year, @month, 1) else throw ValueError("no date: #{@}")
+  start_of_month := (): UTCDateTime ->
+    UTCDateTime.of(@year, @month, 1) else throw ValueError("no date: #{@}")
 
   ## The days of its month, 28 to 31.
-  days_in_month := -> days_in_month(@year, @month)
+  days_in_month := (): Int -> days_in_month(@year, @month)
 
   ## Before or after the other as they pass.
-  compare := (other: UTCDateTime) -> @time().compare(other.time())
+  compare := (other: UTCDateTime): Ordering -> @time().compare(other.time())
 
   ## The time in local time.
-  to_local := -> LocalDateTime.at(@time())
+  to_local := (): LocalDateTime -> LocalDateTime.at(@time())
 
   ## The time as ISO 8601 writes it, `2026-12-01T10:00:00.250Z`, as LocalDateTime does.
-  to_string := -> "#{fields_text(@year, @month, @day, @clock())}Z"
+  to_string := (): String -> "#{fields_text(@year, @month, @day, @clock())}Z"
 
   ## Converted as the text of to_string, to the millisecond, as by std:json.
-  serialize := -> @to_string()
+  serialize := (): String -> @to_string()
 
-  static deserialize := (text: String) ->
+  static deserialize := (text: String): UTCDateTime ->
     UTCDateTime.parse(text) else throw ValueError("not a date and time of ISO 8601: #{text}")
 
   ## Its time of day.
-  clock := -> Clock(hour: @hour, minute: @minute, second: @second)
+  clock := (): Clock -> { hour: @hour, minute: @minute, second: @second }
 
 ## What a clock shows: the time of day.
 export struct Clock

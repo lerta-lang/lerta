@@ -1,0 +1,66 @@
+# The functions and methods that a package or std exports, which write their return types, so that
+# a change of a body, as an `await` added, cannot change unseen what they give: the functions that
+# its modules export, the methods of the classes and structs that they export, and those of its
+# extends of the types that they export. Std's extends of the builtin types are among them too.
+import Declaration, EnumDeclaration, Expression, Extend, FunctionLiteral, Identifier from '../ast'
+import InterfaceDeclaration, TypeDeclaration from '../ast'
+import fail from './diagnostics'
+import Module from '../loader'
+import method_literal, object_type from './object_types'
+import ProgramWide, Shared from './shared'
+import is_standard_name, STD_PREFIX from '../source'
+import InterfaceType, nominal_symbol, Type from '../types'
+
+# Finds those but the methods of extends, once the declarations are complete.
+export find_public_functions := (program: ProgramWide) ->
+  for shared in program.shared
+    key := package_key(program.modules[shared.index]) else continue
+    for name in shared.exported.keys()
+      add_export program, shared, key, name
+
+# Whether the methods of an extend that the module declares, of the receiver or of the types that
+# satisfy the interface `bound`, are public.
+export is_public_extend := (
+  program: ProgramWide, module_index: Int, receiver: Type, bound: InterfaceType?
+) ->
+  key := package_key(program.modules[module_index]) else return false
+  symbol := bound?.symbol else nominal_symbol(receiver) else return key == STD_PREFIX
+  program.public_types[symbol] == key
+
+export reject_untyped_public := (shared: Shared) ->
+  program := shared.program
+  return if program.allows_untyped_exports
+  for statement in program.modules[shared.index].program
+    case statement
+      when Declaration then reject_untyped(program, statement.name, statement.value)
+      when TypeDeclaration, Extend
+        for member in statement.members
+          reject_untyped program, member.name, member.value
+      else pass
+
+reject_untyped := (program: ProgramWide, name: Identifier, value: Expression?) ->
+  literal := value as FunctionLiteral else return
+  return if literal.return_type != nil or literal not in program.public_functions
+  fail
+    program
+    name.position
+    "'#{name.name}' must write its return type, as its package exports it"
+
+add_export := (program: ProgramWide, shared: Shared, key: String, name: String) ->
+  statement := shared.exported[name]!
+  case statement
+    when Declaration
+      program.public_functions.add literal if literal := statement.value as FunctionLiteral?
+    when TypeDeclaration
+      program.public_types[object_type(shared, name)!.symbol] = key
+      for member in statement.members
+        continue if member.private
+        program.public_functions.add literal if literal := method_literal(member)
+    when EnumDeclaration then program.public_types[shared.enums[name]!.symbol] = key
+    when InterfaceDeclaration then program.public_types[shared.interfaces[name]!.type.symbol] = key
+    else pass
+
+# The root of the module's package, or STD_PREFIX for std; nil for a module in none.
+package_key := (module: Module) ->
+  return root if root := module.package
+  is_standard_name(module.key) then STD_PREFIX

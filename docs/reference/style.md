@@ -422,7 +422,8 @@ class Counter
 - Write it:
   - where the language requires it (recursion, `nil` alone, an empty array);
   - where it changes the type (`var x: Int? = 1`);
-  - in generic functions, classes, structs and extends, whose instances are checked apart.
+  - in generic functions, classes, structs and extends, whose instances are checked apart;
+  - as the return type of a function or a method that a package exports (see [packages](modules.md#packages)).
 
 ### Function bodies
 

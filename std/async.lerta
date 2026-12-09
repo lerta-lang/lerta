@@ -23,18 +23,18 @@ export class Deferred<T>
     outcome := Outcome<T>()
     var waiting: Promise<T>?
 
-  promise := ->
+  promise := (): Promise<T> ->
     return waiting if waiting := @waiting
     started := settled_by(@fired, @outcome)
     @waiting = started
     started
 
-  resolve := (value: T) ->
+  resolve := (value: T): void ->
     return if @outcome.is_settled()
     @outcome.value = -> value
     lerta_promise_fire @fired
 
-  reject := (error: Error) ->
+  reject := (error: Error): void ->
     return if @outcome.is_settled()
     @outcome.error = error
     lerta_promise_fire @fired
@@ -47,14 +47,14 @@ export class Signal
     deferred := Deferred<Bool>()
     var waiting: Promise?
 
-  promise := ->
+  promise := (): Promise ->
     return waiting if waiting := @waiting
     started := ended(@deferred.promise())
     @waiting = started
     started
 
-  resolve := -> @deferred.resolve true
-  reject := (error: Error) -> @deferred.reject error
+  resolve := (): void -> @deferred.resolve true
+  reject := (error: Error): void -> @deferred.reject error
 
 ended := (promise: Promise<Bool>): Promise -> await promise
 
@@ -66,11 +66,11 @@ settled_by := <T>(fired: Promise, outcome: Outcome<T>): Promise<T> ->
 
 ## Lets the work of the promise go on without awaiting it, as the event loop keeps it running: an
 ## error that it ends with, which nothing awaits, ends the program, as that of any promise dropped.
-export spawn := <T>(task: Promise<T>) -> return
+export spawn := <T>(task: Promise<T>): void -> return
 
 ## The value or the error of the promise, or nothing for one without a value, if it is settled
 ## within the seconds; a TimeoutError otherwise, which cancels it.
-export timeout := <T>(promise: Promise<T>, seconds: Float) ->
+export timeout := <T>(promise: Promise<T>, seconds: Float): Promise<T> ->
   await [promise].settled_within(seconds)
 
 ## What `timeout` throws when the time runs out.
@@ -129,7 +129,7 @@ extend<T> Promise<T>[]
       # as a read that still holds its Reader would.
       await done for done in settling
 
-  settled_within := (seconds: Float) -> await [@[0], expired<T>(seconds)].race()
+  settled_within := (seconds: Float): Promise<T> -> await [@[0], expired<T>(seconds)].race()
 
 extend Promise[]
   ## Once all the promises are resolved; the error of the first that is rejected, at once.

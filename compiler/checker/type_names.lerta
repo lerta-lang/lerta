@@ -7,7 +7,7 @@ from '../ast'
 import check_map_value, check_value_type, reject_map_key from './collection'
 import fail, fail_already_defined from './diagnostics'
 import
-  builtin_type, has_import, import_qualified_type, imported_type, imports_value
+  builtin_type, ExportRef, has_import, import_qualified_type, imported_type, imports_value
 from './imports'
 import imported_interface, named_interface, value_interface_type from './interfaces'
 import has_declared_type, ProgramWide, record_type_name, Shared from './shared'
@@ -135,6 +135,24 @@ export has_alias := (shared: Shared, name: String) -> name in shared.aliases
 # The type of the alias as checking resolved it, without resolving it again; nil if checking failed
 # before it, or failed on it.
 export resolved_alias := (shared: Shared, name: String) -> shared.aliases[name]?.type
+
+# The names of the aliases of unions that the module declares or imports, by their unions; where
+# more than one names a union, the module's own before the imported ones, and among each the one
+# declared or imported first. An alias of another type is left out, as `Int` would read as its alias
+# everywhere.
+export union_alias_names := (program: ProgramWide, module_index: Int) ->
+  shared := program.shared[module_index]
+  names: Map<Type, String>
+  add := (declarer: Shared, alias: String, local: String) ->
+    type := resolved_alias(declarer, alias) else return
+    names[type] = local if inner_of(type) is UnionType and type not in names
+  for alias in shared.aliases.keys()
+    add shared, alias, alias
+  for imported in shared.imports.names.values()
+    source := imported.source
+    continue unless source is ExportRef
+    add program.shared[source.module_index], source.name, imported.name.name
+  names
 
 # Whether a type, an alias or an import of the module takes the name, which a top-level function
 # or value cannot then take.

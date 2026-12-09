@@ -12,13 +12,11 @@ import ExtensionSource, OwnMethod from '../checker/methods'
 import info_of from '../checker/object_types'
 import Constructor, ExternReference, FunctionReference, TopLevelValue from '../checker/references'
 import NodeFacts, ProgramWide, Shared from '../checker/shared'
-import resolved_alias from '../checker/type_names'
+import union_alias_names from '../checker/type_names'
 import is_name_character, name_start from './complete'
 import doc_comment from './doc_comments'
 import is_standard_name, module_location, read_source, text_key from '../source'
-import
-  EnumType, format_type, format_type_naming, inner_of, InterfaceType, ObjectType, Type, UnionType
-from '../types'
+import EnumType, format_type, format_type_naming, InterfaceType, ObjectType, Type from '../types'
 
 # A declaration: a name of a module, by the module's place.
 struct Declared
@@ -59,24 +57,6 @@ export hover_markdown := (program: ProgramWide, module_index: Int, source: Strin
   if declared := candidates.find_map(Candidate.declaration)
     parts.push doc if doc := doc_of(program, declared)
   parts.is_empty() then nil else parts.join("\n\n")
-
-# The names of the aliases of unions that the module declares or imports, by their unions; where
-# more than one names a union, the module's own before the imported ones, and among each the one
-# declared or imported first. An alias of another type is left out, as `Int` would read as its alias
-# everywhere.
-union_alias_names := (program: ProgramWide, module_index: Int) ->
-  shared := program.shared[module_index]
-  names: Map<Type, String>
-  add := (declarer: Shared, alias: String, local: String) ->
-    type := resolved_alias(declarer, alias) else return
-    names[type] = local if inner_of(type) is UnionType and type not in names
-  for alias in shared.aliases.keys()
-    add shared, alias, alias
-  for imported in shared.imports.names.values()
-    source := imported.source
-    continue unless source is ExportRef
-    add program.shared[source.module_index], source.name, imported.name.name
-  names
 
 # The declaration of the name at the position, if the checker found one.
 export definition_of := (program: ProgramWide, module_index: Int, source: String, at: Position) ->

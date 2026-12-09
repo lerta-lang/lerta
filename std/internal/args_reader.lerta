@@ -24,39 +24,39 @@ export class ArgsReader
     var item = 0
 
   begin_record := (): void -> return
-  read_field := ->
+  read_field := (): String? ->
     return nil if @at == @given.length
     @current = @given[@at]
     @at += 1
     @item = 0
     @current!.field.name
-  is_field := (key: String, name: String) -> key == name
+  is_field := (key: String, name: String): Bool -> key == name
   skip_value := (): void -> return
-  fail_missing_field := (name: String) -> throw ArgsError("missing #{@labels[name]!}")
+  fail_missing_field := (name: String): never -> throw ArgsError("missing #{@labels[name]!}")
 
   private label := -> @labels[@current!.field.name]!
 
   # The next text of the field being read.
-  text := ->
+  text := (): String ->
     given := @current!
     @item += 1
     given.texts[@item - 1]
 
-  fail := (what: String, text: String) ->
+  fail := (what: String, text: String): never ->
     throw ArgsError("#{@label()} takes #{what}, not '#{text}'")
 
-  read_nil := -> false
+  read_nil := (): Bool -> false
 
   # A switch is true if given, and given no text if not.
-  read_bool := -> not @current!.texts.is_empty()
+  read_bool := (): Bool -> not @current!.texts.is_empty()
 
-  read_string := -> @text()
-  read_integer := (expected: String, least: Int, most: Int) ->
+  read_string := (): String -> @text()
+  read_integer := (expected: String, least: Int, most: Int): Int ->
     text := @text()
     value := text.parse_int() else @fail(expected, text)
     @fail expected, text unless value in least..=most
     value
-  read_uint64 := ->
+  read_uint64 := (): UInt64 ->
     text := @text()
     @fail 'a UInt64', text unless text.is_digits()
     var value = 0.to_uint64()!
@@ -67,29 +67,29 @@ export class ArgsReader
       catch _: ArithmeticError
         @fail 'a UInt64', text
     value
-  read_float := ->
+  read_float := (): Float ->
     text := @text()
     text.parse_float() else @fail('a Float', text)
-  read_float32 := ->
+  read_float32 := (): Float32 ->
     text := @text()
     text.parse_float()?.to_float32() else @fail('a Float32', text)
-  read_char := ->
+  read_char := (): Char ->
     text := @text()
     chars := [c for c in text]
     @fail 'one character', text if chars.length != 1
     chars[0]
 
   # A member is given with `-` for `_`, as a command is, and only so.
-  read_member := (enum_name: String) ->
+  read_member := (enum_name: String): String ->
     text := @text()
     @fail "a #{enum_name}", text if '_' in text
     text.replace('-', '_')
-  fail_member := (enum_name: String, name: String) ->
+  fail_member := (enum_name: String, name: String): never ->
     @fail "a #{enum_name}", @current!.texts[@item - 1]
 
   begin_array := (): void -> return
   begin_set := (): void -> return
-  next_item := -> @item < @current!.texts.length
+  next_item := (): Bool -> @item < @current!.texts.length
   read_binary := (): Binary -> throw ValueError('std:args reads no Binary')
   begin_tuple := (count: Int): void -> return
   next_tuple_item := (count: Int): void -> return
@@ -97,10 +97,10 @@ export class ArgsReader
   begin_map := (): void -> return
   read_key := (): String? -> nil
   begin_entries := (): void -> return
-  next_entry := -> false
+  next_entry := (): Bool -> false
   entry_value := (): void -> return
   end_entry := (): void -> return
-  fail_duplicate := -> throw ArgsError("#{@label()} is given twice")
+  fail_duplicate := (): never -> throw ArgsError("#{@label()} is given twice")
   peek_kind := (): Kind -> throw ValueError('std:args reads no union')
-  fail_value := (error: Error) -> throw ArgsError("#{@label()}: #{error.message}")
-  fail_expected := (expected: String) -> throw ValueError("std:args reads no #{expected}")
+  fail_value := (error: Error): never -> throw ArgsError("#{@label()}: #{error.message}")
+  fail_expected := (expected: String): never -> throw ValueError("std:args reads no #{expected}")

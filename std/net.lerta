@@ -36,7 +36,7 @@ export struct Socket
   tls: TLSSession?
 
   ## Sends the data.
-  write := (data: String | Binary) ->
+  write := (data: String | Binary): Promise ->
     if tls := @tls
       await write_tls(tls, bytes_of(data))
     else
@@ -49,7 +49,7 @@ export struct Socket
     end_handle @handle
 
   ## Closes the connection.
-  close := ->
+  close := (): void ->
     if tls := @tls
       close_tls tls
     else
@@ -70,12 +70,12 @@ export struct Listener
 
   ## The next connection that comes, once it has come. A TLS connection's handshake goes on after
   ## it, and its first read or write waits for it, so that a slow client does not hold up the next.
-  accept := ->
+  accept := (): Promise<Socket> ->
     socket := new_handle()
     await lerta_tcp_accept(pointer_of(@handle), pointer_of(socket))
     socket_of(socket, @tls)
 
-  close := -> close_handle @handle  ## Stops listening.
+  close := (): void -> close_handle @handle  ## Stops listening.
 
 # Fails as the operation `failure` does at the address, before the runtime is given what it cannot
 # take: a host that holds a NUL byte, which C would read up to, or a port out of range.
@@ -84,10 +84,10 @@ check_address := (failure: String, host: String, port: Int) ->
   throw IOError("#{failure}#{address_text(host, port)}") if "\0" in host
 
 ## Listens at once, at a free port if `port` is 0.
-export listen_tcp := (host: String, port = 0) ->
+export listen_tcp := (host: String, port = 0): Listener ->
   check_address 'cannot listen at ', host, port
   handle := new_handle()
-  Listener(handle, port: lerta_tcp_listen(pointer_of(handle), host, port))
+  { handle, port: lerta_tcp_listen(pointer_of(handle), host, port) }
 
 var socket_taken = false
 
@@ -104,7 +104,7 @@ export inherit_socket := (): Promise<(Listener | Socket)?> ->
     socket_of(handle)
 
 ## A connection to the host and port.
-export connect_tcp := (host: String, port: Int) ->
+export connect_tcp := (host: String, port: Int): Promise<Socket> ->
   check_address 'cannot connect to ', host, port
   handle := new_handle()
   await lerta_tcp_connect(pointer_of(handle), host, port)
@@ -112,15 +112,15 @@ export connect_tcp := (host: String, port: Int) ->
 
 ## Listens at once as `listen_tcp` does, for TLS connections, presenting what is in PEM: the chain
 ## of certificates, the server's first, and the private key that proves it.
-export listen_tls := (host: String, { certificates: String, key: String, port = 0 }) ->
+export listen_tls := (host: String, { certificates: String, key: String, port = 0 }): Listener ->
   config := server_config(certificates, key)
   listener := listen_tcp(host, port)
-  Listener(listener..., tls: config)
+  { listener..., tls: config }
 
 ## A TLS connection to the host and port, once the handshake has verified that the server's
 ## certificate is of the host and signed by a certificate that the system trusts, or one of
 ## `trusted`, in PEM, in their place.
-export connect_tls := (host: String, port: Int, { trusted: String? }) ->
+export connect_tls := (host: String, port: Int, { trusted: String? }): Promise<Socket> ->
   config := await client_config(trusted)
   check_address 'cannot connect to ', host, port
   handle := new_handle()
@@ -155,22 +155,22 @@ export struct UDPSocket
   handle: UDPHandle
   port: Int
 
-  receive := ->  ## The next datagram that comes, once it has come.
+  receive := (): Promise<Datagram> ->  ## The next datagram that comes, once it has come.
     data := await lerta_udp_receive(@handle.pointer)
-    Datagram(
+    {
       data
       host: lerta_udp_sender_host(@handle.pointer)
       port: lerta_udp_sender_port(@handle.pointer)
-    )
+    }
 
-  send := (data: String | Binary, host: String, port: Int) ->  ## Sends the data there.
+  send := (data: String | Binary, host: String, port: Int): Promise ->  ## Sends the data there.
     check_address 'cannot send to ', host, port
     await lerta_udp_send(@handle.pointer, bytes_of(data), host, port)
 
-  close := -> lerta_udp_close @handle.pointer  ## Closes the socket.
+  close := (): void -> lerta_udp_close @handle.pointer  ## Closes the socket.
 
 ## Binds at once, at a free port if `port` is 0.
-export bind_udp := (host: String, port = 0) ->
+export bind_udp := (host: String, port = 0): UDPSocket ->
   check_address 'cannot bind at ', host, port
   handle := UDPHandle(lerta_udp_new())
-  UDPSocket(handle, port: lerta_udp_bind(handle.pointer, host, port))
+  { handle, port: lerta_udp_bind(handle.pointer, host, port) }

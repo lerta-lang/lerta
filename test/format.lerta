@@ -156,7 +156,7 @@ command_checks: Check[] =
     name: 'lerta fmt checks the files of std as the standard modules they are, which declare ' +
       'what only std may, with one another as they are given'
     run: ->
-      empty_test := "export _is_empty := (text: String) -> text == ''\n"
+      empty_test := "export _is_empty := (text: String): Bool -> text == ''\n"
       with_test := (file: String) ->
         await read_text_or_throw("#{root_dir}/std/#{file}") + empty_test
       json := await with_test('json.lerta')
@@ -181,7 +181,7 @@ command_checks: Check[] =
       result := await fmt(dir, paths)
       report := (file: String, text: String) ->
         line := text.lines().length
-        "#{file}:#{line}:39: write `x.is_empty()`, not a test of its length or of `== ''` " +
+        "#{file}:#{line}:45: write `x.is_empty()`, not a test of its length or of `== ''` " +
           "(Emptiness tests)\n"
       expected :=
         report('std/json.lerta', json)
@@ -231,6 +231,69 @@ command_checks: Check[] =
         'main.lerta': "import stdout, Writer from 'std:io'\nimport one from './lib'\n" +
           "out: Writer = stdout\ntwo := one() + 1\nprint two\n"
       expect_run(result, '', 0) + await expect_files(dir, expected)
+  }
+  {
+    name: 'lerta fmt --fix writes the return types of the functions and methods that a package ' +
+      'exports, and reports those of generic ones'
+    run: ->
+      untyped :=
+        "export class Counter\n  private\n    var count = 0\n    step := -> 1\n\n"
+        "  next := ->\n    @count += @step()\n    @count\n\n"
+        "export enum Size\n  SMALL\n  LARGE\n\n"
+        "extend Size\n  is_large := -> @ == LARGE\n\n"
+        "extend Int\n  doubled := -> @ * 2\n\n"
+        "helper := -> 1\n\n"
+        "export ONE := helper()\n"
+        "export counted := (counter: Counter) -> counter.next()\n"
+        "export first := <T>(items: T[]) -> items[0]\n"
+      dir := await tree('exported', { 'package.llit': '', 'exports.lerta': untyped.join() })
+      report := (position: String) ->
+        "./exports.lerta:#{position}: write the return type of the function, which its package " +
+          "exports (Exported return types)\n"
+      generic := report('24:17')
+      typed := untyped
+        .join()
+        .replace('next := ->', 'next := (): Int ->')
+        .replace('is_large := ->', 'is_large := (): Bool ->')
+        .replace('(counter: Counter) ->', '(counter: Counter): Int ->')
+      [
+        expect_run(
+          await fmt(dir, ['.'])
+          [report('6:11'), report('15:15'), report('23:19'), generic].join()
+          1
+        )...
+        expect_run(await fmt(dir, ['--fix', '.']), generic, 1, '--fix stderr')...
+        await expect_files(dir, { 'exports.lerta': typed })...
+      ]
+  }
+  {
+    name: 'lerta fmt --fix writes the exported return types of functions that await, yield or ' +
+      'return functions, of methods of structs and of extends in other modules, and keeps those ' +
+      'written'
+    run: ->
+      exports :=
+        "import sleep from 'std:time'\n\n"
+        "export struct Point\n  x: Int\n\n  doubled := -> @x * 2\n\n"
+        "export adder := (n: Int) -> (m: Int) -> n + m\n"
+        "export waited := ->\n  await sleep(0)\n  1\n"
+        "export numbers := -> yield 1\n"
+        "export kept := (): Int -> 1\n"
+      more := "import Point from '../exports'\n\nextend Point\n  tripled := -> @x * 3\n"
+      files := { 'package.llit': '', 'exports.lerta': exports.join(), 'src/more.lerta': more }
+      dir := await tree('exported_kinds', files)
+      typed := exports
+        .join()
+        .replace('doubled := ->', 'doubled := (): Int ->')
+        .replace('(n: Int) -> (m: Int)', '(n: Int): ((Int) -> Int) -> (m)')
+        .replace('waited := ->', 'waited := (): Promise<Int> ->')
+        .replace('numbers := ->', 'numbers := (): Iter<Int> ->')
+      [
+        expect_run(await fmt(dir, ['--fix', 'exports.lerta', 'src/more.lerta']), '', 0)...
+        await expect_files(
+          dir
+          { 'exports.lerta': typed, 'src/more.lerta': more.replace('-> @x', '(): Int -> @x') }
+        )...
+      ]
   }
   {
     name: 'lerta fmt --fix writes the members of enums alone, through the checks of the calls ' +

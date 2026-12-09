@@ -42,7 +42,7 @@ export class Client
       follow_redirects = true
       timeout = 30.0
     }
-  ) ->
+  ): Promise<Response> ->
     sent := body is Reader then body else bytes_of(body)
     try
       await @fetch_body(url, sent, { method, headers, follow_redirects, timeout })
@@ -71,7 +71,7 @@ export class Client
     response
 
   ## Closes the connections kept; the client keeps those it uses after.
-  close := ->
+  close := (): void ->
     for kept in @idle.values()
       idle.connection.close() for idle in kept
     @idle = Map()
@@ -96,7 +96,7 @@ export class Client
   # Closes the connection on a failure, after which what it holds is not known. A body that is a
   # Reader is sent while the response is read, as a server may answer before it has read it all, and
   # a failure to read it fails the request.
-  send := (connection: Connection, request: Outgoing) ->
+  send := (connection: Connection, request: Outgoing): Promise<Response> ->
     { body } := request
     { socket } := connection
     connection.write_seconds = request.seconds
@@ -132,7 +132,7 @@ export class Client
       body.end() if left == 0 and not chunked
 
       read_body := Reader(read_chunk: -> await body.next(), on_close: -> body.abandon())
-      Response(body: read_body, status: head.status, headers: head.headers)
+      { body: read_body, status: head.status, headers: head.headers }
     catch error: Error
       sending?.cancel()
       connection.close()
@@ -212,7 +212,7 @@ export fetch := (
   options: {
     method: String?, headers: Headers?, body: Body?, follow_redirects: Bool?, timeout: Float?
   }
-) -> await default_client.fetch(url, options)
+): Promise<Response> -> await default_client.fetch(url, options)
 
 struct Outgoing
   target: Target

@@ -140,12 +140,16 @@ targets:
   - Packages may name each other, as modules may [import each other](#cycles).
 - **A relative path stays in the package:** it names no file of another package, nor of none, and a module in no package names no file of one.
 - **An [extend](objects.md#scope) of a package** is in effect in another only if it is of a type that its own package declares.
+- **What a package exports writes its return type:** the functions that its modules export, the methods but private ones of the classes and structs that they export, and the methods of its extends of the types that they export. So do those of std, and std's extends of the builtin types.
+  - It is decided by the module's own declarations, whether or not another package imports them.
+  - Why: an `await` or a `yield` added to a body changes what the function gives, which another package sees only through its signature. [`fmt --fix`](fmt.md#exported-return-types) writes the type.
 - A source given on standard input is in the package of the current directory, and an entry module given through a symbolic link in that of the file.
 
 | Error | Cause |
 |---|---|
 | `unknown module 'units'; a file is imported by a path that starts with ./ or ../` | The name starts with no alias, as `'names.txt'`, or the importing module is in no package. An embedded file's reads `a file is embedded by a path that starts with ./ or ../`. |
 | `unknown package 'units'; package.llit names geometry, text` | The manifest of the importing module's package does not have the alias. |
+| `'area' must write its return type, as its package exports it` | A function or a method that the package exports leaves out its return type. |
 | `cannot find module 'geometry'` | The package has no `exports.lerta`, or no such file in `exports/`. |
 | `'geometry/' has an empty name` | The name ends with `/`, or has two in a row. |
 | `'geometry/../src/shapes' is outside the exports of its package` | The path after the alias leads out of `exports`, or an embedded file is named by the alias alone. |

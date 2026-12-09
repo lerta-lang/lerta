@@ -12,9 +12,9 @@ export class SizedBody
     var left: Int?
 
   # Whether it has ended, which the next read then tells without reading.
-  is_ended := -> @left == 0
+  is_ended := (): Bool -> @left == 0
 
-  next := ->
+  next := (): Promise<Binary?> ->
     left := @left else return await @reader.read(CHUNK_SIZE)
     return nil if left == 0
     chunk := await @reader.read(min(left, CHUNK_SIZE)) else throw ended_early(@name)
@@ -46,9 +46,9 @@ export class ChunkedBody
     var ended = false
 
   # Whether it has ended, which the next read then tells without reading.
-  is_ended := -> @ended
+  is_ended := (): Bool -> @ended
 
-  next := ->
+  next := (): Promise<Binary?> ->
     return nil if @ended
     if @left == 0
       if @ending_chunk
@@ -69,7 +69,7 @@ export class ChunkedBody
     chunk
 
   # The size of the next chunk, in hexadecimal before its extensions.
-  size := ->
+  size := (): Promise<Int> ->
     line := await @line() else throw ended_early(@name)
     var size_text = line
     if (before, _extensions) := line.split_once(';')
@@ -117,7 +117,7 @@ export class ChunkedBody
 
     malformed := -> IOError("a malformed #{@name}")
 
-export ended_early := (name: String) -> IOError("a #{name} ended early")
+export ended_early := (name: String): IOError -> IOError("a #{name} ended early")
 
 # The bytes of a body to send as they come from `reader`, those that it gives at once joined, up to
 # CHUNK_SIZE, so that a reader of small pieces takes few writes; or nil at its end. A read that does
@@ -129,7 +129,7 @@ export class JoinedReads
   var ended = false
   private var waiting: Promise<Binary?>?
 
-  next := ->
+  next := (): Promise<Binary?> ->
     return nil if @ended
     first := await @taken_waiting() else return nil
     pieces := [first]
@@ -153,7 +153,7 @@ export class JoinedReads
 
   # Cancels the read left for the next, of a body whose sending has stopped, and drops its result,
   # as an error that it has been rejected with would otherwise end the program.
-  cancel := ->
+  cancel := (): void ->
     waiting := @waiting else return
     waiting.cancel()
     spawn dropped(waiting)
@@ -170,14 +170,14 @@ dropped := (read: Promise<Binary?>) ->
     nil
 
 # The bytes of a chunk of a body that is sent in chunks; LAST_CHUNK ends them, after it if `ends`.
-export chunk_bytes := (data: Binary, ends = false) ->
+export chunk_bytes := (data: Binary, ends = false): Binary ->
   chunk := b"#{data.length.to_hex()}\r\n" + data + b"\r\n"
   ends then chunk + LAST_CHUNK.binary else chunk
 
 export LAST_CHUNK := "0\r\n\r\n"
 
 # A line of a message, which is malformed if it is longer than MAX_LINE or not UTF-8.
-export well_formed := (line: Promise<String?>, name: String) ->
+export well_formed := (line: Promise<String?>, name: String): Promise<String?> ->
   try
     await line
   catch _: LineTooLongError | ValueError

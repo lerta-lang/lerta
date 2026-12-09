@@ -37,10 +37,10 @@ export enum NormalForm
   NFKD
 
 ## Writes the value's `to_string()` and a line end to stdout.
-export print := <T: Stringable>(x: T) -> print_stdout_line(x.to_string())
+export print := <T: Stringable>(x: T): void -> print_stdout_line(x.to_string())
 
 ## Writes the value's `to_string()` and a line end to stderr.
-export print_error := <T: Stringable>(x: T) -> print_stderr_line(x.to_string())
+export print_error := <T: Stringable>(x: T): void -> print_stderr_line(x.to_string())
 
 # Not generic, so that they are checked even if print and print_error are never called.
 print_stdout_line := (text: String) -> lerta_print_stdout text + "\n"
@@ -54,36 +54,38 @@ ASCII_TEXTS := [text_of(code.to_char()!) for code in 0..0x80]
 
 extend Char
   # An ASCII character's String is made once, as text is often built one character at a time.
-  to_string := ->
+  to_string := (): String ->
     code := @to_int()
     ASCII_TEXTS.get(code) else text_of(@)
 
   ## Quoted as a String of the one Char is.
-  to_literal := -> @to_string().to_literal()
+  to_literal := (): String -> @to_string().to_literal()
 
   ## Whether it is `0` to `9` alone, so that `c.to_int() - '0'.to_int()` is its value.
-  is_digit := -> @ in '0'..='9'
+  is_digit := (): Bool -> @ in '0'..='9'
 
   # Unicode's classes and simple case mappings (see std/internal/unicode.lerta).
-  is_letter := -> unicode.is_letter(@)  ## Whether it is of Unicode's category L.
-  is_numeric := -> unicode.is_numeric(@)  ## Whether it is of Unicode's category N.
-  category := -> unicode.category(@)  ## Its Unicode general category, as `Lu`; `Cn` if it has none.
-  is_alphanumeric := -> @is_letter() or @is_numeric()  ## Whether it is a letter or a number.
-  is_lower := -> unicode.is_lower(@)  ## Whether it has Unicode's property Lowercase.
-  is_upper := -> unicode.is_upper(@)  ## Whether it has Unicode's property Uppercase.
-  is_space := -> unicode.is_space(@)  ## Whether it has Unicode's property White_Space.
-  is_ascii := -> @to_int() < 0x80  ## Whether it is ASCII.
-  to_upper := -> unicode.upper(@)  ## Its simple upper-case mapping, itself if it has none.
-  to_lower := -> unicode.lower(@)  ## Its simple lower-case mapping, itself if it has none.
+  is_letter := (): Bool -> unicode.is_letter(@)  ## Whether it is of Unicode's category L.
+  is_numeric := (): Bool -> unicode.is_numeric(@)  ## Whether it is of Unicode's category N.
+  category := (): String ->
+    unicode.category(@)  ## Its Unicode general category, as `Lu`; `Cn` if it has none.
+  is_alphanumeric := (): Bool ->
+    @is_letter() or @is_numeric()  ## Whether it is a letter or a number.
+  is_lower := (): Bool -> unicode.is_lower(@)  ## Whether it has Unicode's property Lowercase.
+  is_upper := (): Bool -> unicode.is_upper(@)  ## Whether it has Unicode's property Uppercase.
+  is_space := (): Bool -> unicode.is_space(@)  ## Whether it has Unicode's property White_Space.
+  is_ascii := (): Bool -> @to_int() < 0x80  ## Whether it is ASCII.
+  to_upper := (): Char -> unicode.upper(@)  ## Its simple upper-case mapping, itself if it has none.
+  to_lower := (): Char -> unicode.lower(@)  ## Its simple lower-case mapping, itself if it has none.
 
   ## That of the Byte of the same number (see Byte.hex_value), or nil above the Bytes.
-  hex_value := -> @to_int().to_byte()?.hex_value()
+  hex_value := (): Int? -> @to_int().to_byte()?.hex_value()
 
   ## The Char that many places on, which throws where no Char is.
-  add := (count: Int) -> (@to_int() + count).to_char() else throw not_a_char()
+  add := (count: Int): Char -> (@to_int() + count).to_char() else throw not_a_char()
 
   ## The Char that many places back, which throws where no Char is.
-  sub := (count: Int) -> (@to_int() - count).to_char() else throw not_a_char()
+  sub := (count: Int): Char -> (@to_int() - count).to_char() else throw not_a_char()
 
 # The escape of a Char in a "..." literal (see docs/reference/syntax.md), or nil if it needs none.
 escape_in_double_quotes := (c: Char) ->
@@ -101,15 +103,15 @@ escape_in_double_quotes := (c: Char) ->
 not_a_char := -> ValueError('not a Unicode scalar value')
 
 extend String
-  to_string := -> @
-  is_empty := -> @binary.is_empty()
+  to_string := (): String -> @
+  is_empty := (): Bool -> @binary.is_empty()
 
   ## By code points, so a combining mark moves away from its base.
-  reversed := -> [char for char in @].reversed().join()
+  reversed := (): String -> [char for char in @].reversed().join()
 
   ## In single quotes, or, for a String that holds a single quote or a control character, C0 or
   ## C1, in double quotes, with what they would take otherwise escaped.
-  to_literal := ->
+  to_literal := (): String ->
     return "'#{@}'" unless @any((c) -> c == "'" or is_control(c))
     double_quoted(@, escape_in_double_quotes)
 
@@ -118,7 +120,7 @@ extend String
 
   ## The Int that the text writes in decimal, with an optional `-`, or nil.
   # The digits are accumulated as a negative number, which can hold the minimum Int.
-  parse_int := ->
+  parse_int := (): Int? ->
     bytes := @binary
     negative := bytes.first() == b'-'
     start := negative then 1 else 0
@@ -134,7 +136,7 @@ extend String
     negative then value else -value
 
   ## The Float that the text writes, as to_string writes it: an infinity as `inf` or `-inf`.
-  parse_float := ->
+  parse_float := (): Float? ->
     return INFINITY if @ == 'inf'
     return -INFINITY if @ == '-inf'
     return nil unless is_decimal_number(@binary)
@@ -143,7 +145,7 @@ extend String
 
   ## The pieces between the occurrences of the separator, or between the matches of a Regex.
   # A valid separator starts and ends at code points, so the pieces are cut at them.
-  split := (separator: String | Regex) ->
+  split := (separator: String | Regex): String[] ->
     return split_by_regex(@, separator) if separator is Regex
     throw ValueError('split by an empty separator') if separator.is_empty()
     bytes := @binary
@@ -162,7 +164,7 @@ extend String
 
   ## The lines without their `\n` or `\r\n`, and no empty line after a last `\n`.
   ## Only a piece that a `\n` ends loses its `\r`.
-  lines := ->
+  lines := (): String[] ->
     pieces := @split("\n")
     rest := pieces.pop()
     ended := [
@@ -173,7 +175,7 @@ extend String
     ended
 
   ## The pieces between runs of spaces (see Char.is_space), none empty.
-  split_whitespace := ->
+  split_whitespace := (): String[] ->
     bytes := @binary
     words: String[]
     var start = 0
@@ -189,15 +191,15 @@ extend String
       start = end
     words
 
-  starts_with := (prefix: String) -> @binary.starts_with(prefix.binary)
-  ends_with := (suffix: String) -> @binary.ends_with(suffix.binary)
-  without_prefix := (prefix: String) ->
+  starts_with := (prefix: String): Bool -> @binary.starts_with(prefix.binary)
+  ends_with := (suffix: String): Bool -> @binary.ends_with(suffix.binary)
+  without_prefix := (prefix: String): String? ->
     @starts_with(prefix) then @binary.text(prefix.binary.length)!
-  without_suffix := (suffix: String) ->
+  without_suffix := (suffix: String): String? ->
     @ends_with(suffix) then @binary.text(0, @binary.length - suffix.binary.length)!
 
   ## By the first byte that differs, or else by length, so that a prefix goes first.
-  compare := (other: String) ->
+  compare := (other: String): Ordering ->
     (bytes, other_bytes) := (@binary, other.binary)
     for i in 0..min(bytes.length, other_bytes.length)
       if bytes[i] != other_bytes[i]
@@ -206,29 +208,29 @@ extend String
 
   ## Whether the part occurs in the String; the empty String occurs in every one.
   # As index_of finds an empty part at the start.
-  contains := (part: String) -> @binary.index_of(part.binary) != nil
+  contains := (part: String): Bool -> @binary.index_of(part.binary) != nil
 
   ## Whether the String is one or more ASCII digits (see Char.is_digit).
-  is_digits := -> not @is_empty() and @all(Char.is_digit)
+  is_digits := (): Bool -> not @is_empty() and @all(Char.is_digit)
 
   ## Whether every byte is ASCII, which no byte of a multi-byte character is.
-  is_ascii := -> @binary.all((b) -> b < 0x80)
+  is_ascii := (): Bool -> @binary.all((b) -> b < 0x80)
 
   ## Without the spaces at both ends (see Char.is_space).
-  trim := ->
+  trim := (): String ->
     start := text_start(@binary)
     lerta_string_slice(@, start, text_end(@binary, start))
 
   ## Without the spaces at the start (see Char.is_space).
-  trim_start := -> lerta_string_slice(@, text_start(@binary), @binary.length)
+  trim_start := (): String -> lerta_string_slice(@, text_start(@binary), @binary.length)
 
   ## Without the spaces at the end (see Char.is_space).
-  trim_end := -> lerta_string_slice(@, 0, text_end(@binary, 0))
+  trim_end := (): String -> lerta_string_slice(@, 0, text_end(@binary, 0))
 
   ## Each occurrence of the part, from the start and without overlapping, or each match of a Regex,
   ## replaced by `by`, as it is, or by what `by` gives for its Match.
   # By a String, the common case, no Match is made.
-  replace := (part: String | Regex, by: String | ((Match) -> String)) ->
+  replace := (part: String | Regex, by: String | ((Match) -> String)): String ->
     throw ValueError('replace of an empty part') if part is String and part.is_empty()
     if by is String
       if part is Regex
@@ -242,46 +244,46 @@ extend String
     replace_matches(@, matches, by)
 
   ## The full case mapping, which may give more than one character, as `ß` gives `SS`.
-  to_upper := -> unicode.upper_text(@)
+  to_upper := (): String -> unicode.upper_text(@)
 
   ## The full case mapping, which may give more than one character.
-  to_lower := -> unicode.lower_text(@)
+  to_lower := (): String -> unicode.lower_text(@)
 
-  normalize := (form: NormalForm) ->
+  normalize := (form: NormalForm): String ->
     compatibility := form in [NFKC, NFKD]
     composed := form in [NFC, NFKC]
     normalized(@, compatibility, composed)
 
   ## The String after as many of `fill`, one code point, as make it `width` code points long, or the
   ## String itself if it is no shorter; another fill throws a ValueError.
-  pad_start := (width: Int, fill = ' ') ->
+  pad_start := (width: Int, fill = ' '): String ->
     pad := padding(@, width, fill)
     pad.is_empty() then @ else pad + @
 
   ## As pad_start, with the code points of `fill` after the String; another fill throws a
   ## ValueError.
-  pad_end := (width: Int, fill = ' ') ->
+  pad_end := (width: Int, fill = ' '): String ->
     pad := padding(@, width, fill)
     pad.is_empty() then @ else @ + pad
 
-  repeat := (count: Int) ->
+  repeat := (count: Int): String ->
     throw ValueError('repeat a negative number of times') if count < 0
     var repeated = ''
     repeated += @ for _ in 0..count
     repeated
 
   ## What comes before the first occurrence of the part, or nil if there is none.
-  before := (part: String) ->
+  before := (part: String): String? ->
     found := @binary.index_of(part.binary) else return nil
     lerta_string_slice(@, 0, found)
 
   ## What comes after the first occurrence of the part, or nil if there is none.
-  after := (part: String) ->
+  after := (part: String): String? ->
     found := @binary.index_of(part.binary) else return nil
     lerta_string_slice(@, found + part.binary.length, @binary.length)
 
   ## The String after its first n code points, as `take(n)` gives them, so empty if it has no more.
-  skip := (n: Int) ->
+  skip := (n: Int): String ->
     bytes := @binary
     var at = 0
     for _ in 0..n
@@ -290,7 +292,7 @@ extend String
     lerta_string_slice(@, at, bytes.length)
 
   ## The String after the code points for which `skipped` holds, from the start.
-  skip_while := (skipped: (Char) -> Bool) ->
+  skip_while := (skipped: (Char) -> Bool): String ->
     bytes := @binary
     var at = 0
     while at < bytes.length and skipped(char_at(bytes, at))
@@ -298,11 +300,11 @@ extend String
     lerta_string_slice(@, at, bytes.length)
 
   ## The number of its bytes, its UTF-8's, rather than of its code points, which `count()` gives.
-  byte_count := -> @binary.length
+  byte_count := (): Int -> @binary.length
 
   ## What comes before the first occurrence of the separator and what comes after it, or nil if
   ## there is none.
-  split_once := (separator: String) ->
+  split_once := (separator: String): (String, String)? ->
     throw ValueError('split by an empty separator') if separator.is_empty()
     bytes := @binary
     found := bytes.index_of(separator.binary) else return nil
@@ -311,16 +313,16 @@ extend String
     (before, lerta_string_slice(@, after, bytes.length))
 
 extend Binary
-  is_empty := -> @length == 0
-  get := (index: Int) -> index in 0..@length then @[index]
-  first := -> @get(0)
-  last := -> @get(@length - 1)
-  starts_with := (prefix: Binary) -> @occurs_at(0, prefix)
-  ends_with := (suffix: Binary) -> @occurs_at(@length - suffix.length, suffix)
+  is_empty := (): Bool -> @length == 0
+  get := (index: Int): Byte? -> index in 0..@length then @[index]
+  first := (): Byte? -> @get(0)
+  last := (): Byte? -> @get(@length - 1)
+  starts_with := (prefix: Binary): Bool -> @occurs_at(0, prefix)
+  ends_with := (suffix: Binary): Bool -> @occurs_at(@length - suffix.length, suffix)
 
   ## The place of the first occurrence of `part`, bytes or a byte, at `from` or after it, or nil,
   ## always so past the end; an empty part occurs at `from` if it is at most the length.
-  index_of := (part: Binary | Byte, from = 0) ->
+  index_of := (part: Binary | Byte, from = 0): Int? ->
     throw IndexError('index_of from a negative place') if from < 0
     if part is Byte
       return byte_index(@, part, from)
@@ -336,12 +338,12 @@ extend Binary
   ## The bytes, read as the Iter is.
   iter := (): Iter<Byte> -> (b for b in @)
 
-  occurs_at := (index: Int, part: Binary) ->
+  occurs_at := (index: Int, part: Binary): Bool ->
     return false if index < 0 or index > @length - part.length
     for byte at k in part
       return false if @[index + k] != byte
     true
-  text := (start = 0, end: Int = @length) ->
+  text := (start = 0, end: Int = @length): String? ->
     bytes :=
       if start == 0 and end == @length
         @
@@ -350,7 +352,7 @@ extend Binary
     lerta_binary_text(bytes)
 
   ## The bytes as text, each part that is not valid UTF-8 replaced by U+FFFD.
-  lossy_text := ->
+  lossy_text := (): String ->
     return text if text := @text()
     parts: Binary[]
     var start = 0
@@ -436,19 +438,19 @@ padding := (text: String, width: Int, fill: String) ->
 # two: of an array or an Iter, not of an Iterable (see docs/reference/builtins.md#iter).
 extend String[]
   ## The parts as one String, with the separator between each two.
-  join := (separator = '') -> joined_strings(@, separator)
+  join := (separator = ''): String -> joined_strings(@, separator)
 
 extend Iter<String>
   ## The parts as one String, with the separator between each two.
-  join := (separator = '') -> joined_strings(@, separator)
+  join := (separator = ''): String -> joined_strings(@, separator)
 
 extend Char[]
   ## The parts as one String, with the separator between each two.
-  join := (separator = '') -> joined_chars(@, separator)
+  join := (separator = ''): String -> joined_chars(@, separator)
 
 extend Iter<Char>
   ## The parts as one String, with the separator between each two.
-  join := (separator = '') -> joined_chars(@, separator)
+  join := (separator = ''): String -> joined_chars(@, separator)
 
 joined_strings := <I: Iterable<String>>(parts: I, separator: String) ->
   var text = ''
@@ -467,7 +469,7 @@ joined_chars := <I: Iterable<Char>>(chars: I, separator: String) ->
 
 extend Binary[]
   ## The Binarys one after another, with the separator, if any, between each two.
-  join := (separator: Binary = b'') ->
+  join := (separator: Binary = b''): Binary ->
     var joined = b''
     for part at i in @
       joined += separator if i > 0
@@ -475,7 +477,7 @@ extend Binary[]
     joined
 
 extend Byte[]
-  to_binary := ->  ## The same bytes, copied into a Binary.
+  to_binary := (): Binary ->  ## The same bytes, copied into a Binary.
     var bytes = b''
     bytes += byte for byte in @
     bytes

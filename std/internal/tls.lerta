@@ -23,11 +23,11 @@ extern lerta_tls_trust_system: (Int) -> void
 export class TLSConfig
   args
     private pointer: Int
-  deinit := -> lerta_tls_config_free @pointer
+  deinit := (): void -> lerta_tls_config_free @pointer
 
 # A client's, which trusts the certificates of the PEM text, or the system's without one, which it
 # reads once and keeps.
-export client_config := (trusted: String?) ->
+export client_config := (trusted: String?): Promise<TLSConfig> ->
   return trusted_config(trusted) if trusted
   system_config = await system_client_config() if system_config == nil
   system_config!
@@ -47,7 +47,7 @@ trusted_config := (trusted: String) ->
 var last_trusted: (String, TLSConfig)?
 
 # A server's, which presents the chain of certificates and holds its key, of PEM texts.
-export server_config := (certificates: String, key: String) ->
+export server_config := (certificates: String, key: String): TLSConfig ->
   TLSConfig(
     lerta_tls_server_config(without_nul(certificates, 'certificates'), without_nul(key, 'key'))
   )
@@ -102,7 +102,7 @@ export class TLSSession
 
     # What wait for the handshake, which it fires once it is over.
     var waiters: Signal[] = []
-  deinit := -> lerta_tls_session_free @pointer
+  deinit := (): void -> lerta_tls_session_free @pointer
 
   private
     # Throws what the handshake failed with. Each waits on a Signal of its own, rather than on the
@@ -165,7 +165,7 @@ export class TLSSession
       lerta_tls_take @pointer, bytes
       true
 
-export start_tls := (config: TLSConfig, handle: Handle, host: String) ->
+export start_tls := (config: TLSConfig, handle: Handle, host: String): TLSSession ->
   session := TLSSession(config, handle, host)
   spawn session.shake_hands()
   session
@@ -173,7 +173,7 @@ export start_tls := (config: TLSConfig, handle: Handle, host: String) ->
 # What the peer sends next, nil at its end. The stream's end without the peer's word that it has
 # sent all, which an attacker could have cut it at, is an end all the same, as HTTP's framing tells
 # a cut short.
-export read_tls := (session: TLSSession) ->
+export read_tls := (session: TLSSession): Promise<Binary?> ->
   await session.handshake()
   while true
     plain := await session.alerting(-> lerta_tls_read(session.pointer))
@@ -188,7 +188,7 @@ export read_tls := (session: TLSSession) ->
   # Not reached, as the loop returns, which the compiler does not see.
   nil
 
-export write_tls := (session: TLSSession, data: Binary) ->
+export write_tls := (session: TLSSession, data: Binary): Promise ->
   await session.handshake()
   lerta_tls_write session.pointer, data
   await session.send()
@@ -197,14 +197,14 @@ export write_tls := (session: TLSSession, data: Binary) ->
 # Before the handshake is done, it ends the stream alone, which fails the handshake: waiting for it
 # would wait for as long as a peer that sends nothing, as a server's end of a connection that has
 # timed out.
-export end_tls := (session: TLSSession) ->
+export end_tls := (session: TLSSession): Promise ->
   if session.handshaken
     lerta_tls_close_notify session.pointer
     await session.send()
   end_handle session.handle
 
-export close_tls := (session: TLSSession) -> close_handle session.handle
+export close_tls := (session: TLSSession): void -> close_handle session.handle
 
 # Fails as the handshake does: a client gives the session to its program only once the server has
 # been verified.
-export finish_handshake := (session: TLSSession) -> await session.handshake()
+export finish_handshake := (session: TLSSession): Promise -> await session.handshake()

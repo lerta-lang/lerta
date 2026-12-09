@@ -76,6 +76,7 @@ The rewrites below depend on the checking of a program that holds the file.
 | [Enum members written alone](#enum-members-written-alone) | [Expected types](style.md#expected-types) |
 | [Structs constructed with `{}`](#structs-constructed-with-) | [Expected types](style.md#expected-types) |
 | [Types written once](#types-written-once) | [Expected types](style.md#expected-types) |
+| [Exported return types](#exported-return-types) | [Type annotations](style.md#type-annotations) |
 | [Named arguments written alone](#named-arguments-written-alone) | [Shorthand](style.md#shorthand) |
 | [Values written alone](#values-written-alone) | [Values alone](style.md#values-alone) |
 | [Default comparisons left out](#default-comparisons-left-out) | [Default comparisons](style.md#default-comparisons) |
@@ -111,7 +112,7 @@ It leaves out the types written in the file that its checking shows the checker 
 - a variable's or a field's type that its value has of its own, not from where it is:
   - of an array, a map or a tuple, the type that its parts have so;
   - of a conditional, a `case`, an `if` or a `try`, the type that its branches give together;
-- a return type that the results give in this way, together (`T` and `nil` give `T?`), in a `Promise` for a function that awaits, or `void` for a function that gives no value; but not that of a function that uses itself, directly or through other functions.
+- a return type that the results give in this way, together (`T` and `nil` give `T?`), in a `Promise` for a function that awaits, or `void` for a function that gives no value; but not that of a function that uses itself, directly or through other functions, nor of one that its package exports (see [Exported return types](#exported-return-types)).
 
 Not where the type comes from where it is:
 
@@ -147,6 +148,11 @@ Besides:
 - It writes the return type of a function without one that is the value of such a variable or field, from its results: the values that it returns and its last value, and the values of their branches likewise. Not of a function that awaits or yields, nor of a generic one or one in generic code.
 - Where two or more of those values, of the type or of the type that it makes optional, are members of the enum written with it, `E.A`, whose names nothing takes, or constructions of the struct, not generic, that give an argument but a value alone: or one or more, for the items of an array of a struct.
 - The type is written as the first of them names it, `[]` after it for an array, and `?` for an optional; in the same edit, each of them is written alone or as a record, as without them the type would be left out again (see [Type annotations left out](#type-annotations-left-out)): `xs := [E.A, E.B]` as `xs: E[] = [A, B]`, `f := (n: Int) -> n == 0 then S(x: 0) else S(x: n)` as `f := (n: Int): S -> n == 0 then { x: 0 } else { x: n }`.
+
+## Exported return types
+
+- It writes the return type of a function or a method that its package exports without one (see [packages](modules.md#packages)), as the checker infers it: `export area := (side: Float) -> side * side` as `export area := (side: Float): Float -> side * side`.
+- It only reports one that is generic, or whose type names what the module does not name as it is.
 
 ## Named arguments written alone
 

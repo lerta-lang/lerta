@@ -40,7 +40,7 @@ export struct Incoming
 # TLS, and `address` the server's, the host of the URL when an HTTP/1.0 request gives no Host.
 export read_rest_of_request := (
   line: String, connection: Connection, options: ServerOptions, scheme: String, address: String
-) ->
+): Promise<Incoming> ->
   { reader } := connection.socket
   deadline := connection.reads
   parts := line.split(' ')
@@ -80,7 +80,7 @@ export read_rest_of_request := (
 
   url := url_of(scheme, host, target) else throw bad_request()
   request := Request(method, url, headers, body: Reader(-> await body.next()))
-  Incoming(request, body, keep_alive: keeps_alive(version, headers), chunked: version == 'HTTP/1.1')
+  { request, body, keep_alive: keeps_alive(version, headers), chunked: version == 'HTTP/1.1' }
 
 # A request the server answers itself, with `status`, rather than handing it to the handler.
 export struct RequestError: Error
@@ -95,7 +95,7 @@ bad_request := -> RequestError(status: 400, message: 'bad request')
 
 # The request line, which comes within the idle timeout, after an empty line that a client may send
 # after the body of the request before; nil if none does.
-export read_request_line := (connection: Connection, options: ServerOptions) ->
+export read_request_line := (connection: Connection, options: ServerOptions): Promise<String?> ->
   { reader } := connection.socket
   read := ->
     line := await read_limited_line(reader, options.max_line, 414) else return nil
@@ -190,7 +190,7 @@ export class BodyChunks
   # before the first read.
   var continue_on: Connection?
 
-  next := -> await @next_within(@seconds)
+  next := (): Promise<Binary?> -> await @next_within(@seconds)
 
   private next_within := (seconds: Float) ->
     throw failure if failure := @failure
@@ -210,7 +210,7 @@ export class BodyChunks
     @ended = chunk == nil
     chunk
 
-  send_continue := ->
+  send_continue := (): Promise ->
     connection := @continue_on else return
     @continue_on = nil
     await connection.write(CONTINUE)
@@ -226,7 +226,7 @@ export class BodyChunks
   # comes to at most `limit` bytes; tells whether it does. Its reads share `seconds`, each taking
   # what is left of them, which bounds them with no timer of their own, and fail as a read too slow
   # does once they run out.
-  skip := (limit: Int, seconds: Float) ->
+  skip := (limit: Int, seconds: Float): Promise<Bool> ->
     ends := monotonic() + seconds
     var left = limit
     while chunk := await @next_within(min(@seconds, max(ends - monotonic(), 0.0)))
