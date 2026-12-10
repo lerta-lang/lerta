@@ -6,6 +6,8 @@
 
 ## Tools
 
+The releases run on Linux with glibc 2.28 or newer (RHEL 8, Debian 10 and Ubuntu 20.04 have it), on macOS 11 or newer, and on Windows 10 or newer.
+
 `build` and `run` compile and link with the compiler's own LLVM, which the releases hold in `lib/lerta` beside `bin/lerta`, and need on the host:
 
 | Host | Needs |
