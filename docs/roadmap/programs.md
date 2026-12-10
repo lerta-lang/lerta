@@ -155,10 +155,11 @@ A page of the site where code is edited and run in the browser.
 
 ### LLVM in process
 
-[The compiler's LLVM](../internals/architecture.md#the-compilers-llvm) builds a program for the host on macOS, Linux and Windows without clang, and `make shim` builds it with the LLVM of [llvm-prebuilt](https://github.com/lerta-lang/llvm-prebuilt). What is left, for builds to need no clang:
+[The compiler's LLVM](../internals/architecture.md#the-compilers-llvm) builds a program for the host on macOS, Linux and Windows without clang, and `make shim` builds it with the LLVM of [llvm-prebuilt](https://github.com/lerta-lang/llvm-prebuilt). What is left:
 
-- **macOS** still needs Xcode's Command Line Tools, for the SDK that the link needs, and `dsymutil` and `lipo`.
-- **Linux** still needs the C library's files for linking, and GCC's, which clang's driver takes from GCC's installation: `libc6-dev` and `libgcc-<version>-dev` on Debian and Ubuntu. LLVM's compiler-rt in the distribution would take the place of GCC's.
+- **musl**: a release for Linux with musl, such as Alpine, whose compiler, library and runtime are built for musl, with musl's start files and `libc.a` beside the library, as musl's license allows.
+- Not adopted: a macOS build without Xcode's Command Line Tools. Apple's license does not allow the SDK, which the link needs, to be shipped, and `-framework` needs its frameworks; moving `dsymutil` and `lipo` into the library would not spare the tools, which almost every developer has, as `git` needs them.
+- Not adopted: a Linux build that needs no package. compiler-rt could take the place of GCC's files, but the link would still need glibc's start files and `libc_nonshared.a`, whose copies match only the glibc they came from, as a trial showed; the C library's development files stay needed, as they are for compiling C files.
 
 ### fmt
 
