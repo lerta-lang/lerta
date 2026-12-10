@@ -115,7 +115,7 @@ Compiling the runtime once takes 3.7 s more on the Mac. The benchmarks run as fa
 ## Bootstrap
 
 - The compiler was first written in TypeScript (stage0), which built its rewrite in Lerta; it has been built by itself since, and stage0 is gone.
-- So building it takes a Lerta compiler: **the seed**, `seed/minilerta.ll`. It is the LLVM IR of `compiler/minilerta.lerta`, the compiler with no more than it needs to bootstrap, as `dump-llvm` prints it in [seed mode](#seed-mode).
+- So building it takes a Lerta compiler: **the seed**, `seed/minilerta.ll`. It is the LLVM IR of `compiler/minilerta.lerta`, the compiler with no more than it needs to bootstrap, as `dump-llvm` prints it.
 - The IR names no target (clang is given it), so the one seed builds on every platform.
 
 ### Stages
@@ -134,23 +134,14 @@ Given a source, minilerta prints its IR, as `dump-llvm` does. Only make and clan
 
 So `make` after a change to the compiler skips minilerta's long build of `compiler/`, and only a build without `bin/lerta`, as after `make clean` or in a fresh checkout, checks that the seed builds the current source. `make clean` is also the way out when a `bin/lerta` cannot build the source or builds it wrongly, such as a broken one or one from another branch.
 
-### Embedded files
+### The compiler's files
 
-- The compiler carries std's sources and tables, its `.lerta` and `.bin` files at any depth, `runtime/*.c`, `runtime/*.h`, the sources of libuv and Mbed TLS and libuv's descriptions, `third_party/libuv_*.mk`, by [the imports that embed them](../reference/modules.md#embedded-files), in the generated module `build/embedded.lerta`.
-- `build/build` writes the module (`tools/build/embed.lerta`) from the files that it finds in those directories, so no list of them is written by hand.
-- A `.bin` file is embedded as a `Binary`, which `embedded_bytes` gives, and the others as text, which `embedded_source` gives. The loader embeds a file that a standard module embeds from it (`standard_file` in `compiler/source.lerta`).
-- The loader reads a standard module from it, and `build` writes the runtime from it for clang to compile into [the cache](../reference/compiler.md#cache).
-- The license notices and `VERSION` are not in it: `compiler/license.lerta` and `compiler/version.lerta` embed them themselves, for [`license`](../reference/compiler.md#license) and [`--version`](../reference/compiler.md#--version).
-
-### Seed mode
-
-- The seed is built in seed mode. Its `embedded.lerta` holds neither the files nor their paths.
-  - It finds the files of `std/` as the compiler starts, with `list_dir`, and reads them all with `read_file`, which awaits, so that `embedded_source` is the same function in both modes.
-  - The paths are relative to the current directory, so minilerta must run from the repository's root, as the Makefile and `build/build` run it.
-  - It holds nothing of the runtime, libuv and Mbed TLS, which minilerta, printing IR only, does not use.
-- So stage1 is built with the working tree's std and runtime, and the seed does not hold them.
-- `make seed` dumps it with `--no-trace`, as the traces would take a tenth of it, and with `--panic-on-assert`, so that a debugger still sees where an assert of minilerta fails. stage1, which minilerta generates, traces as before.
-- `make seed` writes such a module beside a copy of `compiler/`, in `build/seed/`, so that the build's own one stays as it is.
+- The compiler reads, besides a program's files, its own: std's sources and tables, its `.lerta` and `.bin` files at any depth, `runtime/*.c`, `runtime/*.h`, the sources of libuv and Mbed TLS and libuv's descriptions, `third_party/libuv_*.mk`, laid out as in the repository (`compiler/home.lerta`). One list says which (`compiler/home_files.lerta`), from which `make` copies them and a build hashes the runtime's sources, so that the same files name the same runtime in any home.
+- They are in `lib/lerta` beside the directory of its executable, its home: a release holds them there, and `make` copies them there from the working tree, each that changed, and removes those of files removed or renamed (`tools/build/home.lerta`). `$LERTA_HOME`, if set and not empty, names another home, a relative one from the current directory, though not another compiler's LLVM, which is beside the executable still: the Makefile sets it to the repository, as minilerta, stage1 and the bootstrap's stages run before `lib/lerta` is made, or away from it, and the tests to `lib/lerta`, for the compilers that they run from elsewhere.
+- It reads std's files and libuv's descriptions as it starts, as checking and building read them without awaiting; a home without one of its directories, `std`, `runtime` or `third_party`, is reported where a command needs it, as `the compiler's files are not in <home>`. `build` compiles the runtime, libuv and Mbed TLS from the home into [the cache](../reference/compiler.md#cache).
+- So a change to std or the runtime reaches `bin/lerta` once `make` has copied it.
+- The license notices and `VERSION` are not in it: `compiler/license.lerta` and `compiler/version.lerta` embed them, by [the imports that embed files](../reference/modules.md#embedded-files), for [`license`](../reference/compiler.md#license) and [`--version`](../reference/compiler.md#--version).
+- `make seed` dumps the seed with `--no-trace`, as the traces would take a tenth of it, and with `--panic-on-assert`, so that a debugger still sees where an assert of minilerta fails. stage1, which minilerta generates, traces as before.
 
 ### make test-bootstrap
 
@@ -163,14 +154,14 @@ So `make` after a change to the compiler skips minilerta's long build of `compil
 ### Refreshing the seed
 
 - The seed is refreshed only when the compiler's source is about to use a language feature that the seed compiler lacks.
-- A change to std or the runtime that the seed compiler can build needs no refresh, a file added, removed or renamed included: minilerta finds and reads std's files in the working tree, and the runtime is linked from it.
+- A change to std or the runtime that the seed compiler can build needs no refresh, a file added, removed or renamed included: minilerta reads std's files in the working tree, and the runtime is linked from it.
 - The seed need not write the same IR as `bin/lerta`, only build the source.
 - Why only when needed: each refresh stores the seed again in the repository's history.
 
 The steps for a new feature:
 
 1. Implement the feature in a form that the current seed compiler can build, without using it in `compiler/`.
-2. Run `make seed`. It runs `make test-bootstrap` and writes, as the new seed, the IR that `bin/lerta`, which has the feature, generates for `compiler/minilerta.lerta` in seed mode. Check the new seed with `make clean && make test`, and commit it.
+2. Run `make seed`. It runs `make test-bootstrap` and writes, as the new seed, the IR that `bin/lerta`, which has the feature, generates for `compiler/minilerta.lerta`. Check the new seed with `make clean && make test`, and commit it.
 3. The compiler's source may then use the feature.
 
 ### LLVM versions

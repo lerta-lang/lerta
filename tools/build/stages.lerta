@@ -1,16 +1,12 @@
 # The compiler's stages, from minilerta, which the Makefile builds from the seed, to the
 # bootstrap's check that the compiler builds itself to the same IR (see
 # docs/internals/architecture.md#bootstrap).
-import
-  copy_file, is_dir, is_file, list_dir, make_dir, read_file, read_text, remove_tree, rename,
-  write_file
-from 'std:io'
+import copy_file, is_dir, is_file, list_dir, make_dir, read_file, rename from 'std:io'
 import platform from 'std:process'
 import executable_suffix, target_triple from '../../compiler/clang'
-import dir_name from 'std:path'
-import embedded_module, write_seed_embedded from './embed'
 import files_under, is_stale from './files'
-import EMBEDDED_MODULE, HOST_EXE, inputs from './inputs'
+import make_home from './home'
+import HOST_EXE, inputs from './inputs'
 import BuildError, step, step_piped_to_file, step_to_file from './steps'
 
 MAIN := 'compiler/main.lerta'
@@ -60,24 +56,17 @@ link_debug := (ir: String, output: String) ->
 # A program that minilerta builds from the source, with the IR in `ir` and the inputs besides
 # minilerta's own that change it.
 minilerta_program := (source: String, ir: String, output: String, sources: String[]) ->
-  { embedded, runtime } := await inputs()
-  if is_stale(ir, [MINILERTA, HOST_LLVM_SED, sources..., embedded...])
-    await minilerta_ir(source, ir)
+  { home, runtime } := await inputs()
+  await minilerta_ir(source, ir) if is_stale(ir, [MINILERTA, HOST_LLVM_SED, sources..., home...])
   await link_debug(ir, output) if is_stale(output, [ir, runtime..., LIBUV_BUILT])
 
-# The module is written afresh each time and compared, as its files' times cannot tell one removed
-# or renamed; one the same as before is left as it is, so that what is built from it is not built
-# again for nothing, as the Makefile leaves host_llvm.sed.
-make_embedded_module := ->
-  module := embedded_module(EMBEDDED_MODULE, (await inputs()).embedded)
-  return if is_file(EMBEDDED_MODULE) and await read_text(EMBEDDED_MODULE) == module
-  print "write #{EMBEDDED_MODULE}"
-  await write_file(EMBEDDED_MODULE, module)
+# Where bin/lerta and bin/test find the compiler's home.
+HOME := 'lib/lerta'
 
 # The test harness, which minilerta builds, as it builds this program, so that a change to the
 # compiler cannot break the harness that tests it (see docs/roadmap/programs.md#tools).
 export make_harness := ->
-  await make_embedded_module()
+  await make_home(HOME)
   make_dir 'bin' unless is_dir('bin')
 
   # The harness imports modules of the compiler and of the site, and those of this program that it
@@ -95,10 +84,10 @@ export make_harness := ->
 # as after `make clean`. The compiler's own leaks are found by the stage2 of the bootstrap, which
 # keeps the memory checks (see test/leaks.lerta).
 export make_host_compiler := ->
-  await make_embedded_module()
-  { embedded, sources } := await inputs()
+  await make_home(HOME)
+  { home, sources } := await inputs()
   if is_file(HOST_COMPILER)
-    return unless is_stale(HOST_COMPILER, [sources..., embedded...])
+    return unless is_stale(HOST_COMPILER, [sources..., home...])
 
     # Into a file of its own first, so that a failed build leaves the compiler that ran it.
     new_compiler := "#{HOST_COMPILER}.new"
@@ -190,31 +179,14 @@ export test_bootstrap := (bootstrap: Bootstrap, built = false) ->
     throw BuildError("bootstrap: minilerta's entry and dump-llvm print different IR")
   print "bootstrap: stage2, stage3 and minilerta's entry print the same IR"
 
-# Writes the seed from the IR that test_bootstrap has found to be a fixed point, into build/seed
-# first, so that a failed dump leaves the seed as it is.
+# Writes the seed from the IR that test_bootstrap has found to be a fixed point, into build/ first,
+# so that a failed dump leaves the seed as it is.
 export make_seed := ->
   await test_bootstrap(bootstrap_for(nil))
-  await remove_tree('build/seed') if is_dir('build/seed')
-  make_dir 'build/seed/build'
-  print 'copy compiler to build/seed/compiler'
-  await copy_tree('compiler', 'build/seed/compiler')
-
-  # The compiler imports some of std/internal by relative paths.
-  print 'copy std to build/seed/std'
-  await copy_tree('std', 'build/seed/std')
-  print 'write build/seed/build/embedded.lerta'
-  await write_seed_embedded('build/seed/build/embedded.lerta')
-  seed_ir := 'build/seed/minilerta.ll'
+  seed_ir := 'build/seed.next.ll'
 
   # Without the traces, which take a tenth of its size; a failed assert still tells where it is
   # to a debugger.
   seed_flags := ['--no-trace', '--panic-on-assert']
-  seed_main := "build/seed/#{MINILERTA_MAIN}"
-  await step_to_file(seed_ir, HOST_COMPILER, 'dump-llvm', seed_main, seed_flags...)
+  await step_to_file(seed_ir, HOST_COMPILER, 'dump-llvm', MINILERTA_MAIN, seed_flags...)
   await copy_file(seed_ir, 'seed/minilerta.ll')
-
-copy_tree := (from: String, to: String) ->
-  for path in files_under(from, [''])
-    target := "#{to}#{path.without_prefix(from)!}"
-    make_dir dir_name(target) unless is_dir(dir_name(target))
-    await copy_file(path, target)

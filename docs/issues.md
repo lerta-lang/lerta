@@ -6,6 +6,10 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 
 *Unverified.* A build without `.ll` files links with the compiler's LLVM even when a linked `.o` or `.a` holds LLVM bitcode, as `clang -flto -c` writes, which lld optimizes with the compiler's LLVM. Xcode's clang writes attributes of Apple's own into it, which the upstream LLVM does not take: on arm64 Macs, `"probe-stack"="__chkstk_darwin"` stops the link with `LLVM ERROR: Unsupported stack probing method`, as a `.ll` file did before such builds went to clang. To fix: have clang build when a linked object or an archive's member starts with bitcode's magic.
 
+## lerta run of a standard module fails on Windows
+
+`program_name` in `compiler/build.lerta` names the executable of `lerta run std:math` after the source as given, `std:math.exe` in the temporary directory, which Windows does not take: lld fails with `failed to write output '<dir>/executable/std:math.exe': Invalid argument`. `lerta build std:math -o <path>` builds. To fix: name it after the module's short name, `math`.
+
 ## A build may remove a linked object that another build is about to link
 
 *Unverified.* `remove_other_objects` in `compiler/linked_cache.lerta` removes a linked file's objects of other contents once it keeps its own. A build that ran at the same time and found one of those in the cache, but has not linked it yet, fails to link: two builds of one C file, one started before and one after a header of it changed. To fix: remove only objects older than some age, or keep the one that a build found by linking a copy of it.

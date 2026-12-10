@@ -1,0 +1,61 @@
+# Which files the compiler's home holds (see compiler/home.lerta), found under a root laid out as
+# the repository is: the one list from which `make` copies the home and the compiler hashes the
+# runtime's sources, so that a home of the same files, the repository or a copy, names the same
+# runtime.
+import list_dir, list_tree, read_text from 'std:io'
+import CompileError from './errors'
+import MBEDTLS from '../third_party/mbedtls'
+import described_build, description_path, SYSTEMS from './platform_description'
+
+# The directories of the home.
+export HOME_DIRS := ['std', 'runtime', 'third_party']
+
+# The files under `root` that the home holds, as paths from it, in order: std's sources and tables
+# at any depth; the runtime's sources and headers; libuv's descriptions, its headers and the sources
+# that a description lists; and Mbed TLS's headers and sources.
+export home_files_in := (root: String) ->
+  (std_files_in(root) + await runtime_files_in(root)).sorted()
+
+# The same of std alone.
+export std_files_in := (root: String) ->
+  ["std/#{path}" for path in list_tree("#{root}/std") when is_std_file(path)]
+
+is_std_file := (path: String) -> path.ends_with('.lerta') or path.ends_with('.bin')
+
+# The names of the runtime's sources and headers under `root`, as `lerta.h`.
+export runtime_names_in := (root: String) ->
+  [
+    for name in list_dir("#{root}/runtime") when name.ends_with('.c') or name.ends_with('.h')
+      name
+  ]
+
+# The same of the runtime, libuv and Mbed TLS, which a build compiles.
+export runtime_files_in := (root: String) ->
+  runtime := ["runtime/#{name}" for name in runtime_names_in(root)]
+  descriptions := [description_path(system) for system in SYSTEMS]
+  libuv_sources: String[]
+  for system in SYSTEMS
+    text := await read_text("#{root}/#{description_path(system)}") else throw not_utf8(root, system)
+    libuv_sources.append
+      ["third_party/libuv/#{source}" for source in described_build(text, system).libuv_sources]
+  headers := (dir: String) ->
+    ["#{dir}/#{path}" for path in list_tree("#{root}/#{dir}") when path.ends_with('.h')]
+  libuv_headers := headers('third_party/libuv/include') + headers('third_party/libuv/src')
+  mbedtls_sources := ["third_party/mbedtls/#{source}" for source in MBEDTLS.sources]
+  files := runtime +
+    descriptions +
+    libuv_headers +
+    libuv_sources +
+    headers('third_party/mbedtls') +
+    mbedtls_sources
+  sorted_once(files)
+
+not_utf8 := (root: String, system: String) ->
+  CompileError("#{root}/#{description_path(system)} is not valid UTF-8")
+
+sorted_once := (paths: String[]) ->
+  sorted := paths.sorted()
+  [
+    for path at i in sorted when i == 0 or path != sorted[i - 1]
+      path
+  ]

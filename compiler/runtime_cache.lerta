@@ -5,15 +5,17 @@ import
   write_file
 from 'std:io'
 import env, is_running, platform, process_id, run from 'std:process'
-import embedded_source, EMBEDDED_PATHS from '../build/embedded'
+import HOME, home_path from './home'
+import runtime_files_in, runtime_names_in from './home_files'
 import build_flags, BuildKind, run_clang_jobs from './clang'
 import CompileError from './errors'
 import MBEDTLS from '../third_party/mbedtls'
 import PlatformBuild, runtime_c_names, runtime_libraries from './platform_description'
-import platform_build, THIRD_PARTY_PATHS, write_third_party_sources from './third_party'
+import platform_build from './third_party'
 import base_name, join from 'std:path'
 
-RUNTIME_PATHS := [path for path in EMBEDDED_PATHS when path.starts_with('runtime/')]
+# The runtime's sources and headers in the compiler's home.
+runtime_names := -> runtime_names_in(home_path('.'))
 
 # Where the cache keeps what it reads from the IR that clang writes (see CachedRuntime).
 ATTRIBUTES_FILE := 'function_attributes.txt'
@@ -64,7 +66,7 @@ export cached_runtime := (kind: BuildKind, temp_dir: String, toolchain: Toolchai
   flags := build_flags(kind, default_triple(version))
   build := platform_build(kind.target)
   cache := cache_dir()
-  runtime_name := cached_runtime_name(kind, version, flags, build)
+  runtime_name := await cached_runtime_name(kind, version, flags, build)
   dir := join(cache, runtime_name)
   files := cached_files(dir, build)
   runtime := -> read_runtime(dir, flags, build)
@@ -154,7 +156,7 @@ INCLUDE_PREFIX := 'include-'
 # links with, written into the cache first if it does not have it (see
 # docs/reference/compiler.md#cflags).
 export cached_include_dir := ->
-  header := embedded_source(HEADER_PATH)!
+  header := await read_text_or_throw(home_path(HEADER_PATH))
   dir := join(cache_dir(), "#{INCLUDE_PREFIX}#{texts_hash([header])}")
   path := join(dir, base_name(HEADER_PATH))
   return real_path(dir) if is_file(path)
@@ -255,11 +257,12 @@ cached_runtime_name := (
   target_name := kind.target else default_triple(clang_version)
   clang_name := "clang#{major_version(clang_version) else 'unknown'}"
 
-  # Mbed TLS's include directories change the objects, and no file that the compiler carries holds
+  # Mbed TLS's include directories change the objects, and no file in the compiler's home holds
   # them; its sources change the objects' names already. Each list apart, as the runtime's own
   # files take the public ones alone.
   includes := [MBEDTLS.public_includes.join(' '), MBEDTLS.private_includes.join(' ')]
-  hash := runtime_hash([clang_version, flags.join(' '), cached_file_names(build)..., includes...])
+  hash :=
+    await runtime_hash([clang_version, flags.join(' '), cached_file_names(build)..., includes...])
   "runtime-#{kind_name}-#{target_name}-#{clang_name}-#{hash}"
 
 runtime_kind_name := (kind: BuildKind) ->
@@ -281,8 +284,11 @@ FNV_OFFSET_BASIS: UInt64 = 0xCBF29CE484222325
 FNV_PRIME: UInt64 = 0x100000001B3
 
 runtime_hash := (texts_besides_sources: String[]) ->
-  paths := RUNTIME_PATHS + THIRD_PARTY_PATHS
-  sources := [embedded_source(path)! for path in paths]
+  paths := await runtime_files_in(HOME)
+  sources := [
+    for path in paths
+      await read_text_or_throw(home_path(path))
+  ]
   texts_hash(texts_besides_sources + paths + sources)
 
 # The texts' hash as 16 hex digits, wide enough that two keys do not take one runtime by chance.
@@ -311,7 +317,7 @@ class Fnv
 
 # The runtime's C files that the build compiles.
 c_paths := (build: PlatformBuild) ->
-  names := [base_name(path) for path in RUNTIME_PATHS]
+  names := runtime_names()
   ["runtime/#{name}" for name in runtime_c_names(names, build.system)]
 
 object_name := (c_path: String) -> "#{base_name(c_path).without_suffix('.c')!}.o"
@@ -342,20 +348,16 @@ cached_files := (dir: String, build: PlatformBuild) ->
       join(dir, name)
   ]
 
-# Writes the runtime's sources, libuv's and Mbed TLS's to `temp_dir`, has `toolchain` compile each
-# C file into `staging_dir` and writes what it reads from its IR there; false if it fails.
+# Has `toolchain` compile each C file of the runtime, libuv and Mbed TLS in the compiler's home into
+# `staging_dir`, and writes what it reads from its IR there; false if it fails. `temp_dir` holds
+# the probe (see probe_ir).
 compile_runtime := (
   toolchain: Toolchain, kind_flags: String[], build: PlatformBuild, staging_dir: String,
   temp_dir: String
 ) ->
-  source_dir := join(temp_dir, 'runtime')
-  make_dir source_dir
-  for path in RUNTIME_PATHS
-    await write_file(join(source_dir, base_name(path)), embedded_source(path)!)
-  third_party_dir := join(temp_dir, 'third_party')
-  await write_third_party_sources(third_party_dir)
-  libuv_dir := join(third_party_dir, 'libuv')
-  mbedtls_dir := join(third_party_dir, 'mbedtls')
+  source_dir := home_path('runtime')
+  libuv_dir := home_path('third_party/libuv')
+  mbedtls_dir := home_path('third_party/mbedtls')
   includes := (dir: String, includes: String[]) ->
     ["-I#{join(dir, include)}" for include in includes]
 

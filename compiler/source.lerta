@@ -1,8 +1,8 @@
 # Where modules are and how they are named, files and the standard modules, `std:name`, which the
-# compiler carries (see build/embedded.lerta); and reading their source text, which must be
-# valid UTF-8.
+# compiler reads from its home (see compiler/home.lerta); and reading their source text, which must
+# be valid UTF-8.
 import is_file, read_text, real_path from 'std:io'
-import embedded_bytes, EMBEDDED_PATHS, embedded_source from '../build/embedded'
+import home_bytes, home_text, STD_PATHS from './home'
 import CompileError from './errors'
 import base_name, dir_name, join, stem from 'std:path'
 
@@ -48,7 +48,7 @@ file_of := (module: String) -> "#{STD_DIR}#{standard_short_name(module)}#{SOURCE
 
 # The source of the standard module, or nil if there is none.
 export standard_source := (module: String) ->
-  is_nested_name(module) then nil else embedded_source(file_of(module))
+  is_nested_name(module) then nil else home_text(file_of(module))
 
 # The name of the file of std that a module of std imports by the relative path, and its source,
 # or nil if there is no such file in std.
@@ -56,7 +56,7 @@ export standard_import := (from: String, relative: String) ->
   path := join(dir_name(file_of(from)), "#{relative}#{SOURCE_EXTENSION}")
   name := path.without_prefix(STD_DIR)?.without_suffix(SOURCE_EXTENSION) else return nil
   module := "#{STD_PREFIX}#{name}"
-  source := embedded_source(file_of(module)) else return nil
+  source := home_text(file_of(module)) else return nil
   { module, source }
 
 # The contents of the file of std that a module of std embeds by the relative path, its whole name,
@@ -64,11 +64,11 @@ export standard_import := (from: String, relative: String) ->
 export standard_file := (from: String, relative: String) ->
   path := join(dir_name(file_of(from)), relative)
   return nil unless path.starts_with(STD_DIR)
-  return bytes if bytes := embedded_bytes(path)
-  embedded_source(path)?.binary
+  return bytes if bytes := home_bytes(path)
+  home_text(path)?.binary
 
 # The standard module that the file at the path is, as `std:internal/utf8` of
-# std/internal/utf8.lerta, or nil: a file of a module that the compiler carries, in a directory std/
+# std/internal/utf8.lerta, or nil: a file of a module of the compiler's home, in a directory std/
 # that holds builtins.lerta, as the repository's. `lerta fmt` checks such a file as that module, as
 # it declares what only std may.
 export standard_module_of := (path: String) ->
@@ -81,14 +81,14 @@ export standard_module_of := (path: String) ->
     name = "#{base_name(dir)}/#{name}"
     dir = parent
   module := "#{STD_PREFIX}#{name}"
-  embedded_source(file_of(module)) then module
+  home_text(file_of(module)) then module
 
-# The names of the standard modules, from the embedded paths of their sources, not of std's tables.
+# The names of the standard modules, from the paths of their sources, not of std's tables.
 export standard_names := ->
   name_of := (path: String) ->
     "#{STD_PREFIX}#{path.without_prefix(STD_DIR)!.without_suffix(SOURCE_EXTENSION)!}"
   is_source := (path: String) -> path.starts_with(STD_DIR) and path.ends_with(SOURCE_EXTENSION)
-  names := [name_of(path) for path in EMBEDDED_PATHS when is_source(path)]
+  names := [name_of(path) for path in STD_PATHS when is_source(path)]
   [name for name in names when not is_nested_name(name)]
 
 # The entry sources that the command line gives in place of files, standard input for `-`, by the

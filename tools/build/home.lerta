@@ -1,0 +1,28 @@
+# The compiler's home: the files that it reads besides a program's, copied into lib/lerta beside
+# bin/, where the compiler finds them (see compiler/home.lerta), or into a release.
+import copy_file, is_dir, list_tree, make_dir, remove_tree from 'std:io'
+import dir_name from 'std:path'
+import is_stale from './files'
+import HOME_DIRS from '../../compiler/home_files'
+import inputs from './inputs'
+
+# Copies the files that changed into `dir`, and removes those of files no longer there, removed or
+# renamed, so that the compiler finds none of them.
+export make_home := (dir: String) ->
+  files := (await inputs()).home
+  stale := [
+    for path in files when is_stale("#{dir}/#{path}", [path])
+      path
+  ]
+  print "copy #{stale.length} files of the compiler's home to #{dir}" unless stale.is_empty()
+  for path in stale
+    target := "#{dir}/#{path}"
+    make_dir dir_name(target) unless is_dir(dir_name(target))
+    await copy_file(path, target)
+  for top in HOME_DIRS
+    root := "#{dir}/#{top}"
+    continue unless is_dir(root)
+    for path in list_tree(root)
+      continue if "#{top}/#{path}" in files
+      print "rm #{root}/#{path}"
+      await remove_tree("#{root}/#{path}")

@@ -1,6 +1,6 @@
 # Standard modules
 
-- `'std:<name>'` is the Lerta file `std/<name>.lerta` of the repository. The compiler carries it, and a program [imports](modules.md) it as any module.
+- `'std:<name>'` is the Lerta file `std/<name>.lerta` of the repository. The compiler reads it from its files, and a program [imports](modules.md) it as any module.
 - The standard modules so far, and `'std:builtins'`, the module of the [builtins](builtins.md):
 
   | Page | Modules |

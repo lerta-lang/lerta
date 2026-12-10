@@ -1,0 +1,69 @@
+# The files that the compiler reads besides a program's, laid out as in the repository: std's
+# sources and tables, the runtime's sources, and libuv's and Mbed TLS's, with libuv's descriptions
+# (see compiler/home_files.lerta). They are in lib/lerta beside the directory of its executable, as
+# a release holds them and `make` copies them, or where `$LERTA_HOME` says, as the build and the
+# tests run compilers elsewhere (see docs/internals/architecture.md#the-compilers-files).
+import is_dir, read_file, real_path from 'std:io'
+import env, executable from 'std:process'
+import dir_name, join from 'std:path'
+import CompileError from './errors'
+import HOME_DIRS, std_files_in from './home_files'
+import description_path, SYSTEMS from './platform_description'
+
+# A relative `$LERTA_HOME` is taken from the current directory, once, as clang runs elsewhere. Empty
+# if the system tells no path of the executable, which leaves the compiler no home.
+home_dir := ->
+  given := env['LERTA_HOME'] else ''
+  unless given.is_empty()
+    return is_dir(given) then real_path(given) else given
+  try
+    join(dir_name(dir_name(executable())), 'lib', 'lerta')
+  catch _: IOError
+    ''
+
+export HOME := home_dir()
+
+IS_HOME := not HOME.is_empty() and HOME_DIRS.all((dir) -> is_dir(join(HOME, dir)))
+
+# What is wrong with the home, if anything: reported where a command needs it, not as the compiler
+# starts, so that one that needs none, as `--version`, still runs.
+var problem = IS_HOME then nil else "the compiler's files are not in #{HOME}"
+
+check_home := -> throw CompileError(message) if message := problem
+
+# The path of a file of the home, as `runtime/lerta.h`.
+export home_path := (path: String) ->
+  check_home()
+  join(HOME, path)
+
+# std's sources and tables, and libuv's descriptions, which checking and building read without
+# awaiting: read as the compiler starts, as every command may need them.
+export STD_PATHS: String[] = IS_HOME then std_files_in(HOME) else []
+DESCRIPTION_PATHS: String[] = IS_HOME then [description_path(system) for system in SYSTEMS] else []
+
+TEXTS: Map<String, String>
+BYTES: Map<String, Binary>
+for path in STD_PATHS + DESCRIPTION_PATHS
+  bytes :=
+    try
+      await read_file(join(HOME, path))
+    catch error: IOError
+      problem = error.message
+      break
+  if path.ends_with('.bin')
+    BYTES[path] = bytes
+  else if text := bytes.text()
+    TEXTS[path] = text
+  else
+    problem = "#{join(HOME, path)} is not valid UTF-8"
+    break
+
+# The text of a file that the compiler reads as it starts, or nil if there is none.
+export home_text := (path: String) ->
+  check_home()
+  TEXTS[path]
+
+# The same, of a table.
+export home_bytes := (path: String) ->
+  check_home()
+  BYTES[path]

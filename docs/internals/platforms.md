@@ -117,7 +117,7 @@
 
 - The runtime is built with libuv (v1.53.0, `third_party/libuv`), with one line taken out: on Unix, `uv_spawn` that fails while it makes the stdio takes the process handle off the loop's queue (libuv's #4980), though its docs ask for `uv_close` even after a failure, which takes it off again and breaks the queue.
   - A runtime check (`test/runtime/spawn_fails.c`) fails while libuv does so; the line is to stay out of a newer libuv until libuv drops it.
-- The compiler carries libuv's sources as it does the runtime's, and compiles them into the runtime's cache for each target, with the flags and the system's libraries that `third_party/libuv_<system>.mk` lists for its system, taken from libuv's CMakeLists.txt. Its warnings are silenced, as they are not the program's.
+- The compiler's files hold libuv's sources as they do the runtime's, and compiles them into the runtime's cache for each target, with the flags and the system's libraries that `third_party/libuv_<system>.mk` lists for its system, taken from libuv's CMakeLists.txt. Its warnings are silenced, as they are not the program's.
 - The runtime's own files take only libuv's headers, which ask nothing more of their users, so that libuv's feature macros, such as `_FILE_OFFSET_BITS`, do not change what the runtime sees.
 - Its object files are linked as they are, with no archive: an optimized build drops what the program does not use, through `-flto` and the linker's dropping of what nothing reaches (see [`-O`](../reference/compiler.md#-o)), and an unoptimized one holds all of libuv, whose size does not matter there.
 - A system's libuv is not used instead:
@@ -129,7 +129,7 @@
 
 ### Mbed TLS
 
-- TLS is Mbed TLS's (v4.1.2, an LTS release, `third_party/mbedtls`), which the compiler carries and compiles into the runtime's cache as it does libuv, from the sources and with the headers that `third_party/mbedtls.lerta` lists for every system, and links with the system's libraries that it lists, bcrypt and crypt32 on Windows. Its warnings are silenced; the runtime's files take only its public headers. Its objects are linked as libuv's are: an optimized build drops it from a program that makes no TLS connection, and an unoptimized one holds all of it, some 660 KB.
+- TLS is Mbed TLS's (v4.1.2, an LTS release, `third_party/mbedtls`), which the compiler's files hold, compiled into the runtime's cache as libuv is, from the sources and with the headers that `third_party/mbedtls.lerta` lists for every system, and links with the system's libraries that it lists, bcrypt and crypt32 on Windows. Its warnings are silenced; the runtime's files take only its public headers. Its objects are linked as libuv's are: an optimized build drops it from a program that makes no TLS connection, and an unoptimized one holds all of it, some 660 KB.
 - Its configuration is Lerta's own, in place of its `include/mbedtls/mbedtls_config.h` and `tf-psa-crypto/include/psa/crypto_config.h`: TLS 1.2 and 1.3, client and server, over streams, with what they need alone. Its sources that compile to nothing under it are left out of `third_party/mbedtls`, and so are its headers that nothing includes.
 - Its random numbers come from the system's (`getrandom`, `getentropy` or `BCryptGenRandom`), which Windows links `bcrypt` for, and its store of roots `crypt32`.
 - Why Mbed TLS:

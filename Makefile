@@ -10,6 +10,10 @@ HOST_SYSTEM := $(if $(filter Darwin,$(UNAME)),macos,$(if $(filter MINGW% MSYS%,$
 HOST_WINDOWS := $(filter windows,$(HOST_SYSTEM))
 # What a program built for the host ends with; that shell runs it without.
 HOST_EXE := $(if $(HOST_WINDOWS),.exe)
+# Where the compilers that the build runs find the compiler's home, std's sources among them (see
+# compiler/home.lerta): the repository, laid out as the home is, as minilerta, stage1 and the
+# bootstrap's stages run before bin/lerta's lib/lerta is made, or away from it.
+export LERTA_HOME := $(CURDIR)
 # What the host builds libuv with (see compiler/platform_description.lerta).
 DESCRIPTION := third_party/libuv_$(HOST_SYSTEM).mk
 include $(DESCRIPTION)

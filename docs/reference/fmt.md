@@ -66,7 +66,7 @@ The rewrites below depend on the checking of a program that holds the file.
 - It reads the modules that the program imports.
 - A file given that no other file given imports is the entry module of a program, checked once for all the files given that it holds. The other files given are checked as their own.
 - If the program does not check, the types of its entry module are kept and its errors are not reported. The other files it holds are checked as the entry modules of their own programs.
-- A file of a module of std, in a directory `std/` that holds `builtins.lerta`, as the repository's, is checked as that module, `std:<name>`, which may declare what only std may, with the modules of std that are not given as the compiler carries them.
+- A file of a module of std, in a directory `std/` that holds `builtins.lerta`, as the repository's, is checked as that module, `std:<name>`, which may declare what only std may, with the modules of std that are not given as the compiler's files hold them.
 
 ## Rewrites
 

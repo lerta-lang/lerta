@@ -3,7 +3,7 @@ import list_dir, read_text from 'std:io'
 import platform from 'std:process'
 import CompileError from '../../compiler/errors'
 import NOTICES from '../../compiler/license'
-import MBEDTLS from '../../third_party/mbedtls'
+import home_files_in from '../../compiler/home_files'
 import VERSION_PATH from '../../compiler/version'
 import
   described_build, description_path, PlatformBuild, runtime_c_names, SYSTEMS
@@ -13,8 +13,6 @@ import BuildError from './steps'
 
 # What a program built for the host ends with.
 export HOST_EXE := platform == 'windows' then '.exe' else ''
-
-export EMBEDDED_MODULE := 'build/embedded.lerta'
 
 # What the compiler imports of third_party, which it does not carry.
 MBEDTLS_PATH := 'third_party/mbedtls.lerta'
@@ -30,10 +28,10 @@ struct Inputs
   runtime: String[]
   runtime_c: String[]
 
-  # the files that the compiler carries in build/embedded.lerta: std's sources and tables at any
-  # depth, as the seed finds them (see tools/build/embed.lerta), the runtime's, and libuv's and
-  # Mbed TLS's: their headers, the sources that a description lists, and libuv's descriptions;
-  embedded: String[]
+  # the files of the compiler's home, which it reads as it runs (see compiler/home.lerta): std's
+  # sources and tables at any depth, the runtime's, and libuv's and Mbed TLS's: their headers, the
+  # sources that a description lists, and libuv's descriptions;
+  home: String[]
 
   # the compiler's, with what it imports: the description of Mbed TLS, its version and the license
   # notices;
@@ -44,8 +42,7 @@ struct Inputs
   # docs/roadmap/programs.md#tools).
   harness: String[]
 
-# The inputs, read when a goal first needs them, as the build may run elsewhere (see `embed` in
-# tools/build.lerta).
+# The inputs, read when a goal first needs them.
 export inputs := ->
   read_inputs = find_inputs() if read_inputs == nil
   await read_inputs!
@@ -62,27 +59,13 @@ find_inputs := ->
     for name in runtime_c_names(runtime_names, host_build.system)
     when name not in ['crypto.c', 'tls.c']
   ]
-  libuv_sources: String[]
-  for build in builds
-    libuv_sources.append ["third_party/libuv/#{source}" for source in build.libuv_sources]
-  include_headers := files_under('third_party/libuv/include', ['.h'])
   imported_texts := [VERSION_PATH] + [path for (path, _) in NOTICES]
-  descriptions := [description_path(system) for system in SYSTEMS]
-  libuv :=
-    descriptions + include_headers + files_under('third_party/libuv/src', ['.h']) + libuv_sources
-  mbedtls_sources := ["third_party/mbedtls/#{source}" for source in MBEDTLS.sources]
-  mbedtls_files := files_under('third_party/mbedtls', ['.h']) + mbedtls_sources
   Inputs(
     host_build
     runtime
     runtime_c
-    embedded: sorted_once(files_under('std', ['.lerta', '.bin']) + runtime + libuv + mbedtls_files)
-    sources: [
-      files_under('compiler', ['.lerta'])...
-      MBEDTLS_PATH
-      EMBEDDED_MODULE
-      imported_texts...
-    ]
+    home: await home_files_in('.')
+    sources: [files_under('compiler', ['.lerta'])..., MBEDTLS_PATH, imported_texts...]
     harness: files_under('test', ['.lerta']) + files_under('site', ['.lerta'])
   )
 

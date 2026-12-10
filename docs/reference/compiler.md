@@ -1,7 +1,7 @@
 # Compiler
 
 - `lerta` is `bin/lerta`, which `make` builds (see [Getting started](../../README.md#getting-started)).
-- It carries the standard modules, the runtime and its [version](#--version) in it, so it needs no other file of the repository.
+- It carries its [version](#--version) in it, and reads the standard modules and the runtime's sources from `lib/lerta` beside the directory of its executable, where a release holds them and `make` copies them (see [the compiler's files](../internals/architecture.md#the-compilers-files)).
 - It is built with `-O`, without the [memory checks](#memory-checks).
 
 ## Tools
@@ -32,7 +32,7 @@ A build for another target needs more (see [`--target`](#--target-target)).
 - Arguments that do not fit a command's usage print `lerta: ` and what does not fit, then the usage, to stderr, and exit with code 2.
 - An argument that starts with `-` is taken as an option, but for `-` alone, a source, and the value of an option that takes one, as `-o`, `--target` and `--linker-flag`, which is the next argument whatever it starts with, or what follows `=` after a long option, as `--target=linux-amd64`. An option given twice is an error, but for `--linker-flag`.
 - A path that starts with `-` is written as `./-name.lerta`.
-- A `<source>`, in every command that takes one, is a file, or a standard module as `std:<name>`, such as `std:io`, read from those the compiler carries.
+- A `<source>`, in every command that takes one, is a file, or a standard module as `std:<name>`, such as `std:io`, read from the compiler's files.
   - An unknown one prints `unknown standard module 'std:<name>'` and exits with code 1.
   - A source that is not a file prints `'<source>' is not a file` and exits with code 1.
   - A file of `std/` given by its path is an ordinary module, which imports the carried `std:builtins` as any other does.
@@ -530,7 +530,7 @@ lerta verify <source>
 
 ## Cache
 
-- The runtime, with [libuv](../internals/platforms.md#libuv) and [Mbed TLS](../internals/platforms.md#mbed-tls), whose sources the compiler carries, is compiled once for each kind of build and kept in a cache. A build only links it, with the system's libraries that they need.
+- The runtime, with [libuv](../internals/platforms.md#libuv) and [Mbed TLS](../internals/platforms.md#mbed-tls), whose sources are among the compiler's files, is compiled once for each kind of build and kept in a cache. A build only links it, with the system's libraries that they need.
 - An executable holds Lerta's runtime and standard modules, libuv, Mbed TLS, and tables made from the Unicode Character Database: given to others, it goes with the notice of whichever of Lerta's licenses its distributor follows, `LICENSE-MIT` or `LICENSE-APACHE`, libuv's, `third_party/libuv/LICENSE` and `third_party/libuv/LICENSE-extra`, Mbed TLS's, `third_party/mbedtls/LICENSE`, and Unicode's, `third_party/ucd/LICENSE`, which [`license`](#license) prints.
 - The runtime's directory keeps the object of each standard module that a build compiles too, which a later build of the same module's code links instead of compiling it again (see [Names](#names)). A program's own modules are compiled each time, so that the cache does not grow with each change of them.
 - It keeps the object of each `.c`, `.m` and `.ll` file that a build links, too, by the file's path, and that of its contents and of the headers that it includes, but those of the system, which are not counted for the runtime either. A build of other contents replaces it, so that the cache does not grow with each change.
