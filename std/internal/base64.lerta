@@ -1,9 +1,16 @@
-# Base64 (RFC 4648), with its padding, of std:json's Binarys.
+# Base64 (RFC 4648) with its padding, of Binary's to_base64 and std:json's Binarys, and base64url
+# without it, of Binary's to_base64url.
 
 BASE64_LETTERS := b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+BASE64URL_LETTERS := b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 
 # Each 3 bytes as 4 letters of 6 bits, the last group padded with `=`.
-export base64 := (bytes: Binary): String ->
+export base64 := (bytes: Binary): String -> encoded(bytes, BASE64_LETTERS, true)
+
+# As base64, with `-` and `_` for `+` and `/`, and without the padding.
+export base64url := (bytes: Binary): String -> encoded(bytes, BASE64URL_LETTERS, false)
+
+encoded := (bytes: Binary, alphabet: Binary, padded: Bool) ->
   var letters = ''
   for i in 0..bytes.length by 3
     count := min(3, bytes.length - i)
@@ -12,8 +19,10 @@ export base64 := (bytes: Binary): String ->
       byte := k < count then bytes[i + k].to_int() else 0
       group = group << 8 | byte
     for k in 0..4
-      letter := BASE64_LETTERS[group >> (18 - 6 * k) & 0x3F].to_char()
-      letters += k <= count then letter.to_string() else '='
+      if k <= count
+        letters += alphabet[group >> (18 - 6 * k) & 0x3F].to_char()
+      else if padded
+        letters += '='
   letters
 
 # The bytes of base64 with its padding, or nil for text that is not that.

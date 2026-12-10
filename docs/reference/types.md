@@ -382,6 +382,9 @@ These throw a `ValueError`:
 | `b.starts_with(prefix)`, `b.ends_with(suffix)` | Whether `b` begins or ends with the bytes of a `Binary`. |
 | `b.occurs_at(index, part)` | Whether the bytes of `part` occur at `index`; false where `part` does not fit. |
 | `b.index_of(part, from = 0)` | The place of the first occurrence of `part`, a `Binary` or a `Byte`, at `from` or after it, or nil: `'abcabc'.binary.index_of('c'.binary, 3)` is 5. |
+| `b.to_hex()` | The bytes in hexadecimal, two lower-case digits each: `b"\n\xff".to_hex()` is `'0aff'`. |
+| `b.to_base64()` | The bytes in base64 ([RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-4)), with its `=` padding, as [std:json](std-data.md#stdjson) writes a `Binary`: `b'fo'.to_base64()` is `'Zm8='`. |
+| `b.to_base64url()` | The bytes in base64url ([RFC 4648](https://www.rfc-editor.org/rfc/rfc4648#section-5)), with `-` and `_` for base64's `+` and `/`, without the padding, as JWT and URLs take it: `b'fo'.to_base64url()` is `'Zm8'`. |
 | `b.uint32_at(index)` | The `index`-th `UInt32` of `b`, counted in `UInt32`s: its bytes `4 * index` to `4 * index + 3`, little-endian; an `IndexError` where they are not all in `b`. |
 
 - `index_of` gives nil whenever `from` is past the end. An empty `part` occurs at `from` when `from` is at most the length. A negative `from` throws an `IndexError`.

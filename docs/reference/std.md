@@ -147,7 +147,7 @@ assert hasher.digest() == digest
 ```
 
 - Hashes, of the Mbed TLS that the runtime has for TLS. `sha256` and `SHA256()` throw an `IOError`, `cannot start the crypto of Mbed TLS`, if that cannot start.
-- A digest is a `Binary`; `(byte.to_hex(2) for byte in digest).to_array().join()` writes it in hexadecimal.
+- A digest is a `Binary`; `digest.to_hex()` writes it in hexadecimal.
 
 | Name | |
 |---|---|

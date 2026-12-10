@@ -264,6 +264,7 @@ The signatures of the methods of the builtin types, by type. What each does is i
 - `occurs_at(index: Int, part: Binary): Bool`
 - `index_of(part: Binary | Byte, from: Int = 0): Int?`
 - `iter(): Iter<Byte>`
+- `to_hex(): String`, `to_base64(): String`, `to_base64url(): String`
 - `text(start = 0, end: Int = length): String?`
 - `uint32_at(index: Int): UInt32`
 
