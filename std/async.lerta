@@ -23,17 +23,20 @@ export class Deferred<T>
     outcome := Outcome<T>()
     var waiting: Promise<T>?
 
+  ## The promise, the same each time.
   promise := (): Promise<T> ->
     return waiting if waiting := @waiting
     started := settled_by(@fired, @outcome)
     @waiting = started
     started
 
+  ## Settles the promise with the value, unless it is settled.
   resolve := (value: T): void ->
     return if @outcome.is_settled()
     @outcome.value = -> value
     lerta_promise_fire @fired
 
+  ## Settles the promise with the error, unless it is settled.
   reject := (error: Error): void ->
     return if @outcome.is_settled()
     @outcome.error = error
@@ -47,13 +50,17 @@ export class Signal
     deferred := Deferred<Bool>()
     var waiting: Promise?
 
+  ## The promise, the same each time.
   promise := (): Promise ->
     return waiting if waiting := @waiting
     started := ended(@deferred.promise())
     @waiting = started
     started
 
+  ## Settles the promise, unless it is settled.
   resolve := (): void -> @deferred.resolve true
+
+  ## Settles the promise with the error, unless it is settled.
   reject := (error: Error): void -> @deferred.reject error
 
 ended := (promise: Promise<Bool>): Promise -> await promise
@@ -129,6 +136,8 @@ extend<T> Promise<T>[]
       # as a read that still holds its Reader would.
       await done for done in settling
 
+  ## That of the first promise if it is settled within the seconds; otherwise the promise is
+  ## cancelled, and a TimeoutError rejects this one once it has ended, as `timeout` gives it.
   settled_within := (seconds: Float): Promise<T> -> await [@[0], expired<T>(seconds)].race()
 
 extend Promise[]
@@ -139,6 +148,7 @@ extend Promise[]
   ## cancelled then.
   race := (): Promise -> await all_valued(@).race()
 
+  ## As that of a Promise<T>[].
   settled_within := (seconds: Float): Promise -> await all_valued(@).settled_within(seconds)
 
 valued := (promise: Promise) ->
