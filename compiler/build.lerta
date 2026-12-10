@@ -218,9 +218,11 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
     prefix
   ) else return nil
 
-  # The linked C and Objective-C files may include the runtime's header.
-  compiles_c := request.linked_files.any((file) -> file.ends_with('.c') or file.ends_with('.m'))
-  include_flags: String[] = compiles_c then ["-I#{await cached_include_dir()}"] else []
+  # The linked C and Objective-C files may include the runtime's header; clang warns of the flag
+  # for an IR file, which includes nothing.
+  is_c := (file: String) -> file.ends_with('.c') or file.ends_with('.m')
+  include_flags: String[] =
+    request.linked_files.any(is_c) then ["-I#{await cached_include_dir()}"] else []
 
   # clang's link runs in the temporary directory and names the modules' objects in it, and the paths
   # it is given besides are under the directory the compiler runs in (see
@@ -257,7 +259,11 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
   ]
   compile_flags := [
     for file in request.linked_files
-      [runtime.flags..., include_flags..., (request.c_flags[file] else [])...]
+      [
+        runtime.flags...
+        (is_c(file) then include_flags else [])...
+        (request.c_flags[file] else [])...
+      ]
   ]
   compile := (jobs: String[][]) ->
     by_shim then await shim_compile_files(jobs, system) else await run_clang_jobs(jobs)
@@ -272,7 +278,6 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
   args := [
     linked_objects...
     runtime.flags...
-    include_flags...
     (optimized_link_flags else [])...
     lto_objects...
     runtime_objects...
