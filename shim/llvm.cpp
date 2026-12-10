@@ -51,8 +51,8 @@
 
 using namespace llvm;
 
-// The linker of the host, the only system that the shim links for: lld picks it by the name of its
-// first argument, as ld.lld with `-m i386pep` or the like for MinGW.
+// The linker of the host, the only system that the library links for: lld picks it by the name of
+// its first argument, as ld.lld with `-m i386pep` or the like for MinGW.
 #if defined(_WIN32)
 LLD_HAS_DRIVER(mingw)
 const lld::DriverDef LINKERS[] = {{lld::MinGW, &lld::mingw::link}};
@@ -64,7 +64,7 @@ LLD_HAS_DRIVER(elf)
 const lld::DriverDef LINKERS[] = {{lld::Gnu, &lld::elf::link}};
 #endif
 
-// The targets of the hosts, which the shim builds for, and the only ones in llvm-prebuilt's archives.
+// The targets of the hosts, which the library builds for, and the only ones in llvm-prebuilt's archives.
 #define INITIALIZE(target)                 \
   LLVMInitialize##target##TargetInfo();    \
   LLVMInitialize##target##Target();        \

@@ -42,13 +42,13 @@ BUILD_TOOL_SOURCES := tools/build.lerta third_party/mbedtls.lerta \
 # alone, each where it says, and TARGET for the others, test-target among them, which runs the tests
 # of that target here.
 GOALS := all bin/lerta bin/test test test-bootstrap seed check format bench bench-http site site-serve \
-  shim package test-targets test-target
+  llvm package test-targets test-target
 
 $(GOALS): build/build$(HOST_EXE)
 	@build/build $@ $(if $(TARGET),--target $(TARGET)) \
 	  $(if $(call given,LLVM_DIR),--llvm-dir $(LLVM_DIR)) $(if $(call given,TARGETS),$(TARGETS))
 
-# Whether the variable is given to make, as `make shim LLVM_DIR=<dir>`, rather than taken from the
+# Whether the variable is given to make, as `make llvm LLVM_DIR=<dir>`, rather than taken from the
 # environment, where another tool may have it, as CMake has LLVM_DIR; for TARGETS, which every goal
 # but test-targets refuses, so that one in the environment stops none.
 given = $(filter command line,$(origin $(1)))

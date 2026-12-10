@@ -195,9 +195,9 @@ cached_runtime_check := (flags: String[], kind: String, source: String) ->
     ]
   )
 
-# Whether `make shim` has built the compiler's LLVM (see
+# Whether `make llvm` has built the compiler's LLVM (see
 # docs/internals/architecture.md#the-compilers-llvm).
-has_shim := ->
+has_own_llvm := ->
   suffix :=
     case host_platform
       when 'windows' then 'dll'
@@ -217,12 +217,12 @@ path_without_clang := (name: String) ->
 # A build by the compiler's LLVM needs no clang: it compiles the runtime into the cache itself, and
 # keeps the objects of standard modules there, which a later build reuses. Without it, it checks
 # nothing.
-shim_module_cache_check := (flags: String[], kind: String) ->
+llvm_module_cache_check := (flags: String[], kind: String) ->
   title :=
     "lerta build #{flags.join(' ')} with the compiler's LLVM needs no clang and keeps modules"
   Check(name: title, run: ->
-    return [] unless has_shim()
-    cache := new_cli_dir("cache-shim-#{kind}")
+    return [] unless has_own_llvm()
+    cache := new_cli_dir("cache-llvm-#{kind}")
     env := { 'LERTA_CACHE_DIR': cache, 'PATH': path_without_clang("no-clang-#{kind}") }
     args := ['build', many_modules, '-o', 'program', flags...]
     build := -> run_in_new_dir(compiler, args, b'', env)
@@ -658,26 +658,27 @@ cflags_check := ->
   )
 
 # Who compiles the linked files: clang, or the compiler's LLVM, on a PATH without clang, if `make
-# shim` has built it.
+# llvm` has built it.
 struct LinkedCompiler
   name: String
-  by_shim: Bool
+  by_own_llvm: Bool
 
-  # The compiler and the environment that it runs in for the check `name`, or nil without the shim.
+  # The compiler and the environment that it runs in for the check `name`, or nil without the
+  # compiler's LLVM.
   setup := (name: String): LinkedSetup? ->
-    unless @by_shim
+    unless @by_own_llvm
       return { command: clang_compiler, env: Map() }
-    return nil unless has_shim()
+    return nil unless has_own_llvm()
     { command: compiler, env: { 'PATH': path_without_clang("no-clang-#{name}") } }
 
-  suffix := -> @by_shim then '-shim' else ''
+  suffix := -> @by_own_llvm then '-llvm' else ''
 
 struct LinkedSetup
   command: String
   env: Map<String, String>
 
-BY_CLANG := LinkedCompiler(name: 'clang', by_shim: false)
-BY_SHIM := LinkedCompiler(name: "the compiler's LLVM", by_shim: true)
+BY_CLANG := LinkedCompiler(name: 'clang', by_own_llvm: false)
+BY_OWN_LLVM := LinkedCompiler(name: "the compiler's LLVM", by_own_llvm: true)
 
 # A linked C file is compiled into the runtime's directory of the cache once, and again, in place of
 # the object of its earlier contents, once a header that it includes changes.
@@ -750,20 +751,20 @@ broken_linked_c_check := (by: LinkedCompiler) ->
 # The compiler's LLVM compiles linked C and, for macOS, Objective-C files, with the headers of
 # clang's resource directory and of the system, without clang; with -O, into bitcode that the link
 # optimizes with the program. Without it, it checks nothing.
-shim_linked_files_check := (flags: String[], kind: String) ->
+llvm_linked_files_check := (flags: String[], kind: String) ->
   Check(
     name: "lerta run #{flags.join(' ')} with the compiler's LLVM compiles C and Objective-C"
     run: ->
-      return [] unless has_shim()
-      dir := new_cli_dir("shim-linked-#{kind}")
-      await write_file("#{dir}/glue.c", SHIM_GLUE_C)
+      return [] unless has_own_llvm()
+      dir := new_cli_dir("llvm-linked-#{kind}")
+      await write_file("#{dir}/glue.c", LLVM_GLUE_C)
       files := ['glue.c']
       externs := ['extern glue_size: () -> Int']
       calls := ['print glue_size()']
       var expected = "8\n"
       var linker_flags: String[]
       if host_platform == 'macos'
-        await write_file("#{dir}/name.m", SHIM_GLUE_M)
+        await write_file("#{dir}/name.m", LLVM_GLUE_M)
         files.push 'name.m'
         externs.push 'extern name_length: () -> Int'
         calls.push 'print name_length()'
@@ -787,11 +788,11 @@ shim_linked_files_check := (flags: String[], kind: String) ->
 
 # A build that links an IR file is clang's, even with the compiler's LLVM, as only an LLVM of the
 # one that wrote the IR surely reads it: without clang, it fails.
-shim_ir_check := ->
+llvm_ir_check := ->
   Check(name: "lerta run with the compiler's LLVM has clang compile an IR file", run: ->
-    return [] unless has_shim()
-    dir := new_cli_dir('shim-ir')
-    await write_file("#{dir}/twice.ll", SHIM_TWICE_LL)
+    return [] unless has_own_llvm()
+    dir := new_cli_dir('llvm-ir')
+    await write_file("#{dir}/twice.ll", LLVM_TWICE_LL)
     await write_file("#{dir}/main.lerta", "extern twice: (Int) -> Int\nprint twice(21)")
 
     # In an empty cache of its own, so that no program built before, such as by the compiler's LLVM,
@@ -808,21 +809,21 @@ shim_ir_check := ->
 
 # Includes stddef.h, which clang's resource directory has, and stdint.h, which includes the C
 # library's.
-SHIM_GLUE_C := '''
+LLVM_GLUE_C := '''
   #include <stddef.h>
   #include <stdint.h>
 
   int64_t glue_size(void) { return (int64_t)offsetof(struct { char c[8]; int8_t end; }, end); }
   '''
 
-SHIM_TWICE_LL := '''
+LLVM_TWICE_LL := '''
   define i64 @twice(i64 %x) {
     %twice = mul i64 %x, 2
     ret i64 %twice
   }
   '''
 
-SHIM_GLUE_M := '''
+LLVM_GLUE_M := '''
   #import <Foundation/Foundation.h>
   #include <stdint.h>
 
@@ -854,12 +855,12 @@ export checks :=
   linked_c_check([], 'debug', BY_CLANG)
   linked_c_check(['-O'], 'release', BY_CLANG)
   broken_linked_c_check(BY_CLANG)
-  linked_c_check([], 'debug', BY_SHIM)
-  linked_c_check(['-O'], 'release', BY_SHIM)
-  broken_linked_c_check(BY_SHIM)
-  shim_linked_files_check([], 'debug')
-  shim_linked_files_check(['-O'], 'release')
-  shim_ir_check()
+  linked_c_check([], 'debug', BY_OWN_LLVM)
+  linked_c_check(['-O'], 'release', BY_OWN_LLVM)
+  broken_linked_c_check(BY_OWN_LLVM)
+  llvm_linked_files_check([], 'debug')
+  llvm_linked_files_check(['-O'], 'release')
+  llvm_ir_check()
   lto_link_flags_check()
   texts_hash_check()
   rule_dependencies_check()
@@ -868,9 +869,9 @@ export checks :=
   cached_runtime_check([], 'debug', many_modules)
   cached_runtime_check(['-O'], 'release', many_modules)
   cached_runtime_check(['-O', '--memory-checks'], 'release-checked', hello)
-  shim_module_cache_check([], 'debug')
-  shim_module_cache_check(['-O'], 'release')
-  shim_module_cache_check(['-O', '--memory-checks'], 'release-checked')
+  llvm_module_cache_check([], 'debug')
+  llvm_module_cache_check(['-O'], 'release')
+  llvm_module_cache_check(['-O', '--memory-checks'], 'release-checked')
   incomplete_runtime_check([], 'debug')
   incomplete_runtime_check(['-O'], 'release')
   invalid_target_check()

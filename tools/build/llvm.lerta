@@ -1,7 +1,7 @@
 # The compiler's LLVM (shim/llvm.cpp), which the compiler loads from ../lib/lerta beside it (see
-# runtime/llvm.c and docs/internals/architecture.md#the-compilers-llvm), which `make shim` builds:
+# runtime/llvm.c and docs/internals/architecture.md#the-compilers-llvm), which `make llvm` builds:
 # for the host in lib/lerta, beside bin/lerta, and for another target that runs on the host, in
-# build/shim/<target>, as a release holds it, beside bin/lerta, the compiler for that target.
+# build/llvm/<target>, as a release holds it, beside bin/lerta, the compiler for that target.
 import
   copy_file, is_dir, is_file, list_dir, list_tree, make_dir, read_text, real_path, remove_tree,
   rename, write_file
@@ -14,19 +14,19 @@ import HOST_EXE from './inputs'
 import bootstrap_for, HOST_COMPILER, make_compiler, make_host_compiler from './stages'
 import BuildError, captured, step from './steps'
 
-# The release of lerta-lang/llvm-prebuilt whose archives the shim is built with, which
+# The release of lerta-lang/llvm-prebuilt whose archives the library is built with, which
 # tools/llvm-prebuilt.sha256 has the checksums of.
 LLVM_PREBUILT := '23.1.7-1'
 CHECKSUMS := 'tools/llvm-prebuilt.sha256'
 
-# Where the shim of a target goes, and what it is built with.
-export struct Shim
+# Where the library of a target goes, and what it is built with.
+export struct LLVMLibrary
   target: String
 
   # The directory of bin/ and lib/: `.` for the host.
   root: String
 
-  # The LLVM, clang and lld whose static libraries the shim links, and their llvm-config.
+  # The LLVM, clang and lld whose static libraries the library links, and their llvm-config.
   llvm_dir: String
 
   dir := -> "#{@root}/lib/lerta"
@@ -41,39 +41,39 @@ export struct Shim
   llvm_config := -> "#{@llvm_dir}/bin/llvm-config#{HOST_EXE}"
   architecture := -> @target.split('-').last()!
 
-# Builds the shim for the host, or for `target`, with the LLVM in `llvm_dir`, or the archive of
+# Builds the library for the host, or for `target`, with the LLVM in `llvm_dir`, or the archive of
 # llvm-prebuilt for the target, downloaded once; gives where it is.
-export make_shim := (target: String?, llvm_dir: String?) ->
+export make_llvm := (target: String?, llvm_dir: String?) ->
   host := await host_target()
-  shim_target := target else host
-  root := shim_target == host then '.' else "build/shim/#{shim_target}"
-  default_llvm_dir := "build/llvm-#{LLVM_PREBUILT}-#{shim_target}"
-  shim := Shim(root, target: shim_target, llvm_dir: llvm_dir else default_llvm_dir)
+  llvm_target := target else host
+  root := llvm_target == host then '.' else "build/llvm/#{llvm_target}"
+  default_llvm_dir := "build/llvm-#{LLVM_PREBUILT}-#{llvm_target}"
+  llvm := LLVMLibrary(root, target: llvm_target, llvm_dir: llvm_dir else default_llvm_dir)
 
   # The compiler first, as the download runs a program with the host's, which this builds too.
-  await make_compiler_for(shim, host)
-  await download_llvm(shim) unless llvm_dir
-  await link_library(shim)
-  await copy_if_stale("#{shim.llvm_dir}/LICENSE.TXT", "#{shim.dir()}/LICENSE-LLVM.txt")
-  await copy_mingw(shim) if platform == 'windows'
+  await make_compiler_for(llvm, host)
+  await download_llvm(llvm) unless llvm_dir
+  await link_library(llvm)
+  await copy_if_stale("#{llvm.llvm_dir}/LICENSE.TXT", "#{llvm.dir()}/LICENSE-LLVM.txt")
+  await copy_mingw(llvm) if platform == 'windows'
 
   # After llvm-mingw's files, which replace the resource directory.
-  await copy_resource_headers(shim)
-  shim
+  await copy_resource_headers(llvm)
+  llvm
 
 host_target := ->
   triple := (await captured('clang', ['-print-target-triple'], b'')).text()!.trim()
   target_name_of_host(triple) else throw BuildError("no target for the host's #{triple}")
 
-# The compiler of the shim's target: the host's, or the one for the target, beside the shim.
-make_compiler_for := (shim: Shim, host: String) ->
-  if shim.target == host
+# The compiler of the library's target: the host's, or the one for the target, beside the library.
+make_compiler_for := (llvm: LLVMLibrary, host: String) ->
+  if llvm.target == host
     await make_host_compiler()
     return
-  bootstrap := bootstrap_for(shim.target)
+  bootstrap := bootstrap_for(llvm.target)
   await make_compiler(bootstrap)
-  make_dir dir_name(shim.compiler()) unless is_dir(dir_name(shim.compiler()))
-  await copy_if_stale(bootstrap.compiler, shim.compiler())
+  make_dir dir_name(llvm.compiler()) unless is_dir(dir_name(llvm.compiler()))
+  await copy_if_stale(bootstrap.compiler, llvm.compiler())
 
 copy_if_stale := (from: String, to: String) ->
   return unless is_stale(to, [from])
@@ -83,9 +83,9 @@ copy_if_stale := (from: String, to: String) ->
 
 # Downloads the archive, checked against its checksum, and extracts it aside before it moves into
 # place, so that a download or an extraction cut short is done again.
-download_llvm := (shim: Shim) ->
-  return if is_file(shim.llvm_config())
-  name := "llvm-#{LLVM_PREBUILT.split('-')[0]}-#{shim.target}"
+download_llvm := (llvm: LLVMLibrary) ->
+  return if is_file(llvm.llvm_config())
+  name := "llvm-#{LLVM_PREBUILT.split('-')[0]}-#{llvm.target}"
   url :=
     "https://github.com/lerta-lang/llvm-prebuilt/releases/download/#{LLVM_PREBUILT}/#{name}.tar.xz"
   work := 'build/llvm-download'
@@ -99,14 +99,14 @@ download_llvm := (shim: Shim) ->
   await step(HOST_COMPILER, 'run', 'tools/download.lerta', '--', url, archive, sum)
 
   # On Windows, Git's tar makes a symbolic link, as ld.lld.exe, by copying its target, which fails
-  # when the target comes later in the archive; a shortcut it makes in any order, and the shim uses
-  # none of those programs.
+  # when the target comes later in the archive; a shortcut it makes in any order, and the library
+  # uses none of those programs.
   print "tar xf #{archive} -C #{work}"
   extracted :=
     await run('tar', 'xf', archive, '-C', work, env: { env..., 'MSYS': 'winsymlinks:lnk' })
   throw BuildError("tar exited with #{extracted.code}") if extracted.code != 0
-  await remove_tree(shim.llvm_dir) if is_dir(shim.llvm_dir)
-  rename "#{work}/#{name}", shim.llvm_dir
+  await remove_tree(llvm.llvm_dir) if is_dir(llvm.llvm_dir)
+  rename "#{work}/#{name}", llvm.llvm_dir
   await remove_tree(work)
 
 # The SHA-256 of the file, in hexadecimal, from its line of the checksums.
@@ -116,17 +116,17 @@ checksum := (file_name: String) ->
   line := checksums.lines().find((line) -> line.ends_with("  #{file_name}")) else throw missing
   line.split(' ')[0]
 
-# How the shim links, with lld's linker for the host (see shim/llvm.cpp): on Linux with GNU ld,
+# How the library links, with lld's linker for the host (see shim/llvm.cpp): on Linux with GNU ld,
 # which finds what each static library needs in the others only in a group, and with the C++
 # library inside, as systems differ in theirs; on Windows with llvm-mingw's clang for the target,
 # with its C++ library inside, as no system has it; on macOS with the system's. With all of clang's
 # libraries, as its driver needs some that only the linker can tell.
-link_library := (shim: Shim) ->
-  library := shim.library()
-  return unless is_stale(library, ['shim/llvm.cpp', shim.llvm_config()])
-  make_dir shim.dir() unless is_dir(shim.dir())
-  config := shim.llvm_config()
-  lib := "#{shim.llvm_dir}/lib"
+link_library := (llvm: LLVMLibrary) ->
+  library := llvm.library()
+  return unless is_stale(library, ['shim/llvm.cpp', llvm.llvm_config()])
+  make_dir llvm.dir() unless is_dir(llvm.dir())
+  config := llvm.llvm_config()
+  lib := "#{llvm.llvm_dir}/lib"
   clang_libraries := [
     for name in list_dir(lib) when name.starts_with('libclang') and name.ends_with('.a')
       "#{lib}/#{name}"
@@ -141,10 +141,10 @@ link_library := (shim: Shim) ->
   grouped :=
     platform == 'linux' then ['-Wl,--start-group', libraries..., '-Wl,--end-group'] else libraries
   await step(
-    cxx(shim)
+    cxx(llvm)
     '-shared'
     '-fvisibility=hidden'
-    code_flags(shim)...
+    code_flags(llvm)...
     await llvm_config_words(config, '--cxxflags')...
     'shim/llvm.cpp'
     '-o'
@@ -155,22 +155,22 @@ link_library := (shim: Shim) ->
   )
 
 # The headers of clang's resource directory, such as stddef.h, which the C library leaves to the
-# compiler, into lib/lerta/clang/include, which the shim gives clang's driver as its resource
+# compiler, into lib/lerta/clang/include, which the library gives clang's driver as its resource
 # directory (see system_flags in compiler/llvm.lerta): but those that no file compiled for the
-# shim's target includes, as they are for other architectures, told by the start of their paths:
+# library's target includes, as they are for other architectures, told by the start of their paths:
 # of the 15 MB of LLVM 23's, they leave 3.6 MB for x86. Copied afresh into an empty directory when
-# the LLVM or this program changes, so that none is left of an earlier LLVM or of a list that
-# kept it.
-copy_resource_headers := (shim: Shim) ->
-  config := shim.llvm_config()
-  copied := "#{shim.dir()}/clang/include"
+# the LLVM or this program changes, so that none is left of an earlier LLVM or of a list that kept
+# it.
+copy_resource_headers := (llvm: LLVMLibrary) ->
+  config := llvm.llvm_config()
+  copied := "#{llvm.dir()}/clang/include"
   mark := "#{copied}/built"
-  return unless is_stale(mark, [config, 'tools/build/shim.lerta'])
+  return unless is_stale(mark, [config, 'tools/build/llvm.lerta'])
   version := (await llvm_config_words(config, '--version'))[0]
-  include := "#{shim.llvm_dir}/lib/clang/#{version.split('.')[0]}/include"
+  include := "#{llvm.llvm_dir}/lib/clang/#{version.split('.')[0]}/include"
   await remove_tree(copied) if is_dir(copied)
   print "cp -R #{include} #{copied}"
-  is_other_host := shim.architecture() == 'arm64' then is_x86_header else is_arm_header
+  is_other_host := llvm.architecture() == 'arm64' then is_x86_header else is_arm_header
   for path in list_tree(include)
     continue if FOREIGN_HEADERS.any(path.starts_with) or is_other_host(path)
     target := "#{copied}/#{path}"
@@ -233,8 +233,8 @@ llvm_config_words := (config: String, args: String...) ->
   ]
 
 # The C++ compiler: on Windows llvm-mingw's clang for the target, and elsewhere CXX, as make has it.
-cxx := (shim: Shim) ->
-  return "#{mingw_architecture(shim)}-w64-mingw32-clang++" if platform == 'windows'
+cxx := (llvm: LLVMLibrary) ->
+  return "#{mingw_architecture(llvm)}-w64-mingw32-clang++" if platform == 'windows'
   env['CXX'] else 'c++'
 
 struct PlatformLink
@@ -260,67 +260,67 @@ platform_link: PlatformLink =
 
 # Position-independent code for the shared library, but on Windows, where clang takes no such flag;
 # for linux-i386 on a 64-bit host, its code.
-code_flags := (shim: Shim): String[] ->
+code_flags := (llvm: LLVMLibrary): String[] ->
   return [] if platform == 'windows'
-  if platform == 'linux' and shim.architecture() == 'i386'
+  if platform == 'linux' and llvm.architecture() == 'i386'
     ['-fPIC', '-m32']
   else
     ['-fPIC']
 
-mingw_architecture := (shim: Shim) ->
-  case shim.architecture()
+mingw_architecture := (llvm: LLVMLibrary) ->
+  case llvm.architecture()
     when 'amd64' then 'x86_64'
     when 'i386' then 'i686'
     else 'aarch64'
 
-# For Windows, where the shim links with what llvm-mingw has, which the compiler's clang is: its
-# mingw-w64 headers and libraries, as the sysroot that the shim gives clang's driver, with the
+# For Windows, where the library links with what llvm-mingw has, which the compiler's clang is: its
+# mingw-w64 headers and libraries, as the sysroot that the library gives clang's driver, with the
 # configuration of that clang, and compiler-rt's builtins, in the resource directory that it gives
 # it (see system_flags in compiler/llvm.lerta). Copied again when llvm-mingw is another, which its
 # directory and clang's version tell.
-copy_mingw := (shim: Shim) ->
+copy_mingw := (llvm: LLVMLibrary) ->
   mingw := mingw_dir()
   clang_version := (await captured("#{mingw}/bin/clang", ['--version'], b'')).text()!.lines()[0]
   id := "#{mingw} #{clang_version}"
-  id_file := mingw_id_file(shim)
-  copied := "#{shim.dir()}/mingw/built"
+  id_file := mingw_id_file(llvm)
+  copied := "#{llvm.dir()}/mingw/built"
   same_mingw := is_file(id_file) and await read_text(id_file) == id
   return if same_mingw and is_file(copied)
-  triple := "#{mingw_architecture(shim)}-w64-mingw32"
-  for dir in ["#{shim.dir()}/mingw", "#{shim.dir()}/clang"]
+  triple := "#{mingw_architecture(llvm)}-w64-mingw32"
+  for dir in ["#{llvm.dir()}/mingw", "#{llvm.dir()}/clang"]
     await remove_tree(dir) if is_dir(dir)
 
   # With mingw-w64's licenses, in share/mingw32; compiler-rt's is LLVM's. The headers are of every
   # architecture, in include/ of the sysroot, which clang's driver looks in too.
-  await copy_tree("#{mingw}/include", "#{shim.dir()}/mingw/include")
-  await copy_tree("#{mingw}/#{triple}/lib", "#{shim.dir()}/mingw/#{triple}/lib")
-  await copy_tree("#{mingw}/#{triple}/share/mingw32", "#{shim.dir()}/mingw/#{triple}/share/mingw32")
+  await copy_tree("#{mingw}/include", "#{llvm.dir()}/mingw/include")
+  await copy_tree("#{mingw}/#{triple}/lib", "#{llvm.dir()}/mingw/#{triple}/lib")
+  await copy_tree("#{mingw}/#{triple}/share/mingw32", "#{llvm.dir()}/mingw/#{triple}/share/mingw32")
   await copy_if_stale(
-    "#{mingw}/bin/#{mingw_architecture(shim)}-w64-windows-gnu.cfg"
-    "#{shim.dir()}/mingw/clang.cfg"
+    "#{mingw}/bin/#{mingw_architecture(llvm)}-w64-windows-gnu.cfg"
+    "#{llvm.dir()}/mingw/clang.cfg"
   )
-  await copy_if_stale("#{mingw}/bin/mingw32-common.cfg", "#{shim.dir()}/mingw/mingw32-common.cfg")
+  await copy_if_stale("#{mingw}/bin/mingw32-common.cfg", "#{llvm.dir()}/mingw/mingw32-common.cfg")
   resource := (await captured("#{mingw}/bin/clang", ['-print-resource-dir'], b'')).text()!.trim()
-  builtins := "libclang_rt.builtins-#{builtins_architecture(shim)}.a"
+  builtins := "libclang_rt.builtins-#{builtins_architecture(llvm)}.a"
   await copy_if_stale(
     "#{resource}/lib/windows/#{builtins}"
-    "#{shim.dir()}/clang/lib/windows/#{builtins}"
+    "#{llvm.dir()}/clang/lib/windows/#{builtins}"
   )
   await write_file(copied, '')
   await write_file(id_file, id)
 
 # Which llvm-mingw the copy is of, outside lib/, which a release holds.
-mingw_id_file := (shim: Shim) -> "build/mingw-#{shim.target}.txt"
+mingw_id_file := (llvm: LLVMLibrary) -> "build/mingw-#{llvm.target}.txt"
 
 # compiler-rt names i386 as LLVM does, rather than as mingw-w64 does.
-builtins_architecture := (shim: Shim) ->
-  shim.architecture() == 'i386' then 'i386' else mingw_architecture(shim)
+builtins_architecture := (llvm: LLVMLibrary) ->
+  llvm.architecture() == 'i386' then 'i386' else mingw_architecture(llvm)
 
 # The directory of llvm-mingw, whose clang is the first on the PATH.
 mingw_dir := ->
   for dir in (env['PATH'] else '').split(';')
     return real_path("#{dir}/..") if is_file("#{dir}/clang.exe")
-  throw BuildError("make shim needs llvm-mingw's clang on the PATH")
+  throw BuildError("make llvm needs llvm-mingw's clang on the PATH")
 
 copy_tree := (from: String, to: String) ->
   print "cp -R #{from} #{to}"

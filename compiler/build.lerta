@@ -9,7 +9,9 @@ import
 from './clang'
 import generate from './codegen/codegen'
 import cached_objects from './linked_cache'
-import shim_compile, shim_compile_files, shim_link, shim_toolchain, uses_shim from './llvm'
+import
+  own_llvm_compile, own_llvm_compile_files, own_llvm_link, own_llvm_toolchain, uses_own_llvm
+from './llvm'
 import check_program, write_ir from './compile'
 import CompileError from './errors'
 import linked_packages, Package, Packages from './package'
@@ -195,8 +197,8 @@ program_name := (source: String) ->
 # or nil if it fails.
 link_executable := (request: BuildRequest, program: ProgramWide, dir: String, prefix: String) ->
   { kind } := request
-  by_shim := uses_shim(kind, request.linked_files)
-  toolchain := by_shim then shim_toolchain() else await clang_toolchain() else return nil
+  by_own_llvm := uses_own_llvm(kind, request.linked_files)
+  toolchain := by_own_llvm then own_llvm_toolchain() else await clang_toolchain() else return nil
 
   # Before the target's system, which a target that is a path is not.
   runtime := await cached_runtime(kind, dir, toolchain) else return nil
@@ -217,7 +219,7 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
       system
     }
   objects := await compile_modules(
-    { program, modules, runtime, kind, by_shim, flags: runtime.flags }
+    { program, modules, runtime, kind, by_own_llvm, flags: runtime.flags }
     dir
     prefix
   ) else return nil
@@ -230,12 +232,12 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
 
   # clang's link runs in the temporary directory and names the modules' objects in it, and the paths
   # it is given besides are under the directory the compiler runs in (see
-  # docs/internals/architecture.md#per-module-output). The shim's runs in the compiler's process,
-  # which stays where it is, so it is given the objects' absolute paths.
+  # docs/internals/architecture.md#per-module-output). That of the compiler's LLVM runs in the
+  # compiler's process, which stays where it is, so it is given the objects' absolute paths.
   cwd := real_path('.')
   work_dir := real_path(dir)
   var linked_objects = objects
-  if by_shim
+  if by_own_llvm
     linked_objects = [
       for object in objects
         link_path(work_dir, object)
@@ -247,7 +249,7 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
   libraries := ["-l#{library}" for library in ['m', runtime.libraries...]]
 
   lto_cache := join(real_path(cache_dir()), LTO_CACHE)
-  lto_flags := lto_link_flags(system, lto_cache, by_shim)
+  lto_flags := lto_link_flags(system, lto_cache, by_own_llvm)
   optimized_link_flags := kind.optimize then lto_flags + dead_code_link_flags(system)
 
   # dsymutil (below) reads the debug information from the objects, which the link-time optimizer
@@ -269,7 +271,7 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
       ]
   ]
   compile := (jobs: String[][]) ->
-    by_shim then await shim_compile_files(jobs, system) else await run_clang_jobs(jobs)
+    by_own_llvm then await own_llvm_compile_files(jobs, system) else await run_clang_jobs(jobs)
   linked :=
     await cached_objects(given, runtime, compile_flags, compile, work_dir, prefix) else return nil
   runtime_objects := [real_path(object) for object in runtime.objects]
@@ -293,8 +295,8 @@ link_executable := (request: BuildRequest, program: ProgramWide, dir: String, pr
     executable
   ]
 
-  if by_shim
-    return await shim_link(args, system) then executable
+  if by_own_llvm
+    return await own_llvm_link(args, system) then executable
 
   # clang's driver for macOS, given a source to compile as it links with -flto, has the linker keep
   # what it optimizes in a directory under TMPDIR, which it never removes; under the temporary
@@ -361,10 +363,10 @@ compile_modules := (request: ModulesRequest, dir: String, prefix: String) ->
 # program, else by clang; false if clang fails for any, after printing its messages.
 compiled_modules := (request: ModulesRequest, paths: String[]) ->
   { runtime, kind } := request
-  if request.by_shim
+  if request.by_own_llvm
     ir_paths := ["#{path}.ll" for path in paths]
     object_paths := ["#{path}.o" for path in paths]
-    error := shim_compile(ir_paths, object_paths, runtime, kind.optimize) else return true
+    error := own_llvm_compile(ir_paths, object_paths, runtime, kind.optimize) else return true
     throw CompileError(error)
 
   # clang warns that the .ll has no target triple; it is given here, or the host's is meant.
@@ -380,5 +382,5 @@ struct ModulesRequest
   modules: String[][]
   runtime: CachedRuntime
   kind: BuildKind
-  by_shim: Bool
+  by_own_llvm: Bool
   flags: String[]

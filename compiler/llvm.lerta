@@ -14,27 +14,27 @@ extern lerta_llvm_compile: (String[], String[], String, String, String, Bool) ->
 extern lerta_llvm_compile_files: (Int[], String[]) -> Bool
 extern lerta_llvm_link: (String[]) -> Bool
 
-# Whether the shim builds a build of `kind` that links `linked_files`, rather than clang: not for
-# another target, nor with the sanitizers, which only clang adds, nor with an IR file, which only an
-# LLVM of the one that wrote it surely reads, as Xcode's clang writes Apple's own attributes; nor
-# without the shim.
-export uses_shim := (kind: BuildKind, linked_files: String[]) ->
+# Whether the compiler's LLVM builds a build of `kind` that links `linked_files`, rather than clang:
+# not for another target, nor with the sanitizers, which only clang adds, nor with an IR file, which
+# only an LLVM of the one that wrote it surely reads, as Xcode's clang writes Apple's own
+# attributes; nor without the library.
+export uses_own_llvm := (kind: BuildKind, linked_files: String[]) ->
   return false unless (env['LERTA_SANITIZE'] else '').is_empty()
   return false if linked_files.any((file) -> file.ends_with('.ll'))
 
   # A build with any target, a universal macOS build being for two, is clang's.
   not kind.target and lerta_llvm_dir() != nil
 
-# The shim as what compiles the runtime, for the host, which alone it builds for (see
+# The compiler's LLVM as what compiles the runtime, for the host, which alone it builds for (see
 # cached_runtime).
-export shim_toolchain := ->
-  compile := (jobs: String[][]) -> shim_compile_files(jobs, target_system(nil))
+export own_llvm_toolchain := ->
+  compile := (jobs: String[][]) -> own_llvm_compile_files(jobs, target_system(nil))
   version := lerta_llvm_version()!
   Toolchain(version, compile)
 
-# Has the shim compile each IR file into the object of the same index, as `clang -c` does for the
-# runtime's triple and target attributes; the error of the first that fails, or nil.
-export shim_compile := (
+# Has the compiler's LLVM compile each IR file into the object of the same index, as `clang -c` does
+# for the runtime's triple and target attributes; the error of the first that fails, or nil.
+export own_llvm_compile := (
   ir_paths: String[], object_paths: String[], runtime: CachedRuntime, optimize: Bool
 ) ->
   cpu := attribute_value(runtime.function_attributes, 'target-cpu')
@@ -48,9 +48,9 @@ attribute_value := (attributes: String, name: String) ->
   (value, _) := rest.split_once('"')!
   value
 
-# Has the shim compile files as clang does with each list of arguments in `jobs`, whose paths are
-# absolute, for `system`; false if it fails for any, after printing its messages.
-export shim_compile_files := (jobs: String[][], system: String) ->
+# Has the compiler's LLVM compile files as clang does with each list of arguments in `jobs`, whose
+# paths are absolute, for `system`; false if it fails for any, after printing its messages.
+export own_llvm_compile_files := (jobs: String[][], system: String) ->
   flags := await system_flags(system)
   lerta_llvm_compile_files([flags.length + job.length for job in jobs], [
     for job in jobs
@@ -58,16 +58,16 @@ export shim_compile_files := (jobs: String[][], system: String) ->
         arg
   ])
 
-# Has the shim link as clang does with `args`, whose paths are absolute, for `system`; whether it
-# succeeds, after printing its messages.
-export shim_link := (args: String[], system: String) ->
+# Has the compiler's LLVM link as clang does with `args`, whose paths are absolute, for `system`;
+# whether it succeeds, after printing its messages.
+export own_llvm_link := (args: String[], system: String) ->
   lerta_llvm_link(await system_flags(system) + args)
 
 # What the driver is given for `system` that a clang there has by itself: clang's resource
-# directory, with its headers, which the shim's directory holds (see tools/build/shim.lerta); for
+# directory, with its headers, which its library's directory holds (see tools/build/llvm.lerta); for
 # macOS, the SDK, which Apple's clang finds; for Windows, the configuration of llvm-mingw's clang
-# and its mingw-w64 headers and libraries, which the shim's directory holds too, with compiler-rt's
-# builtins in the resource directory.
+# and its mingw-w64 headers and libraries, which its library's directory holds too, with
+# compiler-rt's builtins in the resource directory.
 system_flags := (system: String): Promise<String[]> ->
   dir := lerta_llvm_dir()!
   resource := ['-resource-dir', "#{dir}clang"]
