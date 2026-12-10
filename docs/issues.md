@@ -2,9 +2,9 @@
 
 Known defects. Each says where it is, how to see it and how to fix it. An issue marked *unverified* was found by reading the code and has not been reproduced.
 
-## A release's compiler for macOS needs the macOS of the runner that built it
+## The compiler's LLVM links bitcode objects that only Xcode's LLVM reads
 
-`bin/lerta` and `lib/lerta/liblerta_llvm.dylib` of a release for macOS are built with no deployment target, so they take the macOS of the CI runner, 15 on `macos-15`: `otool -l bin/lerta` shows `minos` of that version, and an older macOS does not run them. Programs that the compiler builds are not affected, as their link takes the macOS they are built on. To fix: build both for the oldest macOS supported, 11.0 as the runtime that the shim links with, with `MACOSX_DEPLOYMENT_TARGET` in the release's build.
+*Unverified.* A build without `.ll` files links with the compiler's LLVM even when a linked `.o` or `.a` holds LLVM bitcode, as `clang -flto -c` writes, which lld optimizes with the compiler's LLVM. Xcode's clang writes attributes of Apple's own into it, which the upstream LLVM does not take: on arm64 Macs, `"probe-stack"="__chkstk_darwin"` stops the link with `LLVM ERROR: Unsupported stack probing method`, as a `.ll` file did before such builds went to clang. To fix: have clang build when a linked object or an archive's member starts with bitcode's magic.
 
 ## A build may remove a linked object that another build is about to link
 

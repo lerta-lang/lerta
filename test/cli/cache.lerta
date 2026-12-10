@@ -743,21 +743,20 @@ broken_linked_c_check := (by: LinkedCompiler) ->
     ]
   )
 
-# The compiler's LLVM compiles linked C, LLVM IR and, for macOS, Objective-C files, with the headers
-# of clang's resource directory and of the system, without clang; with -O, into bitcode that the
-# link optimizes with the program. Without it, it checks nothing.
+# The compiler's LLVM compiles linked C and, for macOS, Objective-C files, with the headers of
+# clang's resource directory and of the system, without clang; with -O, into bitcode that the link
+# optimizes with the program. Without it, it checks nothing.
 shim_linked_files_check := (flags: String[], kind: String) ->
   Check(
-    name: "lerta run #{flags.join(' ')} with the compiler's LLVM compiles C, IR and Objective-C"
+    name: "lerta run #{flags.join(' ')} with the compiler's LLVM compiles C and Objective-C"
     run: ->
       return [] unless is_dir(shim_runtime_dir)
       dir := new_cli_dir("shim-linked-#{kind}")
       await write_file("#{dir}/glue.c", SHIM_GLUE_C)
-      await write_file("#{dir}/twice.ll", SHIM_GLUE_LL)
-      files := ['glue.c', 'twice.ll']
-      externs := ['extern glue_size: () -> Int', 'extern twice: (Int) -> Int']
-      calls := ['print glue_size()', 'print twice(21)']
-      var expected = "8\n42\n"
+      files := ['glue.c']
+      externs := ['extern glue_size: () -> Int']
+      calls := ['print glue_size()']
+      var expected = "8\n"
       var linker_flags: String[]
       if host_platform == 'macos'
         await write_file("#{dir}/name.m", SHIM_GLUE_M)
@@ -782,6 +781,27 @@ shim_linked_files_check := (flags: String[], kind: String) ->
       ]
   )
 
+# A build that links an IR file is clang's, even with the compiler's LLVM, as only an LLVM of the
+# one that wrote the IR surely reads it: without clang, it fails.
+shim_ir_check := ->
+  Check(name: "lerta run with the compiler's LLVM has clang compile an IR file", run: ->
+    return [] unless is_dir(shim_runtime_dir)
+    dir := new_cli_dir('shim-ir')
+    await write_file("#{dir}/twice.ll", SHIM_TWICE_LL)
+    await write_file("#{dir}/main.lerta", "extern twice: (Int) -> Int\nprint twice(21)")
+
+    # In an empty cache of its own, so that no program built before, such as by the compiler's LLVM,
+    # is run instead.
+    cache := "#{dir}/cache"
+    await remove_tree(cache) if is_dir(cache)
+    env := { 'LERTA_CACHE_DIR': cache, 'PATH': path_without_clang('no-clang-ir') }
+    ran := await run_command(compiler, ['run', 'main.lerta', 'twice.ll'], dir, b'', env)
+    [
+      expect_status(1, ran.status)...
+      reason_unless(ran.stderr_text().contains('cannot run: clang'), 'clang was not run')...
+    ]
+  )
+
 # Includes stddef.h, which clang's resource directory has, and stdint.h, which includes the C
 # library's.
 SHIM_GLUE_C := '''
@@ -791,7 +811,7 @@ SHIM_GLUE_C := '''
   int64_t glue_size(void) { return (int64_t)offsetof(struct { char c[8]; int8_t end; }, end); }
   '''
 
-SHIM_GLUE_LL := '''
+SHIM_TWICE_LL := '''
   define i64 @twice(i64 %x) {
     %twice = mul i64 %x, 2
     ret i64 %twice
@@ -835,6 +855,7 @@ export checks :=
   broken_linked_c_check(BY_SHIM)
   shim_linked_files_check([], 'debug')
   shim_linked_files_check(['-O'], 'release')
+  shim_ir_check()
   lto_link_flags_check()
   texts_hash_check()
   rule_dependencies_check()
