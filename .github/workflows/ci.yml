@@ -87,9 +87,6 @@ jobs:
             llvm_mingw: aarch64
             shim: true
     container: ${{ matrix.container }}
-    env:
-      # The oldest macOS that the release runs on, rather than the runner's.
-      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_minimum }}
     defaults:
       run:
         # Git Bash on Windows, which the build needs there.
@@ -139,9 +136,22 @@ jobs:
       - name: Build the compiler's LLVM
         if: matrix.shim
         run: make shim
+        env:
+          # For the oldest macOS that the release runs on, rather than the runner's: the compiler
+          # and its LLVM, which the release packs as this step builds them. The tests run without
+          # it, as Xcode's clang, which some of them run, then makes code that LLVM cannot compile.
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_minimum }}
 
       - name: Test
         run: make test-target TARGET=${{ matrix.target }}
+
+      # That the tests ran the compiler for macOS 11 that the release packs, as nothing rebuilt it.
+      - name: Check the oldest macOS
+        if: matrix.macos_minimum
+        run: |
+          for file in bin/lerta lib/lerta/liblerta_llvm.dylib; do
+            otool -l "$file" | grep -q "minos ${{ matrix.macos_minimum }}$"
+          done
 
       # For a release of the commit, which takes them from here (see release.yml).
       - name: Package
