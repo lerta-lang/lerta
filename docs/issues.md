@@ -17,3 +17,7 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 ## Fetched packages whose URLs differ only in the case of their paths share a tree
 
 `fetched_root` in `compiler/package.lerta` names a version's directory in the cache by its URL as written, whose host is in lower case but whose path is not. On a file system that ignores case, as macOS's and Windows's by default, `example.com/Lib@1.0.0` then finds the tree that `example.com/lib@1.0.0` fetched, and records its hash under its own name, though a host that tells paths by case may serve another repository there. To fix: record the URL in `<URL>@<version>.tree` and fetch again where it differs, or name the directory by a hash of the URL.
+
+## A local file named as a file of a fetched package is taken for it
+
+`fetched_files` in `compiler/source.lerta`, which the loader fills, maps how diagnostics name a file of a fetched package, `<URL>@<version>/<path>`, to the file, for the whole process. A file of the program reached by a relative path whose path from the entry module's directory is that same name, `example.com/x@1.0.0/m.lerta` beside a fetched `example.com/x@1.0.0`, is then named without that directory, and the language server, which keeps the map across programs, publishes its diagnostics on the fetched file. To fix: keep where a module's diagnostics point on the module, set by the loader, rather than in a map of the process.

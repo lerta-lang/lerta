@@ -5,7 +5,7 @@ import Identifier, Position from '../ast'
 import ProgramWide from '../checker/shared'
 import CompileError, Located from '../errors'
 import load_modules_partially from '../loader'
-import is_standard_name, module_location, read_source from '../source'
+import fetched_files, is_standard_name, module_location, read_source from '../source'
 
 # A position as the LSP takes it, from 0, its character counted in the units of the encoding that
 # the server and the client agree on (see PositionEncoding).
@@ -46,8 +46,11 @@ export check_file := (path: String, encoding: PositionEncoding) ->
   by_path := Map<String, LSPDiagnostic[]>([(location, []) for location in found.locations])
   add := (located: Located, severity: Int) ->
     return if is_standard_name(located.location)
-    diagnostic := await diagnostic_of(located, severity, encoding)
-    by_path[located.location, default: []].push(diagnostic)
+
+    # One of a fetched package on the file itself, which its name in diagnostics does not give.
+    file := fetched_files[located.location] else located.location
+    diagnostic := await diagnostic_of({ located..., location: file }, severity, encoding)
+    by_path[file, default: []].push(diagnostic)
   await add(each, ERROR) for each in found.errors
   await add(each, WARNING) for each in found.warnings
   Checked(by_path, program: found.program)
@@ -76,7 +79,7 @@ found_in := (path: String) ->
     modules := await load_modules_partially(path, parse_errors)
     for module in modules
       location := module_location(path, module.display_path)
-      locations.push location unless is_standard_name(location)
+      locations.push location if not is_standard_name(location) and location not in fetched_files
     check_modules path, modules, keep_warnings
   catch error: CompileError
     placed := Located(location: path, line: 1, column: 1, message: error.message)

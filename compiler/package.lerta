@@ -176,6 +176,7 @@ package_at := (packages: Packages, root: String) ->
 
 # How diagnostics name the manifest of the root, or another file beside it.
 manifest_path := (packages: Packages, root: String, name: String = MANIFEST_NAME) ->
+  return "#{fetched}/#{name}" if fetched := fetched_name(root)
   { entry_path, cwd } := packages
   module_location(entry_path, relative(dir_name(entry_path), join(root, name), cwd))
 
@@ -183,9 +184,12 @@ manifest_path := (packages: Packages, root: String, name: String = MANIFEST_NAME
 export read_manifest := (packages: Packages, root: String) ->
   return manifest if manifest := packages.manifests[root]
   path := manifest_path(packages, root)
+
+  # A fetched package's is named apart from its file (see fetched_name).
+  file := fetched_name(root) then join(root, MANIFEST_NAME) else path
   manifest :=
     try
-      decode_llit<Manifest>(await read_source(path), path)
+      decode_llit<Manifest>(await read_source(file), path)
     catch error: LlitError
       throw CompileError(error.message)
   check := (fault: String?) -> throw CompileError("#{path}: #{found}") if found := fault
@@ -310,10 +314,28 @@ dependency_root := (packages: Packages, root: String, named: String) ->
     throw CompileError("#{path}: '#{versioned_name(chosen)}' has no #{MANIFEST_NAME}")
   canonical(dir)
 
+# How diagnostics name a file of a fetched package, `<URL>@<version>/<path in its tree>`, rather
+# than by its path in the cache; nil for a file of no fetched package.
+export fetched_name := (path: String) ->
+  prefix := cache_prefix() else return nil
+  normalize(path).without_prefix(prefix)
+
 # Whether the package of the root is one fetched into the cache.
 export is_fetched := (root: String) ->
+  prefix := cache_prefix() else return false
+  root.starts_with(prefix)
+
+# The real path of the cache's directory of fetched trees, with `/` after it, found once it is
+# there.
+var found_prefix: String?
+
+cache_prefix := ->
+  return prefix if prefix := found_prefix
   cache := packages_cache()
-  is_dir(cache) and root.starts_with("#{canonical(cache)}/")
+  return nil unless is_dir(cache)
+  prefix := "#{canonical(cache)}/"
+  found_prefix = prefix
+  prefix
 
 # Of the versions of the package's URL and major, the selected one, or the version itself if
 # greater.

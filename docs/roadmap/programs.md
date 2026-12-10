@@ -14,7 +14,6 @@ More of [packages](../reference/modules.md#packages), which name each other by p
 
 ### Versions
 
-- Messages name a package by its URL and major, `github.com/foo/router@2`, rather than the path of its tree in the cache.
 - Of a version not taken, only the manifest could be fetched, where the host allows it; a build now fetches the whole tree.
 
 ### C files

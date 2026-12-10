@@ -158,6 +158,7 @@ targets:
 - **A command that loads the program fetches,** as `build`, `run`, `test`, `fmt` and the `dump-` commands do, each version it reaches that the cache has not, with the `git` command, into `packages/<URL>@<version>` of the [cache](compiler.md#cache), which it then only reads; with all there, it uses no network.
 - **`package.lock`**, beside the manifest of the entry module's package, records the hash of each tree reached, as git gives it, by `<URL>@<version>`, and has no effect on the selection. Such a command writes it with the trees that it reached, those it lacked added and those no longer reached removed; it is to be committed. Only the entry module's is read: a dependency's has no effect. A tree whose hash differs from the one recorded, as of a tag moved since, is an error. The first fetch is trusted. The [language server](compiler.md#lsp) neither checks nor writes it, so that opening a workspace changes no file.
 - **A fetched package names others by version only,** as a path from its tree names what was not fetched with it. Its warnings are not shown, nor counted by `--werror`, as only its author can act on them.
+- **Diagnostics and traces name a file of a fetched package** by its version and its path in the tree, `github.com/foo/router@2.1.0/src/tree.lerta`, not by its place in the cache; the [language server](compiler.md#lsp) shows the file itself.
 
 | Error | Cause |
 |---|---|

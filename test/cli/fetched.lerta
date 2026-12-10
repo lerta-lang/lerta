@@ -155,7 +155,7 @@ missing_tag := ->
     )...
   ]
 
-# A fetched package names no package by a path.
+# A fetched package names no package by a path, its manifest named by its URL and version.
 fetched_path := ->
   place := await new_place('fetched-path')
   files := { 'package.llit': manifest("'near': './near'"), 'exports.lerta': "export ONE := 1\n" }
@@ -163,17 +163,11 @@ fetched_path := ->
   app := place.app()
   await write_file("#{app}/package.llit", manifest("'pathy': '#{place.host}/pathy@1.0.0'"))
   await write_file("#{app}/main.lerta", "import ONE from 'pathy'\nprint ONE\n")
-  ran := await lerta(place, 'run', 'main.lerta')
-  stderr := ran.stderr_text()
-  [
-    expect_status(1, ran.status)...
-    reason_unless(
-      stderr.ends_with(
-        "package.llit: './near' is a path, by which a fetched package names no package\n"
-      )
-      "stderr is: #{stderr}"
-    )...
-  ]
+  message := "'./near' is a path, by which a fetched package names no package"
+  expect_refused(
+    await lerta(place, 'run', 'main.lerta')
+    "#{place.host}/pathy@1.0.0/package.llit: #{message}\n"
+  )
 
 # Through a package that the program names by a path, and with two majors of one URL held
 # together, each its own package; once no manifest names a version, package.lock is removed.
@@ -453,6 +447,34 @@ update_required_alone := ->
     reason_unless(both == written('1.3.0', '1.3.0'), "package.llit is: #{both}")...
   ]
 
+# Diagnostics and traces name a module of a fetched package by its URL and version, not by its path
+# in the cache.
+fetched_named := ->
+  place := await new_place('fetched-named')
+  thrower := "export fail := (): void -> throw ValueError('failed')\n"
+  await publish(place, 'thrower', '1.0.0', { 'package.llit': '', 'exports.lerta': thrower })
+  await publish(
+    place
+    'broken'
+    '1.0.0'
+    { 'package.llit': '', 'exports.lerta': "export X: Int = 'x'\n" }
+  )
+  app := place.app()
+  host := place.host
+  dependencies := manifest("'thrower': '#{host}/thrower@1.0.0'", "'broken': '#{host}/broken@1.0.0'")
+  await write_file("#{app}/package.llit", dependencies)
+  await write_file("#{app}/main.lerta", "import fail from 'thrower'\nfail()\n")
+  thrown := await lerta(place, 'run', 'main.lerta')
+  await write_file("#{app}/main.lerta", "import X from 'broken'\nprint X\n")
+  broken := await lerta(place, 'run', 'main.lerta')
+  [
+    reason_unless(
+      "#{host}/thrower@1.0.0/exports.lerta:1:" in thrown.stderr_text()
+      "stderr is: #{thrown.stderr_text()}"
+    )...
+    expect_refused(broken, "#{host}/broken@1.0.0/exports.lerta:1:17: expected Int, got String\n")...
+  ]
+
 export checks: Check[] =
   { name: 'lerta run fetches and selects the versions of packages', run: -> await selected() }
   { name: 'lerta run refuses a tree that package.lock records otherwise', run: ->
@@ -478,3 +500,6 @@ export checks: Check[] =
   { name: 'lerta update raises an entry in double quotes', run: -> await update_quoted() }
   { name: 'lerta add and update keep the dependencies of targets', run: -> await targets_kept() }
   { name: 'lerta update raises an item of requires alone', run: -> await update_required_alone() }
+  { name: 'lerta run names modules of fetched packages by URL and version', run: ->
+    await fetched_named()
+  }
