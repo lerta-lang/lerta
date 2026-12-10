@@ -12,7 +12,7 @@ import env, platform, run from 'std:process'
 import target_name_of_host from '../../compiler/clang'
 import is_stale from './files'
 import HOST_EXE, inputs from './inputs'
-import bootstrap_for, make_compiler, make_host_compiler from './stages'
+import bootstrap_for, HOST_COMPILER, make_compiler, make_host_compiler from './stages'
 import BuildError, captured, step from './steps'
 
 # The release of lerta-lang/llvm-prebuilt whose archives the shim is built with, which
@@ -60,8 +60,10 @@ export make_shim := (target: String?, llvm_dir: String?) ->
   root := shim_target == host then '.' else "build/shim/#{shim_target}"
   default_llvm_dir := "build/llvm-#{LLVM_PREBUILT}-#{shim_target}"
   shim := Shim(root, target: shim_target, llvm_dir: llvm_dir else default_llvm_dir)
-  await download_llvm(shim) unless llvm_dir
+
+  # The compiler first, as the download runs a program with the host's, which this builds too.
   await make_compiler_for(shim, host)
+  await download_llvm(shim) unless llvm_dir
   await link_library(shim)
   await copy_if_stale("#{shim.llvm_dir}/LICENSE.TXT", "#{shim.dir()}/LICENSE-LLVM.txt")
   mingw := platform == 'windows' then await copy_mingw(shim)
@@ -103,10 +105,9 @@ download_llvm := (shim: Shim) ->
   make_dir work
   archive := "#{work}/#{name}.tar.xz"
 
-  # With curl rather than std:http, so that the build tool, which the Makefile builds from the
-  # seed, needs no Mbed TLS. -f fails on an HTTP error, which a release asset that is not there
-  # gives.
-  await step('curl', '-fSL', '-o', archive, url)
+  # With a program of its own, as the Makefile builds the build tool without Mbed TLS, which
+  # std:http needs.
+  await step(HOST_COMPILER, 'run', 'tools/download.lerta', '--', url, archive)
   await check_sum(archive, name)
 
   # On Windows, Git's tar makes a symbolic link, as ld.lld.exe, by copying its target, which fails

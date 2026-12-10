@@ -63,7 +63,7 @@ lerta build hello.lerta -O
 
 `build` writes the executable, `hello`, into the current directory. `-O` optimizes it; without `-O`, the build is a debug build, which also checks the program's memory as it runs.
 
-To build the compiler from source instead, you need make too, and curl, with which `make shim` and `make package` download LLVM. On Windows, use GNU make (for example, `winget install ezwinports.make`) and run it in Git Bash, the shell of [Git for Windows](https://gitforwindows.org/).
+To build the compiler from source instead, you need make too. On Windows, use GNU make (for example, `winget install ezwinports.make`) and run it in Git Bash, the shell of [Git for Windows](https://gitforwindows.org/).
 
 ```
 git clone https://github.com/lerta-lang/lerta

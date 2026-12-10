@@ -1,0 +1,22 @@
+# Writes what a URL gives into a file: `bin/lerta run tools/download.lerta -- <url> <path>`.
+import fetch from 'std:http'
+import create, Reader from 'std:io'
+import argv from 'std:process'
+
+struct DownloadError: Error
+
+download := (url: String, path: String) ->
+  response := await fetch(url)
+  throw DownloadError("#{url} gave #{response.status}") if response.status != 200
+
+  # fetch always gives a Reader; the Body type, which a server's response shares, may be whole too.
+  body := response.body
+  throw DownloadError("#{url} gave a body that is not read as it comes") unless body is Reader
+
+  # As it comes, as an archive of LLVM, of hundreds of MB, is too large to hold.
+  file := create(path)
+  await file.write(chunk) while chunk := await body.read(1 << 20)
+  await file.end()
+
+throw DownloadError('usage: download.lerta -- <url> <path>') if argv.length != 2
+await download(argv[0], argv[1])
