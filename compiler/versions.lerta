@@ -1,0 +1,54 @@
+# The packages that a manifest names by URL and version, `<URL>@<major>.<minor>.<patch>`, as
+# docs/reference/modules.md#versions describes; a package is told by its URL and major.
+
+export struct Version
+  major: Int
+  minor: Int
+  patch: Int
+
+export struct VersionedPackage
+  url: String
+  version: Version
+
+# The dependency written `<URL>@<version>`, or nil for one that is not written so.
+export parse_versioned := (text: String): VersionedPackage? ->
+  (url, written) := text.split_once('@') else return nil
+  return nil unless is_package_url(url)
+  version := parse_version(written) else return nil
+  { url, version }
+
+# Three numbers, none written with a zero first but 0 itself, so that it reads as the tag does.
+parse_version := (text: String): Version? ->
+  parts := [
+    for part in text.split('.')
+      parse_number(part) else return nil
+  ]
+  return nil if parts.length != 3
+  { major: parts[0], minor: parts[1], patch: parts[2] }
+
+parse_number := (text: String) ->
+  return nil if not text.is_digits() or (text.starts_with('0') and text != '0')
+  text.parse_int()
+
+# A URL without its scheme, as `github.com/foo/router`: a host with a dot, then a path, of names of
+# letters, digits, `.`, `_`, `-` and `~`, none of them `.` or `..`. The host is in lower case, as it
+# means the same in any case, so that a package has one URL.
+is_package_url := (url: String) ->
+  names := url.split('/')
+  host := names[0]
+  return false if names.length < 2 or '.' not in host or host != host.to_lower()
+  names.all((name) -> is_url_name(name))
+
+is_url_name := (name: String) ->
+  return false if name.is_empty() or name in ['.', '..']
+  name.all((c) -> c.is_letter() or c.is_digit() or c in '._-~')
+
+# What tells the package from another: its URL and major, as messages name it.
+export package_key := (package: VersionedPackage) -> "#{package.url}@#{package.version.major}"
+
+export format_version := (version: Version) -> "#{version.major}.#{version.minor}.#{version.patch}"
+
+export is_newer := (a: Version, b: Version) ->
+  return a.major > b.major if a.major != b.major
+  return a.minor > b.minor if a.minor != b.minor
+  a.patch > b.patch

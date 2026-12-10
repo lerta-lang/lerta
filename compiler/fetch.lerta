@@ -1,0 +1,96 @@
+# Fetching the trees of packages that manifests name by URL and version into the cache, and the file
+# beside a manifest that records each tree's hash (see docs/reference/modules.md#fetching).
+import
+  Buffer, is_dir, is_file, make_dir, read_text, remove_file, remove_tree, rename, write_file
+from 'std:io'
+import CompileError from './errors'
+import decode_llit, LlitError from './llit'
+import dir_name, join from 'std:path'
+import env, process_id, run from 'std:process'
+import format_version, VersionedPackage from './versions'
+
+export SUMS_NAME := 'package.sum'
+
+# The package as manifests and messages write it, `<URL>@<version>`.
+export versioned_name := (package: VersionedPackage) ->
+  "#{package.url}@#{format_version(package.version)}"
+
+# The hash of the tree of the version in `dir`, fetched there first if it is not. The tree is
+# fetched beside it, its hash written, and then renamed into place, so that the tree is there whole
+# once it is there: a fetch cut short leaves no tree, which the next fetches again, and of two
+# builds that fetch it at once, the tree renamed first stays, the other's having the same hash.
+export fetched_tree := (package: VersionedPackage, dir: String) ->
+  return hash if hash := await read_hash(dir)
+
+  # A tree without its hash is not one that a fetch left, as the hash is written before the rename,
+  # but one whose hash was removed since: fetched again.
+  await remove_tree(dir) if is_dir(dir)
+  make_dir dir_name(dir)
+  staging := "#{dir}.fetching-#{process_id}"
+  name := versioned_name(package)
+
+  # A tag by its whole name, which a branch of the same name does not stand in for.
+  tag := "refs/tags/v#{format_version(package.version)}"
+  url := "https://#{package.url}"
+  try
+    await git(name, 'init', '--quiet', staging)
+    await git(name, '-C', staging, 'fetch', '--quiet', '--depth', '1', url, tag)
+    await git(name, '-C', staging, 'checkout', '--quiet', 'FETCH_HEAD')
+    hash := (await git(name, '-C', staging, 'rev-parse', 'HEAD^{tree}')).trim()
+    await remove_tree(join(staging, '.git'))
+    await write_file(tree_file(dir), "#{hash}\n")
+  catch error
+    await remove_tree(staging) if is_dir(staging)
+    throw error
+  try
+    rename staging, dir
+  catch error
+    await remove_tree(staging)
+    throw error unless is_dir(dir)
+  await read_hash(dir) else throw CompileError("cannot fetch '#{name}'")
+
+# The file beside the directory of a fetched tree that holds the tree's hash.
+tree_file := (dir: String) -> "#{dir}.tree"
+
+read_hash := (dir: String) ->
+  path := tree_file(dir)
+  return nil if not is_dir(dir) or not is_file(path)
+  hash := (await read_text(path))?.trim() else return nil
+  hash.is_empty() then nil else hash
+
+# What git prints on standard output, or a failure with what it told of it.
+git := (name: String, args: String...) ->
+  output := Buffer()
+  errors := Buffer()
+
+  # Never asking for a password, which would wait on a terminal: one a repository needs comes from
+  # git's credential helpers, or the fetch fails.
+  git_env := { env..., 'GIT_TERMINAL_PROMPT': '0' }
+  ran := await run('git', args..., stdout: output, stderr: errors, env: git_env)
+  if ran.code != 0
+    told := errors.text()?.trim() else ''
+    reason := told.is_empty() then "git exited with #{ran.code}" else told
+    throw CompileError("cannot fetch '#{name}': #{reason}")
+  output.text() else ''
+
+# The hashes that the file of sums beside the manifest of the root records, by `<URL>@<version>`.
+export read_sums := (root: String): Promise<Map<String, String>> ->
+  path := join(root, SUMS_NAME)
+  return Map() unless is_file(path)
+  text := await read_text(path) else throw CompileError("#{path} is not valid UTF-8")
+  try
+    decode_llit<Map<String, String>>(text, path)
+  catch error: LlitError
+    throw CompileError(error.message)
+
+# Writes the file of sums of the root, a line of each version by its name, if that changes it, or
+# removes it where it would record nothing.
+export write_sums := (root: String, sums: Map<String, String>) ->
+  path := join(root, SUMS_NAME)
+  if sums.is_empty()
+    remove_file path if is_file(path)
+    return
+  names := [sums.keys()...].sorted()
+  text := ["'#{name}': '#{sums[name]!}'\n" for name in names].join()
+  return if is_file(path) and await read_text(path) == text
+  await write_file(path, text)

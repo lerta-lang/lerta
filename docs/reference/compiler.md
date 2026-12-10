@@ -400,6 +400,7 @@ lerta clean
   - each entry whose name starts with `runtime-`: the compiled runtimes and their staging directories;
   - each entry whose name starts with `include-`: the runtime's headers that [`cflags`](#cflags) writes;
   - `thinlto`, and each entry whose name starts with `thinlto-devirt-`: the linker's ThinLTO caches.
+- It leaves `packages/`, whose trees are fetched again only through the network.
 - It prints `removed <path>` for each, in the order of their names, but for one that a build renames or removes meanwhile, as it does with its staging directory.
 - It leaves anything else that the directory holds, as one that `$LERTA_CACHE_DIR` names may hold more.
 - Without the directory, it removes nothing and makes none.
@@ -495,6 +496,7 @@ lerta verify <source>
 - The runtime's directory keeps the object of each standard module that a build compiles too, which a later build of the same module's code links instead of compiling it again (see [Names](#names)). A program's own modules are compiled each time, so that the cache does not grow with each change of them.
 - It keeps the object of each `.c`, `.m` and `.ll` file that a build links, too, by the file's path, and that of its contents and of the headers that it includes, but those of the system, which are not counted for the runtime either. A build of other contents replaces it, so that the cache does not grow with each change.
 - A build that links a `.c` or `.m` file keeps the runtime's header there too (see [`cflags`](#cflags)), and an optimized build what ThinLTO optimizes.
+- It keeps the trees of the [packages fetched](modules.md#versions) in `packages/`, each `<URL>@<version>` beside `<URL>@<version>.tree`, the tree's hash. A tree is fetched beside its place, as `<URL>@<version>.fetching-<process ID>`, and renamed into it whole, so that a fetch cut short leaves no tree, though a fetch killed may leave that directory, which no build removes.
 
 ### Where
 

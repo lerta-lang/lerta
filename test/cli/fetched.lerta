@@ -1,0 +1,231 @@
+# Packages that manifests name by URL and version: fetched with git from repositories of a local
+# directory, which git's url.<base>.insteadOf puts in place of https://example.com/<check>/, into
+# the cache that the checks share, each check under a URL of its own.
+import Check from '../lib/report'
+import compare_output, expect_status, reason_unless from '../lib/expect'
+import cache_dir, compiler, SetupError from '../lib/lerta'
+import CliRun, new_cli_dir, run_command from '../lib/cli'
+import Buffer, is_dir, is_file, list_dir, make_dir, read_text, remove_tree, write_file from 'std:io'
+import env, run from 'std:process'
+
+# A check's directory, with the repositories in `repos` and the program in `app`.
+struct Place
+  dir: String
+  host: String
+
+  repos := -> "#{@dir}/repos"
+  app := -> "#{@dir}/app"
+
+# Each made afresh, with what an earlier run fetched under its URL removed, so that a check run
+# again fetches again.
+new_place := (name: String) ->
+  dir := new_cli_dir("fetched-#{name}")
+  host := "example.com/#{name}"
+  for path in ["#{dir}/repos", "#{dir}/app", "#{cache_dir}/packages/#{host}"]
+    await remove_tree(path) if is_dir(path)
+  make_dir "#{dir}/repos"
+  make_dir "#{dir}/app"
+  Place(dir, host)
+
+GIT_IDENTITY :=
+  'GIT_AUTHOR_NAME': 'lerta'
+  'GIT_AUTHOR_EMAIL': 'lerta@example.com'
+  'GIT_COMMITTER_NAME': 'lerta'
+  'GIT_COMMITTER_EMAIL': 'lerta@example.com'
+
+git := (cwd: String, args: String...): Promise ->
+  errors := Buffer()
+  ran := await run('git', args..., cwd: cwd, env: { env..., GIT_IDENTITY... }, stderr: errors)
+  throw SetupError("git #{args.join(' ')}: #{errors.text() else ''}") if ran.code != 0
+
+# Commits the files to the repository of the package, made if missing, and tags it with the version.
+publish := (place: Place, package: String, version: String, files: Map<String, String>) ->
+  repo := "#{place.repos()}/#{package}"
+  make_dir repo
+  unless is_dir("#{repo}/.git")
+    await git(repo, 'init', '--quiet')
+  await write_file("#{repo}/#{path}", text) for (path, text) in files
+  await git(repo, 'add', '--all')
+  await git(repo, 'commit', '--quiet', '--allow-empty', '--message', version)
+  await git(repo, 'tag', "v#{version}")
+
+# Runs the compiler in the program's directory, with the repositories put in place of the URLs.
+lerta := (place: Place, args: String...) -> await lerta_in(place, place.app(), args...)
+
+lerta_in := (place: Place, cwd: String, args: String...) ->
+  env :=
+    'GIT_CONFIG_COUNT': '1'
+    'GIT_CONFIG_KEY_0': "url.file://#{place.repos()}/.insteadOf"
+    'GIT_CONFIG_VALUE_0': "https://#{place.host}/"
+  await run_command(compiler, args, cwd, b'', env)
+
+expect_output := (ran: CliRun, stdout: String) ->
+  [
+    expect_status(0, ran.status)...
+    compare_output('stdout', stdout.binary, ran.stdout)...
+    compare_output('stderr', b'', ran.stderr)...
+  ]
+
+expect_refused := (ran: CliRun, stderr: String) ->
+  [expect_status(1, ran.status)..., compare_output('stderr', stderr.binary, ran.stderr)...]
+
+manifest := (dependencies: String...) ->
+  "dependencies:\n#{["  #{dependency}\n" for dependency in dependencies].join()}"
+
+# `lib` at 1.2.0 and 1.3.0, whose export tells its version, and 1.3.0 a name it never uses; and
+# `user`, which needs lib 1.3.0.
+publish_lib_and_user := (place: Place) ->
+  version_of := (version: String) -> "export version := (): String -> '#{version}'\n"
+  await publish(place, 'lib', '1.2.0', { 'package.llit': '', 'exports.lerta': version_of('1.2.0') })
+  unused := "#{version_of('1.3.0')}unused := 1\n"
+  await publish(place, 'lib', '1.3.0', { 'exports.lerta': unused })
+  user_files :=
+    'package.llit': manifest("'lib': '#{place.host}/lib@1.3.0'")
+    'exports.lerta': "import version from 'lib'\nexport user := (): String -> version()\n"
+  await publish(place, 'user', '1.0.0', user_files)
+
+PRINT_BOTH :=
+  "import user from 'user'\nimport version from 'lib'\nprint " + '"#{version()} #{user()}"' + "\n"
+
+# A build fetches the versions that the manifests reach, takes the greatest of each package that
+# any of them asks for, writes their trees' hashes beside the manifest, and shows no warning of a
+# fetched package, under --werror too; then it builds from the cache alone.
+selected := ->
+  place := await new_place('selected')
+  await publish_lib_and_user(place)
+  app := place.app()
+  lib := "#{place.host}/lib"
+  await write_file(
+    "#{app}/package.llit"
+    manifest("'lib': '#{lib}@1.2.0'", "'user': '#{place.host}/user@1.0.0'")
+  )
+  await write_file("#{app}/main.lerta", PRINT_BOTH)
+  first := await lerta(place, 'run', '--werror', 'main.lerta')
+  sums := await read_text("#{app}/package.sum") else ''
+  names := [
+    for line in sums.lines()
+      line.before(':') else line
+  ]
+  await remove_tree(place.repos())
+  again := await lerta(place, 'run', 'main.lerta')
+  expected_names := ["'#{lib}@1.2.0'", "'#{lib}@1.3.0'", "'#{place.host}/user@1.0.0'"]
+  [
+    expect_output(first, "1.3.0 1.3.0\n")...
+    reason_unless(names == expected_names, "package.sum records #{names.join(', ')}")...
+    expect_output(again, "1.3.0 1.3.0\n")...
+  ]
+
+# A tree whose hash differs from the one that package.sum records is refused, the file named from
+# the entry module.
+changed_tree := ->
+  place := await new_place('changed-tree')
+  await publish_lib_and_user(place)
+  app := place.app()
+  name := "#{place.host}/lib@1.2.0"
+  await write_file("#{app}/package.llit", manifest("'lib': '#{name}'"))
+  await write_file("#{app}/package.sum", "'#{name}': 'recorded'\n")
+  make_dir "#{app}/src"
+  await write_file("#{app}/src/main.lerta", "import version from 'lib'\nprint version()\n")
+  ran := await lerta_in(place, "#{app}/src", 'run', 'main.lerta')
+  stderr := ran.stderr_text()
+  [
+    expect_status(1, ran.status)...
+    reason_unless(
+      stderr.starts_with("../package.sum: the tree of '#{name}' is ") and
+        stderr.ends_with(", not recorded\n")
+      "stderr is: #{stderr}"
+    )...
+  ]
+
+# A version without its tag cannot be fetched, with what git tells of it.
+missing_tag := ->
+  place := await new_place('missing-tag')
+  await publish_lib_and_user(place)
+  app := place.app()
+  name := "#{place.host}/lib@9.0.0"
+  await write_file("#{app}/package.llit", manifest("'lib': '#{name}'"))
+  await write_file("#{app}/main.lerta", "import version from 'lib'\nprint version()\n")
+  ran := await lerta(place, 'run', 'main.lerta')
+  [
+    expect_status(1, ran.status)...
+    reason_unless(ran.stderr_text().starts_with("cannot fetch '#{name}': "), ran.stderr_text())...
+    reason_unless(
+      list_dir("#{cache_dir}/packages/#{place.host}").is_empty()
+      'the fetch is left'
+    )...
+  ]
+
+# A fetched package names no package by a path.
+fetched_path := ->
+  place := await new_place('fetched-path')
+  files := { 'package.llit': manifest("'near': './near'"), 'exports.lerta': "export ONE := 1\n" }
+  await publish(place, 'pathy', '1.0.0', files)
+  app := place.app()
+  await write_file("#{app}/package.llit", manifest("'pathy': '#{place.host}/pathy@1.0.0'"))
+  await write_file("#{app}/main.lerta", "import ONE from 'pathy'\nprint ONE\n")
+  ran := await lerta(place, 'run', 'main.lerta')
+  stderr := ran.stderr_text()
+  [
+    expect_status(1, ran.status)...
+    reason_unless(
+      stderr.ends_with(
+        "package.llit: './near' is a path, by which a fetched package names no package\n"
+      )
+      "stderr is: #{stderr}"
+    )...
+  ]
+
+# Through a package that the program names by a path, and with two majors of one URL held
+# together, each its own package; once no manifest names a version, package.sum is removed.
+through_path := ->
+  place := await new_place('through-path')
+  version_of := (version: String) -> "export version := (): String -> '#{version}'\n"
+  await publish(place, 'lib', '1.0.0', { 'package.llit': '', 'exports.lerta': version_of('1.0.0') })
+  await publish(place, 'lib', '2.0.0', { 'exports.lerta': version_of('2.0.0') })
+  app := place.app()
+  lib := "#{place.host}/lib"
+  make_dir "#{app}/near"
+  await write_file("#{app}/near/package.llit", manifest("'lib': '#{lib}@2.0.0'"))
+  await write_file("#{app}/near/exports.lerta", "export version from 'lib'\n")
+  await write_file("#{app}/package.llit", manifest("'lib': '#{lib}@1.0.0'", "'near': './near'"))
+  both := "import version from 'lib'\nimport version as near_version from 'near'\n" +
+    "print version() + ' ' + near_version()\n"
+  await write_file("#{app}/main.lerta", both)
+  first := await lerta(place, 'run', 'main.lerta')
+  recorded := await read_text("#{app}/package.sum") else ''
+  await write_file("#{app}/package.llit", '')
+  await write_file("#{app}/main.lerta", "print 'none'\n")
+  second := await lerta(place, 'run', 'main.lerta')
+  [
+    expect_output(first, "1.0.0 2.0.0\n")...
+    reason_unless(recorded.lines().length == 2, "package.sum is: #{recorded}")...
+    expect_output(second, "none\n")...
+    reason_unless(not is_file("#{app}/package.sum"), 'package.sum is left')...
+  ]
+
+# A tree without a manifest is no package.
+no_manifest := ->
+  place := await new_place('no-manifest')
+  await publish(place, 'bare', '1.0.0', { 'exports.lerta': "export ONE := 1\n" })
+  app := place.app()
+  name := "#{place.host}/bare@1.0.0"
+  await write_file("#{app}/package.llit", manifest("'bare': '#{name}'"))
+  await write_file("#{app}/main.lerta", "import ONE from 'bare'\nprint ONE\n")
+  expect_refused(
+    await lerta(place, 'run', 'main.lerta')
+    "package.llit: '#{name}' has no package.llit\n"
+  )
+
+export checks: Check[] =
+  { name: 'lerta run fetches and selects the versions of packages', run: -> await selected() }
+  { name: 'lerta run refuses a tree that package.sum records otherwise', run: ->
+    await changed_tree()
+  }
+  { name: 'lerta run refuses a version without its tag', run: -> await missing_tag() }
+  { name: 'lerta run refuses a path in the manifest of a fetched package', run: ->
+    await fetched_path()
+  }
+  { name: 'lerta run selects through a path, holds two majors, and removes package.sum', run: ->
+    await through_path()
+  }
+  { name: 'lerta run refuses a fetched tree without a manifest', run: -> await no_manifest() }

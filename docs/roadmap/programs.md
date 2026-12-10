@@ -4,40 +4,19 @@ The planned design of packages, FFI, the standard library and tools.
 
 ## Packages
 
-More of [packages](../reference/modules.md#packages), which so far name each other by paths.
+More of [packages](../reference/modules.md#packages), which name each other by paths and by [versions](../reference/modules.md#versions).
 
 ### Manifest
 
-```lerta
-dependencies:
-  'router': 'github.com/foo/router@2.1.0'
-  'shared': '../shared'
-targets:
-  'linux-amd64':
-    dependencies:
-      'binary': 'github.com/foo/router-linux-amd64@2.1.0'
-```
-
-- **A dependency by its URL and version,** `<URL>@<version>`, beside one by a path, which has no version (see [versions](#versions)).
 - **A warning of a dependency that no module of the package imports from,** as of an unused name, once a command checks a whole package: a build sees one program, whose modules need not import what the package's tests do.
 - **Not in it:** a name, as the URL tells a package from another, and a version, as the tag is one.
 - It is also where the settings of the tools go, as the formatter's (see [open questions](#tools-1)).
 
 ### Versions
 
-- **A version** is a tag of the package's repository, `v<major>.<minor>.<patch>`.
-- **Versions of different majors are different packages,** which a program may hold together, as their types are different: a package is told by its URL and major, and messages name it so, `github.com/foo/router@2`.
-  - 0 is a major like any other: 0.3 and 0.4 are versions of one package.
-  - Why not as Cargo, where they are two: most packages start there, and two versions held together, where neither author meant to break the other, give two types of one name.
-- **Selection** is Go's minimal version selection. The version a manifest writes is the least that its package needs; of each package, the build takes the greatest version that any manifest it reaches asks for, those of the versions not taken included, and those for every target, so that neither the order they are read in nor the target matters.
-  - Why: it needs no solver, and its result depends only on the manifests, not on what has been published since, so no file has to lock it. One version of a package and major means its types are never two.
-  - A version is so raised only by a manifest. `lerta add <URL>[@<version>]` writes a dependency, of the greatest tag without a version, and `lerta update [<alias>]` raises one to the greatest tag of its major; only they read a repository's tags.
-
-### Fetching
-
-- The `git` command fetches a version's tree into the [cache](../reference/compiler.md#cache), `packages/<URL>@<version>`, which is then only read. A build fetches what it needs and the cache has not; with all there, it uses no network.
-- Of a version not taken, only the manifest is fetched.
-- A file beside the manifest, to be committed, records a hash of each tree fetched. A tree that differs from it, as of a tag moved since, is an error. The first fetch is trusted.
+- `lerta add <URL>[@<version>]` writes a dependency, of the greatest tag without a version, and `lerta update [<alias>]` raises one to the greatest tag of its major; only they read a repository's tags, as a version is raised only by a manifest.
+- Messages name a package by its URL and major, `github.com/foo/router@2`, rather than the path of its tree in the cache.
+- Of a version not taken, only the manifest could be fetched, where the host allows it; a build now fetches the whole tree.
 
 ### C files
 
@@ -56,8 +35,7 @@ The [manifest](../reference/modules.md#packages) gives a package's C files and f
 
 ### Order
 
-1. Fetching and selection.
-2. `lerta add` and `lerta update`.
+1. `lerta add` and `lerta update`.
 
 Later:
 

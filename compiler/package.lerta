@@ -2,14 +2,17 @@
 # package of the modules under it, down to the roots of other packages. The manifest names the
 # packages that those modules import from, each by an alias, and the C files and flags that a
 # program of those modules is built with.
-import is_file, real_path from 'std:io'
+import is_dir, is_file, real_path from 'std:io'
 import is_target_name from './clang'
 import is_linked_file from './linked_cache'
 import decode_llit, LlitError from './llit'
 import CompileError from './errors'
+import fetched_tree, read_sums, SUMS_NAME, versioned_name, write_sums from './fetch'
 import base_name, dir_name, is_absolute, join, normalize, relative from 'std:path'
 import SYSTEMS, target_name, target_system from './platform_description'
+import packages_cache from './runtime_cache'
 import has_source, is_file_module, module_location, read_source from './source'
+import is_newer, package_key, parse_versioned, Version, VersionedPackage from './versions'
 
 export MANIFEST_NAME := 'package.llit'
 
@@ -19,7 +22,8 @@ export is_manifest := (path: String) -> base_name(path) == MANIFEST_NAME
 EXPORTS := 'exports'
 
 struct Manifest
-  # The packages by their aliases: each a path from the root, which starts with `./` or `../`.
+  # The packages by their aliases: each a path from the root, which starts with `./` or `../`, or a
+  # URL and the least version that the package needs (see compiler/versions.lerta).
   dependencies := Map<String, String>()
 
   # What `build` is given after the source, paths from the root, and by `--linker-flag`.
@@ -57,12 +61,25 @@ export class Packages
     # The target that the manifests are read for, as a triple or UNIVERSAL_TARGET, or the host's if
     # nil.
     target: String?
+
+    # Whether the trees reached are checked against package.sum, which is written anew: not by the
+    # language server, which reads the packages of whatever files a workspace holds, so that opening
+    # one changes no file.
+    keeps_sums := true
   private
     # The root of the package of each directory looked up, by its real path; empty for one in no
     # package.
     roots := Map<String, String>()
 
     by_root := Map<String, Package>()
+    manifests := Map<String, Manifest>()
+
+    # The root of the first package reached, which versions are selected from (see package_of).
+    var entry_root: String?
+
+    # The version of each package by URL and major that the manifests reached from the entry
+    # module's package ask for most of, once selected (see selected_version).
+    var selection: Map<String, Version>?
 
     # The target's short name (see target_name), found once a manifest names one, as the host's runs
     # clang, which a command that builds nothing need not.
@@ -77,9 +94,15 @@ export struct ModuleFile
   path: String
   package: Package?
 
-# The package of the directory, or nil if it is in none.
+# The package of the directory, or nil if it is in none. The first package so reached, of the entry
+# module or of the first file whose package the language server reads, is the one whose manifest the
+# versions are selected from, and whose package.sum is checked, at once, as it is even when no
+# manifest names a version.
 export package_of := (packages: Packages, dir: String) ->
   root := root_of(packages, canonical(dir)) else return nil
+  if packages.selection == nil
+    packages.entry_root = root
+    await selection_of(packages)
   await package_at(packages, root)
 
 # The root of the package that the file is in, or nil if it is in none.
@@ -110,27 +133,18 @@ root_of := (packages: Packages, dir: String): String? ->
 # are written.
 package_at := (packages: Packages, root: String) ->
   return package if package := packages.by_root[root]
-  { entry_path, cwd } := packages
-  from_entry := relative(dir_name(entry_path), join(root, MANIFEST_NAME), cwd)
-  path := module_location(entry_path, from_entry)
-  manifest :=
-    try
-      decode_llit<Manifest>(await read_source(path), path)
-    catch error: LlitError
-      throw CompileError(error.message)
+  path := manifest_path(packages, root)
+  manifest := await read_manifest(packages, root)
   check := (fault: String?) -> throw CompileError("#{path}: #{found}") if found := fault
-  check part_fault(manifest)
   parts := [manifest]
   for (key, part) in manifest.targets
-    check target_fault(key, part)
-    check part_fault(part)
     parts.push part if await matches_target(packages, key)
   dependencies: Map<String, String>
   for part in parts
     for (alias, named) in part.dependencies
       check alias in dependencies then "'#{alias}' is named again under targets"
-      check dependency_fault(root, alias, named)
-      dependencies[alias] = canonical(join(root, named))
+      check dependency_fault(root, named)
+      dependencies[alias] = await dependency_root(packages, root, named)
     for file in part.linked_files
       check not is_file(join(root, file)) then "'#{file}' is not a file"
   linked_files := [
@@ -151,6 +165,39 @@ package_at := (packages: Packages, root: String) ->
   package := Package(root, dependencies, linked_files, linker_flags, c_flags)
   packages.by_root[root] = package
   package
+
+# How diagnostics name the manifest of the root, or another file beside it.
+manifest_path := (packages: Packages, root: String, name: String = MANIFEST_NAME) ->
+  { entry_path, cwd } := packages
+  module_location(entry_path, relative(dir_name(entry_path), join(root, name), cwd))
+
+# The manifest of the root, read once, with what is wrong with it for every target an error.
+read_manifest := (packages: Packages, root: String) ->
+  return manifest if manifest := packages.manifests[root]
+  path := manifest_path(packages, root)
+  manifest :=
+    try
+      decode_llit<Manifest>(await read_source(path), path)
+    catch error: LlitError
+      throw CompileError(error.message)
+  check := (fault: String?) -> throw CompileError("#{path}: #{found}") if found := fault
+  check part_fault(manifest)
+  for (key, part) in manifest.targets
+    check target_fault(key, part)
+    check part_fault(part)
+
+  # Selection reaches the dependencies of every target, before anything is fetched, so their
+  # aliases are checked for every target too, and a fetched package's paths refused.
+  parts := [manifest] + [part for (_, part) in manifest.targets]
+  for part in parts
+    for (alias, named) in part.dependencies
+      check not is_alias(alias) then "'#{alias}' is not a name"
+      check is_fetched(root) and is_file_module(named) then fetched_path(named)
+  packages.manifests[root] = manifest
+  manifest
+
+fetched_path := (named: String) ->
+  "'#{named}' is a path, by which a fetched package names no package"
 
 # What is wrong with an entry of the manifest's `targets`, or nil.
 target_fault := (key: String, part: Manifest) ->
@@ -195,11 +242,12 @@ reach := (packages: Packages, root: String, reached: Map<String, Package>): Prom
   for (_, dependency) in package.dependencies
     await reach(packages, dependency, reached)
 
-# What is wrong with a dependency of the manifest of the root, or nil.
-dependency_fault := (root: String, alias: String, named: String) ->
-  return "'#{alias}' is not a name" unless is_alias(alias)
+# What is wrong with a dependency of the manifest of the root, or nil. A fetched package names
+# others by version only, as a path from its tree would name what is not fetched with it.
+dependency_fault := (root: String, named: String) ->
+  return nil if parse_versioned(named)
   unless is_file_module(named)
-    return "'#{named}' does not start with ./ or ../, and packages are not fetched yet"
+    return "'#{named}' is neither a path that starts with ./ or ../ nor <URL>@<version>"
   directory := join(root, named)
   unless has_source(join(directory, MANIFEST_NAME))
     return "'#{named}' is not a package: it has no #{MANIFEST_NAME}"
@@ -239,3 +287,90 @@ unknown_package := (alias: String, importer: Package) ->
   aliases := [each for (each, _) in importer.dependencies]
   names := aliases.is_empty() then 'no package' else aliases.join(', ')
   "unknown package '#{alias}'; #{MANIFEST_NAME} names #{names}"
+
+# The root of the package that the manifest of the root names so: of a URL, the version selected.
+dependency_root := (packages: Packages, root: String, named: String) ->
+  versioned := parse_versioned(named) else return canonical(join(root, named))
+  version := await selected_version(packages, versioned)
+  chosen := VersionedPackage(versioned..., version)
+  dir := fetched_root(chosen)
+  await fetched_tree(chosen, dir)
+  unless has_source(join(dir, MANIFEST_NAME))
+    path := manifest_path(packages, root)
+    throw CompileError("#{path}: '#{versioned_name(chosen)}' has no #{MANIFEST_NAME}")
+  canonical(dir)
+
+# The directory of the cache that the tree of the version is kept in.
+fetched_root := (package: VersionedPackage) -> join(packages_cache(), versioned_name(package))
+
+# Whether the package of the root is one fetched into the cache.
+export is_fetched := (root: String) ->
+  cache := packages_cache()
+  is_dir(cache) and root.starts_with("#{canonical(cache)}/")
+
+# Of the versions of the package's URL and major, the greatest that the manifests reached from the
+# entry module's package ask for, or the version itself if greater (see docs/reference/modules.md).
+selected_version := (packages: Packages, wanted: VersionedPackage) ->
+  selection := await selection_of(packages)
+  chosen := selection[package_key(wanted)] else return wanted.version
+  is_newer(chosen, wanted.version) then chosen else wanted.version
+
+# The greatest version of each package that a manifest asks for, of those reached from the entry
+# module's package through the dependencies for every target, those of versions not selected too, so
+# that neither the order they are read in nor the target matters.
+selection_of := (packages: Packages) ->
+  return known if known := packages.selection
+  chosen: Map<String, Version>
+  trees: Map<String, String>
+
+  # Kept before it is filled, so that a selection that fails, as offline, is not run again by the
+  # language server for each file that it resolves.
+  packages.selection = chosen
+  if root := packages.entry_root
+    await select_from(packages, root, { chosen, trees, reached: Set() })
+    if packages.keeps_sums and not is_fetched(root)
+      await check_sums(packages, root, trees)
+  chosen
+
+# The versions reached in selecting: the greatest of each package, and the hash of each tree.
+struct Selecting
+  chosen: Map<String, Version>
+  trees: Map<String, String>
+  reached: Set<String>
+
+# Checks the hash of each tree fetched against the file of sums of the root, and writes the file
+# anew with those trees alone, those it did not record added.
+check_sums := (packages: Packages, root: String, trees: Map<String, String>) ->
+  recorded := await read_sums(root)
+  for (name, hash) in trees
+    written := recorded[name] else continue
+    if written != hash
+      path := manifest_path(packages, root, SUMS_NAME)
+      throw CompileError("#{path}: the tree of '#{name}' is #{hash}, not #{written}")
+  await write_sums(root, trees)
+
+select_from := (packages: Packages, root: String, selecting: Selecting): Promise ->
+  return if root in selecting.reached
+  selecting.reached.add root
+  manifest := await read_manifest(packages, root)
+  parts := [manifest] + [part for (_, part) in manifest.targets]
+  for part in parts
+    for (_, named) in part.dependencies
+      dir := await reached_root(root, named, selecting) else continue
+      await select_from(packages, canonical(dir), selecting)
+
+# The root that a dependency leads to, and of a URL, the version asked for counted and its tree
+# fetched; nil for one that is not a package, which reading the package's manifest reports.
+reached_root := (root: String, named: String, selecting: Selecting) ->
+  dir :=
+    if versioned := parse_versioned(named)
+      { chosen, trees } := selecting
+      key := package_key(versioned)
+      known := chosen[key] else versioned.version
+      chosen[key] = is_newer(versioned.version, known) then versioned.version else known
+      fetched := fetched_root(versioned)
+      trees[versioned_name(versioned)] = await fetched_tree(versioned, fetched)
+      fetched
+    else
+      join(root, named)
+  has_source(join(dir, MANIFEST_NAME)) then dir
