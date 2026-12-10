@@ -8,7 +8,7 @@
 
 The releases run on Linux with glibc 2.28 or newer (RHEL 8, Debian 10 and Ubuntu 20.04 have it), on macOS 11 or newer, and on Windows 10 or newer.
 
-`build` and `run` compile and link with the compiler's own LLVM, which the releases hold in `lib/lerta` beside `bin/lerta`, and need on the host:
+`build` and `run` compile and link with the compiler's own LLVM, which the releases hold in `lib/lerta` beside `bin/lerta`, but that for `linux-i386`, and need on the host:
 
 | Host | Needs |
 |---|---|
@@ -16,7 +16,7 @@ The releases run on Linux with glibc 2.28 or newer (RHEL 8, Debian 10 and Ubuntu
 | macOS | Xcode's Command Line Tools (`xcode-select --install`) or Xcode, which have the SDK |
 | Windows | Nothing more: the release holds mingw-w64's libraries too |
 
-Otherwise, they have `clang` on the `PATH` compile and link: without the compiler's LLVM, for another target, with `LERTA_SANITIZE` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#sanitizers-and-fuzzing)). They then need what clang needs on the host:
+Otherwise, they have `clang` on the `PATH` compile and link: without the compiler's LLVM, as with the release for `linux-i386`; for another target; or with `LERTA_SANITIZE` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#sanitizers-and-fuzzing)). They then need what clang needs on the host:
 
 | Host | Needs |
 |---|---|

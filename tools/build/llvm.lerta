@@ -8,7 +8,7 @@ import
 from 'std:io'
 import dir_name from 'std:path'
 import env, platform, run from 'std:process'
-import target_name_of_host from '../../compiler/clang'
+import is_target_name, target_name_of_host from '../../compiler/clang'
 import is_stale from './files'
 import HOST_EXE from './inputs'
 import bootstrap_for, HOST_COMPILER, make_compiler, make_host_compiler from './stages'
@@ -41,11 +41,25 @@ export struct LLVMLibrary
   llvm_config := -> "#{@llvm_dir}/bin/llvm-config#{HOST_EXE}"
   architecture := -> @target.split('-').last()!
 
+# The targets that have the compiler's LLVM, which their releases hold; another builds through
+# clang (see docs/internals/architecture.md#the-compilers-llvm).
+OWN_LLVM_TARGETS :=
+  'linux-amd64'
+  'linux-arm64'
+  'macos-amd64'
+  'macos-arm64'
+  'windows-amd64'
+  'windows-arm64'
+
 # Builds the library for the host, or for `target`, with the LLVM in `llvm_dir`, or the archive of
-# llvm-prebuilt for the target, downloaded once; gives where it is.
+# llvm-prebuilt for the target, downloaded once; gives where it is, or nil for a target without one.
 export make_llvm := (target: String?, llvm_dir: String?) ->
   host := await host_target()
   llvm_target := target else host
+  throw BuildError("unknown target: #{llvm_target}") unless is_target_name(llvm_target)
+  unless llvm_target in OWN_LLVM_TARGETS
+    print "#{llvm_target} has no compiler's LLVM"
+    return nil
   root := llvm_target == host then '.' else "build/llvm/#{llvm_target}"
   default_llvm_dir := "build/llvm-#{LLVM_PREBUILT}-#{llvm_target}"
   llvm := LLVMLibrary(root, target: llvm_target, llvm_dir: llvm_dir else default_llvm_dir)
@@ -144,7 +158,7 @@ link_library := (llvm: LLVMLibrary) ->
     cxx(llvm)
     '-shared'
     '-fvisibility=hidden'
-    code_flags(llvm)...
+    code_flags()...
     await llvm_config_words(config, '--cxxflags')...
     'shim/llvm.cpp'
     '-o'
@@ -258,20 +272,11 @@ platform_link: PlatformLink =
         ]
       }
 
-# Position-independent code for the shared library, but on Windows, where clang takes no such flag;
-# for linux-i386 on a 64-bit host, its code.
-code_flags := (llvm: LLVMLibrary): String[] ->
-  return [] if platform == 'windows'
-  if platform == 'linux' and llvm.architecture() == 'i386'
-    ['-fPIC', '-m32']
-  else
-    ['-fPIC']
+# Position-independent code for the shared library, but on Windows, where clang takes no such flag.
+code_flags := (): String[] -> platform == 'windows' then [] else ['-fPIC']
 
 mingw_architecture := (llvm: LLVMLibrary) ->
-  case llvm.architecture()
-    when 'amd64' then 'x86_64'
-    when 'i386' then 'i686'
-    else 'aarch64'
+  llvm.architecture() == 'amd64' then 'x86_64' else 'aarch64'
 
 # For Windows, where the library links with what llvm-mingw has, which the compiler's clang is: its
 # mingw-w64 headers and libraries, as the sysroot that the library gives clang's driver, with the
@@ -301,7 +306,7 @@ copy_mingw := (llvm: LLVMLibrary) ->
   )
   await copy_if_stale("#{mingw}/bin/mingw32-common.cfg", "#{llvm.dir()}/mingw/mingw32-common.cfg")
   resource := (await captured("#{mingw}/bin/clang", ['-print-resource-dir'], b'')).text()!.trim()
-  builtins := "libclang_rt.builtins-#{builtins_architecture(llvm)}.a"
+  builtins := "libclang_rt.builtins-#{mingw_architecture(llvm)}.a"
   await copy_if_stale(
     "#{resource}/lib/windows/#{builtins}"
     "#{llvm.dir()}/clang/lib/windows/#{builtins}"
@@ -311,10 +316,6 @@ copy_mingw := (llvm: LLVMLibrary) ->
 
 # Which llvm-mingw the copy is of, outside lib/, which a release holds.
 mingw_id_file := (llvm: LLVMLibrary) -> "build/mingw-#{llvm.target}.txt"
-
-# compiler-rt names i386 as LLVM does, rather than as mingw-w64 does.
-builtins_architecture := (llvm: LLVMLibrary) ->
-  llvm.architecture() == 'i386' then 'i386' else mingw_architecture(llvm)
 
 # The directory of llvm-mingw, whose clang is the first on the PATH.
 mingw_dir := ->
