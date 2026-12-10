@@ -101,7 +101,7 @@ selected := ->
   )
   await write_file("#{app}/main.lerta", PRINT_BOTH)
   first := await lerta(place, 'run', '--werror', 'main.lerta')
-  sums := await read_text("#{app}/package.sum") else ''
+  sums := await read_text("#{app}/package.lock") else ''
   names := [
     for line in sums.lines()
       line.before(':') else line
@@ -111,11 +111,11 @@ selected := ->
   expected_names := ["'#{lib}@1.2.0'", "'#{lib}@1.3.0'", "'#{place.host}/user@1.0.0'"]
   [
     expect_output(first, "1.3.0 1.3.0\n")...
-    reason_unless(names == expected_names, "package.sum records #{names.join(', ')}")...
+    reason_unless(names == expected_names, "package.lock records #{names.join(', ')}")...
     expect_output(again, "1.3.0 1.3.0\n")...
   ]
 
-# A tree whose hash differs from the one that package.sum records is refused, the file named from
+# A tree whose hash differs from the one that package.lock records is refused, the file named from
 # the entry module.
 changed_tree := ->
   place := await new_place('changed-tree')
@@ -123,7 +123,7 @@ changed_tree := ->
   app := place.app()
   name := "#{place.host}/lib@1.2.0"
   await write_file("#{app}/package.llit", manifest("'lib': '#{name}'"))
-  await write_file("#{app}/package.sum", "'#{name}': 'recorded'\n")
+  await write_file("#{app}/package.lock", "'#{name}': 'recorded'\n")
   make_dir "#{app}/src"
   await write_file("#{app}/src/main.lerta", "import version from 'lib'\nprint version()\n")
   ran := await lerta_in(place, "#{app}/src", 'run', 'main.lerta')
@@ -131,7 +131,7 @@ changed_tree := ->
   [
     expect_status(1, ran.status)...
     reason_unless(
-      stderr.starts_with("../package.sum: the tree of '#{name}' is ") and
+      stderr.starts_with("../package.lock: the tree of '#{name}' is ") and
         stderr.ends_with(", not recorded\n")
       "stderr is: #{stderr}"
     )...
@@ -176,7 +176,7 @@ fetched_path := ->
   ]
 
 # Through a package that the program names by a path, and with two majors of one URL held
-# together, each its own package; once no manifest names a version, package.sum is removed.
+# together, each its own package; once no manifest names a version, package.lock is removed.
 through_path := ->
   place := await new_place('through-path')
   version_of := (version: String) -> "export version := (): String -> '#{version}'\n"
@@ -192,15 +192,15 @@ through_path := ->
     "print version() + ' ' + near_version()\n"
   await write_file("#{app}/main.lerta", both)
   first := await lerta(place, 'run', 'main.lerta')
-  recorded := await read_text("#{app}/package.sum") else ''
+  recorded := await read_text("#{app}/package.lock") else ''
   await write_file("#{app}/package.llit", '')
   await write_file("#{app}/main.lerta", "print 'none'\n")
   second := await lerta(place, 'run', 'main.lerta')
   [
     expect_output(first, "1.0.0 2.0.0\n")...
-    reason_unless(recorded.lines().length == 2, "package.sum is: #{recorded}")...
+    reason_unless(recorded.lines().length == 2, "package.lock is: #{recorded}")...
     expect_output(second, "none\n")...
-    reason_unless(not is_file("#{app}/package.sum"), 'package.sum is left')...
+    reason_unless(not is_file("#{app}/package.lock"), 'package.lock is left')...
   ]
 
 # A tree without a manifest is no package.
@@ -216,16 +216,265 @@ no_manifest := ->
     "package.llit: '#{name}' has no package.llit\n"
   )
 
+# The lines of package.lock of the app, without the hashes.
+locked := (place: Place) ->
+  text := await read_text("#{place.app()}/package.lock") else ''
+  [
+    for line in text.lines()
+      line.before(':') else line
+  ]
+
+# A version of a package that the manifest requires, which no module imports from, counts in the
+# selection, and taking the line out takes it back to the version that dependencies ask for.
+required := ->
+  place := await new_place('required')
+  await publish_for_update(place)
+  host := place.host
+  app := place.app()
+  await write_file("#{app}/main.lerta", "import version from 'other'\nprint version()\n")
+  dependencies := manifest("'other': '#{host}/other@1.0.0'")
+  await write_file("#{app}/package.llit", "#{dependencies}requires: ['#{host}/leaf@1.1.0']\n")
+  raised := await lerta(place, 'run', 'main.lerta')
+  await write_file("#{app}/package.llit", dependencies)
+  lowered := await lerta(place, 'run', 'main.lerta')
+  [expect_output(raised, "1.1.0\n")..., expect_output(lowered, "1.0.0\n")...]
+
+# lerta add writes the newest version, by the last part of its URL, and fetches it.
+add_newest := ->
+  place := await new_place('add-newest')
+  await publish_lib_and_user(place)
+  app := place.app()
+  await write_file("#{app}/package.llit", "# The app.\n")
+  ran := await lerta(place, 'add', "#{place.host}/lib")
+  written := await read_text("#{app}/package.llit") else ''
+  expected := "# The app.\ndependencies:\n  'lib': '#{place.host}/lib@1.3.0'\n"
+  [
+    expect_output(ran, "#{place.host}/lib 1.3.0\n")...
+    reason_unless(written == expected, "package.llit is: #{written}")...
+    reason_unless(await locked(place) == ["'#{place.host}/lib@1.3.0'"], 'package.lock')...
+  ]
+
+# Of a package that the program depends on already, lerta add writes the newest version of the
+# major that it takes, with a note of a newer major; given a version, it writes that one.
+add_taken_major := ->
+  place := await new_place('add-taken-major')
+  lib := "#{place.host}/lib"
+  await publish(place, 'lib', '1.0.0', { 'package.llit': '', 'exports.lerta': "export ONE := 1\n" })
+  await publish(place, 'lib', '1.1.0', {})
+  await publish(place, 'lib', '2.0.0', {})
+  user_files :=
+    'package.llit': manifest("'lib': '#{lib}@1.0.0'")
+    'exports.lerta': "export TWO := 2\n"
+  await publish(place, 'user', '1.0.0', user_files)
+  app := place.app()
+  await write_file("#{app}/package.llit", manifest("'user': '#{place.host}/user@1.0.0'"))
+  taken := await lerta(place, 'add', lib)
+  await write_file("#{app}/package.llit", '')
+  given := await lerta(place, 'add', "#{lib}@2.0.0", 'second')
+  written := await read_text("#{app}/package.llit") else ''
+  note := "note: #{lib} 2.0.0 is out; add #{lib}@2.0.0 to take it\n"
+  [
+    expect_output(taken, "#{note}#{lib} 1.0.0 -> 1.1.0\n")...
+    expect_status(0, given.status)...
+    reason_unless(written == manifest("'second': '#{lib}@2.0.0'"), "package.llit is: #{written}")...
+  ]
+
+# lerta add refuses an alias that the manifest names or that is not a name, and a version without
+# its tag.
+add_refused := ->
+  place := await new_place('add-refused')
+  await publish_lib_and_user(place)
+  app := place.app()
+  lib := "#{place.host}/lib"
+  await write_file("#{app}/package.llit", manifest("'lib': '#{lib}@1.2.0'"))
+  [
+    expect_refused(await lerta(place, 'add', lib), "package.llit names 'lib' already\n")...
+    expect_refused(
+      await lerta(place, 'add', "#{lib}@9.0.0", 'other')
+      "#{lib} has no tag v9.0.0\n"
+    )...
+    expect_refused(await lerta(place, 'add', lib, 'Bad-Name'), "'Bad-Name' is not a name\n")...
+    expect_refused(
+      await lerta(place, 'add', lib, 'again')
+      "package.llit names #{lib} already: raise it by lerta update lib\n"
+    )...
+    expect_refused(await lerta(place, 'add', "#{lib}@"), "'#{lib}@' is not <URL>[@<version>]\n")...
+  ]
+
+# `lib` at 1.2.0, 1.3.0 and 2.0.0; `leaf` at 1.0.0 and 1.1.0, whose export tells its version; and
+# `other`, which needs leaf 1.0.0, exports its version, and compiles with a C flag. The app depends
+# on lib 1.2.0 and other, and requires leaf 1.0.0.
+publish_for_update := (place: Place) ->
+  plain := { 'package.llit': '', 'exports.lerta': "export ONE := 1\n" }
+  await publish(place, 'lib', '1.2.0', plain)
+  await publish(place, 'lib', '1.3.0', {})
+  await publish(place, 'lib', '2.0.0', {})
+  leaf_of := (version: String) -> "export version := (): String -> '#{version}'\n"
+  await publish(place, 'leaf', '1.0.0', { 'package.llit': '', 'exports.lerta': leaf_of('1.0.0') })
+  await publish(place, 'leaf', '1.1.0', { 'exports.lerta': leaf_of('1.1.0') })
+  other_files :=
+    'package.llit': "#{manifest("'leaf': '#{place.host}/leaf@1.0.0'")}c_flags: ['-DOTHER']\n"
+    'exports.lerta': "export version from 'leaf'\n"
+  await publish(place, 'other', '1.0.0', other_files)
+  await write_file("#{place.app()}/package.llit", app_manifest(place.host, '1.2.0', '1.0.0'))
+
+app_manifest := (host: String, lib: String, leaf: String) ->
+  dependencies := manifest("'lib': '#{host}/lib@#{lib}'", "'other': '#{host}/other@1.0.0'")
+  "#{dependencies}requires: ['#{host}/leaf@#{leaf}']\n"
+
+# lerta update raises the dependencies and the requires of the manifest within their majors, and
+# tells what changed and which packages link C flags.
+update_all := ->
+  place := await new_place('update-all')
+  await publish_for_update(place)
+  host := place.host
+  ran := await lerta(place, 'update')
+  again := await lerta(place, 'update')
+  written := await read_text("#{place.app()}/package.llit") else ''
+  lines :=
+    "#{host}/leaf 1.0.0 -> 1.1.0"
+    "#{host}/lib 1.2.0 -> 1.3.0"
+    "note: these packages link C files or flags: #{host}/other@1.0.0"
+  [
+    expect_output(ran, "#{lines.join("\n")}\n")...
+    reason_unless(written == app_manifest(host, '1.3.0', '1.1.0'), "package.llit is: #{written}")...
+    expect_output(again, "nothing to update\n")...
+  ]
+
+# lerta update of an alias, or of the URL of a package required, raises it alone.
+update_named := ->
+  place := await new_place('update-named')
+  await publish_for_update(place)
+  host := place.host
+  note := "note: these packages link C files or flags: #{host}/other@1.0.0\n"
+  by_alias := await lerta(place, 'update', 'lib')
+  aliased := await read_text("#{place.app()}/package.llit") else ''
+  by_url := await lerta(place, 'update', "#{host}/leaf")
+  [
+    expect_output(by_alias, "#{host}/lib 1.2.0 -> 1.3.0\n#{note}")...
+    reason_unless(aliased == app_manifest(host, '1.3.0', '1.0.0'), "package.llit is: #{aliased}")...
+    expect_output(by_url, "#{host}/leaf 1.0.0 -> 1.1.0\n#{note}")...
+    expect_refused(
+      await lerta(place, 'update', 'nope')
+      "package.llit names no package by version as 'nope'\n"
+    )...
+  ]
+
+# lerta add leaves the manifest as it was where the package added is no package, refuses a block in
+# brackets, and adds past a comment of the block.
+add_kept := ->
+  place := await new_place('add-kept')
+  await publish(place, 'bare', '1.0.0', { 'exports.lerta': "export ONE := 1\n" })
+  await publish_lib_and_user(place)
+  app := place.app()
+  host := place.host
+  commented := "dependencies:  # what it takes\n  'user': '#{host}/user@1.0.0'\n# a note\n"
+  await write_file("#{app}/package.llit", commented)
+  bare := await lerta(place, 'add', "#{host}/bare")
+  kept := await read_text("#{app}/package.llit") else ''
+  added := await lerta(place, 'add', "#{host}/lib")
+  written := await read_text("#{app}/package.llit") else ''
+  expected := "dependencies:  # what it takes\n  'user': '#{host}/user@1.0.0'\n" +
+    "  'lib': '#{host}/lib@1.3.0'\n# a note\n"
+  await write_file("#{app}/package.llit", "dependencies: { 'user': '#{host}/user@1.0.0' }\n")
+  brackets := await lerta(place, 'add', "#{host}/lib")
+  [
+    expect_refused(bare, "package.llit: '#{host}/bare@1.0.0' has no package.llit\n")...
+    reason_unless(kept == commented, "package.llit is: #{kept}")...
+    expect_status(0, added.status)...
+    reason_unless(written == expected, "package.llit is: #{written}")...
+    expect_refused(brackets, "package.llit writes dependencies in brackets: add 'lib' by hand\n")...
+  ]
+
+# lerta update raises an entry in double quotes, and package.lock keeps no version that nothing asks
+# for after it.
+update_quoted := ->
+  place := await new_place('update-quoted')
+  await publish_lib_and_user(place)
+  app := place.app()
+  lib := "#{place.host}/lib"
+  await write_file("#{app}/package.llit", "dependencies:\n  \"lib\": \"#{lib}@1.2.0\"\n")
+  ran := await lerta(place, 'update')
+  written := await read_text("#{app}/package.llit") else ''
+  [
+    expect_output(ran, "#{lib} 1.2.0 -> 1.3.0\n")...
+    reason_unless(
+      written == "dependencies:\n  \"lib\": \"#{lib}@1.3.0\"\n"
+      "package.llit is: #{written}"
+    )...
+    reason_unless(await locked(place) == ["'#{lib}@1.3.0'"], 'package.lock keeps 1.2.0')...
+  ]
+
+# lerta add writes in the manifest's own dependencies, not in those of an entry of `targets`, and
+# lerta update raises an alias written under two of them.
+targets_kept := ->
+  place := await new_place('targets-kept')
+  await publish_lib_and_user(place)
+  app := place.app()
+  lib := "#{place.host}/lib"
+  under := (version: String) -> "    dependencies:\n      'lib': '#{lib}@#{version}'\n"
+  targeted := (version: String) ->
+    "targets:\n  'linux':\n#{under(version)}  'windows':\n#{under(version)}"
+  await write_file("#{app}/package.llit", targeted('1.2.0'))
+  updated := await lerta(place, 'update')
+  raised := await read_text("#{app}/package.llit") else ''
+  added := await lerta(place, 'add', "#{place.host}/user")
+  written := await read_text("#{app}/package.llit") else ''
+  expected := "#{targeted('1.3.0')}dependencies:\n  'user': '#{place.host}/user@1.0.0'\n"
+  [
+    expect_output(updated, "#{lib} 1.2.0 -> 1.3.0\n")...
+    reason_unless(raised == targeted('1.3.0'), "package.llit is: #{raised}")...
+    expect_status(0, added.status)...
+    reason_unless(written == expected, "package.llit is: #{written}")...
+  ]
+
+# lerta update of the URL of a package required raises the item of `requires` alone, though a
+# dependency names the same version, and with no name raises both.
+update_required_alone := ->
+  place := await new_place('update-required-alone')
+  await publish_lib_and_user(place)
+  app := place.app()
+  lib := "#{place.host}/lib"
+  written := (version: String, required: String) ->
+    "#{manifest("'lib': '#{lib}@#{version}'")}requires: ['#{lib}@#{required}']\n"
+  await write_file("#{app}/package.llit", written('1.2.0', '1.2.0'))
+  named := await lerta(place, 'update', lib)
+  required_only := await read_text("#{app}/package.llit") else ''
+  await write_file("#{app}/package.llit", written('1.2.0', '1.2.0'))
+  all := await lerta(place, 'update')
+  both := await read_text("#{app}/package.llit") else ''
+  [
+    expect_status(0, named.status)...
+    reason_unless(
+      required_only == written('1.2.0', '1.3.0')
+      "package.llit is: #{required_only}"
+    )...
+    expect_status(0, all.status)...
+    reason_unless(both == written('1.3.0', '1.3.0'), "package.llit is: #{both}")...
+  ]
+
 export checks: Check[] =
   { name: 'lerta run fetches and selects the versions of packages', run: -> await selected() }
-  { name: 'lerta run refuses a tree that package.sum records otherwise', run: ->
+  { name: 'lerta run refuses a tree that package.lock records otherwise', run: ->
     await changed_tree()
   }
   { name: 'lerta run refuses a version without its tag', run: -> await missing_tag() }
   { name: 'lerta run refuses a path in the manifest of a fetched package', run: ->
     await fetched_path()
   }
-  { name: 'lerta run selects through a path, holds two majors, and removes package.sum', run: ->
+  { name: 'lerta run selects through a path, holds two majors, and removes package.lock', run: ->
     await through_path()
   }
   { name: 'lerta run refuses a fetched tree without a manifest', run: -> await no_manifest() }
+  { name: 'lerta run counts the versions that the manifest requires', run: -> await required() }
+  { name: 'lerta add writes the newest version and fetches it', run: -> await add_newest() }
+  { name: 'lerta add keeps to the major that the program takes', run: -> await add_taken_major() }
+  { name: 'lerta add refuses a named alias and a missing tag', run: -> await add_refused() }
+  { name: 'lerta update raises the dependencies and the requires', run: -> await update_all() }
+  { name: 'lerta update of an alias or a URL raises it alone', run: -> await update_named() }
+  { name: 'lerta add keeps the manifest of a failed add, and adds past comments', run: ->
+    await add_kept()
+  }
+  { name: 'lerta update raises an entry in double quotes', run: -> await update_quoted() }
+  { name: 'lerta add and update keep the dependencies of targets', run: -> await targets_kept() }
+  { name: 'lerta update raises an item of requires alone', run: -> await update_required_alone() }

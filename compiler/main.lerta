@@ -16,6 +16,7 @@ import is_linked_file from './linked_cache'
 import lsp_command from './lsp/server'
 import parse from './parser/statement'
 import base_name from 'std:path'
+import add_command, update_command from './package_command'
 import cached_include_dir, clean_cache from './runtime_cache'
 import given_sources, read_entry_source, SOURCE_EXTENSION, STDIN_NAME from './source'
 import VERSION from './version'
@@ -28,6 +29,8 @@ enum Command
   lsp
   cflags
   clean
+  add
+  update
   license
   version
   dump_tokens
@@ -45,6 +48,8 @@ COMMAND_SPEC :=
   lsp: { help: 'serve the language server protocol on standard input and output' }
   cflags: { help: 'print the flags that C code of externs is compiled with' }
   clean: { help: 'remove the cache' }
+  add: { help: 'add a package by its URL to the manifest' }
+  update: { help: "raise the versions of the manifest's packages within their majors" }
   license: { help: 'print the license notices that go with the programs built' }
   version: { option: true, help: 'print the version of the compiler' }
   dump_tokens: { help: 'print the tokens of the source' }
@@ -160,6 +165,17 @@ struct Fmt
 FMT_SPEC :=
   fix: { help: 'rewrite the files in the style' }
   paths: { positional: true, value: 'path' }
+
+struct Add
+  package: String
+  alias: String?
+
+ADD_SPEC := { package: { positional: true, value: 'URL[@version]' }, alias: { positional: true } }
+
+struct Update
+  names: String[] = []
+
+UPDATE_SPEC := { names: { positional: true, value: 'alias or URL' } }
 
 struct Dump
   source: String
@@ -326,6 +342,10 @@ try
     when clean
       no_arguments()
       await clean_command()
+    when add
+      { package, alias } := parse_args<Add>(args, ADD_SPEC, name)
+      await add_command(package, alias)
+    when update then await update_command(parse_args<Update>(args, UPDATE_SPEC, name).names)
     when license
       no_arguments()
       await license_command()

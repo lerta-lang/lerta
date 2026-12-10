@@ -14,7 +14,6 @@ More of [packages](../reference/modules.md#packages), which name each other by p
 
 ### Versions
 
-- `lerta add <URL>[@<version>]` writes a dependency, of the greatest tag without a version, and `lerta update [<alias>]` raises one to the greatest tag of its major; only they read a repository's tags, as a version is raised only by a manifest.
 - Messages name a package by its URL and major, `github.com/foo/router@2`, rather than the path of its tree in the cache.
 - Of a version not taken, only the manifest could be fetched, where the host allows it; a build now fetches the whole tree.
 
@@ -26,7 +25,6 @@ The [manifest](../reference/modules.md#packages) gives a package's C files and f
   - Why: a library of the system needs its headers, as of a `-dev` package, on the machine that builds, and is not there for another target.
   - Prebuilt objects and archives go in a package of their own for each target, which the package depends on under `targets`, so that a build fetches only those of its target, and the package's own tree stays sources that can be read. They suit a library whose sources are not published, or need tools to build.
 - A package's C files are compiled when a program is built, not when the package is added, as only a build knows the target and `-O`, and kept in the [cache](../reference/compiler.md#cache) as any linked file is.
-- `lerta add` and `lerta update` list the packages they bring that link C files, their dependencies' too, as the compiler does not check what those do.
 - Two majors of a package that define a C function of the same name fail to link, so a new major renames them.
 
 ### Diagnostics
@@ -34,8 +32,6 @@ The [manifest](../reference/modules.md#packages) gives a package's C files and f
 - Warnings are reported, and `--werror` applies, only in the packages that are named by paths, as now, not in fetched ones, which their user cannot change.
 
 ### Order
-
-1. `lerta add` and `lerta update`.
 
 Later:
 

@@ -7,12 +7,13 @@ import is_target_name from './clang'
 import is_linked_file from './linked_cache'
 import decode_llit, LlitError from './llit'
 import CompileError from './errors'
-import fetched_tree, read_sums, SUMS_NAME, versioned_name, write_sums from './fetch'
+import fetched_root, fetched_tree, LOCK_NAME, read_lock, versioned_name, write_lock from './fetch'
 import base_name, dir_name, is_absolute, join, normalize, relative from 'std:path'
 import SYSTEMS, target_name, target_system from './platform_description'
 import packages_cache from './runtime_cache'
 import has_source, is_file_module, module_location, read_source from './source'
-import is_newer, package_key, parse_versioned, Version, VersionedPackage from './versions'
+import select, Selection from './selection'
+import is_newer, package_key, parse_versioned, VersionedPackage from './versions'
 
 export MANIFEST_NAME := 'package.llit'
 
@@ -21,7 +22,7 @@ export is_manifest := (path: String) -> base_name(path) == MANIFEST_NAME
 # What an alias stands for in a module's name, in the root of its package.
 EXPORTS := 'exports'
 
-struct Manifest
+export struct Manifest
   # The packages by their aliases: each a path from the root, which starts with `./` or `../`, or a
   # URL and the least version that the package needs (see compiler/versions.lerta).
   dependencies := Map<String, String>()
@@ -33,6 +34,11 @@ struct Manifest
   # The flags with which clang compiles the package's own C and Objective-C files; an `-I<path>`'s
   # path is from the root.
   c_flags: String[] = []
+
+  # Packages by URL and the least version that the package needs, which no module imports from but
+  # whose versions the selection counts, so that a package that the package's dependencies depend on
+  # is raised.
+  requires: String[] = []
 
   # More of the fields above, but `targets`, by the system or the target name that they are for.
   targets := Map<String, Manifest>()
@@ -62,10 +68,10 @@ export class Packages
     # nil.
     target: String?
 
-    # Whether the trees reached are checked against package.sum, which is written anew: not by the
+    # Whether the trees reached are checked against package.lock, which is written anew: not by the
     # language server, which reads the packages of whatever files a workspace holds, so that opening
     # one changes no file.
-    keeps_sums := true
+    keeps_lock := true
   private
     # The root of the package of each directory looked up, by its real path; empty for one in no
     # package.
@@ -77,9 +83,8 @@ export class Packages
     # The root of the first package reached, which versions are selected from (see package_of).
     var entry_root: String?
 
-    # The version of each package by URL and major that the manifests reached from the entry
-    # module's package ask for most of, once selected (see selected_version).
-    var selection: Map<String, Version>?
+    # The versions selected from the entry module's package, once selected (see selected_version).
+    var selection: Selection?
 
     # The target's short name (see target_name), found once a manifest names one, as the host's runs
     # clang, which a command that builds nothing need not.
@@ -96,7 +101,7 @@ export struct ModuleFile
 
 # The package of the directory, or nil if it is in none. The first package so reached, of the entry
 # module or of the first file whose package the language server reads, is the one whose manifest the
-# versions are selected from, and whose package.sum is checked, at once, as it is even when no
+# versions are selected from, and whose package.lock is checked, at once, as it is even when no
 # manifest names a version.
 export package_of := (packages: Packages, dir: String) ->
   root := root_of(packages, canonical(dir)) else return nil
@@ -105,13 +110,16 @@ export package_of := (packages: Packages, dir: String) ->
     await selection_of(packages)
   await package_at(packages, root)
 
+# The root of the package of the directory, or nil if it is in none.
+export directory_root := (packages: Packages, dir: String) -> root_of(packages, canonical(dir))
+
 # The root of the package that the file is in, or nil if it is in none.
 export package_root := (packages: Packages, file: String) ->
   root_of(packages, dir_name(canonical(file)))
 
 # The real path of a directory or a file, written as std:path writes a path, so that a root reads
 # alike however it is reached: on Windows the system writes `\` where dir_name writes `/`.
-canonical := (path: String) -> normalize(real_path(path))
+export canonical := (path: String) -> normalize(real_path(path))
 
 # The nearest directory, from the one of the real path up, that holds a manifest.
 root_of := (packages: Packages, dir: String): String? ->
@@ -172,7 +180,7 @@ manifest_path := (packages: Packages, root: String, name: String = MANIFEST_NAME
   module_location(entry_path, relative(dir_name(entry_path), join(root, name), cwd))
 
 # The manifest of the root, read once, with what is wrong with it for every target an error.
-read_manifest := (packages: Packages, root: String) ->
+export read_manifest := (packages: Packages, root: String) ->
   return manifest if manifest := packages.manifests[root]
   path := manifest_path(packages, root)
   manifest :=
@@ -193,6 +201,8 @@ read_manifest := (packages: Packages, root: String) ->
     for (alias, named) in part.dependencies
       check not is_alias(alias) then "'#{alias}' is not a name"
       check is_fetched(root) and is_file_module(named) then fetched_path(named)
+    for named in part.requires
+      check not parse_versioned(named) then "'#{named}' in requires is not <URL>@<version>"
   packages.manifests[root] = manifest
   manifest
 
@@ -258,7 +268,7 @@ dependency_fault := (root: String, named: String) ->
 export starts_with_alias := (module: String) -> is_alias(module.split('/')[0])
 
 # An alias is written as a name is: in lower case, with digits and `_`, a digit not first.
-is_alias := (text: String) ->
+export is_alias := (text: String) ->
   is_letter := (c: Char) -> c in 'a'..='z' or c == '_'
   chars := [c for c in text]
   first := chars.first() else return false
@@ -300,77 +310,41 @@ dependency_root := (packages: Packages, root: String, named: String) ->
     throw CompileError("#{path}: '#{versioned_name(chosen)}' has no #{MANIFEST_NAME}")
   canonical(dir)
 
-# The directory of the cache that the tree of the version is kept in.
-fetched_root := (package: VersionedPackage) -> join(packages_cache(), versioned_name(package))
-
 # Whether the package of the root is one fetched into the cache.
 export is_fetched := (root: String) ->
   cache := packages_cache()
   is_dir(cache) and root.starts_with("#{canonical(cache)}/")
 
-# Of the versions of the package's URL and major, the greatest that the manifests reached from the
-# entry module's package ask for, or the version itself if greater (see docs/reference/modules.md).
+# Of the versions of the package's URL and major, the selected one, or the version itself if
+# greater.
 selected_version := (packages: Packages, wanted: VersionedPackage) ->
   selection := await selection_of(packages)
-  chosen := selection[package_key(wanted)] else return wanted.version
+  chosen := selection.chosen[package_key(wanted)] else return wanted.version
   is_newer(chosen, wanted.version) then chosen else wanted.version
 
-# The greatest version of each package that a manifest asks for, of those reached from the entry
-# module's package through the dependencies for every target, those of versions not selected too, so
-# that neither the order they are read in nor the target matters.
-selection_of := (packages: Packages) ->
+# The versions selected from the first package reached, its package.lock checked against the trees
+# reached and written anew with them.
+export selection_of := (packages: Packages) ->
   return known if known := packages.selection
-  chosen: Map<String, Version>
-  trees: Map<String, String>
 
   # Kept before it is filled, so that a selection that fails, as offline, is not run again by the
   # language server for each file that it resolves.
-  packages.selection = chosen
-  if root := packages.entry_root
-    await select_from(packages, root, { chosen, trees, reached: Set() })
-    if packages.keeps_sums and not is_fetched(root)
-      await check_sums(packages, root, trees)
-  chosen
+  empty := Selection(chosen: Map(), trees: Map(), roots: Set())
+  packages.selection = empty
+  root := packages.entry_root else return empty
+  selection := await select((each) -> await read_manifest(packages, each), root)
+  packages.selection = selection
+  if packages.keeps_lock and not is_fetched(root)
+    await check_lock(packages, root, selection.trees)
+  selection
 
-# The versions reached in selecting: the greatest of each package, and the hash of each tree.
-struct Selecting
-  chosen: Map<String, Version>
-  trees: Map<String, String>
-  reached: Set<String>
-
-# Checks the hash of each tree fetched against the file of sums of the root, and writes the file
-# anew with those trees alone, those it did not record added.
-check_sums := (packages: Packages, root: String, trees: Map<String, String>) ->
-  recorded := await read_sums(root)
+# Checks the hash of each tree reached against package.lock of the root, and writes the file anew
+# with those trees alone, those it did not record added.
+check_lock := (packages: Packages, root: String, trees: Map<String, String>) ->
+  locked := await read_lock(root)
   for (name, hash) in trees
-    written := recorded[name] else continue
+    written := locked[name] else continue
     if written != hash
-      path := manifest_path(packages, root, SUMS_NAME)
+      path := manifest_path(packages, root, LOCK_NAME)
       throw CompileError("#{path}: the tree of '#{name}' is #{hash}, not #{written}")
-  await write_sums(root, trees)
-
-select_from := (packages: Packages, root: String, selecting: Selecting): Promise ->
-  return if root in selecting.reached
-  selecting.reached.add root
-  manifest := await read_manifest(packages, root)
-  parts := [manifest] + [part for (_, part) in manifest.targets]
-  for part in parts
-    for (_, named) in part.dependencies
-      dir := await reached_root(root, named, selecting) else continue
-      await select_from(packages, canonical(dir), selecting)
-
-# The root that a dependency leads to, and of a URL, the version asked for counted and its tree
-# fetched; nil for one that is not a package, which reading the package's manifest reports.
-reached_root := (root: String, named: String, selecting: Selecting) ->
-  dir :=
-    if versioned := parse_versioned(named)
-      { chosen, trees } := selecting
-      key := package_key(versioned)
-      known := chosen[key] else versioned.version
-      chosen[key] = is_newer(versioned.version, known) then versioned.version else known
-      fetched := fetched_root(versioned)
-      trees[versioned_name(versioned)] = await fetched_tree(versioned, fetched)
-      fetched
-    else
-      join(root, named)
-  has_source(join(dir, MANIFEST_NAME)) then dir
+  await write_lock(root, trees)

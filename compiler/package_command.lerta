@@ -1,0 +1,219 @@
+# `lerta add` and `lerta update` (see docs/reference/compiler.md#add): what they write in the
+# manifest of the package of the current directory, which a selection then fetches and records in
+# its package.lock, and what they tell of the versions that change, and of the packages that link C
+# files or flags.
+import CompileError from './errors'
+import LOCK_NAME, remote_versions, text_of from './fetch'
+import with_dependency, with_required, with_version from './manifest_edit'
+import
+  canonical, directory_root, is_alias, is_fetched, Manifest, MANIFEST_NAME, package_of, Packages,
+  read_manifest, selection_of
+from './package'
+import is_file, read_text, real_path, remove_file, write_file from 'std:io'
+import base_name, join, relative from 'std:path'
+import packages_cache from './runtime_cache'
+import Selection from './selection'
+import
+  format_version, is_newer, is_package_url, parse_version, parse_versioned, Version,
+  VersionedPackage
+from './versions'
+
+# The package of the current directory: its root, and the versions selected from it, its tree
+# fetched as a build fetches it.
+struct Project
+  packages: Packages
+  root: String
+  selection: Selection
+
+project_here := (): Promise<Project> ->
+  cwd := real_path('.')
+  packages := Packages(cwd, entry_path: MANIFEST_NAME, target: nil)
+  package :=
+    await package_of(packages, cwd) else throw CompileError("no #{MANIFEST_NAME} here or above")
+  { packages, root: package.root, selection: await selection_of(packages) }
+
+# Adds the dependency, `<URL>[@<version>]`, by the alias, or by the last part of its URL.
+export add_command := (written: String, alias: String?) ->
+  (url, version_text) := written.split_once('@') else (written, '')
+  if not is_package_url(url) or (version_text.is_empty() and written.ends_with('@'))
+    throw CompileError("'#{written}' is not <URL>[@<version>]")
+  if given := alias
+    throw CompileError("'#{given}' is not a name") unless is_alias(given)
+
+  # Checked before the network is used, which the selection and the tags may need.
+  name := alias else alias_of(url)
+  cwd := real_path('.')
+  local := Packages(cwd, entry_path: MANIFEST_NAME, target: nil)
+  root := directory_root(local, cwd) else throw CompileError("no #{MANIFEST_NAME} here or above")
+  manifest := await read_manifest(local, root)
+  if parts_of(manifest).any((part) -> name in part.dependencies)
+    throw CompileError("#{MANIFEST_NAME} names '#{name}' already")
+
+  # A package that the manifest names already is raised by update; another major of it, given,
+  # is a package of its own.
+  named := entries_of(manifest).filter((entry) -> entry.package.url == url).to_array()
+  if version_text.is_empty() and not named.is_empty()
+    throw CompileError(
+      "#{MANIFEST_NAME} names #{url} already: raise it by lerta update #{named[0].name}"
+    )
+  before := await project_here()
+  versions := await remote_versions(url)
+  version :=
+    if version_text.is_empty()
+      newest_taken(url, versions, before.selection)
+    else
+      given :=
+        parse_version(version_text) else throw CompileError("'#{written}' is not <URL>[@<version>]")
+      unless versions.any((each) -> each == given)
+        throw CompileError("#{url} has no tag v#{version_text}")
+      given
+  if same := named.find((entry) -> entry.package.version.major == version.major)
+    throw CompileError(
+      "#{MANIFEST_NAME} names #{url} already: raise it by lerta update #{same.name}"
+    )
+  path := join(before.root, MANIFEST_NAME)
+  text := (await read_text(path))!
+  added := with_dependency(text, name, "#{url}@#{format_version(version)}") else throw CompileError(
+    "#{MANIFEST_NAME} writes dependencies in brackets: add '#{name}' by hand"
+  )
+  after := await restoring(before, -> await write_file(path, added))
+  await report(before, after)
+
+# Of the repository's versions, the greatest of the greatest major that the selection takes of the
+# URL, which another package already depends on, so that the program holds one major of it, with a
+# note of a greater major; or else the greatest.
+newest_taken := (url: String, versions: Version[], selection: Selection) ->
+  newest := greatest(versions) else throw CompileError("#{url} has no tag v<major>.<minor>.<patch>")
+  taken: Version[]
+  for (key, version) in selection.chosen
+    taken.push version if key.before('@')! == url
+  major := greatest(taken)?.major else return newest
+  version := greatest(versions.filter((each) -> each.major == major).to_array()) else return newest
+  if newest.major > major
+    newest_name := "#{url}@#{format_version(newest)}"
+    print "note: #{url} #{format_version(newest)} is out; add #{newest_name} to take it"
+  version
+
+greatest := (versions: Version[]): Version? ->
+  var found = versions.first() else return nil
+  for version in versions
+    found = version if is_newer(version, found)
+  found
+
+# The alias of the URL's last part, in lower case, with `_` for `-` and `.`.
+alias_of := (url: String) ->
+  name := base_name(url).to_lower().replace('-', '_').replace('.', '_')
+  unless is_alias(name)
+    throw CompileError("'#{name}' is not a name: give the alias, as lerta add #{url} <alias>")
+  name
+
+parts_of := (manifest: Manifest) -> [manifest] + [part for (_, part) in manifest.targets]
+
+# Raises the versions of the dependencies and the requires of the manifest, or of those named, by
+# their aliases or URLs, to the greatest of their majors.
+export update_command := (names: String[]) ->
+  before := await project_here()
+  manifest := await read_manifest(before.packages, before.root)
+  entries := entries_of(manifest)
+  for name in names
+    unless entries.any((entry) -> entry.name == name)
+      throw CompileError("#{MANIFEST_NAME} names no package by version as '#{name}'")
+  path := join(before.root, MANIFEST_NAME)
+  original := (await read_text(path))!
+  var text = original
+  for entry in entries
+    continue if not names.is_empty() and entry.name not in names
+    { package } := entry
+    newest := await newest_of(package.url, package.version.major)
+    continue unless is_newer(newest, package.version)
+    old := "#{package.url}@#{format_version(package.version)}"
+    raised := "#{package.url}@#{format_version(newest)}"
+    edited :=
+      if alias := entry.alias
+        with_version(text, alias, old, raised)
+      else
+        with_required(text, old, raised)
+    text = edited else throw CompileError(
+      "#{MANIFEST_NAME} writes '#{entry.name}' otherwise: update it by hand"
+    )
+  if text == original
+    print 'nothing to update'
+    return
+  await report(before, await restoring(before, -> await write_file(path, text)))
+
+# A package that the manifest names by version: by an alias of its dependencies, or among its
+# requires, by its URL.
+struct Entry
+  name: String
+  alias: String?
+  package: VersionedPackage
+
+# The entries of the manifest and its targets, one of an alias or a URL of the same version written
+# under entries of `targets` that do not overlap.
+entries_of := (manifest: Manifest) ->
+  entries: Entry[]
+  add := (entry: Entry) -> entries.push entry unless entries.any((each) -> each == entry)
+  for part in parts_of(manifest)
+    for (alias, named) in part.dependencies
+      if versioned := parse_versioned(named)
+        add { name: alias, alias, package: versioned }
+    for named in part.requires
+      versioned := parse_versioned(named)!
+      add { name: versioned.url, alias: nil, package: versioned }
+  entries
+
+# Writes the manifest and package.lock as `write` does, and selects from them as a build does; or,
+# where that fails, as a dependency added that is no package, puts both back as they were.
+restoring := (before: Project, write: () -> Promise) ->
+  manifest_path := join(before.root, MANIFEST_NAME)
+  lock_path := join(before.root, LOCK_NAME)
+  manifest := (await read_text(manifest_path))!
+  lock := is_file(lock_path) then await text_of(lock_path)
+  try
+    await write()
+    await project_here()
+  catch error
+    await write_file(manifest_path, manifest)
+    if written := lock
+      await write_file(lock_path, written)
+    else if is_file(lock_path)
+      remove_file lock_path
+    throw error
+
+newest_of := (url: String, major: Int) ->
+  versions := (await remote_versions(url)).filter((each) -> each.major == major).to_array()
+  greatest(versions) else throw CompileError("#{url} has no tag v#{major}.<minor>.<patch>")
+
+# Prints the versions that changed from one selection to the other, and the packages reached that
+# link C files or flags, which the compiler does not check.
+report := (before: Project, after: Project) ->
+  was := before.selection.chosen
+  now := after.selection.chosen
+  for key in [now.keys()...].sorted()
+    url := key.before('@')!
+    version := now[key]!
+    if earlier := was[key]
+      print "#{url} #{format_version(earlier)} -> #{format_version(version)}" if earlier != version
+    else
+      print "#{url} #{format_version(version)}"
+  for key in [was.keys()...].sorted()
+    print "#{key.before('@')!} #{format_version(was[key]!)} removed" unless key in now
+  linking: String[]
+  for root in [after.selection.roots...].sorted()
+    if await links_c(after, root)
+      linking.push name_of(after, root)
+  unless linking.is_empty()
+    print "note: these packages link C files or flags: #{linking.join(', ')}"
+
+links_c := (project: Project, root: String) ->
+  manifest := await read_manifest(project.packages, root)
+  parts_of(manifest).any((part) ->
+    not part.linked_files.is_empty() or
+      not part.linker_flags.is_empty() or
+      not part.c_flags.is_empty()
+  )
+
+name_of := (project: Project, root: String) ->
+  if is_fetched(root)
+    return relative(canonical(packages_cache()), root)
+  relative(project.root, root)

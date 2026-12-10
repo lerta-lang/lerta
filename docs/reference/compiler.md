@@ -63,6 +63,8 @@ lerta --version
 | [`lsp`](#lsp) | Runs a language server. |
 | [`cflags`](#cflags) | Prints the flag that finds the runtime's header. |
 | [`clean`](#clean) | Empties the [cache](#cache). |
+| [`add`](#add) | Adds a package to the manifest. |
+| [`update`](#update) | Raises the versions of the packages within their majors. |
 | [`license`](#license) | Prints the license notices that go with an executable. |
 | [`dump-tokens`, `dump-ast`, `dump-checked`, `dump-core`, `dump-llvm`](#dumps) | Print what the compiler makes of a source. |
 | [`verify`](#verify) | Check the Core of each function of a source against the facts that the compiler relies on. |
@@ -410,6 +412,40 @@ lerta clean
 - The next build compiles the runtime again. A build that runs meanwhile may fail, as what it links goes.
 - It takes no arguments.
 - A failure to find the directory, as without `HOME`, is reported as by a build.
+
+### add
+
+```
+lerta add <URL>[@<version>] [<alias>]
+```
+
+- Adds a dependency on the package of the URL to the [manifest](modules.md#packages) of the package of the current directory, by the alias, or by the last part of the URL in lower case, with `_` for `-` and `.`, and fetches it as a build does, writing [`package.lock`](modules.md#versions).
+- Without a version, it writes the newest tag of the repository; of a package that the program takes already, through another, the newest of the greatest major that it takes, so that the program holds one major of it, with a note of a newer major.
+- It writes the dependency as the last line of the manifest's `dependencies:`, or in a new block of it at the end, and leaves the rest as written. A block written in brackets is refused, as no line can be added to it.
+- It prints the versions that change, as `github.com/foo/router 2.1.0 -> 2.3.0`, those added, `github.com/foo/router 2.1.0`, and those no longer taken, `github.com/foo/router 2.1.0 removed`, and a note that names the packages reached that link C files or flags, which the compiler does not check.
+
+| Error | Cause |
+|---|---|
+| `no package.llit here or above` | The current directory is in no package. |
+| `'<text>' is not <URL>[@<version>]` | The argument. |
+| `github.com/foo/router has no tag v9.0.0` | The version given has no tag. |
+| `package.llit names 'router' already` | The alias is taken. |
+| `package.llit names github.com/foo/router already: raise it by lerta update router` | The manifest names the package already, without a version given, or of the major given. |
+| `github.com/foo/router has no tag v<major>.<minor>.<patch>` | The repository has no tag of a version, or none of the major taken. |
+| `'Bad-Name' is not a name` | The alias given. |
+| `'http.server' is not a name: give the alias, as lerta add <URL> <alias>` | The URL's last part makes no alias. |
+
+### update
+
+```
+lerta update [<alias or URL>...]
+```
+
+- Raises each dependency by version of the manifest of the package of the current directory, and each package that it [requires](modules.md#packages), or those named, by their aliases or, of those required, their URLs, to the newest tag of its major, and selects and fetches as a build does. The packages that they depend on are left at the versions that their manifests ask for: one is raised by requiring it.
+- It prints what changes as `add` does, or `nothing to update`.
+- `package.llit names no package by version as '<name>'` is an error, and so is `package.llit writes '<name>' otherwise: update it by hand` for an entry not written as below.
+- An entry is found as `'<alias>': '<URL>@<version>'`, and an item of `requires` as `'<URL>@<version>'`, in single or double quotes; one written otherwise is refused, to be raised by hand.
+- What `add` and `update` wrote is put back where the selection then fails, as for a tree that is no package.
 
 ### license
 

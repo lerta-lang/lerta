@@ -1,0 +1,65 @@
+# Edits of a manifest's text by `lerta add` and `lerta update`, which keep the rest of it as
+# written: its comments, its order and its layout.
+
+# The text with the dependency added as the last line of the top-level `dependencies:` block, or in
+# a new block at the end; nil where the block is written in brackets, where no line can be added.
+export with_dependency := (text: String, alias: String, value: String) ->
+  entry := "'#{alias}': '#{value}'"
+  lines := text.split("\n")
+  start := lines.find_index((line) ->
+    is_top_level(line) and code_of(line) == 'dependencies:'
+  ) else return new_block(text, lines, entry)
+  var last = start
+  var indent = '  '
+  for i in (start + 1)..lines.length
+    line := lines[i]
+    code := code_of(line)
+
+    # A blank line or a comment, at any column, is no end of the block.
+    continue if code.is_empty()
+    break if is_top_level(line)
+    indent = line.before(line.trim_start())! if last == start
+    last = i
+  lines.insert last + 1, "#{indent}#{entry}"
+  lines.join("\n")
+
+# Whether the line starts a field of the manifest itself, not one of an entry of `targets`.
+is_top_level := (line: String) -> not line.starts_with(' ') and not line.starts_with("\t")
+
+# The line without its comment and the spaces around what is left.
+code_of := (line: String) -> (line.before('#') else line).trim()
+
+new_block := (text: String, lines: String[], entry: String) ->
+  if lines.any((line) -> is_top_level(line) and code_of(line).starts_with('dependencies:'))
+    return nil
+  before := text.is_empty() or text.ends_with("\n") then text else "#{text}\n"
+  "#{before}dependencies:\n  #{entry}\n"
+
+# The text with each entry of the alias written `'<alias>': '<old>'`, or in double quotes, under
+# `dependencies` or under an entry of `targets`, naming `new` instead; nil if none is written so.
+export with_version := (text: String, alias: String, old: String, new: String) ->
+  var changed = text
+  for quote in ["'", '"']
+    key := "#{quote}#{alias}#{quote}: "
+    changed = changed.replace("#{key}#{quote}#{old}#{quote}", "#{key}#{quote}#{new}#{quote}")
+  changed == text then nil else changed
+
+# The text with each item of `requires` written `'<old>'`, or in double quotes, naming `new`
+# instead, on the lines of the field alone, those of an entry of `targets` too, so that a dependency
+# of the same version is left as it is; nil if none is written so.
+export with_required := (text: String, old: String, new: String) ->
+  lines := text.split("\n")
+  var field_indent: Int?
+  for i in 0..lines.length
+    line := lines[i]
+    indent := line.byte_count() - line.trim_start().byte_count()
+    code := code_of(line)
+    if code.starts_with('requires:')
+      field_indent = indent
+    else if not code.is_empty() and indent <= field_indent else -1
+      field_indent = nil
+    continue if field_indent == nil
+    for quote in ["'", '"']
+      lines[i] = lines[i].replace("#{quote}#{old}#{quote}", "#{quote}#{new}#{quote}")
+  changed := lines.join("\n")
+  changed == text then nil else changed

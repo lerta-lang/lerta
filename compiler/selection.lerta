@@ -1,0 +1,52 @@
+# The selection of the versions of packages (see docs/reference/modules.md#versions): of each
+# package, by its URL and major, the greatest version that a manifest reached from a root asks for,
+# by its dependencies and its requires, for every target and of versions not selected too, so that
+# neither the order the manifests are read in nor the target matters.
+import fetched_root, fetched_tree, versioned_name from './fetch'
+import canonical, Manifest, MANIFEST_NAME from './package'
+import join from 'std:path'
+import has_source from './source'
+import is_newer, package_key, parse_versioned, Version from './versions'
+
+export struct Selection
+  # The version of each package, by its URL and major (see package_key).
+  chosen: Map<String, Version>
+
+  # The hash of the tree of each version reached, selected or not, by its name (see
+  # versioned_name).
+  trees: Map<String, String>
+
+  # The roots of the packages reached.
+  roots: Set<String>
+
+# The versions that the manifests reached from the root ask for, read by `read`.
+export select := (read: (String) -> Promise<Manifest>, root: String) ->
+  selection := Selection(chosen: Map(), trees: Map(), roots: Set())
+  await select_from(read, root, selection)
+  selection
+
+select_from := (read: (String) -> Promise<Manifest>, root: String, selection: Selection): Promise ->
+  return if root in selection.roots
+  selection.roots.add root
+  manifest := await read(root)
+  parts := [manifest] + [part for (_, part) in manifest.targets]
+  for part in parts
+    for named in [part.dependencies.values()..., part.requires...]
+      dir := await reached_root(root, named, selection) else continue
+      await select_from(read, canonical(dir), selection)
+
+# The root that a dependency leads to, and of a URL, the version asked for counted and its tree
+# fetched; nil for one that is not a package, which reading the package's manifest reports.
+reached_root := (root: String, named: String, selection: Selection) ->
+  dir :=
+    if versioned := parse_versioned(named)
+      { chosen, trees } := selection
+      key := package_key(versioned)
+      known := chosen[key] else versioned.version
+      chosen[key] = is_newer(versioned.version, known) then versioned.version else known
+      fetched := fetched_root(versioned)
+      trees[versioned_name(versioned)] = await fetched_tree(versioned, fetched)
+      fetched
+    else
+      join(root, named)
+  has_source(join(dir, MANIFEST_NAME)) then dir

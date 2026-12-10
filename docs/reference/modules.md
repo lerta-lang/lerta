@@ -120,6 +120,7 @@ targets:
 - **A package** is a directory that holds a manifest, `package.llit`, with the modules under it, but for a directory under it that holds a manifest of its own, which is another package. A module under no manifest is in no package.
 - **The manifest** is a text of [llit](../internals/llit.md): its fields, written as those of a [bracketless block](syntax.md#bracketless-blocks), with literals as their values. An empty one only makes its directory a package.
   - `dependencies` maps an alias to a package: the path of its directory from the manifest's, starting with `./` or `../`, or its URL and version, `<URL>@<major>.<minor>.<patch>` (see [versions](#versions)).
+  - `requires` lists packages by URL and version that no module imports from, whose versions the selection counts as those of `dependencies`: so a package that the package's dependencies depend on is taken at a version of its own choosing, `requires: ['github.com/foo/leaf@1.4.0']`, without an alias that no import uses.
   - An alias is written as a name is: of lower-case letters, digits and `_`, with no digit first.
   - `linked_files` and `linker_flags` are what [`build`](compiler.md#linked-files) takes after the source and by [`--linker-flag`](compiler.md#--linker-flag-flag), the files' paths from the manifest's directory. A build links them, a file that two packages give once, with every program that has a module in the package, or in a package that depends on it, directly or through others, whether or not a module imports from it: a package that only carries C files has no `exports`.
   - `c_flags` are flags with which the package's own `.c` and `.m` files are compiled, as by clang, not those of other packages, as `-D` and `-I`; the path of `-I<path>`, written as one flag, is from the manifest's directory.
@@ -155,7 +156,7 @@ targets:
 - **Selection** is Go's minimal version selection: the version a manifest writes is the least that its package needs, and of each package, a build takes the greatest version that a manifest it reaches from the entry module's package (for the language server, that of the first file whose package it reads) asks for, those of the versions not taken and those for every target included, so that neither the order they are read in nor the target matters.
   - Why: it needs no solver, and its result depends only on the manifests, not on what has been published since, so no file has to lock it.
 - **A command that loads the program fetches,** as `build`, `run`, `test`, `fmt` and the `dump-` commands do, each version it reaches that the cache has not, with the `git` command, into `packages/<URL>@<version>` of the [cache](compiler.md#cache), which it then only reads; with all there, it uses no network.
-- **`package.sum`**, beside the manifest of the entry module's package, records the hash of each tree reached, as git gives it, by `<URL>@<version>`. Such a command writes it with the trees that it reached, those it lacked added and those no longer reached removed; it is to be committed. A tree whose hash differs from the one recorded, as of a tag moved since, is an error. The first fetch is trusted. The [language server](compiler.md#lsp) neither checks nor writes it, so that opening a workspace changes no file.
+- **`package.lock`**, beside the manifest of the entry module's package, records the hash of each tree reached, as git gives it, by `<URL>@<version>`, and has no effect on the selection. Such a command writes it with the trees that it reached, those it lacked added and those no longer reached removed; it is to be committed. Only the entry module's is read: a dependency's has no effect. A tree whose hash differs from the one recorded, as of a tag moved since, is an error. The first fetch is trusted. The [language server](compiler.md#lsp) neither checks nor writes it, so that opening a workspace changes no file.
 - **A fetched package names others by version only,** as a path from its tree names what was not fetched with it. Its warnings are not shown, nor counted by `--werror`, as only its author can act on them.
 
 | Error | Cause |
@@ -171,10 +172,11 @@ targets:
 | `'./app/main' is in a package` | A module in no package names a file of one by a relative path. |
 | `package.llit: 'Geo-metry' is not a name` | An alias of the manifest. |
 | `package.llit: 'lib/text' is neither a path that starts with ./ or ../ nor <URL>@<version>` | A dependency written neither way. |
+| `package.llit: '../shared' in requires is not <URL>@<version>` | An item of `requires`. |
 | `package.llit: '../text' is a path, by which a fetched package names no package` | A dependency by path of a fetched package. |
 | `cannot fetch 'github.com/foo/router@2.1.0': <what git tells>` | git cannot fetch the tag, as one not published. |
 | `package.llit: 'github.com/foo/router@2.1.0' has no package.llit` | The tree fetched is no package. |
-| `package.sum: the tree of 'github.com/foo/router@2.1.0' is <hash>, not <hash>` | The tree fetched is not the one that `package.sum` records. |
+| `package.lock: the tree of 'github.com/foo/router@2.1.0' is <hash>, not <hash>` | The tree fetched is not the one that `package.lock` records. |
 | `package.llit: './text' is not a package: it has no package.llit` | A dependency's directory holds no manifest. |
 | `package.llit: './' is the package itself` | A dependency on the manifest's own package, whose modules import each other by relative paths. |
 | `package.llit: 'text' is named again under targets` | An alias of `targets` that the manifest, or another entry that matches the target, names too. |

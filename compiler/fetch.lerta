@@ -1,5 +1,6 @@
-# Fetching the trees of packages that manifests name by URL and version into the cache, and the file
-# beside a manifest that records each tree's hash (see docs/reference/modules.md#fetching).
+# Fetching the trees of packages that manifests name by URL and version into the cache, the versions
+# of a package's repository, and package.lock beside a manifest, which records the hashes of the
+# trees (see docs/reference/modules.md#versions).
 import
   Buffer, is_dir, is_file, make_dir, read_text, remove_file, remove_tree, rename, write_file
 from 'std:io'
@@ -7,13 +8,18 @@ import CompileError from './errors'
 import decode_llit, LlitError from './llit'
 import dir_name, join from 'std:path'
 import env, process_id, run from 'std:process'
-import format_version, VersionedPackage from './versions'
+import packages_cache from './runtime_cache'
+import format_version, parse_version, Version, VersionedPackage from './versions'
 
-export SUMS_NAME := 'package.sum'
+export LOCK_NAME := 'package.lock'
 
 # The package as manifests and messages write it, `<URL>@<version>`.
 export versioned_name := (package: VersionedPackage) ->
   "#{package.url}@#{format_version(package.version)}"
+
+# The directory of the cache that the tree of the version is kept in.
+export fetched_root := (package: VersionedPackage) ->
+  join(packages_cache(), versioned_name(package))
 
 # The hash of the tree of the version in `dir`, fetched there first if it is not. The tree is
 # fetched beside it, its hash written, and then renamed into place, so that the tree is there whole
@@ -73,24 +79,39 @@ git := (name: String, args: String...) ->
     throw CompileError("cannot fetch '#{name}': #{reason}")
   output.text() else ''
 
-# The hashes that the file of sums beside the manifest of the root records, by `<URL>@<version>`.
-export read_sums := (root: String): Promise<Map<String, String>> ->
-  path := join(root, SUMS_NAME)
+# The versions of the repository of the URL, of its tags `v<major>.<minor>.<patch>`, the others
+# left out.
+export remote_versions := (url: String): Promise<Version[]> ->
+  listed := await git(url, 'ls-remote', '--tags', '--refs', "https://#{url}", 'v*')
+  versions: Version[]
+  for line in listed.lines()
+    tag := line.after('refs/tags/v') else continue
+    versions.push version if version := parse_version(tag)
+  versions
+
+# The hashes of the trees that package.lock beside the manifest of the root records, by the names of
+# their versions, `<URL>@<version>`.
+export read_lock := (root: String): Promise<Map<String, String>> ->
+  path := join(root, LOCK_NAME)
   return Map() unless is_file(path)
-  text := await read_text(path) else throw CompileError("#{path} is not valid UTF-8")
+  text := await text_of(path)
   try
     decode_llit<Map<String, String>>(text, path)
   catch error: LlitError
     throw CompileError(error.message)
 
-# Writes the file of sums of the root, a line of each version by its name, if that changes it, or
+# The text of the file, which is to be valid UTF-8.
+export text_of := (path: String) ->
+  await read_text(path) else throw CompileError("#{path} is not valid UTF-8")
+
+# Writes package.lock of the root, a line of each version by its name, if that changes it, or
 # removes it where it would record nothing.
-export write_sums := (root: String, sums: Map<String, String>) ->
-  path := join(root, SUMS_NAME)
-  if sums.is_empty()
+export write_lock := (root: String, trees: Map<String, String>) ->
+  path := join(root, LOCK_NAME)
+  if trees.is_empty()
     remove_file path if is_file(path)
     return
-  names := [sums.keys()...].sorted()
-  text := ["'#{name}': '#{sums[name]!}'\n" for name in names].join()
+  names := [trees.keys()...].sorted()
+  text := ["'#{name}': '#{trees[name]!}'\n" for name in names].join()
   return if is_file(path) and await read_text(path) == text
   await write_file(path, text)
