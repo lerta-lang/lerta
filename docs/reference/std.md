@@ -5,7 +5,7 @@
 
   | Page | Modules |
   |---|---|
-  | This one | [`'std:args'`](#stdargs), [`'std:async'`](#stdasync), [`'std:math'`](#stdmath), [`'std:random'`](#stdrandom), [`'std:scanner'`](#stdscanner), [`'std:test'`](#stdtest), [`'std:time'`](#stdtime) |
+  | This one | [`'std:args'`](#stdargs), [`'std:async'`](#stdasync), [`'std:crypto'`](#stdcrypto), [`'std:math'`](#stdmath), [`'std:random'`](#stdrandom), [`'std:scanner'`](#stdscanner), [`'std:test'`](#stdtest), [`'std:time'`](#stdtime) |
   | [Data](std-data.md) | [`'std:serialize'`](std-data.md#stdserialize), [`'std:enums'`](std-data.md#stdenums), [`'std:json'`](std-data.md#stdjson) |
   | [Input and output](std-io.md) | [`'std:io'`](std-io.md#stdio), [`'std:path'`](std-io.md#stdpath), [`'std:process'`](std-io.md#stdprocess) |
   | [The network](std-net.md) | [`'std:http'`](std-net.md#stdhttp), [`'std:net'`](std-net.md#stdnet), [`'std:url'`](std-net.md#stdurl) |
@@ -134,6 +134,25 @@ The usage message also shows the sample after an option's help, as `(e.g. 2026-1
 - **Extends.** `awaited` and `race` are methods of an extend of `Promise<T>[]` and one of `Promise[]`, which give each its own result type. `timeout` is a generic function that calls their method `settled_within`.
   - Those extends are in effect where `std:async` is imported (see [objects](objects.md#extend)), so the names `awaited`, `race` and `settled_within` are taken there on arrays of promises.
   - `timeout` passes its promise in an array of one, as a `Promise` cannot be extended. `timeout(promises.awaited(), seconds)` waits for several.
+
+## std:crypto
+
+```lerta
+import sha256, SHA256 from 'std:crypto'
+
+digest := sha256('abc'.binary)
+hasher := SHA256()
+hasher.update chunk for chunk in [b'ab', b'c']
+assert hasher.digest() == digest
+```
+
+- Hashes, of the Mbed TLS that the runtime has for TLS. `sha256` and `SHA256()` throw an `IOError`, `cannot start the crypto of Mbed TLS`, if that cannot start.
+- A digest is a `Binary`; `(byte.to_hex(2) for byte in digest).to_array().join()` writes it in hexadecimal.
+
+| Name | |
+|---|---|
+| `sha256(data: Binary): Binary` | The SHA-256 of the data, 32 bytes. |
+| `SHA256()` | A SHA-256 of data taken in parts, as a file read as it comes. `update(data: Binary)` takes the next part, and `digest(): Binary` gives that of them all, once: each throws a `ValueError` after it. |
 
 ## std:math
 

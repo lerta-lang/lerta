@@ -118,7 +118,6 @@ static bool system_trusts_chain(const uint8_t *const *certificates, const size_t
 
 #endif
 
-LERTA_STATIC_STRING(cannot_start, "cannot start TLS");
 LERTA_STATIC_STRING(no_certificates, "no certificate in the trusted certificates");
 LERTA_STATIC_STRING(bad_certificate, "not a certificate chain in PEM");
 LERTA_STATIC_STRING(bad_key, "not a private key in PEM, or not one of the certificate");
@@ -197,14 +196,6 @@ static void raise_status(int status) {
   lerta_release(message);
 }
 
-// PSA, which Mbed TLS takes its random numbers from, is set up once, at the first configuration.
-static bool start_crypto(void) {
-  static bool started = false;
-  if (!started) started = psa_crypto_init() == PSA_SUCCESS;
-  if (!started) lerta_raise(LERTA_IO_ERROR, LERTA_STR(cannot_start));
-  return started;
-}
-
 // Its certificates and its key, which hold nothing yet, may be freed.
 static Config *new_config(int endpoint) {
   Config *config = lerta_checked_malloc(sizeof(Config));
@@ -235,7 +226,7 @@ static int parse_certificates(mbedtls_x509_crt *chain, const LertaString *pem) {
 }
 
 int64_t lerta_tls_client_config(const LertaString *trusted) {
-  if (!start_crypto()) return 0;
+  if (!lerta_start_crypto()) return 0;
   Config *config = new_config(MBEDTLS_SSL_IS_CLIENT);
   // A positive status counts the certificates that it could not parse, which it skips, as a
   // system's store may hold some of kinds that Mbed TLS does not know.
@@ -255,7 +246,7 @@ void lerta_tls_trust_system(int64_t config_pointer) {
 }
 
 int64_t lerta_tls_server_config(const LertaString *certificates, const LertaString *key) {
-  if (!start_crypto()) return 0;
+  if (!lerta_start_crypto()) return 0;
   Config *config = new_config(MBEDTLS_SSL_IS_SERVER);
   const LertaString *failure = NULL;
   if (parse_certificates(&config->certificates, certificates) != 0) {

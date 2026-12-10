@@ -18,8 +18,9 @@ include $(DESCRIPTION)
 # libuv changes with its sources (see make clean in CONTRIBUTING.md).
 LIBUV := $(DESCRIPTION) $(addprefix third_party/libuv/,$(LIBUV_SOURCES))
 # The host's: of platform_*.c, its own, as compiler/platform_description.lerta chooses it. Not
-# tls.c, as tools/build/inputs.lerta says for its runtime_c.
-RUNTIME_C := $(filter-out runtime/platform_%.c runtime/tls.c,$(wildcard runtime/*.c)) \
+# crypto.c and tls.c, as tools/build/inputs.lerta says for its runtime_c.
+RUNTIME_C := \
+  $(filter-out runtime/platform_%.c runtime/crypto.c runtime/tls.c,$(wildcard runtime/*.c)) \
   runtime/platform_$(if $(HOST_WINDOWS),windows,posix).c
 RUNTIME := $(wildcard runtime/*.c runtime/*.h)
 # What tools/build.lerta is built from: itself, the compiler's modules and the site's, some of

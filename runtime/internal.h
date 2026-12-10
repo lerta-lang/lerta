@@ -252,6 +252,10 @@ _Noreturn void lerta_panic_with(const char *prefix, const LertaString *message);
 // Panics with the prefix and the pending exception's message, and its trace.
 _Noreturn void lerta_panic_with_exception(const char *prefix);
 
+// Sets up PSA, the crypto of Mbed TLS, once, for crypto.c and tls.c, which alone are linked with it;
+// whether it is, raising an IOError if not.
+bool lerta_start_crypto(void);
+
 // What differs between systems (see docs/internals/platforms.md#platforms): platform.c implements
 // through libuv what it can, and platform_posix.c or platform_windows.c the rest. Paths and
 // arguments are NUL-terminated UTF-8, and a false or NULL result is a failure.

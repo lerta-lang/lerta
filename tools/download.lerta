@@ -1,11 +1,13 @@
-# Writes what a URL gives into a file: `bin/lerta run tools/download.lerta -- <url> <path>`.
+# Writes what a URL gives into a file, and fails if its SHA-256 is not the one given in hexadecimal:
+# `bin/lerta run tools/download.lerta -- <url> <path> <sha256>`.
+import SHA256 from 'std:crypto'
 import fetch from 'std:http'
 import create, Reader from 'std:io'
 import argv from 'std:process'
 
 struct DownloadError: Error
 
-download := (url: String, path: String) ->
+download := (url: String, path: String, sum: String) ->
   response := await fetch(url)
   throw DownloadError("#{url} gave #{response.status}") if response.status != 200
 
@@ -15,8 +17,13 @@ download := (url: String, path: String) ->
 
   # As it comes, as an archive of LLVM, of hundreds of MB, is too large to hold.
   file := create(path)
-  await file.write(chunk) while chunk := await body.read(1 << 20)
+  hasher := SHA256()
+  while chunk := await body.read(1 << 20)
+    hasher.update chunk
+    await file.write(chunk)
   await file.end()
+  digest := (byte.to_hex(2) for byte in hasher.digest()).to_array().join()
+  throw DownloadError("#{url} gave the SHA-256 #{digest}, not #{sum}") if digest != sum.to_lower()
 
-throw DownloadError('usage: download.lerta -- <url> <path>') if argv.length != 2
-await download(argv[0], argv[1])
+throw DownloadError('usage: download.lerta -- <url> <path> <sha256>') if argv.length != 3
+await download(argv[0], argv[1], argv[2])

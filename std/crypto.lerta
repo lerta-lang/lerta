@@ -1,0 +1,30 @@
+# Hashes, of the runtime's Mbed TLS (see runtime/crypto.c).
+
+extern lerta_sha256_new: () -> Int
+extern lerta_sha256_update: (Int, Binary) -> void
+extern lerta_sha256_finish: (Int) -> Binary
+extern lerta_sha256_free: (Int) -> void
+
+# The SHA-256 of the data, 32 bytes.
+export sha256 := (data: Binary): Binary ->
+  hasher := SHA256()
+  hasher.update data
+  hasher.digest()
+
+# A SHA-256 of data taken in parts, as a file read as it comes: its digest is that of them all, in
+# order, and is given once.
+export class SHA256
+  private
+    pointer := lerta_sha256_new()
+    var digested = false
+
+  update := (data: Binary): void ->
+    throw ValueError('update of a SHA256 after its digest') if @digested
+    lerta_sha256_update @pointer, data
+
+  digest := (): Binary ->
+    throw ValueError('digest of a SHA256 again') if @digested
+    @digested = true
+    lerta_sha256_finish(@pointer)
+
+  deinit := (): void -> lerta_sha256_free @pointer
