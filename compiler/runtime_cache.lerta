@@ -11,7 +11,7 @@ import CompileError from './errors'
 import MBEDTLS from '../third_party/mbedtls'
 import PlatformBuild, runtime_c_names, runtime_libraries from './platform_description'
 import platform_build, THIRD_PARTY_PATHS, write_third_party_sources from './third_party'
-import base_name, dir_name, join from 'std:path'
+import base_name, join from 'std:path'
 
 RUNTIME_PATHS := [path for path in EMBEDDED_PATHS when path.starts_with('runtime/')]
 
@@ -25,9 +25,9 @@ TRIPLE_FILE := 'triple.txt'
 # the libraries that the runtime is linked with; and the signature that clang's LLVM gives
 # llvm.coro.end; and the triple that clang compiles for, as `x86_64-apple-macosx26.0.0`.
 export struct CachedRuntime
-  # Where the objects of standard modules are kept (see cached_module_object): the runtime's
-  # directory in the cache.
-  module_dir: String
+  # The runtime's directory in the cache, which keeps the objects of standard modules too (see
+  # cached_module_object).
+  dir: String
 
   objects: String[]
 
@@ -39,18 +39,35 @@ export struct CachedRuntime
   coro_end_signature: String
   triple: String
 
-# The runtime for a kind of build, compiled into the cache first if it does not have it; nil if
-# clang fails, after printing its messages. `temp_dir` is the build's own temporary directory.
-export cached_runtime := (kind: BuildKind, temp_dir: String) ->
+# What compiles the runtime: clang, or the compiler's LLVM, which compiles as clang does (see
+# compiler/llvm.lerta).
+export struct Toolchain
+  # What `clang --version` prints, or the same of the compiler's LLVM, whose version and triple the
+  # runtime's name tells.
+  version: String
+
+  # Compiles as clang does once with each list of arguments; false if any fails, after printing its
+  # messages.
+  compile: (String[][]) -> Promise<Bool>
+
+# clang on the PATH; nil if `clang --version` fails.
+export clang_toolchain := ->
+  version := await clang_version_text() else return nil
+  Toolchain(version, compile: run_clang_jobs)
+
+# The runtime for a kind of build, compiled by `toolchain` into the cache first if it does not have
+# it; nil if it fails, after printing its messages. `temp_dir` is the build's own temporary
+# directory.
+export cached_runtime := (kind: BuildKind, temp_dir: String, toolchain: Toolchain) ->
   reject_path_target target if target := kind.target
-  clang_version := await clang_version_text() else return nil
-  flags := build_flags(kind, default_triple(clang_version))
+  version := toolchain.version
+  flags := build_flags(kind, default_triple(version))
   build := platform_build(kind.target)
   cache := cache_dir()
-  runtime_name := cached_runtime_name(kind, clang_version, flags, build)
+  runtime_name := cached_runtime_name(kind, version, flags, build)
   dir := join(cache, runtime_name)
   files := cached_files(dir, build)
-  runtime := -> read_runtime(dir, dir, flags, build)
+  runtime := -> read_runtime(dir, flags, build)
   return await runtime() if is_complete(files)
   if files.any(is_file)
     # Another build may have renamed its runtime into place meanwhile, which puts all the files
@@ -63,7 +80,7 @@ export cached_runtime := (kind: BuildKind, temp_dir: String) ->
   make_dir staging_dir
   compiled :=
     try
-      await compile_runtime(flags, build, staging_dir, temp_dir)
+      await compile_runtime(toolchain, flags, build, staging_dir, temp_dir)
     catch error: Error
       await remove_tree(staging_dir)
       throw error
@@ -73,34 +90,8 @@ export cached_runtime := (kind: BuildKind, temp_dir: String) ->
   await move_into_place(staging_dir, dir, files)
   await runtime()
 
-# Where the runtime that comes with the compiler's LLVM keeps the name of the cached runtime that it
-# was copied from, and what `clang --version` printed for the clang that compiled it.
-NAME_FILE := 'name.txt'
-CLANG_VERSION_FILE := 'clang_version.txt'
-
-# The runtime that comes compiled with the compiler's LLVM in its directory `llvm_dir`, for a kind
-# of build for the host (see docs/internals/architecture.md#the-compilers-llvm); nil if it has none,
-# or one compiled from other sources than this compiler's, which its name tells as a cached
-# runtime's does, or by another LLVM than the shim's, of `llvm_version`. The objects of standard
-# modules are kept in the cache, in a directory named after it.
-export prebuilt_runtime := (kind: BuildKind, llvm_dir: String, llvm_version: String) ->
-  dir := join(llvm_dir, 'runtime', runtime_kind_name(kind))
-  build := platform_build(nil)
-  files := [join(dir, NAME_FILE), join(dir, CLANG_VERSION_FILE), cached_files(dir, build)...]
-  return nil unless is_complete(files)
-  name := await read_text_or_throw(join(dir, NAME_FILE))
-  clang_version := await read_text_or_throw(join(dir, CLANG_VERSION_FILE))
-  flags := build_flags(kind, default_triple(clang_version))
-  return nil if name != cached_runtime_name(kind, clang_version, flags, build)
-  return nil if major_version(clang_version) != llvm_version.split('.')[0]
-  await read_runtime(dir, join(cache_dir(), "#{name}#{MODULES_SUFFIX}"), flags, build)
-
-# What the name of the cache's directory of standard modules for a runtime that comes with the
-# compiler's LLVM adds to that runtime's name.
-MODULES_SUFFIX := '-modules'
-
 # The runtime of `build` in `dir`, compiled with `flags`.
-read_runtime := (dir: String, module_dir: String, flags: String[], build: PlatformBuild) ->
+read_runtime := (dir: String, flags: String[], build: PlatformBuild) ->
   function_attributes := await read_text_or_throw(join(dir, ATTRIBUTES_FILE))
   coro_end_signature := await read_text_or_throw(join(dir, CORO_END_FILE))
   triple := await read_text_or_throw(join(dir, TRIPLE_FILE))
@@ -109,7 +100,7 @@ read_runtime := (dir: String, module_dir: String, flags: String[], build: Platfo
       join(dir, name)
   ]
   CachedRuntime(
-    module_dir
+    dir
     objects
     flags
     function_attributes
@@ -143,7 +134,7 @@ remove_abandoned_staging := (cache: String, name: String) ->
 # module's object depends on as the runtime's do. Only standard modules are kept, whose IR seldom
 # changes, so that the directory does not grow with each change of a program.
 export cached_module_object := (runtime: CachedRuntime, ir: String[]) ->
-  join(runtime.module_dir, "#{MODULE_PREFIX}#{texts_hash(ir)}.o")
+  join(runtime.dir, "#{MODULE_PREFIX}#{texts_hash(ir)}.o")
 
 MODULE_PREFIX := 'module-'
 
@@ -152,9 +143,6 @@ MODULE_PREFIX := 'module-'
 # renames its own there first compiled the same IR. The staging file is named as a runtime's
 # staging directory is, after the build's temporary directory too (see STAGING_INFIX).
 export keep_module_object := (object: String, path: String, temp_dir: String) ->
-  # A runtime that comes with the compiler's LLVM has its directory for them made on first use (see
-  # prebuilt_runtime).
-  make_dir dir_name(path)
   staging_path := "#{path}#{STAGING_INFIX}#{process_id}-#{base_name(temp_dir)}"
   await copy_file(object, staging_path)
   await remove_tree(staging_path) unless renamed(staging_path, path)
@@ -354,10 +342,11 @@ cached_files := (dir: String, build: PlatformBuild) ->
       join(dir, name)
   ]
 
-# Writes the runtime's sources, libuv's and Mbed TLS's to `temp_dir`, compiles each C file into
-# `staging_dir` and writes what it reads from clang's IR there; false if clang fails.
+# Writes the runtime's sources, libuv's and Mbed TLS's to `temp_dir`, has `toolchain` compile each
+# C file into `staging_dir` and writes what it reads from its IR there; false if it fails.
 compile_runtime := (
-  kind_flags: String[], build: PlatformBuild, staging_dir: String, temp_dir: String
+  toolchain: Toolchain, kind_flags: String[], build: PlatformBuild, staging_dir: String,
+  temp_dir: String
 ) ->
   source_dir := join(temp_dir, 'runtime')
   make_dir source_dir
@@ -388,24 +377,23 @@ compile_runtime := (
   runtime_jobs := [runtime_job(path) for path in c_paths(build)]
   libuv_jobs := [libuv_job(path) for path in build.libuv_sources]
   jobs := runtime_jobs + libuv_jobs + [mbedtls_job(path) for path in MBEDTLS.sources]
-  return false unless await run_clang_jobs(jobs)
-  ir := await clang_probe_ir(flags, temp_dir) else return false
+  return false unless await toolchain.compile(jobs)
+  ir := await probe_ir(toolchain, flags, temp_dir) else return false
   await write_file(join(staging_dir, ATTRIBUTES_FILE), function_attributes(ir))
   await write_file(join(staging_dir, CORO_END_FILE), coro_end_signature(ir))
   await write_file(join(staging_dir, TRIPLE_FILE), module_triple(ir))
   true
 
-# The IR that clang writes, with `flags`, for a function that ends a coroutine; nil if clang fails.
-# C has no builtin for that, so it is C++.
-clang_probe_ir := (flags: String[], temp_dir: String) ->
+# The IR that `toolchain` writes, with `flags`, for a function that ends a coroutine; nil if it
+# fails. C has no builtin for that, so it is C++.
+probe_ir := (toolchain: Toolchain, flags: String[], temp_dir: String) ->
   source := join(temp_dir, 'probe.cc')
   code := 'extern "C" void lerta_probe(void *handle) { __builtin_coro_end(handle, 0); }'
   await write_file(source, code)
-  args := ['-x', 'c++', '-std=c++20', '-S', '-emit-llvm', flags..., source, '-o', '-']
-  output := Buffer()
-  ran := await run('clang', args..., stdout: output)
-  return nil if ran.code != 0
-  output.text() else throw CompileError('clang IR is not valid UTF-8')
+  ir := join(temp_dir, 'probe.ll')
+  args := ['-x', 'c++', '-std=c++20', '-S', '-emit-llvm', flags..., source, '-o', ir]
+  return nil unless await toolchain.compile([args])
+  await read_text(ir) else throw CompileError("the probe's IR is not valid UTF-8")
 
 # The attributes of the target that clang gives its function, as `"target-cpu"="x86-64"`.
 function_attributes := (ir: String) ->

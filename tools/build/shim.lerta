@@ -1,17 +1,16 @@
 # The compiler's LLVM (shim/llvm.cpp), which the compiler loads from ../lib/lerta beside it (see
-# runtime/llvm.c and docs/internals/architecture.md#the-compilers-llvm), and the runtime that it
-# links with, which `make shim` builds: for the host in lib/lerta, beside bin/lerta, and for another
-# target that runs on the host, in build/shim/<target>, as a release holds it, beside bin/lerta,
-# the compiler for that target, which makes the runtime.
+# runtime/llvm.c and docs/internals/architecture.md#the-compilers-llvm), which `make shim` builds:
+# for the host in lib/lerta, beside bin/lerta, and for another target that runs on the host, in
+# build/shim/<target>, as a release holds it, beside bin/lerta, the compiler for that target.
 import
-  copy_file, create, is_dir, is_file, list_dir, list_tree, make_dir, read_text, real_path,
-  remove_tree, rename, write_file
+  copy_file, is_dir, is_file, list_dir, list_tree, make_dir, read_text, real_path, remove_tree,
+  rename, write_file
 from 'std:io'
 import dir_name from 'std:path'
 import env, platform, run from 'std:process'
 import target_name_of_host from '../../compiler/clang'
 import is_stale from './files'
-import HOST_EXE, inputs from './inputs'
+import HOST_EXE from './inputs'
 import bootstrap_for, HOST_COMPILER, make_compiler, make_host_compiler from './stages'
 import BuildError, captured, step from './steps'
 
@@ -19,16 +18,6 @@ import BuildError, captured, step from './steps'
 # tools/llvm-prebuilt.sha256 has the checksums of.
 LLVM_PREBUILT := '23.1.7-1'
 CHECKSUMS := 'tools/llvm-prebuilt.sha256'
-
-# A kind of build that the runtime is made for, with its flags.
-struct RuntimeKind
-  name: String
-  flags: String[]
-
-RUNTIME_KINDS: RuntimeKind[] =
-  { name: 'debug', flags: [] }
-  { name: 'release', flags: ['-O'] }
-  { name: 'release-checked', flags: ['-O', '--memory-checks'] }
 
 # Where the shim of a target goes, and what it is built with.
 export struct Shim
@@ -66,18 +55,17 @@ export make_shim := (target: String?, llvm_dir: String?) ->
   await download_llvm(shim) unless llvm_dir
   await link_library(shim)
   await copy_if_stale("#{shim.llvm_dir}/LICENSE.TXT", "#{shim.dir()}/LICENSE-LLVM.txt")
-  mingw := platform == 'windows' then await copy_mingw(shim)
+  await copy_mingw(shim) if platform == 'windows'
 
   # After llvm-mingw's files, which replace the resource directory.
   await copy_resource_headers(shim)
-  await make_runtime(shim, mingw)
   shim
 
 host_target := ->
   triple := (await captured('clang', ['-print-target-triple'], b'')).text()!.trim()
   target_name_of_host(triple) else throw BuildError("no target for the host's #{triple}")
 
-# The compiler that makes the runtime: the host's, or the one for the target, beside the shim.
+# The compiler of the shim's target: the host's, or the one for the target, beside the shim.
 make_compiler_for := (shim: Shim, host: String) ->
   if shim.target == host
     await make_host_compiler()
@@ -285,11 +273,11 @@ mingw_architecture := (shim: Shim) ->
     when 'i386' then 'i686'
     else 'aarch64'
 
-# For Windows, where the shim links with what llvm-mingw has, which the compiler's clang is, and
-# its clang compiles the runtime: its mingw-w64 headers and libraries, as the sysroot that the shim
-# gives clang's driver, with the configuration of that clang, and compiler-rt's builtins, in the
-# resource directory that it gives it (see system_flags in compiler/llvm.lerta). Copied again
-# when llvm-mingw is another, which its directory and clang's version tell; gives that directory.
+# For Windows, where the shim links with what llvm-mingw has, which the compiler's clang is: its
+# mingw-w64 headers and libraries, as the sysroot that the shim gives clang's driver, with the
+# configuration of that clang, and compiler-rt's builtins, in the resource directory that it gives
+# it (see system_flags in compiler/llvm.lerta). Copied again when llvm-mingw is another, which its
+# directory and clang's version tell.
 copy_mingw := (shim: Shim) ->
   mingw := mingw_dir()
   clang_version := (await captured("#{mingw}/bin/clang", ['--version'], b'')).text()!.lines()[0]
@@ -297,7 +285,7 @@ copy_mingw := (shim: Shim) ->
   id_file := mingw_id_file(shim)
   copied := "#{shim.dir()}/mingw/built"
   same_mingw := is_file(id_file) and await read_text(id_file) == id
-  return mingw if same_mingw and is_file(copied)
+  return if same_mingw and is_file(copied)
   triple := "#{mingw_architecture(shim)}-w64-mingw32"
   for dir in ["#{shim.dir()}/mingw", "#{shim.dir()}/clang"]
     await remove_tree(dir) if is_dir(dir)
@@ -319,10 +307,7 @@ copy_mingw := (shim: Shim) ->
     "#{shim.dir()}/clang/lib/windows/#{builtins}"
   )
   await write_file(copied, '')
-
-  # Rewritten only for another llvm-mingw, as the runtime is made again when it is newer.
-  await write_file(id_file, id) unless same_mingw
-  mingw
+  await write_file(id_file, id)
 
 # Which llvm-mingw the copy is of, outside lib/, which a release holds.
 mingw_id_file := (shim: Shim) -> "build/mingw-#{shim.target}.txt"
@@ -343,87 +328,3 @@ copy_tree := (from: String, to: String) ->
     target := "#{to}/#{path}"
     make_dir dir_name(target) unless is_dir(dir_name(target))
     await copy_file("#{from}/#{path}", target)
-
-# The runtime of each kind, which the clang of the shim's LLVM compiles, llvm-mingw's on Windows:
-# the runtime cache of a build of an empty program of that kind, which caches the runtime before
-# its link; the link of an optimized one may fail, as it needs the LTO of the system's linker, GNU
-# ld's plugin or Xcode's libLTO, which the archive's LLVM lacks, and is let fail. The runtime is
-# kept without the objects of the standard modules that the build keeps there too, with its name
-# and what `clang --version` prints, by which the compiler tells one of other sources. Made again
-# when what the runtime is, and so its name, may change: its sources, the compiler's, the shim, or
-# llvm-mingw.
-make_runtime := (shim: Shim, mingw: String?) ->
-  runtime := "#{shim.dir()}/runtime"
-  mark := "#{runtime}/built"
-  { embedded, sources } := await inputs()
-  mingw_id: String[] = mingw then [mingw_id_file(shim)] else []
-  return unless is_stale(mark, [shim.library(), embedded..., sources..., mingw_id...])
-  clang_dir := real_path("#{mingw else shim.llvm_dir}/bin")
-  clang_version := (await captured("#{clang_dir}/clang", ['--version'], b'')).text()!
-  await check_major(clang_version, shim)
-  await remove_tree(runtime) if is_dir(runtime)
-  cache := 'build/shim-cache'
-  await remove_tree(cache) if is_dir(cache)
-  probe := 'build/shim-probe.lerta'
-  await write_file(probe, '')
-  separator := platform == 'windows' then ';' else ':'
-  variables := {
-    env...
-    'PATH': "#{clang_dir}#{separator}#{env['PATH'] else ''}"
-    await macos_env()...
-  }
-  for runtime_kind in RUNTIME_KINDS
-    kind := runtime_kind.name
-    flags := runtime_kind.flags
-    kind_cache := "#{cache}/#{kind}"
-    args := ['build', probe, '-o', 'build/shim-probe', flags...]
-    print [shim.compiler(), args...].join(' ')
-    log := 'build/shim-probe.log'
-    output := create(log)
-    built := await run(
-      shim.compiler()
-      args...
-      env: { variables..., 'LERTA_CACHE_DIR': kind_cache }
-      stdout: output
-      stderr: output
-    )
-    await output.end()
-    listed: String[] = is_dir(kind_cache) then list_dir(kind_cache) else []
-    names := [name for name in listed when name.starts_with('runtime-')]
-    if (built.code != 0 and flags.is_empty()) or names.length != 1
-      print await read_text(log) else ''
-      throw BuildError("the build of the #{kind} runtime failed")
-    kind_dir := "#{runtime}/#{kind}"
-    make_dir kind_dir
-    cached := "#{kind_cache}/#{names[0]}"
-    kept := [name for name in list_dir(cached) when not name.starts_with('module-')]
-    await copy_file("#{cached}/#{name}", "#{kind_dir}/#{name}") for name in kept
-    await write_file("#{kind_dir}/name.txt", names[0])
-    await write_file("#{kind_dir}/clang_version.txt", clang_version)
-  for path in [
-    cache
-    probe
-    'build/shim-probe'
-    "build/shim-probe#{HOST_EXE}"
-    'build/shim-probe.log'
-  ]
-    await remove_tree(path) if is_file(path) or is_dir(path)
-  await write_file(mark, '')
-
-# The clang must be of the shim's LLVM, whose version the compiler checks the runtime's against.
-check_major := (clang_version: String, shim: Shim) ->
-  clang_major := /version (\d+)/.find(clang_version)?.group(1)
-  llvm_major := (await captured(shim.llvm_config(), ['--version'], b'')).text()!.split('.')[0]
-  return if clang_major == llvm_major
-  clang_llvm := "LLVM #{clang_major else '?'}"
-  throw BuildError(
-    "the clang that compiles the runtime is of #{clang_llvm}, the shim of #{llvm_major}"
-  )
-
-# For macOS, the SDK, which LLVM's clang, unlike Xcode's, does not find by itself, and an old macOS
-# for the runtime, and so for the modules, whose triple is the runtime's, rather than the one that
-# makes it: no newer than the macOS that a program's link takes, the one it is built on.
-macos_env := ->
-  return Map<String, String>() unless platform == 'macos'
-  sdk := (await captured('xcrun', ['--show-sdk-path'], b'')).text()!.trim()
-  { 'SDKROOT': sdk, 'MACOSX_DEPLOYMENT_TARGET': '11.0' }

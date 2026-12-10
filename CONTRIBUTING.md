@@ -47,7 +47,7 @@ make                   # bin/lerta, the compiler, built from the seed
 make TARGET=<target>   # bin/lerta-<target>, the compiler for another target
 make test-bootstrap    # checks that the compiler builds itself to the same IR (TARGET builds the stages for it)
 make seed              # rewrites the seed, only when needed (see the bootstrap)
-make shim              # the compiler's LLVM and its runtime, with llvm-prebuilt's archive for the host, downloaded once (LLVM_DIR=<dir> for another LLVM, with the static libraries of clang and lld in it too); on Windows, with llvm-mingw's clang on the PATH, of the same major version of LLVM
+make shim              # the compiler's LLVM, with llvm-prebuilt's archive for the host, downloaded once (LLVM_DIR=<dir> for another LLVM, with the static libraries of clang and lld in it too); on Windows, with llvm-mingw's clang on the PATH, of the same major version of LLVM
 make package TARGET=<target>  # build/release/lerta-<version>-<target>.tar.gz (.zip for Windows), the release of that target, with its compiler's LLVM
 make clean             # so that the next make builds the compiler from the seed again, as after editing a header of libuv
 ```

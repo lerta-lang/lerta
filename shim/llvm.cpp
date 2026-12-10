@@ -233,13 +233,16 @@ bool run_in_parallel(int64_t count, const std::function<bool(int64_t)> &task) {
 }
 
 // What clang's compiler writes: with `-flto=thin`, bitcode, which the link optimizes further;
-// without, an object. Null for any other.
+// without, an object; with `-S -emit-llvm`, IR as text, from which the compiler reads what clang
+// gives a function (see probe_ir in compiler/runtime_cache.lerta). Null for any other.
 std::unique_ptr<clang::FrontendAction> emit_action(const clang::CompilerInvocation &invocation) {
   switch (invocation.getFrontendOpts().ProgramAction) {
   case clang::frontend::EmitBC:
     return std::make_unique<clang::EmitBCAction>();
   case clang::frontend::EmitObj:
     return std::make_unique<clang::EmitObjAction>();
+  case clang::frontend::EmitLLVM:
+    return std::make_unique<clang::EmitLLVMAction>();
   default:
     return nullptr;
   }
@@ -278,7 +281,7 @@ bool compile_file(ArrayRef<const char *> args, std::string &messages) {
     invocation->getFrontendOpts().DisableFree = false;
     std::unique_ptr<clang::FrontendAction> action = emit_action(*invocation);
     if (!action) {
-      stream << "lerta: clang's driver gives a compilation other than into an object\n";
+      stream << "lerta: clang's driver gives a compilation other than into an object or IR\n";
       return false;
     }
     clang::CompilerInstance compiler(invocation);
@@ -296,8 +299,14 @@ char *copy(const std::string &text) { return strdup(text.c_str()); }
 
 }  // namespace
 
-// The version of LLVM, as `23.1.4`.
-EXPORT const char *lerta_llvm_version(void) { return LLVM_VERSION_STRING; }
+// What `clang --version` of its LLVM prints first: its version and the triple that it builds for
+// without a target, as `clang version 23.1.4` and `Target: x86_64-apple-darwin24.6.0`, which the
+// compiler reads as it reads clang's.
+EXPORT const char *lerta_llvm_version(void) {
+  static const std::string text =
+      "clang version " LLVM_VERSION_STRING "\nTarget: " + sys::getDefaultTargetTriple() + "\n";
+  return text.c_str();
+}
 
 // Compiles each of `count` IR files into the object file of the same index, on as many threads as
 // there are CPUs, for the triple, the CPU and its features. NULL if all succeed, else the error of

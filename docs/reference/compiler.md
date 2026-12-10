@@ -565,7 +565,7 @@ lerta verify <source>
   - clang's major version;
   - a hash of 64 bits, in 16 hex digits, of the runtime's sources, libuv's and Mbed TLS's, of clang's flags and Mbed TLS's include directories, of the names of the files it holds and of what `clang --version` prints, since `-flto` objects depend on clang's version.
 - The object of a linked file is `c-<slot>-<hash>.o` there, the slot being a hash of the file's real path and of clang's flags, and the hash one of the contents of the file and of its headers, which `c-<slot>.deps` lists, one path a line, the file first. A header that would now be found first by another directory of `-I`, without a listed file changing, is not seen until `lerta clean` removes the object.
-- A build by [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm), which comes with the runtime compiled, keeps only the objects of standard modules, in a directory named as the runtime that it comes with, with `-modules` added, as `runtime-release-x86_64-apple-darwin25.6.0-clang23-2A45C4CA1712E785-modules`.
+- A build by [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm) compiles the runtime with it, which names it as clang of its version, with its own triple, and what that clang's `--version` would print first in the hash.
 - A target that holds `/` or `\` would name a path: the build prints `not a target: <target>` and exits with code 1.
 
 ### Builds at once

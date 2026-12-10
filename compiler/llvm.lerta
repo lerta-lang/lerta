@@ -5,7 +5,8 @@ import Buffer from 'std:io'
 import env, run from 'std:process'
 import BuildKind from './clang'
 import CompileError from './errors'
-import prebuilt_runtime, CachedRuntime from './runtime_cache'
+import target_system from './platform_description'
+import CachedRuntime, Toolchain from './runtime_cache'
 
 extern lerta_llvm_dir: () -> String?
 extern lerta_llvm_version: () -> String?
@@ -13,18 +14,23 @@ extern lerta_llvm_compile: (String[], String[], String, String, String, Bool) ->
 extern lerta_llvm_compile_files: (Int[], String[]) -> Bool
 extern lerta_llvm_link: (String[]) -> Bool
 
-# The runtime that the shim builds with, for a build of `kind` that links `linked_files`; nil if
-# clang builds it instead: for another target, or with the sanitizers, which only clang adds; with
-# an IR file, which only an LLVM of the one that wrote it surely reads, as Xcode's clang writes
-# Apple's own attributes; or without the shim and its runtime.
-export shim_runtime := (kind: BuildKind, linked_files: String[]) ->
-  return nil unless (env['LERTA_SANITIZE'] else '').is_empty()
-  return nil if linked_files.any((file) -> file.ends_with('.ll'))
+# Whether the shim builds a build of `kind` that links `linked_files`, rather than clang: not for
+# another target, nor with the sanitizers, which only clang adds, nor with an IR file, which only an
+# LLVM of the one that wrote it surely reads, as Xcode's clang writes Apple's own attributes; nor
+# without the shim.
+export uses_shim := (kind: BuildKind, linked_files: String[]) ->
+  return false unless (env['LERTA_SANITIZE'] else '').is_empty()
+  return false if linked_files.any((file) -> file.ends_with('.ll'))
 
-  # A build with any target, a universal macOS build being for two, takes clang's runtime.
-  return nil if kind.target
-  dir := lerta_llvm_dir() else return nil
-  await prebuilt_runtime(kind, dir, lerta_llvm_version()!)
+  # A build with any target, a universal macOS build being for two, is clang's.
+  not kind.target and lerta_llvm_dir() != nil
+
+# The shim as what compiles the runtime, for the host, which alone it builds for (see
+# cached_runtime).
+export shim_toolchain := ->
+  compile := (jobs: String[][]) -> shim_compile_files(jobs, target_system(nil))
+  version := lerta_llvm_version()!
+  Toolchain(version, compile)
 
 # Has the shim compile each IR file into the object of the same index, as `clang -c` does for the
 # runtime's triple and target attributes; the error of the first that fails, or nil.

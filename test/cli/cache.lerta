@@ -195,9 +195,15 @@ cached_runtime_check := (flags: String[], kind: String, source: String) ->
     ]
   )
 
-# The runtime that comes with the compiler's LLVM, if `make shim` has built it (see
+# Whether `make shim` has built the compiler's LLVM (see
 # docs/internals/architecture.md#the-compilers-llvm).
-shim_runtime_dir := "#{root_dir}/lib/lerta/runtime"
+has_shim := ->
+  suffix :=
+    case host_platform
+      when 'windows' then 'dll'
+      when 'macos' then 'dylib'
+      else 'so'
+  is_file("#{root_dir}/lib/lerta/liblerta_llvm.#{suffix}")
 
 # A directory for PATH that holds no clang, but xcrun, which the compiler's LLVM runs on macOS.
 path_without_clang := (name: String) ->
@@ -208,14 +214,14 @@ path_without_clang := (name: String) ->
   make_link '/usr/bin/xcrun', "#{dir}/xcrun" if needs_xcrun
   dir
 
-# A build by the compiler's LLVM needs no clang, and keeps only the objects of standard modules in
-# the cache, in a directory named after the runtime that it comes with, and reuses them. Without
-# it, it checks nothing.
+# A build by the compiler's LLVM needs no clang: it compiles the runtime into the cache itself, and
+# keeps the objects of standard modules there, which a later build reuses. Without it, it checks
+# nothing.
 shim_module_cache_check := (flags: String[], kind: String) ->
   title :=
     "lerta build #{flags.join(' ')} with the compiler's LLVM needs no clang and keeps modules"
   Check(name: title, run: ->
-    return [] unless is_dir(shim_runtime_dir)
+    return [] unless has_shim()
     cache := new_cli_dir("cache-shim-#{kind}")
     env := { 'LERTA_CACHE_DIR': cache, 'PATH': path_without_clang("no-clang-#{kind}") }
     args := ['build', many_modules, '-o', 'program', flags...]
@@ -224,17 +230,15 @@ shim_module_cache_check := (flags: String[], kind: String) ->
     entries := runtimes_in(cache)
     return ["expected one directory in #{cache}, found: #{entries}"] if entries.length != 1
     name := entries[0]
-    runtime_name := await read_text_or_throw("#{shim_runtime_dir}/#{kind}/name.txt")
+    runtime_reasons := await complete_runtime(cache, name)
     modules := module_objects(cache, name)
-    is_module := (entry: String) -> entry.starts_with(MODULE_PREFIX)
-    others := [entry for entry in list_dir("#{cache}/#{name}") when not is_module(entry)]
     succeed 'second build', (await build()).result
     kept_modules := module_objects(cache, name)
     succeed 'clean', (await run_in_new_dir(compiler, ['clean'], b'', env)).result
     [
-      compare_text('the directory', "#{runtime_name}-modules", name)...
+      reason_unless(name.starts_with("runtime-#{kind}-"), "#{name} is not a #{kind} runtime")...
+      runtime_reasons...
       reason_unless(not modules.is_empty(), "the build kept no standard module in #{name}")...
-      expect_left("the files of #{name} besides modules", [], others)...
       reason_unless(kept_modules == modules, 'the second build recompiled the standard modules')...
       expect_left('the cache after lerta clean', [], list_dir(cache))...
     ]
@@ -663,7 +667,7 @@ struct LinkedCompiler
   setup := (name: String): LinkedSetup? ->
     unless @by_shim
       return { command: clang_compiler, env: Map() }
-    return nil unless is_dir(shim_runtime_dir)
+    return nil unless has_shim()
     { command: compiler, env: { 'PATH': path_without_clang("no-clang-#{name}") } }
 
   suffix := -> @by_shim then '-shim' else ''
@@ -750,7 +754,7 @@ shim_linked_files_check := (flags: String[], kind: String) ->
   Check(
     name: "lerta run #{flags.join(' ')} with the compiler's LLVM compiles C and Objective-C"
     run: ->
-      return [] unless is_dir(shim_runtime_dir)
+      return [] unless has_shim()
       dir := new_cli_dir("shim-linked-#{kind}")
       await write_file("#{dir}/glue.c", SHIM_GLUE_C)
       files := ['glue.c']
@@ -785,7 +789,7 @@ shim_linked_files_check := (flags: String[], kind: String) ->
 # one that wrote the IR surely reads it: without clang, it fails.
 shim_ir_check := ->
   Check(name: "lerta run with the compiler's LLVM has clang compile an IR file", run: ->
-    return [] unless is_dir(shim_runtime_dir)
+    return [] unless has_shim()
     dir := new_cli_dir('shim-ir')
     await write_file("#{dir}/twice.ll", SHIM_TWICE_LL)
     await write_file("#{dir}/main.lerta", "extern twice: (Int) -> Int\nprint twice(21)")

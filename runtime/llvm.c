@@ -97,7 +97,7 @@ LertaString *lerta_llvm_dir(void) {
   return lerta_string_from_bytes((const uint8_t *)shim.path, (int64_t)(end - shim.path));
 }
 
-// The shim's version of LLVM, or NULL if there is no shim.
+// What `clang --version` of the shim's LLVM prints first, or NULL if there is no shim.
 LertaString *lerta_llvm_version(void) {
   return load() ? lerta_string_from_c(shim.version()) : NULL;
 }
