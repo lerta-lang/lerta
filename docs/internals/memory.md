@@ -9,7 +9,7 @@
 
 ## Object headers
 
-- Every heap object starts with a header: its reference count and its **type** (`LertaType` in `runtime/lerta.h`). Every object of the type shares the type, which identifies it for type tests, and holds:
+- Every heap object starts with a header: its reference count and its **type** (`LertaType` in `include/lerta.h`). Every object of the type shares the type, which identifies it for type tests, and holds:
   - its drop function, which releases what the object owns before it is freed;
   - its visit function, which gives a visitor each reference the object holds;
   - its name.

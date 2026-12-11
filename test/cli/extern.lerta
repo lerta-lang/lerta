@@ -3,8 +3,11 @@
 import Check, posix_check from '../lib/report'
 import compare_text, expect_status, reason_unless from '../lib/expect'
 import compiler, root_dir, host_executable_suffix from '../lib/lerta'
-import expect_success, succeed, run_command, run_in_new_dir, new_cli_dir from '../lib/cli'
-import make_dir, make_link, read_file, write_file from 'std:io'
+import
+  expect_left, expect_success, succeed, run_command, run_in_new_dir, new_cli_dir
+from '../lib/cli'
+import list_dir, make_dir, make_link, read_file, write_file from 'std:io'
+import is_absolute from 'std:path'
 import platform from 'std:process'
 
 source_dir := "#{root_dir}/tests/extern/lib"
@@ -177,6 +180,27 @@ header_check := (extension: String, flags: String[]) ->
     compare_text('stdout', "hello\n", ran.stdout_text()) + expect_success('run', ran)
   )
 
+# `lerta cflags` prints the flag that finds the runtime's header, by an absolute path, in a
+# directory of the compiler's home that holds it alone, with which clang compiles a C file that
+# includes it.
+cflags_check := ->
+  Check(name: "lerta cflags prints the directory of the home's lerta.h", run: ->
+    dir := new_cli_dir('cflags')
+    printed := await run_command(compiler, ['cflags'], dir)
+    reasons := expect_success('cflags', printed)
+    return reasons unless reasons.is_empty()
+    include_dir := printed.stdout_text().without_prefix('-I')?.without_suffix("\n") else ''
+    header := await read_file("#{include_dir}/lerta.h")
+    c_source := "#{root_dir}/tests/extern/lib/greeting.c"
+    compiled := await run_command('clang', ['-fsyntax-only', "-I#{include_dir}", c_source], dir)
+    [
+      reason_unless(is_absolute(include_dir), "no absolute -I flag: #{printed.stdout_text()}")...
+      expect_left("the files of the header's directory", ['lerta.h'], list_dir(include_dir))...
+      reason_unless(header == await read_file("#{root_dir}/include/lerta.h"), 'lerta.h differs')...
+      expect_success('clang', compiled)...
+    ]
+  )
+
 export checks: Check[]
 for extension in inputs
   for flags in optimizations
@@ -193,3 +217,4 @@ checks.push objective_c_off_macos_check()
 checks.push relative_link_check()
 checks.push symlink_link_check()
 checks.push missing_link_check()
+checks.push cflags_check()

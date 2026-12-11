@@ -1,11 +1,12 @@
 # Each standard module builds on its own, where its warnings are not hidden by an importer; and the
 # compiler reports a home that holds no std (see compiler/home.lerta).
-import Check from '../lib/report'
+import Check, posix_check from '../lib/report'
 import compare_text, expect_status from '../lib/expect'
 import compiler, root_dir from '../lib/lerta'
+import HOME_DIRS from '../../compiler/home_files'
 import cli_work_dir, expect_success, new_cli_dir, run_command, succeed from '../lib/cli'
 import join from 'std:path'
-import list_dir, make_dir, real_path, write_file from 'std:io'
+import list_dir, make_dir, make_link, real_path, write_file from 'std:io'
 
 check := (file: String) ->
   module := "std:#{file.without_suffix('.lerta')!}"
@@ -16,8 +17,8 @@ check := (file: String) ->
     compare_text('stderr', '', built.stderr_text())
   )
 
-# A home that lacks a directory of the compiler's files, std among them or the runtime alone, is
-# reported by a command that reads it.
+# A home that lacks a directory of the compiler's files, std among them or the runtime's header
+# alone, is reported by a command that reads it.
 missing_home_check := (args: String[], name: String, dirs: String[]) ->
   Check(name: "lerta #{args[0]} reports a home without #{name}", run: ->
     home := new_cli_dir("home-without-#{args[0]}")
@@ -30,12 +31,29 @@ missing_home_check := (args: String[], name: String, dirs: String[]) ->
     [expect_status(1, ran.status)..., compare_text('stderr', message, ran.stderr_text())...]
   )
 
+# A home whose include directory lacks the runtime's header, its other files the repository's, is
+# reported by `lerta cflags`.
+missing_header_check := ->
+  # Wine makes symbolic links but does not follow them (see std:io in the reference).
+  posix_check('lerta cflags reports a home without lerta.h', ->
+    home := new_cli_dir('home-without-header')
+    for dir in HOME_DIRS
+      if dir == 'include'
+        make_dir "#{home}/#{dir}"
+      else
+        make_link "#{root_dir}/#{dir}", "#{home}/#{dir}"
+    ran := await run_command(compiler, ['cflags'], root_dir, b'', { 'LERTA_HOME': home })
+    header := join(real_path(home), 'include', 'lerta.h')
+    message := "the runtime's header is not in the compiler's files: #{header}\n"
+    [expect_status(1, ran.status)..., compare_text('stderr', message, ran.stderr_text())...]
+  )
+
 # A file of std in the home that is not UTF-8 is reported by a command that reads std, and not by
 # one that needs no home.
 invalid_home_check := ->
   Check(name: 'lerta run reports a file of std in the home that is not UTF-8', run: ->
     home := new_cli_dir('home-not-utf8')
-    make_dir "#{home}/#{dir}" for dir in ['std', 'runtime', 'third_party']
+    make_dir "#{home}/#{dir}" for dir in HOME_DIRS
     await write_file("#{home}/std/bad.lerta", b"\xFF")
     env := { 'LERTA_HOME': home }
     ran := await run_command(compiler, ['run', 'std:math'], root_dir, b'', env)
@@ -60,7 +78,8 @@ module_checks := [check(file) for file in list_dir("#{root_dir}/std") when file.
 export checks: Check[] = [
   module_checks...
   missing_home_check(['run', 'std:math'], 'std', [])
-  missing_home_check(['cflags'], 'the runtime', ['std', 'third_party'])
+  missing_home_check(['cflags'], 'the header', ['std', 'runtime', 'third_party'])
+  missing_header_check()
   invalid_home_check()
   empty_home_check()
 ]

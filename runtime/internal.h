@@ -5,7 +5,7 @@
 // files linked with a program use.
 #include <string.h>
 
-#include "lerta.h"
+#include "../include/lerta.h"
 
 // Memory (memory.c).
 #ifdef LERTA_DEBUG

@@ -101,7 +101,7 @@ Compiling the runtime once takes 3.7 s more on the Mac. The benchmarks run as fa
 ## Runtime rules
 
 - The core of the runtime (RC, the representation and basic operations of strings, arrays and maps) is **written in C** and shared by all stages.
-  - `runtime/lerta.h` declares what the generated code, std and C files linked with a program use; `runtime/internal.h` what only the runtime's own C code uses.
+  - `include/lerta.h` declares what the generated code, std and C files linked with a program use; `runtime/internal.h` what only the runtime's own C code uses.
 - Builtins and standard modules are written in Lerta where possible (such as `print`).
   - C is limited to the minimal primitives that Lerta cannot write (writing to an fd, memory allocation and so on).
   - The compiler is limited to the operations that need the representation of the builtin types (see [builtins](representation.md#builtins)).
@@ -136,9 +136,9 @@ So `make` after a change to the compiler skips minilerta's long build of `compil
 
 ### The compiler's files
 
-- The compiler reads, besides a program's files, its own: std's sources and tables, its `.lerta` and `.bin` files at any depth, `runtime/*.c`, `runtime/*.h`, the sources of libuv and Mbed TLS and libuv's descriptions, `third_party/libuv_*.mk`, laid out as in the repository (`compiler/home.lerta`). One list says which (`compiler/home_files.lerta`), from which `make` copies them and a build hashes the runtime's sources, so that the same files name the same runtime in any home.
+- The compiler reads, besides a program's files, its own: std's sources and tables, its `.lerta` and `.bin` files at any depth, the runtime's header `include/lerta.h`, in a directory of its own for the C files linked with a program, `runtime/*.c`, `runtime/*.h`, the sources of libuv and Mbed TLS and libuv's descriptions, `third_party/libuv_*.mk`, laid out as in the repository (`compiler/home.lerta`). One list says which (`compiler/home_files.lerta`), from which `make` copies them and a build hashes the runtime's sources, so that the same files name the same runtime in any home.
 - They are in `lib/lerta` beside the directory of its executable, its home: a release holds them there, and `make` copies them there from the working tree, each that changed, and removes those of files removed or renamed (`tools/build/home.lerta`). `$LERTA_HOME`, if set and not empty, names another home, a relative one from the current directory, though not another compiler's LLVM, which is beside the executable still: the Makefile sets it to the repository, as minilerta, stage1 and the bootstrap's stages run before `lib/lerta` is made, or away from it, and the tests to `lib/lerta`, for the compilers that they run from elsewhere.
-- It reads std's files and libuv's descriptions as it starts, as checking and building read them without awaiting; a home without one of its directories, `std`, `runtime` or `third_party`, is reported where a command needs it, as `the compiler's files are not in <home>`. `build` compiles the runtime, libuv and Mbed TLS from the home into [the cache](../reference/compiler.md#cache).
+- It reads std's files and libuv's descriptions as it starts, as checking and building read them without awaiting; a home without one of its directories, `std`, `include`, `runtime` or `third_party`, is reported where a command needs it, as `the compiler's files are not in <home>`. `build` compiles the runtime, libuv and Mbed TLS from the home into [the cache](../reference/compiler.md#cache).
 - So a change to std or the runtime reaches `bin/lerta` once `make` has copied it.
 - The license notices and `VERSION` are not in it: `compiler/license.lerta` and `compiler/version.lerta` embed them, by [the imports that embed files](../reference/modules.md#embedded-files), for [`license`](../reference/compiler.md#license) and [`--version`](../reference/compiler.md#--version).
 - `make seed` dumps the seed with `--no-trace`, as the traces would take a tenth of it, and with `--panic-on-assert`, so that a debugger still sees where an assert of minilerta fails. stage1, which minilerta generates, traces as before.

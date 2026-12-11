@@ -3,11 +3,11 @@
 # (see compiler/home_files.lerta). They are in lib/lerta beside the directory of its executable, as
 # a release holds them and `make` copies them, or where `$LERTA_HOME` says, as the build and the
 # tests run compilers elsewhere (see docs/internals/architecture.md#the-compilers-files).
-import is_dir, read_file, real_path from 'std:io'
+import is_dir, is_file, read_file, real_path from 'std:io'
 import env, executable from 'std:process'
 import dir_name, join from 'std:path'
 import CompileError from './errors'
-import HOME_DIRS, std_files_in from './home_files'
+import HEADER_PATH, HOME_DIRS, std_files_in from './home_files'
 import description_path, SYSTEMS from './platform_description'
 
 # A relative `$LERTA_HOME` is taken from the current directory, once, as clang runs elsewhere. Empty
@@ -31,10 +31,18 @@ var problem = IS_HOME then nil else "the compiler's files are not in #{HOME}"
 
 check_home := -> throw CompileError(message) if message := problem
 
-# The path of a file of the home, as `runtime/lerta.h`.
+# The path of a file of the home, as `include/lerta.h`.
 export home_path := (path: String) ->
   check_home()
   join(HOME, path)
+
+# The absolute path of the directory that holds the runtime's header alone, for C files that a
+# program links with (see docs/reference/compiler.md#cflags).
+export include_dir := ->
+  header := home_path(HEADER_PATH)
+  unless is_file(header)
+    throw CompileError("the runtime's header is not in the compiler's files: #{header}")
+  dir_name(header)
 
 # std's sources and tables, and libuv's descriptions, which checking and building read without
 # awaiting: read as the compiler starts, as every command may need them.

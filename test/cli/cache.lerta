@@ -625,38 +625,6 @@ clean_check := ->
     ]
   )
 
-# `lerta cflags` writes the runtime's header into the cache, once, and prints the flag that finds
-# it, by an absolute path even for a cache given by a relative one, with which clang compiles a C
-# file that includes it.
-cflags_check := ->
-  Check(name: 'lerta cflags writes lerta.h into the cache and prints its directory', run: ->
-    dir := new_cli_dir('cflags')
-    env := { 'LERTA_CACHE_DIR': 'cache' }
-    first := await run_command(compiler, ['cflags'], dir, b'', env)
-    second := await run_command(compiler, ['cflags'], dir, b'', env)
-    reasons := expect_success('cflags', first) + expect_success('second cflags', second)
-    return reasons unless reasons.is_empty()
-    entries := list_dir("#{dir}/cache")
-    return ["expected one entry in the cache, found: #{entries}"] if entries.length != 1
-    name := entries[0]
-    include_dir := real_path(join(dir, 'cache', name))
-    hash := name.without_prefix('include-') else ''
-    header := await read_file("#{include_dir}/lerta.h")
-    c_source := "#{root_dir}/tests/extern/lib/greeting.c"
-    compiled := await run_command('clang', ['-fsyntax-only', "-I#{include_dir}", c_source], dir)
-    [
-      compare_text('stdout', "-I#{include_dir}\n", first.stdout_text())...
-      reason_unless(
-        hash.binary.length == 16 and hash.all(is_hex_digit)
-        "the header's directory #{name} has an invalid hash"
-      )...
-      expect_left("the files of the header's directory", ['lerta.h'], list_dir(include_dir))...
-      reason_unless(header == await read_file("#{root_dir}/runtime/lerta.h"), 'lerta.h differs')...
-      compare_text('second stdout', first.stdout_text(), second.stdout_text())...
-      expect_success('clang', compiled)...
-    ]
-  )
-
 # Who compiles the linked files: clang, or the compiler's LLVM, on a PATH without clang, if `make
 # llvm` has built it.
 struct LinkedCompiler
@@ -851,7 +819,6 @@ linked_objects := (source: String) ->
   found
 
 export checks :=
-  cflags_check()
   linked_c_check([], 'debug', BY_CLANG)
   linked_c_check(['-O'], 'release', BY_CLANG)
   broken_linked_c_check(BY_CLANG)

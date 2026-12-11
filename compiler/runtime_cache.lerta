@@ -1,8 +1,7 @@
 # Compiles the runtime, with libuv and Mbed TLS, once for each kind of build, and keeps its object
 # files in a cache directory, so that a build only links them (see docs/reference/compiler.md).
 import
-  Buffer, copy_file, is_dir, is_file, list_dir, make_dir, read_text, real_path, remove_tree, rename,
-  write_file
+  Buffer, copy_file, is_dir, is_file, list_dir, make_dir, read_text, remove_tree, rename, write_file
 from 'std:io'
 import env, is_running, platform, process_id, run from 'std:process'
 import HOME, home_path from './home'
@@ -149,30 +148,8 @@ export keep_module_object := (object: String, path: String, temp_dir: String) ->
   await copy_file(object, staging_path)
   await remove_tree(staging_path) unless renamed(staging_path, path)
 
-HEADER_PATH := 'runtime/lerta.h'
+# Where the runtime's headers were kept by earlier compilers, which `clean_cache` still removes.
 INCLUDE_PREFIX := 'include-'
-
-# The absolute path of the directory that holds the runtime's header, for C files that a program
-# links with, written into the cache first if it does not have it (see
-# docs/reference/compiler.md#cflags).
-export cached_include_dir := ->
-  header := await read_text_or_throw(home_path(HEADER_PATH))
-  dir := join(cache_dir(), "#{INCLUDE_PREFIX}#{texts_hash([header])}")
-  path := join(dir, base_name(HEADER_PATH))
-  return real_path(dir) if is_file(path)
-  make_dir dir
-
-  # Written beside its place and renamed there, so that a build that runs meanwhile never reads a
-  # part of it. Another that renames its own there first wrote the same header; on Windows, renaming
-  # onto it fails while a build reads it.
-  staging_path := "#{path}#{STAGING_INFIX}#{process_id}"
-  await write_file(staging_path, header)
-  unless renamed(staging_path, path)
-    await remove_tree(staging_path)
-    failed := CompileError("cannot write the runtime's header into the cache: #{path}")
-    throw failed unless is_file(path)
-
-  real_path(dir)
 
 # The triple that clang builds for without a target, as `clang --version` prints it.
 default_triple := (clang_version: String) ->

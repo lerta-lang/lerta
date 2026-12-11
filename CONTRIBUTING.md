@@ -9,6 +9,7 @@ Before changing the language, read [Changing the language](#changing-the-languag
 | `compiler/` | The compiler (see [below](#the-compiler)) |
 | `std/` | The standard modules, in Lerta, which the compiler embeds |
 | `runtime/` | The C runtime, which the compiler embeds |
+| `include/` | `lerta.h`, the runtime's header, which the generated code, std and the C files linked with a program use (see [`lerta cflags`](docs/reference/compiler.md#cflags)) |
 | `shim/` | The compiler's LLVM, a C++ library that the compiler loads when it builds (see [the compiler's LLVM](docs/internals/architecture.md#the-compilers-llvm)) |
 | `seed/` | The seed, from which `make` builds the compiler (see [the bootstrap](docs/internals/architecture.md#bootstrap)) |
 | `LICENSE-MIT`, `LICENSE-APACHE` | Lerta's licenses (see [License](README.md#license)) |
@@ -52,7 +53,7 @@ make package TARGET=<target>  # build/release/lerta-<version>-<target>.tar.gz (.
 make clean             # so that the next make builds the compiler from the seed again, as after editing a header of libuv
 ```
 
-`make` rebuilds only when what the compiler is built from changes: the seed, `compiler/`, `std/`, `runtime/`, `third_party/libuv`, `third_party/mbedtls`, the license notices, `VERSION`, `tools/build.lerta` or `tools/build/`.
+`make` rebuilds only when what the compiler is built from changes: the seed, `compiler/`, `std/`, `include/`, `runtime/`, `third_party/libuv`, `third_party/mbedtls`, the license notices, `VERSION`, `tools/build.lerta` or `tools/build/`.
 
 ## Testing
 

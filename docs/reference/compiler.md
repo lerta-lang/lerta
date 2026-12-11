@@ -391,7 +391,8 @@ lerta cflags
 
 - Prints `-I<dir>`, the flag that has clang find `lerta.h`, the runtime's header, which declares what C files linked with a program may use, as `LertaString`: `clang -c $(lerta cflags) file.c`.
 - `<dir>` is an absolute path, which is split by the shell where it holds a space.
-- It writes the header into the [cache](#cache) first if it is not there, in `include-<hash>`, the hash being of the header, in 16 hex digits as a runtime's (see [Names](#names)).
+- `<dir>` is `include` in the compiler's files, `lib/lerta` beside the directory of its executable or `$LERTA_HOME`, which holds the header alone (see [the compiler's files](../internals/architecture.md#the-compilers-files)): the header of the compiler installed there, which another version replaces in place.
+- A home whose `include` lacks the header is reported as by a build.
 - It takes no arguments.
 - A failure to find the directory, as without `HOME`, is reported as by a build.
 
@@ -403,7 +404,7 @@ lerta clean
 
 - Removes what builds keep in the [cache](#cache), in the directory that a build would take, of this compiler or an earlier one:
   - each entry whose name starts with `runtime-`: the compiled runtimes and their staging directories;
-  - each entry whose name starts with `include-`: the runtime's headers that [`cflags`](#cflags) writes;
+  - each entry whose name starts with `include-`: the runtime's headers that earlier compilers kept;
   - `thinlto`, and each entry whose name starts with `thinlto-devirt-`: the linker's ThinLTO caches.
 - It leaves `packages/`, whose trees are fetched again only through the network.
 - It prints `removed <path>` for each, in the order of their names, but for one that a build renames or removes meanwhile, as it does with its staging directory.
@@ -534,7 +535,7 @@ lerta verify <source>
 - An executable holds Lerta's runtime and standard modules, libuv, Mbed TLS, and tables made from the Unicode Character Database: given to others, it goes with the notice of whichever of Lerta's licenses its distributor follows, `LICENSE-MIT` or `LICENSE-APACHE`, libuv's, `third_party/libuv/LICENSE` and `third_party/libuv/LICENSE-extra`, Mbed TLS's, `third_party/mbedtls/LICENSE`, and Unicode's, `third_party/ucd/LICENSE`, which [`license`](#license) prints.
 - The runtime's directory keeps the object of each standard module that a build compiles too, which a later build of the same module's code links instead of compiling it again (see [Names](#names)). A program's own modules are compiled each time, so that the cache does not grow with each change of them.
 - It keeps the object of each `.c`, `.m` and `.ll` file that a build links, too, by the file's path, and that of its contents and of the headers that it includes, but those of the system, which are not counted for the runtime either. A build of other contents replaces it, so that the cache does not grow with each change.
-- A build that links a `.c` or `.m` file keeps the runtime's header there too (see [`cflags`](#cflags)), and an optimized build what ThinLTO optimizes.
+- An optimized build keeps what ThinLTO optimizes there too.
 - It keeps the trees of the [packages fetched](modules.md#versions) in `packages/`, each `<URL>@<version>` beside `<URL>@<version>.tree`, the tree's hash. A tree is fetched beside its place, as `<URL>@<version>.fetching-<process ID>`, and renamed into it whole, so that a fetch cut short leaves no tree, though a fetch killed may leave that directory, which no build removes.
 
 ### Where

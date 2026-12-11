@@ -26,7 +26,7 @@ LIBUV := $(DESCRIPTION) $(addprefix third_party/libuv/,$(LIBUV_SOURCES))
 RUNTIME_C := \
   $(filter-out runtime/platform_%.c runtime/crypto.c runtime/tls.c,$(wildcard runtime/*.c)) \
   runtime/platform_$(if $(HOST_WINDOWS),windows,posix).c
-RUNTIME := $(wildcard runtime/*.c runtime/*.h)
+RUNTIME := $(wildcard runtime/*.c runtime/*.h) include/lerta.h
 # What tools/build.lerta is built from: itself, the compiler's modules and the site's, some of
 # which it imports, the description of Mbed TLS, which the compiler imports, and std, which
 # minilerta reads. Not the version and the license notices, which two of those modules embed: the

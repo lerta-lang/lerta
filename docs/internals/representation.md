@@ -69,7 +69,7 @@
 
 - **The Go approach.** An interface value is a fat pointer, `{ ptr data, ptr itab }`: two pointers (16 bytes on a 64-bit target), whose data is an owned reference.
   - Its optional type has the same representation, nil when the data is null.
-  - Arrays and maps hold interface values as 16-byte items, on every target (`LertaItemKind` in `runtime/lerta.h`).
+  - Arrays and maps hold interface values as 16-byte items, on every target (`LertaItemKind` in `include/lerta.h`).
 - There is no `any`, so the concrete type of a conversion to an interface is known at compile time, and itabs are generated statically.
   - The checker records each conversion's plan: how the type gives each member.
   - Each module defines the itabs it converts with as private constants.
@@ -176,7 +176,7 @@ No `Float` or `Float32` is seen as NaN (see [where NaN is checked](../reference/
 
 ## Maps
 
-- **Entries.** A map (`LertaMap` in `runtime/lerta.h`, `runtime/map.c`) keeps its entries in an array, in insertion order. Each entry, rounded up to 8 bytes, holds:
+- **Entries.** A map (`LertaMap` in `include/lerta.h`, `runtime/map.c`) keeps its entries in an array, in insertion order. Each entry, rounded up to 8 bytes, holds:
   - its key, 8 bytes: a word or a reference, with a narrower integer extended by its sign;
   - its hash;
   - whether it is live;
@@ -209,7 +209,7 @@ No `Float` or `Float32` is seen as NaN (see [where NaN is checked](../reference/
 ## Strings
 
 - Strings are flat only, for now.
-- A `Binary` has the representation of a `String` (`LertaString` in `runtime/lerta.h`) without the UTF-8 guarantee, so `s.binary` and `b.text()` pass the object on.
+- A `Binary` has the representation of a `String` (`LertaString` in `include/lerta.h`) without the UTF-8 guarantee, so `s.binary` and `b.text()` pass the object on.
 
 ### Interpolation
 
