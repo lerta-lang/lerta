@@ -16,7 +16,7 @@ import BuildError, captured, step from './steps'
 
 # The release of lerta-lang/llvm-prebuilt whose archives the library is built with, which
 # tools/llvm-prebuilt.sha256 has the checksums of.
-LLVM_PREBUILT := '23.1.7-1'
+LLVM_PREBUILT := '23.1.7-4'
 CHECKSUMS := 'tools/llvm-prebuilt.sha256'
 
 # Where the library of a target goes, and what it is built with.
@@ -46,6 +46,8 @@ export struct LLVMLibrary
 OWN_LLVM_TARGETS :=
   'linux-amd64'
   'linux-arm64'
+  'linux-musl-amd64'
+  'linux-musl-arm64'
   'macos-amd64'
   'macos-arm64'
   'windows-amd64'
@@ -70,6 +72,7 @@ export make_llvm := (target: String?, llvm_dir: String?) ->
   await link_library(llvm)
   await copy_if_stale("#{llvm.llvm_dir}/LICENSE.TXT", "#{llvm.dir()}/LICENSE-LLVM.txt")
   await copy_mingw(llvm) if platform == 'windows'
+  await copy_musl(llvm) if llvm.target.starts_with('linux-musl-')
 
   # After llvm-mingw's files, which replace the resource directory.
   await copy_resource_headers(llvm)
@@ -313,6 +316,29 @@ copy_mingw := (llvm: LLVMLibrary) ->
   )
   await write_file(copied, '')
   await write_file(id_file, id)
+
+# For Linux with musl, where a program links, statically or not, with what the archive holds in
+# lib/musl (see docs/internals/architecture.md#the-compilers-llvm): musl's headers and Linux's, and
+# musl's libraries and crt files, as the sysroot that the library gives clang's driver, with their
+# licenses, and compiler-rt's builtins and crtbegin/crtend, in the resource directory that it gives
+# it (see system_flags in compiler/llvm.lerta). Copied afresh when the LLVM or this program changes.
+copy_musl := (llvm: LLVMLibrary) ->
+  from := "#{llvm.llvm_dir}/lib/musl"
+  sysroot := "#{llvm.dir()}/musl"
+  compiler_rt := "#{llvm.dir()}/clang/lib/linux"
+  mark := "#{sysroot}/built"
+  return unless is_stale(mark, [llvm.llvm_config(), 'tools/build/llvm.lerta'])
+  for dir in [sysroot, compiler_rt]
+    await remove_tree(dir) if is_dir(dir)
+  await copy_tree("#{from}/include", "#{sysroot}/usr/include")
+  await copy_tree("#{from}/LICENSES.linux", "#{sysroot}/LICENSES.linux")
+  await copy_if_stale("#{from}/COPYRIGHT.musl", "#{sysroot}/COPYRIGHT")
+  for name in list_dir(from)
+    continue if is_dir("#{from}/#{name}") or name == 'COPYRIGHT.musl'
+    is_compiler_rt := name.starts_with('libclang_rt.') or name.starts_with('clang_rt.')
+    dir := is_compiler_rt then compiler_rt else "#{sysroot}/usr/lib"
+    await copy_if_stale("#{from}/#{name}", "#{dir}/#{name}")
+  await write_file(mark, '')
 
 # Which llvm-mingw the copy is of, outside lib/, which a release holds.
 mingw_id_file := (llvm: LLVMLibrary) -> "build/mingw-#{llvm.target}.txt"

@@ -62,6 +62,14 @@ jobs:
           - target: linux-arm64
             runner: ubuntu-24.04-arm
             container: quay.io/pypa/manylinux_2_28_aarch64@sha256:dfe4867a17a887bb249f5a293a001e063c4a2a28b063b1a3a6d72f479cada460
+          # A musl target builds and runs in Alpine, in a container of tools/docker/alpine that each
+          # step runs in, rather than the job's: the runner runs no action in Alpine on arm64.
+          - target: linux-musl-amd64
+            runner: ubuntu-24.04
+            alpine: true
+          - target: linux-musl-arm64
+            runner: ubuntu-24.04-arm
+            alpine: true
           - target: macos-arm64
             runner: macos-15
             macos_minimum: '11.0'
@@ -84,14 +92,24 @@ jobs:
       run:
         # Git Bash on Windows, which the build needs there.
         shell: bash
+    env:
+      # What runs a step's command in the Alpine container, for a musl target, on the workspace;
+      # IPv6 for the tests of std:net, as tools/docker/run.sh has it.
+      IN_ALPINE: >-
+        ${{ matrix.alpine && format('docker run --rm --sysctl net.ipv6.conf.all.disable_ipv6=0
+        --volume {0}:{0} --workdir {0} lerta-alpine', github.workspace) || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install clang
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !matrix.alpine
         run: dnf install -y clang lld llvm make ${{ matrix.packages }}
+
+      - name: Build the Alpine image
+        if: matrix.alpine
+        run: docker build --quiet --tag lerta-alpine tools/docker/alpine
 
       # Windows scans each program that runs for the first time, as the tests' all do.
       - name: Turn off the scanning of new programs
@@ -123,7 +141,7 @@ jobs:
       # it; those of the CLI checks that build through clang use a copy of the compiler that finds
       # no LLVM of its own.
       - name: Build the compiler's LLVM
-        run: make llvm TARGET=${{ matrix.target }}
+        run: $IN_ALPINE make llvm TARGET=${{ matrix.target }}
         env:
           # For the oldest macOS that the release runs on, rather than the runner's: the compiler
           # and its LLVM, which the release packs as this step builds them. The tests run without
@@ -131,7 +149,7 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_minimum }}
 
       - name: Test
-        run: make test-target TARGET=${{ matrix.target }}
+        run: $IN_ALPINE make test-target TARGET=${{ matrix.target }}
 
       # That the tests ran the compiler for macOS 11 that the release packs, as nothing rebuilt it.
       - name: Check the oldest macOS
@@ -144,7 +162,7 @@ jobs:
       # For a release of the commit, which takes them from here (see release.yml).
       - name: Package
         if: github.event_name == 'push' && !matrix.unreleased
-        run: make package TARGET=${{ matrix.target }}
+        run: $IN_ALPINE make package TARGET=${{ matrix.target }}
 
       - if: github.event_name == 'push' && !matrix.unreleased
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

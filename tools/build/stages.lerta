@@ -25,6 +25,12 @@ export HARNESS_PROGRAM := "bin/test#{HOST_EXE}"
 # This program, as the Makefile builds it.
 export BUILD_TOOL := "build/build#{HOST_EXE}"
 
+# What the host's compiler is built with: on Linux with musl, whose dynamic linker /lib holds,
+# `--dynamic`, as the compiler loads its LLVM, which a static program there cannot; given only
+# there, as the compiler that builds bin/lerta may be one from before the option.
+is_musl_host := platform == 'linux' and list_dir('/lib').any((name) -> name.starts_with('ld-musl-'))
+HOST_COMPILER_FLAGS: String[] = is_musl_host then ['--dynamic'] else []
+
 # What minilerta prints for the source, into the IR file `output`, rewritten for the host's LLVM.
 minilerta_ir := (source: String, output: String) ->
   await step_piped_to_file(output, [MINILERTA, source], ['sed', '-f', HOST_LLVM_SED])
@@ -91,18 +97,27 @@ export make_host_compiler := ->
 
     # Into a file of its own first, so that a failed build leaves the compiler that ran it.
     new_compiler := "#{HOST_COMPILER}.new"
-    await step(HOST_COMPILER, 'build', MAIN, '-o', new_compiler, '-O', '--werror')
+    await step(
+      HOST_COMPILER
+      'build'
+      MAIN
+      '-o'
+      new_compiler
+      '-O'
+      '--werror'
+      HOST_COMPILER_FLAGS...
+    )
     rename new_compiler, HOST_COMPILER
   else
     await minilerta_program(MAIN, 'build/stage1.ll', STAGE1, sources)
     make_dir 'bin' unless is_dir('bin')
-    await step(STAGE1, 'build', MAIN, '-o', HOST_COMPILER, '-O', '--werror')
+    await step(STAGE1, 'build', MAIN, '-o', HOST_COMPILER, '-O', '--werror', HOST_COMPILER_FLAGS...)
 
 # What builds and checks the compiler for a target, or for the host: the flags that the compiler
 # is given, what a program ends with, the compiler that `make` builds, the bootstrap's directory,
 # and its stage2 and what runs it: a Windows one under Wine, or directly on a Windows host.
 struct Bootstrap
-  target_flags: String[]
+  build_flags: String[]
   exe: String
   compiler: String
   dir: String
@@ -110,15 +125,16 @@ struct Bootstrap
   run_stage2: String[]
 
 export bootstrap_for := (target: String?) ->
-  name := target else return bootstrap_of([], HOST_EXE, HOST_COMPILER, 'build/bootstrap')
+  name :=
+    target else return bootstrap_of(HOST_COMPILER_FLAGS, HOST_EXE, HOST_COMPILER, 'build/bootstrap')
   exe := executable_suffix(target_triple(name))
   bootstrap_of(['--target', name], exe, "bin/lerta-#{name}#{exe}", "build/bootstrap-#{name}")
 
-bootstrap_of := (target_flags: String[], exe: String, compiler: String, dir: String) ->
+bootstrap_of := (build_flags: String[], exe: String, compiler: String, dir: String) ->
   stage2 := "#{dir}/stage2#{exe}"
   under_wine := not exe.is_empty() and platform != 'windows'
   run_stage2 := under_wine then ['wine', stage2] else [stage2]
-  Bootstrap(target_flags, exe, compiler, dir, stage2, run_stage2)
+  Bootstrap(build_flags, exe, compiler, dir, stage2, run_stage2)
 
 # The compiler for the bootstrap's target, which the host's builds, or the host's own.
 export make_compiler := (bootstrap: Bootstrap) ->
@@ -133,7 +149,7 @@ export make_compiler := (bootstrap: Bootstrap) ->
     compiler
     '-O'
     '--werror'
-    bootstrap.target_flags...
+    bootstrap.build_flags...
   )
 
 # stage2 is unoptimized, which clang builds far faster, and so keeps the memory checks: its runs,
@@ -144,7 +160,7 @@ export make_stage2 := (bootstrap: Bootstrap) ->
   stage2 := bootstrap.stage2
   return unless is_stale(stage2, [HOST_COMPILER])
   make_dir bootstrap.dir unless is_dir(bootstrap.dir)
-  await step(HOST_COMPILER, 'build', MAIN, '-o', stage2, '--werror', bootstrap.target_flags...)
+  await step(HOST_COMPILER, 'build', MAIN, '-o', stage2, '--werror', bootstrap.build_flags...)
 
 # Checks that stage2 and stage3 print the same IR for the compiler, and that minilerta, which
 # bin/lerta builds for the host, as the seed is only ever built there, prints it too.
@@ -166,7 +182,7 @@ export test_bootstrap := (bootstrap: Bootstrap, built = false) ->
   if is_stale(stage3_ir, [stage2])
     await step_to_file(stage3_ir, run_stage2[0], run_stage2[1..]..., 'dump-llvm', MAIN)
   if is_stale(stage3, [stage2])
-    stage3_args := ['build', MAIN, '-o', stage3, '--werror', bootstrap.target_flags...]
+    stage3_args := ['build', MAIN, '-o', stage3, '--werror', bootstrap.build_flags...]
     await step(run_stage2[0], run_stage2[1..]..., stage3_args...)
   if is_stale(minilerta_ir, [HOST_COMPILER])
     minilerta := "#{dir}/minilerta#{HOST_EXE}"

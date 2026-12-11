@@ -1,7 +1,7 @@
 # The compiler's LLVM (shim/llvm.cpp), which compiles the modules' IR and the files linked with the
 # program, and links it, in the compiler's own process, when it is installed beside the compiler
 # with the runtime that it links with (see runtime/llvm.c).
-import Buffer from 'std:io'
+import Buffer, is_dir from 'std:io'
 import env, run from 'std:process'
 import BuildKind from './clang'
 import CompileError from './errors'
@@ -59,15 +59,23 @@ export own_llvm_compile_files := (jobs: String[][], system: String) ->
   ])
 
 # Has the compiler's LLVM link as clang does with `args`, whose paths are absolute, for `system`;
-# whether it succeeds, after printing its messages.
-export own_llvm_link := (args: String[], system: String) ->
-  lerta_llvm_link(await system_flags(system) + args)
+# whether it succeeds, after printing its messages. With musl, with compiler-rt for libgcc, which
+# the sysroot holds in its place, and without PIE, whose crt files it leaves out; statically, but
+# for `dynamic`.
+export own_llvm_link := (args: String[], system: String, dynamic: Bool) ->
+  musl_flags: String[] =
+    if musl_sysroot()
+      ['-no-pie', '-rtlib=compiler-rt', '--unwindlib=none', (dynamic then [] else ['-static'])...]
+    else
+      []
+  lerta_llvm_link(await system_flags(system) + musl_flags + args)
 
 # What the driver is given for `system` that a clang there has by itself: clang's resource
 # directory, with its headers, which its library's directory holds (see tools/build/llvm.lerta); for
 # macOS, the SDK, which Apple's clang finds; for Windows, the configuration of llvm-mingw's clang
 # and its mingw-w64 headers and libraries, which its library's directory holds too, with
-# compiler-rt's builtins in the resource directory.
+# compiler-rt's builtins in the resource directory; for Linux with musl, musl's headers and
+# libraries, as llvm-mingw's.
 system_flags := (system: String): Promise<String[]> ->
   dir := lerta_llvm_dir()!
   resource := ['-resource-dir', "#{dir}clang"]
@@ -76,7 +84,14 @@ system_flags := (system: String): Promise<String[]> ->
     when 'windows'
       mingw := "#{dir}mingw"
       [resource..., "--config=#{mingw}/clang.cfg", '--sysroot', mingw]
-    else resource
+    else
+      sysroot := musl_sysroot() else return resource
+      [resource..., '--sysroot', sysroot]
+
+# The sysroot of musl beside the library, which the library of Linux with musl has, or nil.
+musl_sysroot := ->
+  sysroot := "#{lerta_llvm_dir()!}musl"
+  is_dir(sysroot) then sysroot
 
 # The path of the macOS SDK of the Command Line Tools or of Xcode.
 macos_sdk := ->

@@ -282,7 +282,7 @@ describe 'an array', ->
 ### utc_offset
 
 - Local time is as the `TZ` environment variable sets it, or else as the system does. It is read at each call.
-  - A zone by its offset and the name of its summer time, as `JST-9` or `EST5EDT`, is read on every system.
+  - A zone by its offset and the name of its summer time, as `JST-9` or `EST5EDT`, is read on every system. Musl takes summer time without its rule, as `EST5EDT`, all year: it needs the rule, as `EST5EDT,M3.2.0,M11.1.0`, which Windows does not read.
   - A zone by its name, as `America/New_York`, only on POSIX systems; Windows reads only the form above.
 - The offset is that of the time: one of summer time where it is in use, as New York's `-14400` in July and `-18000` in January.
 - The time is taken to the whole second that holds it, rounded down.

@@ -15,7 +15,7 @@ Before changing the language, read [Changing the language](#changing-the-languag
 | `LICENSE-MIT`, `LICENSE-APACHE` | Lerta's licenses (see [License](README.md#license)) |
 | `VERSION` | Lerta's version, on one line, as `0.1.0` or `0.2.0-dev`, which the compiler carries and [`lerta --version`](docs/reference/compiler.md#--version) prints |
 | `third_party/` | libuv, Mbed TLS and the Unicode Character Database, with their licenses, whose notices go with the compiler and the programs it builds (see [License](README.md#license)); and how the runtime builds the first two: for each system, `libuv_<system>.mk`, which make includes, lists libuv's sources with their flags and libraries, and `mbedtls.lerta` Mbed TLS's |
-| `tools/` | `build.lerta` and `build/`, which build, check and test the compiler for the goals of `make` (see [the bootstrap](docs/internals/architecture.md#bootstrap)); `docker/`, the Docker images that `make test-targets` runs in, with `run.sh` to run a command (bash by default) in one |
+| `tools/` | `build.lerta` and `build/`, which build, check and test the compiler for the goals of `make` (see [the bootstrap](docs/internals/architecture.md#bootstrap)); `docker/`, the Docker images that `make test-targets` runs in, with `run.sh` to run a command (bash by default) in one; [CI](#continuous-integration) runs the musl targets in `alpine` |
 | `test/` | The test driver and suites (see [Testing](#testing)) |
 | `tests/` | The run tests: Lerta sources and their expected output; also the files of the CLI checks (`tests/cli/`) and the formatter cases (`tests/format/`) |
 | `examples/` | Example programs, run as tests (expected output in `tests/examples/`) |
@@ -88,7 +88,7 @@ make format            # lays out the .lerta files in the style (lerta fmt --fix
 
 - A target is a short name of [`--target`](docs/reference/compiler.md#--target-target), and runs in one of these places:
   - `local`: here;
-  - `docker`: in a container of the image named there, of `tools/docker/` (`linux`, or `wine`, for Windows programs under Wine), on the tree mounted read-only (see `tools/docker/run.sh`);
+  - `docker`: in a container of the image named there, of `tools/docker/` (`linux`, `wine`, for Windows programs under Wine, or `alpine`, for Linux with musl), on the tree mounted read-only (see `tools/docker/run.sh`);
   - `ssh`: on the host named there, in a temporary directory that the tree is sent to, each target in a copy of it, and that is removed afterwards. The tree sent is what `make check` checks: the files that git lists, including those not added yet. The commands run in bash, so its `PATH` there must have make and clang, as in the shell of Git for Windows.
 - The host's own target runs `make test`. So does the 32-bit target of the host's system and architecture (`linux-i386` on `linux-amd64`, say), with clang building for it where it is run without `--target` (through `CCC_OVERRIDE_OPTIONS`), so that the compiler and the harness are the target's too; it needs a fresh tree, as in Docker or over SSH, and fails `local`. Another target runs the run tests and the runtime checks built for it (`bin/test --target`), and `make test-bootstrap` for it. A Windows target elsewhere than on Windows runs under Wine, whose bootstrap needs a clang for Windows (such as [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)'s, which the `wine` image has) on Wine's `PATH` (`WINEPATH`), and fails without one.
 - `make test-targets TARGETS="windows-amd64 windows-i386"` runs those alone.
@@ -98,10 +98,10 @@ make format            # lays out the .lerta files in the style (lerta fmt --fix
 
 GitHub Actions runs the tests on each push to `main` and on each pull request (`.github/workflows/ci.yml`). For a push to `main`, each job then packs the compiler of its target for a [release](#releases).
 
-- Each target of [`--target`](docs/reference/compiler.md#--target-target) but `macos-universal` and `linux-armhf` runs `make test-target` in a job of its own, on a runner of its system and architecture; a Linux target in a container of manylinux_2_28, on the glibc that its release needs (see [the compiler's LLVM](docs/internals/architecture.md#the-compilers-llvm)); a 32-bit target runs on the runner of its 64-bit one. GitHub has no runner for `linux-armhf`, whose tests run on a Raspberry Pi with `make test-targets`.
+- Each target of [`--target`](docs/reference/compiler.md#--target-target) but `macos-universal` and `linux-armhf` runs `make test-target` in a job of its own, on a runner of its system and architecture; a Linux target in a container of manylinux_2_28, on the glibc that its release needs (see [the compiler's LLVM](docs/internals/architecture.md#the-compilers-llvm)), and one with musl in Alpine, in a container of `tools/docker/alpine` that each step runs in, as the runner runs no action in Alpine on arm64; a 32-bit target runs on the runner of its 64-bit one. GitHub has no runner for `linux-armhf`, whose tests run on a Raspberry Pi with `make test-targets`.
 - Another job runs `make check`, on Linux.
 - The Windows jobs use llvm-mingw of the version that the `wine` image has, and turn off the [scanning of new programs](#scanning-of-new-programs); the macOS jobs run with it, and build for macOS 11.
-- The actions are pinned to commits, which Dependabot updates monthly (`.github/dependabot.yml`), and llvm-mingw to a version and its checksum, and the manylinux images to theirs, so that a tag moved upstream changes nothing here; make is pinned to a version of its Chocolatey package, which checks no checksum here. llvm-mingw, the manylinux images and make are updated by hand. Checkouts keep no credentials, as no step pushes.
+- The actions are pinned to commits, which Dependabot updates monthly (`.github/dependabot.yml`), and llvm-mingw to a version and its checksum, and the manylinux and Alpine images to theirs, so that a tag moved upstream changes nothing here; make is pinned to a version of its Chocolatey package, which checks no checksum here. llvm-mingw, the manylinux and Alpine images and make are updated by hand. Checkouts keep no credentials, as no step pushes.
 
 ### Sanitizers and fuzzing
 

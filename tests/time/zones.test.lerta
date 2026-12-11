@@ -6,6 +6,10 @@ import Buffer from 'std:io'
 import env, platform, run from 'std:process'
 import describe, test from 'std:test'
 
+# New York's time by TZ: musl takes `EST5EDT` without its rule for summer time all year, and Windows
+# reads no rule.
+NEW_YORK := platform == 'windows' then 'EST5EDT' else 'EST5EDT,M3.2.0,M11.1.0'
+
 # What the command prints, run with the arguments and TZ.
 printed := (command: String, arguments: String[], tz: String) ->
   output := Buffer()
@@ -31,7 +35,7 @@ describe 'utc_offset', ->
       32400
       32400
       """
-    assert await printed('print_utc_offset', times, 'EST5EDT') == """
+    assert await printed('print_utc_offset', times, NEW_YORK) == """
       -18000
       -18000
       -18000
@@ -73,7 +77,7 @@ describe 'LocalDateTime', ->
       2026-03-07T02:30:00+09:00 1772818200.0 2026-03-08T02:30:00+09:00
       2026-07-01T12:00:00+09:00 1782874800.0 2026-07-02T12:00:00+09:00
       """
-    assert await printed('print_local_time', times, 'EST5EDT') == """
+    assert await printed('print_local_time', times, NEW_YORK) == """
       1969-12-31T19:00:00-05:00 3
       2026-03-08T01:59:59.500-05:00 0
       2026-03-08T03:00:00-04:00 0
@@ -114,7 +118,7 @@ describe 'the starts of days and months', ->
       2024-01-01T00:00:00+09:00 2024-02-01T00:00:00+09:00 2024-03-01T00:00:00+09:00
       2024-02-28T21:00:00+09:00 2024-08-29T21:00:00+09:00
       """
-    assert await printed('print_day_starts', times, 'EST5EDT') == """
+    assert await printed('print_day_starts', times, NEW_YORK) == """
       2026-03-07T00:00:00-05:00 2026-03-08T00:00:00-05:00 2026-03-09T00:00:00-04:00
       2026-02-01T00:00:00-05:00 2026-03-01T00:00:00-05:00 2026-04-01T00:00:00-04:00
       2026-03-07T08:00:00-05:00 2026-09-08T08:00:00-04:00
@@ -139,12 +143,11 @@ unless platform == 'windows'
         """
 
     # New York's summer time of 1969 started at 1969-04-27T07:00:00Z: the time half a second before
-    # is taken down to the second before, still before it. A rule of TZ itself, as
-    # `EST5EDT,M3.2.0,M11.1.0`, starts summer time only from 1970, so the zone is the one of that
-    # name that the system holds.
+    # is taken down to the second before, still before it. A rule of TZ itself, as NEW_YORK's,
+    # starts summer time only from 1970, so the zone is the system's one by its name.
     test 'gives the offsets of times before the epoch', ->
       times := ['-21488401', '-21488400.5', '-21488400']
-      offsets := await printed('print_utc_offset', times, 'EST5EDT')
+      offsets := await printed('print_utc_offset', times, 'America/New_York')
       assert offsets == """
         -18000
         -18000

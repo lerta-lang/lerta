@@ -6,13 +6,14 @@
 
 ## Tools
 
-The releases run on Linux with glibc 2.28 or newer (RHEL 8, Debian 10 and Ubuntu 20.04 have it), on macOS 11 or newer, and on Windows 10 or newer.
+The releases run on Linux with glibc 2.28 or newer (RHEL 8, Debian 10 and Ubuntu 20.04 have it), on Linux with musl 1.2.6 or newer (Alpine 3.25 has it), on macOS 11 or newer, and on Windows 10 or newer.
 
 `build` and `run` compile and link with the compiler's own LLVM, which the releases hold in `lib/lerta` beside `bin/lerta`, but that for `linux-i386`, and need on the host:
 
 | Host | Needs |
 |---|---|
 | Linux | The C library's development files, and GCC's library: `libc6-dev` and `libgcc-<version>-dev` on Debian and Ubuntu |
+| Linux with musl | Nothing more: `lib/lerta` holds musl's headers and libraries, which a program links with statically, without PIE, so that it runs on any Linux (but see [`--dynamic`](#--dynamic)) |
 | macOS | Xcode's Command Line Tools (`xcode-select --install`) or Xcode, which have the SDK |
 | Windows | Nothing more: the release holds mingw-w64's libraries too |
 
@@ -74,7 +75,7 @@ lerta --version
 ```
 lerta build <source> [<file>...] [-o <output>] [-O] [--memory-checks] [--werror] [--no-trace]
             [--source-lines] [--eager-nan-checks] [--panic-on-assert] [--target <target>]
-            [--linker-flag <flag>...]
+            [--linker-flag <flag>...] [--dynamic]
 ```
 
 Builds an executable.
@@ -98,6 +99,7 @@ Usage errors:
 | [`--panic-on-assert`](#--panic-on-assert) | Panics where an assert fails or `unreachable()` is called, rather than throw. |
 | [`--target <target>`](#--target-target) | Builds for another target. |
 | [`--linker-flag <flag>`](#--linker-flag-flag) | Passes a flag to the linker. |
+| [`--dynamic`](#--dynamic) | Links with the C library's shared library on Linux with musl. |
 
 #### Linked files
 
@@ -210,6 +212,8 @@ Without `-O`, or with `--memory-checks`, the program checks its memory.
 | `linux-i386` | `i686-linux-gnu` |
 | `linux-amd64` | `x86_64-linux-gnu` |
 | `linux-arm64` | `aarch64-linux-gnu` |
+| `linux-musl-amd64` | `x86_64-linux-musl` |
+| `linux-musl-arm64` | `aarch64-linux-musl` |
 | `linux-armhf` | `arm-linux-gnueabihf`: ARMv6 with VFP, which runs on ARMv7 too |
 | `macos-amd64` | `x86_64-apple-macos` |
 | `macos-arm64` | `arm64-apple-macos` |
@@ -235,6 +239,11 @@ Without `-O`, or with `--memory-checks`, the program checks its memory.
 - Passes the flag to the linker, as clang's `-Wl,<flag>` does, so that a comma splits it into arguments: `--linker-flag -framework,AVFoundation` passes `-framework` and `AVFoundation`.
 - It may be given more than once; the flags go to the linker in the order given, after the program, the runtime and the [linked files](#linked-files), before the libraries.
 - What a flag means is the linker's own (see [ThinLTO](#thinlto)).
+
+#### `--dynamic`
+
+- Has the compiler's LLVM link the program with musl's `libc.so`, rather than statically, on Linux with musl, where the program then needs musl to run. Elsewhere, and through clang, a program links with the C library's shared library anyway, and the option changes nothing.
+- Why: a static program there cannot load a library, as the compiler loads its LLVM, which is built with it.
 
 #### Temporary files
 

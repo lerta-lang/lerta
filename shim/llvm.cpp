@@ -38,6 +38,7 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/Support/thread.h"
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
@@ -215,6 +216,10 @@ std::optional<std::vector<const char *>> linker_arguments(int64_t count, const c
   return std::nullopt;
 }
 
+// The stack of each thread of run_in_parallel: that of glibc's threads, which clang's parser needs
+// for code nested deep, as in the runtime; musl gives its threads 128 KB.
+constexpr std::optional<unsigned> THREAD_STACK_SIZE = 8 * 1024 * 1024;
+
 // Runs `task` for each index below `count`, on as many threads as there are CPUs; whether it
 // succeeds for all. No more are started after one has failed.
 bool run_in_parallel(int64_t count, const std::function<bool(int64_t)> &task) {
@@ -226,9 +231,11 @@ bool run_in_parallel(int64_t count, const std::function<bool(int64_t)> &task) {
     }
   };
   unsigned thread_count = std::max(1u, std::thread::hardware_concurrency());
-  std::vector<std::thread> threads;
-  for (unsigned i = 0; i < thread_count && i < (unsigned)count; i++) threads.emplace_back(worker);
-  for (std::thread &thread : threads) thread.join();
+  std::vector<llvm::thread> threads;
+  for (unsigned i = 0; i < thread_count && i < (unsigned)count; i++) {
+    threads.emplace_back(THREAD_STACK_SIZE, worker);
+  }
+  for (llvm::thread &thread : threads) thread.join();
   return !failed;
 }
 
