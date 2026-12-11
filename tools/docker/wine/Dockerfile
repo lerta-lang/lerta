@@ -11,9 +11,9 @@ RUN dpkg --add-architecture i386 \
 ENV WINEDEBUG=-all XDG_RUNTIME_DIR=/tmp/xdg
 # The checksum is the one that llvm-mingw's release gives of the archive. The tests on GitHub use
 # the same version (.github/workflows/ci.yml).
-ARG LLVM_MINGW_VERSION=20261117
+ARG LLVM_MINGW_VERSION=20261202
 ARG LLVM_MINGW=llvm-mingw-$LLVM_MINGW_VERSION-ucrt-x86_64
-ARG LLVM_MINGW_SHA256=4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412
+ARG LLVM_MINGW_SHA256=89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158
 RUN curl -sSfL -o /tmp/llvm-mingw.zip \
     "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_VERSION/$LLVM_MINGW.zip" \
   && echo "$LLVM_MINGW_SHA256  /tmp/llvm-mingw.zip" | sha256sum -c - \
