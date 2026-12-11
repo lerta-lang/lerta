@@ -37,7 +37,7 @@ Almost all of the code was written by AI coding agents, directed by the author. 
 
 ## Getting started
 
-The compiler builds programs with its own LLVM, which needs the C library's development files on Linux and Xcode's Command Line Tools on macOS: [Tools](docs/reference/compiler.md#tools) lists what to install first.
+The compiler builds programs with its own LLVM, which needs the C library's development files on Linux with glibc and Xcode's Command Line Tools on macOS, and nothing more on Linux with musl or Windows: [Tools](docs/reference/compiler.md#tools) lists what to install first.
 
 On macOS or Linux, [Homebrew](https://brew.sh/) installs the compiler:
 
