@@ -716,20 +716,21 @@ broken_linked_c_check := (by: LinkedCompiler) ->
     ]
   )
 
-# The compiler's LLVM compiles linked C and, for macOS, Objective-C files, with the headers of
+# The compiler's LLVM compiles linked C, IR and, for macOS, Objective-C files, with the headers of
 # clang's resource directory and of the system, without clang; with -O, into bitcode that the link
 # optimizes with the program. Without it, it checks nothing.
 llvm_linked_files_check := (flags: String[], kind: String) ->
   Check(
-    name: "lerta run #{flags.join(' ')} with the compiler's LLVM compiles C and Objective-C"
+    name: "lerta run #{flags.join(' ')} with the compiler's LLVM compiles C, IR and Objective-C"
     run: ->
       return [] unless has_own_llvm()
       dir := new_cli_dir("llvm-linked-#{kind}")
       await write_file("#{dir}/glue.c", LLVM_GLUE_C)
-      files := ['glue.c']
-      externs := ['extern glue_size: () -> Int']
-      calls := ['print glue_size()']
-      var expected = "8\n"
+      await write_file("#{dir}/twice.ll", LLVM_TWICE_LL)
+      files := ['glue.c', 'twice.ll']
+      externs := ['extern glue_size: () -> Int', 'extern twice: (Int) -> Int']
+      calls := ['print glue_size()', 'print twice(21)']
+      var expected = "8\n42\n"
       var linker_flags: String[]
       if host_platform == 'macos'
         await write_file("#{dir}/name.m", LLVM_GLUE_M)
@@ -754,12 +755,11 @@ llvm_linked_files_check := (flags: String[], kind: String) ->
       ]
   )
 
-# A build that links an IR file is clang's, even with the compiler's LLVM, as only an LLVM of the
-# one that wrote the IR surely reads it: without clang, it fails.
-llvm_ir_check := ->
-  Check(name: "lerta run with the compiler's LLVM has clang compile an IR file", run: ->
+# `--clang` has clang build, even with the compiler's LLVM: without clang, it fails.
+clang_option_check := ->
+  Check(name: "lerta run --clang has clang build, not the compiler's LLVM", run: ->
     return [] unless has_own_llvm()
-    dir := new_cli_dir('llvm-ir')
+    dir := new_cli_dir('clang-option')
     await write_file("#{dir}/twice.ll", LLVM_TWICE_LL)
     await write_file("#{dir}/main.lerta", "extern twice: (Int) -> Int\nprint twice(21)")
 
@@ -767,11 +767,27 @@ llvm_ir_check := ->
     # is run instead.
     cache := "#{dir}/cache"
     await remove_tree(cache) if is_dir(cache)
-    env := { 'LERTA_CACHE_DIR': cache, 'PATH': path_without_clang('no-clang-ir') }
-    ran := await run_command(compiler, ['run', 'main.lerta', 'twice.ll'], dir, b'', env)
+    env := { 'LERTA_CACHE_DIR': cache, 'PATH': path_without_clang('no-clang-option') }
+    ran := await run_command(compiler, ['run', '--clang', 'main.lerta', 'twice.ll'], dir, b'', env)
     [
       expect_status(1, ran.status)...
       reason_unless(ran.stderr_text().contains('cannot run: clang'), 'clang was not run')...
+    ]
+  )
+
+# lerta test passes `--clang` to the build of each file.
+test_clang_option_check := ->
+  Check(name: 'lerta test --clang has clang build each file', run: ->
+    return [] unless has_own_llvm()
+    dir := new_cli_dir('test-clang-option')
+    await write_file("#{dir}/main.test.lerta", 'print 1')
+    cache := "#{dir}/cache"
+    await remove_tree(cache) if is_dir(cache)
+    env := { 'LERTA_CACHE_DIR': cache, 'PATH': path_without_clang('no-clang-test-option') }
+    ran := await run_command(compiler, ['test', '--clang', 'main.test.lerta'], dir, b'', env)
+    [
+      expect_status(1, ran.status)...
+      reason_unless(ran.stdout_text().contains('cannot run: clang'), 'clang was not run')...
     ]
   )
 
@@ -827,7 +843,8 @@ export checks :=
   broken_linked_c_check(BY_OWN_LLVM)
   llvm_linked_files_check([], 'debug')
   llvm_linked_files_check(['-O'], 'release')
-  llvm_ir_check()
+  clang_option_check()
+  test_clang_option_check()
   lto_link_flags_check()
   texts_hash_check()
   rule_dependencies_check()

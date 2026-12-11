@@ -17,7 +17,7 @@ The releases run on Linux with glibc 2.28 or newer (RHEL 8, Debian 10 and Ubuntu
 | macOS | Xcode's Command Line Tools (`xcode-select --install`) or Xcode, which have the SDK |
 | Windows | Nothing more: the release holds mingw-w64's libraries too |
 
-Otherwise, they have `clang` on the `PATH` compile and link: without the compiler's LLVM, as with the release for `linux-i386`; for another target; or with `LERTA_SANITIZE` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#sanitizers-and-fuzzing)). They then need what clang needs on the host:
+Otherwise, they have `clang` on the `PATH` compile and link: with [`--clang`](#--clang); without the compiler's LLVM, as with the release for `linux-i386`; for another target; or with `LERTA_SANITIZE` (see [CONTRIBUTING.md](../../CONTRIBUTING.md#sanitizers-and-fuzzing)). They then need what clang needs on the host:
 
 | Host | Needs |
 |---|---|
@@ -75,7 +75,7 @@ lerta --version
 ```
 lerta build <source> [<file>...] [-o <output>] [-O] [--memory-checks] [--werror] [--no-trace]
             [--source-lines] [--eager-nan-checks] [--panic-on-assert] [--target <target>]
-            [--linker-flag <flag>...] [--dynamic]
+            [--linker-flag <flag>...] [--clang] [--dynamic]
 ```
 
 Builds an executable.
@@ -99,6 +99,7 @@ Usage errors:
 | [`--panic-on-assert`](#--panic-on-assert) | Panics where an assert fails or `unreachable()` is called, rather than throw. |
 | [`--target <target>`](#--target-target) | Builds for another target. |
 | [`--linker-flag <flag>`](#--linker-flag-flag) | Passes a flag to the linker. |
+| [`--clang`](#--clang) | Compiles and links with clang, not the compiler's LLVM. |
 | [`--dynamic`](#--dynamic) | Links with the C library's shared library on Linux with musl. |
 
 #### Linked files
@@ -113,7 +114,7 @@ Usage errors:
 | Objects | `.o`, `.obj` |
 | Archives | `.a`, `.lib` |
 
-- A build that links a `.ll` file is compiled and linked by clang, not by the compiler's LLVM, as an LLVM reads surely only the IR of its own kind: Xcode's clang writes attributes of Apple's own.
+- The compiler's LLVM reads surely only the IR of its own LLVM, and Xcode's clang writes attributes of Apple's own: a `.ll` file that clang writes links with [`--clang`](#--clang).
 - With `-O`, `.c`, `.m` and `.ll` files are compiled with `-O2 -flto=thin` as the program is. Objects and archives built without it link too.
 - `.c` and `.m` files are compiled with the flag that [`cflags`](#cflags) prints, so that they may include `lerta.h`.
 - The [manifest of a package](modules.md#packages) adds the files and flags of its package to every build of a program that it reaches.
@@ -240,6 +241,11 @@ Without `-O`, or with `--memory-checks`, the program checks its memory.
 - It may be given more than once; the flags go to the linker in the order given, after the program, the runtime and the [linked files](#linked-files), before the libraries.
 - What a flag means is the linker's own (see [ThinLTO](#thinlto)).
 
+#### `--clang`
+
+- Has `clang` on the `PATH` compile and link, rather than [the compiler's LLVM](../internals/architecture.md#the-compilers-llvm); the build then needs what clang needs on the host (see [Tools](#tools)).
+- So a `.ll` file that this clang writes links (see [linked files](#linked-files)).
+
 #### `--dynamic`
 
 - Has the compiler's LLVM link the program with musl's `libc.so`, rather than statically, on Linux with musl, where the program then needs musl to run. Elsewhere, and through clang, a program links with the C library's shared library anyway, and the option changes nothing.
@@ -256,7 +262,7 @@ Without `-O`, or with `--memory-checks`, the program checks its memory.
 
 ```
 lerta run <source> [<file>...] [-O] [--memory-checks] [--werror] [--no-trace] [--source-lines]
-          [--eager-nan-checks] [--panic-on-assert] [--linker-flag <flag>...] [-- <arg>...]
+          [--eager-nan-checks] [--panic-on-assert] [--linker-flag <flag>...] [--clang] [-- <arg>...]
 ```
 
 - It is provisional, until it runs the program directly with JIT (see [the roadmap](../roadmap/programs.md#tools)).
@@ -273,7 +279,7 @@ lerta run <source> [<file>...] [-O] [--memory-checks] [--werror] [--no-trace] [-
 lerta test [<path>...] [--optimize off|on|both] [-O] [-j <jobs>] [--retry <count>] [-k <text>...]
            [--timeout <seconds>]
            [--memory-checks] [--werror] [--no-trace] [--source-lines] [--eager-nan-checks]
-           [--panic-on-assert] [--linker-flag <flag>...]
+           [--panic-on-assert] [--linker-flag <flag>...] [--clang]
 ```
 
 - It runs the test files, programs of [std:test](std.md#stdtest): those of the paths, a directory giving the files under it whose names end in `.test.lerta`, at any depth but in the directories whose names start with `.`, as `.git`, and a file itself, which fails as one that does not build if it names none. Without a path, the current directory is taken. A file found twice runs once.
