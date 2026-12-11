@@ -2,9 +2,9 @@
 
 Known defects. Each says where it is, how to see it and how to fix it. An issue marked *unverified* was found by reading the code and has not been reproduced.
 
-## The compiler's LLVM links bitcode objects that only Xcode's LLVM reads
+## The compiler's LLVM aborts on IR that only Xcode's LLVM reads
 
-*Unverified.* A build without `.ll` files links with the compiler's LLVM even when a linked `.o` or `.a` holds LLVM bitcode, as `clang -flto -c` writes, which lld optimizes with the compiler's LLVM. Xcode's clang writes attributes of Apple's own into it, which the upstream LLVM does not take: on arm64 Macs, `"probe-stack"="__chkstk_darwin"` stops the link with `LLVM ERROR: Unsupported stack probing method`, as a `.ll` file did before such builds went to clang. To fix: have clang build when a linked object or an archive's member starts with bitcode's magic.
+A build without [`--clang`](reference/compiler.md#--clang) compiles a linked `.ll` file with the compiler's LLVM, and lld optimizes with it a linked `.o` or `.a` that holds LLVM bitcode, as `clang -flto -c` writes (the latter *unverified*). Xcode's clang writes attributes of Apple's own into them, which the upstream LLVM does not take: on arm64 Macs, `"probe-stack"="__chkstk_darwin"` aborts the compiler with `LLVM ERROR: Unsupported stack probing method` and exit status 134, rather than failing the build with a message that tells of `--clang`. To fix: have the library install LLVM's handler of fatal errors, which reports the error and fails the build, and add that the file may need `--clang`.
 
 ## A build may remove a linked object that another build is about to link
 
