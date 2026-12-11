@@ -91,8 +91,10 @@ static bool system_trusts_chain(const uint8_t *const *certificates, const size_t
       SSL_EXTRA_CERT_CHAIN_POLICY_PARA ssl = { .cbSize = sizeof(ssl), .dwAuthType = AUTHTYPE_SERVER };
       CERT_CHAIN_POLICY_PARA policy = { .cbSize = sizeof(policy), .pvExtraPolicyPara = &ssl };
       CERT_CHAIN_POLICY_STATUS status = { .cbSize = sizeof(status) };
+      // Wine's policy passes a chain that reaches no trusted root, which Windows's fails.
+      DWORD unrooted = CERT_TRUST_IS_PARTIAL_CHAIN | CERT_TRUST_IS_UNTRUSTED_ROOT;
       trusted = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &policy, &status) &&
-                status.dwError == 0;
+                status.dwError == 0 && (chain->TrustStatus.dwErrorStatus & unrooted) == 0;
       CertFreeCertificateChain(chain);
     }
     CertFreeCertificateContext(server);
