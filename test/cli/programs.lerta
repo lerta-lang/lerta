@@ -561,6 +561,45 @@ color_check := (name: String, color_variables: Map<String, String>, expected: St
     expected_stderr: "stderr: #{expected}\n"
   )
 
+# What tests/io/lib/print_styled.lerta prints, given the variables: `colored`, whether in styles.
+styled_check := (name: String, color_variables: Map<String, String>, colored: Bool) ->
+  (env, unset_env) := color_env(color_variables)
+  stdout := colored then '"\u{1B}[1;32mstdout\u{1B}[0m"' else "'stdout'"
+  stderr := colored then '"\u{1B}[31;33mstderr\u{1B}[0m"' else "'stderr'"
+  colors := colored then '"\u{1B}[30;34;35;36;37;90mcolors\u{1B}[0m"' else "'colors'"
+  program_check(
+    name
+    "#{root_dir}/tests/io/lib/print_styled.lerta"
+    b''
+    "#{stdout}\n'none'\n#{colors}\n"
+    env: env
+    unset_env: unset_env
+    expected_stderr: "#{stderr}\n"
+  )
+
+WARNING_LABEL := "\x1B[1;33mwarning:\x1B[0m"
+ERROR_LABEL := "\x1B[1;31merror:\x1B[0m"
+
+# The first diagnostic that the compiler, given the command and a file a.lerta of the text, writes
+# with FORCE_COLOR, and its exit status: the place `at` in bold, then the label in its style.
+colored_diagnostic_check := (
+  name: String, command: String, text: String, status: Int, at: String, label: String,
+  message: String
+) ->
+  Check(name, run: ->
+    dir := new_cli_dir("colored-#{command}-#{status}")
+    await write_file("#{dir}/a.lerta", text)
+    output: String[] =
+      command == 'build' then ['-o', "#{dir}/program#{host_executable_suffix}"] else []
+    ran :=
+      await run_command(compiler, [command, 'a.lerta', output...], dir, b'', { 'FORCE_COLOR': '1' })
+    diagnostic := "\x1B[1ma.lerta:#{at}:\x1B[0m #{label} #{message}\n"
+    [
+      expect_status(status, ran.status)...
+      reason_unless(ran.stderr_text().starts_with(diagnostic), "stderr: #{ran.stderr_text()}")...
+    ]
+  )
+
 # The lines that it prints, `expected`, with stdout and stderr on a terminal, which `script` makes,
 # but as the shell redirection `redirect` sends them. The terminal ends lines with CRLF, and macOS's
 # `script` may show the end of its input first.
@@ -777,6 +816,35 @@ export checks :=
     "#{long_value}\n"
   )
   color_check('a built program writes to pipes without color', Map(), '[false, false]')
+  styled_check('styled leaves the text as it is without color', Map(), false)
+  styled_check('styled writes the escape sequences of the styles', { 'FORCE_COLOR': '1' }, true)
+  colored_diagnostic_check(
+    'lerta build colors its warnings with FORCE_COLOR'
+    'build'
+    "unused := 1\n"
+    0
+    '1:1'
+    WARNING_LABEL
+    "'unused' is never used"
+  )
+  colored_diagnostic_check(
+    'lerta build colors its errors with FORCE_COLOR'
+    'build'
+    "say 'a'\n"
+    1
+    '1:1'
+    ERROR_LABEL
+    "undefined name 'say'"
+  )
+  colored_diagnostic_check(
+    'lerta fmt colors a syntax error with FORCE_COLOR'
+    'fmt'
+    "print 1 +\n"
+    1
+    '1:10'
+    ERROR_LABEL
+    'expected expression, found end of line'
+  )
   color_check(
     'a built program colors pipes with FORCE_COLOR'
     { 'FORCE_COLOR': '1' }

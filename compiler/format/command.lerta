@@ -1,7 +1,7 @@
 # The command line of `lerta fmt [--fix] <path>...`: the files it takes, what it reports and what it
 # writes.
 import is_dir, is_file, list_tree, read_text, write_file from 'std:io'
-import CompileError from '../errors'
+import CompileError, print_compile_error from '../errors'
 import is_off_throughout from './kept'
 import EntryModule, module_key from '../loader'
 import ChangedProgram, format_parsed, format_source, Parsed, parsed_source from './format'
@@ -41,7 +41,7 @@ struct Source
   path: String
   text: String
   parsed: Parsed?
-  failure: String?
+  failure: CompileError?
 
 source_of := (path: String): Promise<Source> ->
   text := await read_text(path) else return { path, text: '', parsed: nil, failure: not_utf8(path) }
@@ -50,9 +50,9 @@ source_of := (path: String): Promise<Source> ->
   try
     { path, text, parsed: parsed_source(text, path), failure: nil }
   catch error: CompileError
-    { path, text, parsed: nil, failure: error.message }
+    { path, text, parsed: nil, failure: error }
 
-not_utf8 := (path: String) -> "#{path}: the file is not valid UTF-8"
+not_utf8 := (path: String) -> CompileError("#{path}: the file is not valid UTF-8")
 
 # Whether the file is in the style, or is written so with `fix`.
 format_file := (source: Source, typed: Typed?, fix: Bool) ->
@@ -63,9 +63,9 @@ format_file := (source: Source, typed: Typed?, fix: Bool) ->
     try
       await format_parsed(parsed, path, typed)
     catch error: CompileError
-      return failed(error.message)
+      return failed(error)
     catch error: ChangedProgram
-      return failed(error.message)
+      return failed(CompileError(error.message))
   findings :=
     if fix and formatted.text != source.text
       await write_file(path, formatted.text)
@@ -77,8 +77,8 @@ format_file := (source: Source, typed: Typed?, fix: Bool) ->
     print_error "#{path}:#{at.line}:#{at.column}: #{rule.message} (#{rule.label})"
   findings.is_empty()
 
-failed := (message: String) ->
-  print_error message
+failed := (error: CompileError) ->
+  print_compile_error error
   false
 
 # The files of the paths: each that is a file, and the .lerta files of each directory and of those

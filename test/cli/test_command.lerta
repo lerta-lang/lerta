@@ -10,9 +10,11 @@ import host_platform, new_cli_dir, run_command from '../lib/cli'
 FILES := "#{root_dir}/test/cli/test_command/files"
 OTHER_FILES := "#{root_dir}/test/cli/test_command/other_files"
 
-# What lerta test prints, without what varies: the times, and the lines of places in std.
+# What lerta test prints, without what varies: the times, gray or not, and the lines of places in
+# std.
 steady := (output: String) ->
-  untimed := output.replace(/  \d+ms\n/, "\n").replace(/ in \d+\.\ds\n/, "\n")
+  without_ms := output.replace(/  (\x1B\[90m)?\d+ms(\x1B\[0m)?\n/, "\n")
+  untimed := without_ms.replace(/ in \d+\.\ds\n/, "\n")
   untimed.replace(/\(std:test:\d+:\d+\)/, '(std:test:XX)')
 
 # Its lines that tell how each file went, and the summary, without the output under them.
@@ -46,6 +48,23 @@ flaky_check := (name: String, retries: Int, runs_to_pass: Int, status: Int, outp
   env := { 'LERTA_RUNS_DIR': runs, 'LERTA_RUNS_TO_PASS': runs_to_pass.to_string() }
   args := ['--retry', retries.to_string(), 'flaky.test.lerta']
   test_check(name, args, status, output, OTHER_FILES, env, status_lines)
+
+# FAIL, as a colored report shows it.
+RED_FAIL := "\x1B[1;31mFAIL  \x1B[0m"
+RED_ERROR := "\x1B[1;31merror:\x1B[0m"
+
+# std:test, given LERTA_TEST_COLOR, colors the name of a test that fails on a pipe.
+test_color_check := ->
+  Check(name: 'std:test colors its failures with LERTA_TEST_COLOR', run: ->
+    env := { 'LERTA_TEST_COLOR': '1' }
+    unset := ['FORCE_COLOR', 'NO_COLOR']
+    ran := await run_command(compiler, ['run', 'sub/fails.test.lerta'], FILES, b'', env, unset)
+    stderr := ran.stderr_text()
+    [
+      expect_status(1, ran.status)...
+      reason_unless(stderr.starts_with("\x1B[1;31mfails:\x1B[0m\n"), "stderr: #{stderr}")...
+    ]
+  )
 
 # What the status lines of a run of FILES are.
 BOTH_FILES := ['ok    passes.test.lerta', 'FAIL  sub/fails.test.lerta', '', '1 passed, 1 failed']
@@ -147,11 +166,40 @@ export checks: Check[] =
     1
     [
       'FAIL  does_not_compile.test.lerta'
-      '      does_not_compile.test.lerta:3:10: expected Int, got String'
+      '      does_not_compile.test.lerta:3:10: error: expected Int, got String'
       ''
       '0 passed, 1 failed'
     ]
     OTHER_FILES
+  )
+  test_check(
+    'colors the report, and what the builds write, with FORCE_COLOR'
+    ['--retry', '0', 'does_not_compile.test.lerta']
+    1
+    [
+      "#{RED_FAIL}does_not_compile.test.lerta"
+      "      \x1B[1mdoes_not_compile.test.lerta:3:10:\x1B[0m #{RED_ERROR} expected Int, got String"
+      ''
+      '0 passed, 1 failed'
+    ]
+    OTHER_FILES
+    { 'FORCE_COLOR': '1' }
+  )
+  test_check(
+    'colors what std:test writes of a failure with FORCE_COLOR'
+    ['--retry', '0', 'sub/fails.test.lerta']
+    1
+    [
+      "#{RED_FAIL}sub/fails.test.lerta"
+      "      \x1B[1;31mfails:\x1B[0m"
+      '      sub/fails.test.lerta:4:18: assert 1 == 2'
+      '        at <top level>.<anonymous> (sub/fails.test.lerta:4:18)'
+      '        at run_tests (std:test:XX)'
+      ''
+      '0 passed, 1 failed'
+    ]
+    FILES
+    { 'FORCE_COLOR': '1' }
   )
   test_check(
     'reports a path that names no file'
@@ -297,6 +345,7 @@ export checks: Check[] =
     OTHER_FILES
   )
   cancel_check()
+  test_color_check()
   unremovable_check()
   test_check(
     'takes an event that follows what a test wrote without a line end'
@@ -318,6 +367,14 @@ export checks: Check[] =
     0
     ['ok    no_variables.test.lerta', '', '1 passed, 0 failed']
     OTHER_FILES
+  )
+  test_check(
+    'leaves its variables out of what a test file gives the programs it runs, coloring'
+    ['-k', 'gives', 'no_variables.test.lerta']
+    0
+    ["\x1B[1;32mok    \x1B[0mno_variables.test.lerta", '', '1 passed, 0 failed']
+    OTHER_FILES
+    { 'FORCE_COLOR': '1' }
   )
   test_check(
     'tells the test that a panic ended a file in'

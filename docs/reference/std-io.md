@@ -202,6 +202,7 @@ A struct, exported, of a `writer` and a `reader`, a `Reader` that reads what the
 | `flush(): Promise` | Resolved once all that was written before it is written out. |
 | `is_terminal(): Bool` | Whether the stream goes to a terminal; a console on Windows, where the terminals of MSYS2 and Cygwin are pipes. |
 | `uses_color(): Bool` | Whether to color what is written to it, as tools do: false if `NO_COLOR` is set and not empty, else true if `FORCE_COLOR` is set and not empty, else false if `TERM` is `dumb`, else `is_terminal()`. |
+| `styled(text: String, styles: Style[]): String` | The text in the styles, as escape sequences of a terminal, if `uses_color()`; else, or with no style, the text as it is. `Style` has `BOLD` and the colors `BLACK`, `RED`, `GREEN`, `YELLOW`, `BLUE`, `MAGENTA`, `CYAN`, `WHITE` and `GRAY`. |
 
 - **One buffer.** They write through one buffer for both, to a terminal or not, in the order of the writes, so that the output keeps its order where the two go to the same place.
 - The buffer is written out on the event loop when it holds 64 KiB or more, on `flush`, before each `print` and `print_error` (see [builtins](builtins.md)), before `run` starts a program, and at exit.

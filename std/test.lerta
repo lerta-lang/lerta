@@ -1,6 +1,8 @@
 # Tests of values (see docs/reference/std.md#stdtest).
+import stderr from 'std:io'
 import env, exit from 'std:process'
 import add_first_exit_function from './internal/exit_functions'
+import paint from './internal/style'
 
 struct Test
   name: String
@@ -19,7 +21,7 @@ class Registry
 
   # Writes the name of the test that runs to stderr, once, before what it reports of its failure.
   report_failure := ->
-    print_error "#{@running}:" unless @running_failed
+    print_error heading("#{@running}:") unless @running_failed
     @running_failed = true
     @failed = true
 
@@ -51,10 +53,15 @@ is_selected := (name: String) -> FILTER?.any((text) -> text in name) else true
 
 TELLS_EVENTS := env['LERTA_TEST_EVENTS'] != nil
 
+# Given by `lerta test` where its report is colored, which this program's stderr, a pipe to it, is
+# not.
+COLORS := env['LERTA_TEST_COLOR'] != nil
+
 # Read, the variables are removed, so that a program that a test runs, of std:test too, runs its
 # tests as if alone.
 env.remove 'LERTA_TEST_FILTER'
 env.remove 'LERTA_TEST_EVENTS'
+env.remove 'LERTA_TEST_COLOR'
 
 # An event on a line of its own, a line end in a name taken as a space.
 tell := (event: String) -> print "\x1Elerta-test #{event.replace("\n", ' ')}" if TELLS_EVENTS
@@ -74,6 +81,13 @@ run_tests := ->
       print_trace error
     tell registry.running_failed then 'fail' else 'pass'
   exit 1 if registry.failed
+
+# The name of a test that failed, as its report starts.
+heading := (name: String) ->
+  if COLORS or stderr.uses_color()
+    paint(name, [BOLD, RED])
+  else
+    name
 
 ## Passes if the body throws an error of type `E`, the declared type of `expected`, with the
 ## message of `expected`; fails if it throws an error of another type or message, or none.

@@ -2,7 +2,7 @@
 # it in an empty directory of its own, as many at once as the jobs say, and reports each file as it
 # ends; a file that fails runs again alone, as many times as the retries say.
 import timeout, TimeoutError from 'std:async'
-import Buffer, is_dir, list_tree, make_temp_dir, remove_tree, stderr from 'std:io'
+import Buffer, is_dir, list_tree, make_temp_dir, remove_tree, stderr, stdout, Style from 'std:io'
 import env, executable, exit, run from 'std:process'
 import monotonic from 'std:time'
 import join from 'std:path'
@@ -149,8 +149,14 @@ built_and_run := (each: Case, request: TestRequest, tests: Tests, dir: String) -
   optimize: String[] = each.optimized then ['-O'] else []
   build_args := [each.path, '-o', executable_path, optimize..., request.build_options...]
   build_output := Buffer()
-  built :=
-    await run(executable(), 'build', build_args..., stdout: build_output, stderr: build_output)
+  building := run
+    executable()
+    'build'
+    build_args...
+    env: BUILD_ENV
+    stdout: build_output
+    stderr: build_output
+  built := await building
   if built.code != 0
     return Outcome(passed: false, output: shown(build_output))
   output := Buffer()
@@ -178,10 +184,21 @@ built_and_run := (each: Case, request: TestRequest, tests: Tests, dir: String) -
 
 FILTER_VARIABLE := 'LERTA_TEST_FILTER'
 
-# What std:test is given: that it tell its events, and the filters; without them, it runs every
-# test, as one that this program was given is not passed on either.
+# Whether the report is colored, and so what the builds write, and the failures that std:test
+# reports, to a buffer. FORCE_COLOR is not added to a run, as it would reach the programs that a
+# test runs.
+COLORS := stdout.uses_color()
+BUILD_ENV := COLORS then { env..., 'FORCE_COLOR': '1' } else env
+
+# What std:test is given: that it tell its events, whether it colors its failures, and the
+# filters; without them, it runs every test, as one that this program was given is not passed on
+# either.
 test_env := (request: TestRequest) ->
   variables := { env..., 'LERTA_TEST_EVENTS': '1' }
+  if COLORS
+    variables['LERTA_TEST_COLOR'] = '1'
+  else
+    variables.remove 'LERTA_TEST_COLOR'
   if request.filters.is_empty()
     variables.remove FILTER_VARIABLE
   else
@@ -266,9 +283,16 @@ class Tests
 shown := (output: Buffer) -> output.text() else "what it wrote is not valid UTF-8\n"
 
 print_result := (status: String, each: Case, outcome: Outcome, ms: Int) ->
-  print "#{status.pad_end(6)}#{label_of(each)}  #{ms}ms"
+  label := stdout.styled(status.pad_end(6), styles_of(status))
+  print "#{label}#{label_of(each)}  #{stdout.styled("#{ms}ms", [GRAY])}"
   for line in outcome.output.split("\n")
     print "      #{line}" unless line.is_empty()
+
+styles_of := (status: String): Style[] ->
+  case status
+    when 'ok' then [BOLD, GREEN]
+    when 'flaky' then [BOLD, YELLOW]
+    else [BOLD, RED]
 
 label_of := (each: Case) -> each.optimized then "#{each.path} (-O)" else each.path
 

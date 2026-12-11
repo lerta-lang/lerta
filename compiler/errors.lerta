@@ -1,4 +1,6 @@
-# A compile error ends the build, so it is thrown where it is found, as the line that reports it.
+# A compile error ends the build, so it is thrown where it is found, and print_compile_error writes
+# it.
+import stderr from 'std:io'
 
 # A diagnostic where it is found: in the module that `location` names as diagnostics print it (see
 # module_location), at a line and a column, from 1, the column in code points.
@@ -14,10 +16,22 @@ export enum DiagnosticKind
   OTHER
   UNUSED_IMPORT
 
-# The line that reports the diagnostic, which `kind` introduces: `warning: `, or nothing for an
-# error.
-export located_line := (located: Located, kind = '') ->
-  "#{located.location}:#{located.line}:#{located.column}: #{kind}#{located.message}"
+# Whether a diagnostic ends the build.
+export enum Severity
+  ERROR
+  WARNING
+
+# Writes the line of the diagnostic to stderr, its place and severity colored as stderr is.
+export print_located := (located: Located, severity: Severity) ->
+  place := stderr.styled(place_of(located), [BOLD])
+  label :=
+    case severity
+      when ERROR then stderr.styled('error:', [BOLD, RED])
+      when WARNING then stderr.styled('warning:', [BOLD, YELLOW])
+  print_error "#{place} #{label} #{located.message}"
+
+# Where the diagnostic is, as its line starts.
+place_of := (located: Located) -> "#{located.location}:#{located.line}:#{located.column}:"
 
 # An error in the program being compiled, or in how the compiler is run, which ends the build with
 # its message: the lines of the errors that it holds where they are found (see compile_errors), or,
@@ -27,9 +41,16 @@ export struct CompileError: Error
   message: String
   errors: Located[] = []
 
-# An error of the errors found, in their order.
+# An error of the errors found, in their order, each a line of the message without `error:`, which
+# only print_compile_error writes.
 export compile_errors := (errors: Located[]) ->
-  CompileError(errors, message: [located_line(each) for each in errors].join("\n"))
+  lines := ["#{place_of(each)} #{each.message}" for each in errors]
+  CompileError(errors, message: lines.join("\n"))
+
+# Writes the error to stderr: each error that it holds as a diagnostic, or else its message.
+export print_compile_error := (error: CompileError) ->
+  print_error error.message if error.errors.is_empty()
+  print_located each, ERROR for each in error.errors
 
 export compile_error := (location: String, line: Int, column: Int, message: String) ->
   throw compile_errors([{ location, line, column, message }])

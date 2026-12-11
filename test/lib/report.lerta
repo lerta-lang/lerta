@@ -2,6 +2,7 @@
 # prints each result in order as soon as it and those before it have finished; and keeps which
 # checks ran and which failed, for the driver (see main).
 import Signal from 'std:async'
+import stdout, Style from 'std:io'
 import platform from 'std:process'
 import monotonic from 'std:time'
 
@@ -202,8 +203,9 @@ class ChecksRun
     key_of := (entry: Entry) -> key(@suites[entry.suite].title, entry.check.name)
 
     show := (status: String, check: Check, result: Result, reasons: String[]) ->
-      duration := format_duration(result.duration).pad_start(6)
-      print "#{status.pad_end(5)} #{check.name.pad_end(@name_width)}  #{duration}"
+      duration := stdout.styled(format_duration(result.duration).pad_start(6), [GRAY])
+      label := stdout.styled(status.pad_end(5), styles_of(status))
+      print "#{label} #{check.name.pad_end(@name_width)}  #{duration}"
       print "      #{reason}" for reason in reasons
 
     fail := (entry: Entry) ->
@@ -289,9 +291,15 @@ class ChecksRun
         flaky := tally.flaky_count > 0 then ", #{tally.flaky_count} flaky" else ''
         passed := tally.run_count - failed.length
         print "#{suite.title}: #{passed} passed, #{failed.length} failed#{flaky} in #{total}"
-        print "  FAIL #{name}" for name in failed.sorted()
+        print "  #{stdout.styled('FAIL', styles_of('FAIL'))} #{name}" for name in failed.sorted()
         print ''
       failed_suites
+
+styles_of := (status: String): Style[] ->
+  case status
+    when 'ok' then [BOLD, GREEN]
+    when 'FAIL?' then [BOLD, YELLOW]
+    else [BOLD, RED]
 
 # Runs the checks that the suites selected, and gives the number of the suites that failed. With
 # retry, a check that failed is shown as FAIL? and run once more after the others, alone, as a check
