@@ -124,6 +124,7 @@ A class, exported, that reads a stream in chunks through a buffer.
 | `read(max: Int): Promise<Binary?>` | The bytes there are to read, at most `max`, or nil at the end. |
 | `read_exactly(count: Int): Promise<Binary?>` | `count` bytes, or nil at the end. |
 | `read_all(): Promise<Binary>` | All that is left. |
+| `buffered(): Int` | The bytes that `read_chunk` has given and no read has taken yet, including those that a read that threw left for the next. While a read is under way, whose bytes are not counted yet, it throws (see below). |
 | `close()` | Tells the source that nothing reads it any more. |
 
 - **read_line** throws:
@@ -135,7 +136,7 @@ A class, exported, that reads a stream in chunks through a buffer.
 - **read** waits for bytes only if there are none. So `read(0)` takes none and tells whether the end has come.
 - **read_exactly** throws an `IOError`, `the end came after <n> of <count> bytes`, once the end comes after some of them.
 - `read` and `read_exactly` throw a `ValueError` for a negative `max` or `count`.
-- **One read at a time.** A read must end before the next one starts: one that starts while another is pending throws a `ValueError`, `a Reader is read by another read that has not ended`.
+- **One read at a time.** A read must end before the next one starts: one that starts while another is pending throws a `ValueError`, `a Reader is read by another read that has not ended`, as `buffered` does then.
 - **A read that throws or is cancelled** leaves what it has taken from the chunks for the next.
   - A cancel cancels the chunk it waits for, if it waits for one (see [cancellation](functions.md#cancellation)).
   - A chunk that `read_chunk` has given but the read has not taken yet is lost, unless `read_chunk` keeps it for the next call itself, as that of `stdin` does.

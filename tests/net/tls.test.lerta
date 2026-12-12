@@ -22,10 +22,10 @@ import './data/other.key' as OTHER_KEY: String
 import './data/other.pem' as OTHER: String
 import './data/rsa.key' as RSA_KEY: String
 import './data/rsa.pem' as RSA: String
-import spawn from 'std:async'
+import spawn, timeout, TimeoutError from 'std:async'
 import sleep from 'std:time'
 import Client, Request, Response, serve from 'std:http'
-import connect_tcp, connect_tls, listen_tcp, listen_tls, Socket from 'std:net'
+import connect_tcp, connect_tls, listen_tcp, listen_tls, Socket, upgrade_tls from 'std:net'
 import assert_rejects, assert_throws, describe, test from 'std:test'
 
 # A listener of the certificate and key, a client that trusts `trusted` connected through it, and
@@ -449,3 +449,148 @@ describe 'serve', ->
       serve(answer_url, certificates: LOCALHOST, key: OTHER_KEY)
     assert_throws ValueError('not a certificate chain in PEM'), ->
       serve(answer_url, certificates: 'not PEM', key: LOCALHOST_KEY)
+
+# A server of plain TCP that greets a client in plain text, waits for its STARTTLS, then relays the
+# connection, both ways, to a TLS server of localhost, whose listener it gives with the client.
+starting_tls := ->
+  tls_listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
+  plain_listener := listen_tcp('127.0.0.1')
+  accepting := plain_listener.accept()
+  client := await connect_tcp('127.0.0.1', plain_listener.port)
+  relay := await accepting
+  spawn relay_after_starttls(relay, tls_listener.port)
+  (tls_listener, client)
+
+relay_after_starttls := (relay: Socket, port: Int) ->
+  await relay.write("hello\n")
+
+  # A client that is refused before TLS ends without its STARTTLS.
+  return unless await relay.reader.read_line() == 'STARTTLS'
+  upstream := await connect_tcp('127.0.0.1', port)
+  spawn pump(relay, upstream)
+  await pump(upstream, relay)
+
+pump := (from: Socket, to: Socket) ->
+  await to.write(chunk) while chunk := await from.reader.read(65536)
+  await to.end()
+
+describe 'upgrade_tls', ->
+  test 'starts TLS on a connection that began in plain text', ->
+    (listener, plain) := await starting_tls()
+    assert await plain.reader.read_line() == 'hello'
+    await plain.write("STARTTLS\n")
+    accepting := listener.accept()
+    client := await upgrade_tls(plain, 'localhost', trusted: LOCALHOST)
+    server := await accepting
+    spawn serve_capitals(server)
+    await client.write("secure\n")
+    assert await client.reader.read_line() else 'end' == 'SECURE'
+
+  test 'refuses bytes that came before TLS', ->
+    (_listener, plain) := await starting_tls()
+    assert await plain.reader.read(1) == b'h'
+    await assert_rejects(
+      ValueError('bytes came before TLS that no read has taken')
+      upgrade_tls(plain, 'localhost', trusted: LOCALHOST)
+    )
+    plain.close()
+
+  test 'refuses bytes that came after a cancelled read', ->
+    listener := listen_tcp('127.0.0.1')
+    accepting := listener.accept()
+    plain := await connect_tcp('127.0.0.1', listener.port)
+    server := await accepting
+    try
+      await timeout(plain.reader.read(1), 0.05)
+    catch _: TimeoutError
+      pass
+    await server.write('injected')
+    await sleep(0.1)
+    await assert_rejects(
+      ValueError('bytes came before TLS that no read has taken')
+      upgrade_tls(plain, 'localhost', trusted: LOCALHOST)
+    )
+
+  test 'refuses bytes that came before any read', ->
+    listener := listen_tcp('127.0.0.1')
+    accepting := listener.accept()
+    plain := await connect_tcp('127.0.0.1', listener.port)
+    server := await accepting
+    await server.write('injected')
+    await sleep(0.1)
+    await assert_rejects(
+      ValueError('bytes came before TLS that no read has taken')
+      upgrade_tls(plain, 'localhost', trusted: LOCALHOST)
+    )
+
+  test 'starts TLS with a server named by its IP address', ->
+    (listener, plain) := await starting_tls()
+    assert await plain.reader.read_line() == 'hello'
+    await plain.write("STARTTLS\n")
+    accepting := listener.accept()
+    client := await upgrade_tls(plain, '127.0.0.1', trusted: LOCALHOST)
+    server := await accepting
+    await server.write("by address\n")
+    assert await client.reader.read_line() else 'end' == 'by address'
+
+  test 'refuses a host that is empty or holds a NUL byte', ->
+    (_listener, plain) := await starting_tls()
+    await assert_rejects(
+      ValueError('no host to verify the certificate of')
+      upgrade_tls(plain, '', trusted: LOCALHOST)
+    )
+    await assert_rejects(
+      IOError("cannot start TLS with a\0b")
+      upgrade_tls(plain, "a\0b", trusted: LOCALHOST)
+    )
+    assert await plain.reader.read_line() == 'hello'
+
+  test 'refuses a read under way', ->
+    listener := listen_tcp('127.0.0.1')
+    accepting := listener.accept()
+    plain := await connect_tcp('127.0.0.1', listener.port)
+    server := await accepting
+    reading := plain.reader.read(1)
+    await assert_rejects(
+      ValueError('a Reader is read by another read that has not ended')
+      upgrade_tls(plain, 'localhost', trusted: LOCALHOST)
+    )
+    await server.write('x')
+    assert await reading == b'x'
+
+  test 'refuses a socket of TLS', ->
+    (_listener, client, _server) := await connected('127.0.0.1')
+    await assert_rejects(
+      ValueError('the socket is already of TLS')
+      upgrade_tls(client, 'localhost', trusted: LOCALHOST)
+    )
+
+  test 'fails and closes the socket for a server that it does not trust', ->
+    (listener, plain) := await starting_tls()
+    assert await plain.reader.read_line() == 'hello'
+    await plain.write("STARTTLS\n")
+    _accepting := listener.accept()
+    untrusted := IOError
+      'cannot start TLS with localhost: the certificate is not signed by a trusted authority'
+    await assert_rejects(untrusted, upgrade_tls(plain, 'localhost', trusted: OTHER))
+    assert (await failure(-> await plain.write('x'), 0)).starts_with('cannot write to ')
+
+  test 'keeps the plain socket for trusted certificates that do not parse', ->
+    (_listener, plain) := await starting_tls()
+    await assert_rejects(
+      ValueError('no certificate in the trusted certificates')
+      upgrade_tls(plain, 'localhost', trusted: 'not PEM')
+    )
+    assert await plain.reader.read_line() == 'hello'
+
+  test 'closes the socket when cancelled during the handshake', ->
+    listener := listen_tcp('127.0.0.1')
+    accepting := listener.accept()
+    plain := await connect_tcp('127.0.0.1', listener.port)
+    _silent := await accepting
+    try
+      await timeout(upgrade_tls(plain, 'localhost', trusted: LOCALHOST), 0.1)
+      assert false
+    catch _: TimeoutError
+      pass
+    assert (await failure(-> await plain.write('x'), 0)).starts_with('cannot write to ')

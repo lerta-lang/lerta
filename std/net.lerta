@@ -3,8 +3,8 @@
 
 import Reader from 'std:io'
 import
-  address_text, close_handle, end_handle, Handle, INHERITED_SOCKET, pointer_of, reader_of,
-  write_handle
+  address_text, available, close_handle, end_handle, Handle, INHERITED_SOCKET, pointer_of,
+  reader_of, write_handle
 from './internal/handle'
 import env from './internal/environment'
 import
@@ -126,13 +126,32 @@ export connect_tls := (host: String, port: Int, { trusted: String? }): Promise<S
   handle := new_handle()
   await lerta_tcp_connect(pointer_of(handle), host, port)
   socket := socket_of(handle, config, host)
+  await shake_hands(socket, "cannot connect to #{address_text(host, port)} by TLS")
 
-  # A cancel, as of a timeout, gives up the connection, as it does a TCP connect.
+## A TLS client's socket over the connection of a plain one, whose protocol has said in plain text
+## to start TLS, verified for the host as `connect_tls` verifies one. Nothing reads or writes the
+## plain socket after it. A ValueError for a socket of TLS, for no host, and for bytes
+## from before TLS that no read has taken, as a peer may send to have them taken as TLS's.
+export upgrade_tls := (socket: Socket, host: String, { trusted: String? }): Promise<Socket> ->
+  throw ValueError('the socket is already of TLS') if socket.tls != nil
+  config := await client_config(trusted)
+  throw ValueError('no host to verify the certificate of') if host.is_empty()
+  throw IOError("cannot start TLS with #{host}") if "\0" in host
+
+  # Checked after the await, which a read could start in. The runtime and the system hold what came
+  # while no read waited.
+  unread := socket.reader.buffered() + available(socket.handle)
+  throw ValueError('bytes came before TLS that no read has taken') if unread > 0
+  await shake_hands(socket_of(socket.handle, config, host), "cannot start TLS with #{host}")
+
+# The socket once its handshake is done. A cancel, as of a timeout, gives up the connection, as it
+# does a TCP connect.
+shake_hands := (socket: Socket, failure: String) ->
   try
     await finish_handshake(socket.tls!)
   catch error: IOError
     socket.close()
-    throw IOError("cannot connect to #{address_text(host, port)} by TLS: #{error.message}")
+    throw IOError("#{failure}: #{error.message}")
   catch error: CancelledError
     socket.close()
     throw error

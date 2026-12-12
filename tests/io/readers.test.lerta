@@ -82,6 +82,35 @@ describe 'a Reader', ->
 
   test 'with nothing to tell closes without a word', -> Reader(-> nil).close()
 
+describe 'buffered', ->
+  test 'counts the bytes of the chunk that no read has taken', ->
+    reader := reader_of(['abcd', 'ef'])
+    assert reader.buffered() == 0
+    assert await reader.read(1) == b'a'
+    assert reader.buffered() == 3
+    assert await reader.read(3) == b'bcd'
+    assert reader.buffered() == 0
+
+  test 'counts what a read that threw left for the next', ->
+    reader := reader_of(['ab', "cd\n"])
+    assert await line_of(reader, true, 2) == 'a line is longer than 2 bytes'
+    assert reader.buffered() == 5
+
+  test 'counts none at the end', ->
+    reader := reader_of(['ab'])
+    assert await reader.read_all() == b'ab'
+    assert reader.buffered() == 0
+    assert await reader.read(1) == nil
+    assert reader.buffered() == 0
+
+  test 'throws while a read is under way', ->
+    reader := slow_reader_of(['a'])
+    reading := reader.read(1)
+    assert_throws ValueError('a Reader is read by another read that has not ended'), ->
+      reader.buffered()
+    assert await reading == b'a'
+    assert reader.buffered() == 0
+
 # A longer one throws a LineTooLongError, which leaves its bytes for the next read, whether the
 # chunk that goes beyond the count holds the "\n" or not.
 describe 'a line of at most a count of bytes', ->
