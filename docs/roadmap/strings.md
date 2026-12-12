@@ -4,7 +4,6 @@ The planned design of `String` and `Binary` beyond [the reference](../reference/
 
 ## Operations and representation
 
-- **`s.parse_hex()`,** the `Binary?` that hexadecimal text writes, the inverse of `to_hex`, as `parse_base64` is of `to_base64`.
 - **Graphemes.** A separate iterator for graphemes, besides the code points that a `String` gives (see [the reference](../reference/types.md#string)).
 - **A `Char` in an interpolation,** `"#{c}"`, appended as `s + c` appends it, without its `to_string()`. `Char.to_string` would then need no `String` made for each ASCII character: as `'' + @` alone, it now takes 24% more instructions for an ASCII one, given to `to_string` or in an interpolation.
 - **Representations,** in priority order:

@@ -13,7 +13,7 @@ The planned design of classes and structs, interfaces, generics and equality.
 - **Local types.** Classes, structs, enums and type aliases declared inside a function, visible in its scope.
   - Their methods and initializers do not see the function's locals, so that a type does not become a closure.
   - `export`, `import`, `extend` and `extern` stay at the top level, where a module's names and the reach of its extends are decided.
-- **Static members in extends,** which an extend has none of now ([static members](../reference/objects.md#static-members)), so that a builtin type has functions that make it, as a class or struct has, as `URL.parse` gives a `URL?`. A value read from a `String` is not one: it is a method of the `String`, as `parse_int` and `parse_base64` are.
+- **Static members in extends,** which an extend has none of now ([static members](../reference/objects.md#static-members)), so that a builtin type has functions that make it, as a class or struct has, as `URL.parse` gives a `URL?`. A value read from a `String` is not one: it is a method of the `String`, as `parse_int` and `parse_hex` are.
   - To settle with it: whether only std's extends of builtin types may declare them, or any extend, which would let a module add functions to another's type, in effect, as an extend's methods are, only where it is imported.
 
 ## Interfaces
