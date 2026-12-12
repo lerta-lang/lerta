@@ -1,9 +1,17 @@
 # Hashes, of the runtime's Mbed TLS (see runtime/crypto.c).
 
+extern lerta_sha1_new: () -> Int
 extern lerta_sha256_new: () -> Int
-extern lerta_sha256_update: (Int, Binary) -> void
-extern lerta_sha256_finish: (Int) -> Binary
-extern lerta_sha256_free: (Int) -> void
+extern lerta_digest_update: (Int, Binary) -> void
+extern lerta_digest_finish: (Int) -> Binary
+extern lerta_digest_free: (Int) -> void
+
+## The SHA-1 of the data, 20 bytes. SHA-1 is broken for signatures: it is for protocols that use
+## it, not for telling data apart from data made to collide.
+export sha1 := (data: Binary): Binary ->
+  hasher := SHA1()
+  hasher.update data
+  hasher.digest()
 
 ## The SHA-256 of the data, 32 bytes.
 export sha256 := (data: Binary): Binary ->
@@ -11,22 +19,41 @@ export sha256 := (data: Binary): Binary ->
   hasher.update data
   hasher.digest()
 
+## A SHA-1 of data taken in parts, as `SHA256` is.
+export class SHA1
+  private hash := Hash(pointer: lerta_sha1_new(), name: 'SHA1')
+
+  ## Takes the next part; a ValueError after the digest.
+  update := (data: Binary): void -> @hash.update data
+
+  ## The SHA-1 of the parts, 20 bytes; a ValueError the second time.
+  digest := (): Binary -> @hash.digest()
+
 ## A SHA-256 of data taken in parts, as a file read as it comes: its digest is that of them all,
 ## in order, and is given once.
 export class SHA256
-  private
-    pointer := lerta_sha256_new()
-    var digested = false
+  private hash := Hash(pointer: lerta_sha256_new(), name: 'SHA256')
 
   ## Takes the next part; a ValueError after the digest.
-  update := (data: Binary): void ->
-    throw ValueError('update of a SHA256 after its digest') if @digested
-    lerta_sha256_update @pointer, data
+  update := (data: Binary): void -> @hash.update data
 
   ## The SHA-256 of the parts, 32 bytes; a ValueError the second time.
-  digest := (): Binary ->
-    throw ValueError('digest of a SHA256 again') if @digested
-    @digested = true
-    lerta_sha256_finish(@pointer)
+  digest := (): Binary -> @hash.digest()
 
-  deinit := (): void -> lerta_sha256_free @pointer
+# A hasher of the runtime, of the algorithm that started it, which errors name as the type.
+class Hash
+  args
+    pointer: Int
+    name: String
+  private var digested = false
+
+  update := (data: Binary) ->
+    throw ValueError("update of a #{@name} after its digest") if @digested
+    lerta_digest_update @pointer, data
+
+  digest := ->
+    throw ValueError("digest of a #{@name} again") if @digested
+    @digested = true
+    lerta_digest_finish(@pointer)
+
+  deinit := -> lerta_digest_free @pointer

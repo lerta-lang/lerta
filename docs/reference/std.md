@@ -138,21 +138,23 @@ The usage message also shows the sample after an option's help, as `(e.g. 2026-1
 ## std:crypto
 
 ```lerta
-import sha256, SHA256 from 'std:crypto'
+import sha1, sha256, SHA256 from 'std:crypto'
 
 digest := sha256('abc'.binary)
 hasher := SHA256()
 hasher.update chunk for chunk in [b'ab', b'c']
 assert hasher.digest() == digest
+assert sha1(b'abc').length == 20
 ```
 
-- Hashes, of the Mbed TLS that the runtime has for TLS. `sha256` and `SHA256()` throw an `IOError`, `cannot start the crypto of Mbed TLS`, if that cannot start.
+- Hashes, of the Mbed TLS that the runtime has for TLS. Each throws an `IOError`, `cannot start the crypto of Mbed TLS`, if that cannot start.
 - A digest is a `Binary`; `digest.to_hex()` writes it in hexadecimal.
 
 | Name | |
 |---|---|
 | `sha256(data: Binary): Binary` | The SHA-256 of the data, 32 bytes. |
 | `SHA256()` | A SHA-256 of data taken in parts, as a file read as it comes. `update(data: Binary)` takes the next part, and `digest(): Binary` gives that of them all, once: each throws a `ValueError` after it. |
+| `sha1(data: Binary): Binary`, `SHA1()` | The same of SHA-1, 20 bytes. SHA-1 is broken for signatures: it is for protocols that use it, not for telling data apart from data made to collide. |
 
 ## std:math
 

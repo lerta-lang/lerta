@@ -1,0 +1,56 @@
+# std:crypto: SHA-1 digests against the test vectors of FIPS 180-2, whole and in parts.
+import sha1, SHA1, SHA256 from 'std:crypto'
+import assert_throws, describe, test from 'std:test'
+
+EMPTY := 'da39a3ee5e6b4b0d3255bfef95601890afd80709'
+ABC := 'a9993e364706816aba3e25717850c26c9cd0d89d'
+TWO_BLOCKS := '84983e441c3bd26ebaae4aa1f95129e5e54670f1'
+MILLION_A := '34aa973cd4c4daa4f61eeb2bdbad27316534016f'
+SHA256_ABC := 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+TWO_BLOCKS_TEXT := 'abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'
+
+describe 'sha1', ->
+  test 'gives the digest of no bytes', -> assert sha1(b'').to_hex() == EMPTY
+  test 'gives the digest of abc', -> assert sha1(b'abc').to_hex() == ABC
+  test 'gives the digest of two blocks', ->
+    assert sha1(TWO_BLOCKS_TEXT.binary).to_hex() == TWO_BLOCKS
+
+  test 'gives the digest of a slice', -> assert sha1(b'xxabc'[2..]).to_hex() == ABC
+
+  test 'gives the digest of a whole block, padded with another', ->
+    block := 'a'.repeat(64).binary
+    assert sha1(block).to_hex() == '0098ba824b5c16427bd7a1122a5a442a25ec644d'
+
+describe 'SHA1', ->
+  test 'gives the digest of the parts in order', ->
+    hasher := SHA1()
+    text := TWO_BLOCKS_TEXT.binary
+    hasher.update part for part in [text[..8], b'', text[8..]]
+    assert hasher.digest().to_hex() == TWO_BLOCKS
+
+  test 'gives the digest of parts that cross blocks', ->
+    hasher := SHA1()
+    thousand := 'a'.repeat(1000).binary
+    hasher.update thousand[3..] for _ in 0..1000
+    hasher.update thousand[..3] for _ in 0..1000
+    assert hasher.digest().to_hex() == MILLION_A
+
+  test 'is freed without its digest', ->
+    hasher := SHA1()
+    hasher.update b'abc'
+
+  test 'gives the digest of no parts', -> assert SHA1().digest().to_hex() == EMPTY
+
+  test 'keeps apart from a SHA256 that is live with it', ->
+    sha1_hasher := SHA1()
+    sha256_hasher := SHA256()
+    sha1_hasher.update b'abc'
+    sha256_hasher.update b'abc'
+    assert sha1_hasher.digest().to_hex() == ABC
+    assert sha256_hasher.digest().to_hex() == SHA256_ABC
+
+  test 'gives its digest once', ->
+    hasher := SHA1()
+    hasher.digest()
+    assert_throws ValueError('digest of a SHA1 again'), -> hasher.digest()
+    assert_throws ValueError('update of a SHA1 after its digest'), -> hasher.update b'a'
