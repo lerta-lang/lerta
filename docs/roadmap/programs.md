@@ -124,11 +124,10 @@ A page of the site where code is edited and run in the browser.
 
 ### LLVM in process
 
-[The compiler's LLVM](../internals/architecture.md#the-compilers-llvm) builds a program for the host on macOS, Linux and Windows without clang, and `make llvm` builds it with the LLVM of [llvm-prebuilt](https://github.com/lerta-lang/llvm-prebuilt). What is left:
+[The compiler's LLVM](../internals/architecture.md#the-compilers-llvm) builds a program for the host on macOS, Linux with glibc or musl and Windows without clang, and `make llvm` builds it with the LLVM of [llvm-prebuilt](https://github.com/lerta-lang/llvm-prebuilt). Not adopted:
 
-- **musl**: a release for Linux with musl, such as Alpine, whose compiler, library and runtime are built for musl, with musl's start files and `libc.a` beside the library, as musl's license allows.
-- Not adopted: a macOS build without Xcode's Command Line Tools. Apple's license does not allow the SDK, which the link needs, to be shipped, and `-framework` needs its frameworks; moving `dsymutil` and `lipo` into the library would not spare the tools, which almost every developer has, as `git` needs them.
-- Not adopted: a Linux build that needs no package. compiler-rt could take the place of GCC's files, but the link would still need glibc's start files and `libc_nonshared.a`, whose copies match only the glibc they came from, as a trial showed; the C library's development files stay needed, as they are for compiling C files.
+- A macOS build without Xcode's Command Line Tools. Apple's license does not allow the SDK, which the link needs, to be shipped, and `-framework` needs its frameworks; moving `dsymutil` and `lipo` into the library would not spare the tools, which almost every developer has, as `git` needs them.
+- A Linux build with glibc that needs no package. compiler-rt could take the place of GCC's files, but the link would still need glibc's start files and `libc_nonshared.a`, whose copies match only the glibc they came from, as a trial showed; the C library's development files stay needed, as they are for compiling C files.
 
 ### fmt
 
