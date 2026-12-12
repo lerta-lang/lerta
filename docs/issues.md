@@ -13,3 +13,7 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 ## A local file named as a file of a fetched package is taken for it
 
 `fetched_files` in `compiler/source.lerta`, which the loader fills, maps how diagnostics name a file of a fetched package, `<URL>@<version>/<path>`, to the file, for the whole process. A file of the program reached by a relative path whose path from the entry module's directory is that same name, `example.com/x@1.0.0/m.lerta` beside a fetched `example.com/x@1.0.0`, is then named without that directory, and the language server, which keeps the map across programs, publishes its diagnostics on the fetched file. To fix: keep where a module's diagnostics point on the module, set by the loader, rather than in a map of the process.
+
+## No test covers a system without trusted certificates
+
+`system_client_config` in `std/internal/tls.lerta` throws an `IOError`, `no trusted certificates on the system`, where none of the files that hold the system's certificates is there, which `connect_tls`, `upgrade_tls` and `https` fetches reach without `trusted`. No test reaches it, as the suite runs on machines that have one of those files. To fix: let a test name the files to look for, as by an environment variable that only tests set, and name one that is not there.
