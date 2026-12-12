@@ -2,10 +2,6 @@
 
 Known defects. Each says where it is, how to see it and how to fix it. An issue marked *unverified* was found by reading the code and has not been reproduced.
 
-## A test of cancelling a run fails now and then on macOS
-
-*Flaky.* `of a program that ends by itself with code 0 as it is stopped is still a cancel` in `tests/process/process.test.lerta` failed on CI's macos-amd64 for e7f9387d, three times in one run with both builds, and passed on a rerun: the shell printed `ready` but not `term`, and the cancel ended only after `sleep 5`, as if the shell, between `echo ready` and `wait`, did not run its trap at once. To fix: find out how the shell handles a SIGTERM that comes before `wait`, and have the test cancel only once the shell waits.
-
 ## A build may remove a linked object that another build is about to link
 
 *Unverified.* `remove_other_objects` in `compiler/linked_cache.lerta` removes a linked file's objects of other contents once it keeps its own. A build that ran at the same time and found one of those in the cache, but has not linked it yet, fails to link: two builds of one C file, one started before and one after a header of it changed. To fix: remove only objects older than some age, or keep the one that a build found by linking a copy of it.
