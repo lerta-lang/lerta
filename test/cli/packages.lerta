@@ -195,6 +195,21 @@ refused_c_flag := ->
     reason_unless(ran.stderr_text().ends_with(note), "stderr does not end with: #{note}")...
   ]
 
+# A C flag that the compiler's LLVM does not act on, as only a process of clang's compiler does,
+# fails the build with a message that names it and tells of `--clang`.
+llvm_refused_c_flag := (name: String, flags: String[], named: String) ->
+  dir := new_cli_dir("package-llvm-refused-#{name}")
+  await write_c_packages(dir)
+  quoted := ["'#{flag}'" for flag in flags].join(', ')
+  manifest := "linked_files: ['offset.c']\nc_flags: [#{quoted}]\n"
+  await write_file("#{dir}/offset/package.llit", manifest)
+  ran := await run_command(compiler, ['run', 'app/main.lerta'], dir)
+  stderr := ran.stderr_text()
+  [
+    expect_status(1, ran.status)...
+    reason_unless(named in stderr and '--clang' in stderr, "stderr: #{stderr}")...
+  ]
+
 # A build reads the manifest of a package that its own depends on, though no module imports from
 # it, as it may link C files.
 unimported_dependency := ->
@@ -278,6 +293,29 @@ entry_checks: Check[] =
   { name: 'lerta run names the packages of a failed C file', run: -> await failed_c_file() }
   { name: 'lerta run links the linker flags of packages', run: -> await refused_linker_flag() }
   { name: 'lerta run compiles with the C flags of packages', run: -> await refused_c_flag() }
+  { name: "lerta run refuses -mllvm, which the compiler's LLVM does not act on", run: ->
+    await llvm_refused_c_flag(
+      'mllvm'
+      ['-mllvm', '-inline-threshold=1000']
+      '-mllvm -inline-threshold=1000'
+    )
+  }
+  { name: "lerta run refuses a flag that clang's driver gives as -mllvm", run: ->
+    await llvm_refused_c_flag('moutline', ['-moutline'], '-mllvm -enable-machine-outliner')
+  }
+  { name: "lerta run refuses a plugin, which the compiler's LLVM does not load", run: ->
+    await llvm_refused_c_flag('fplugin', ['-fplugin=nothing.so'], 'a plugin')
+  }
+  { name: 'lerta run refuses a plugin that -Xclang -load gives', run: ->
+    await llvm_refused_c_flag(
+      'xclang-load'
+      ['-Xclang', '-load', '-Xclang', 'nothing.so']
+      'a plugin'
+    )
+  }
+  { name: 'lerta run refuses -save-temps, which gives more than a compilation', run: ->
+    await llvm_refused_c_flag('save-temps', ['-save-temps'], 'other than into an object or IR')
+  }
   { name: 'lerta run reads the manifest of a package that nothing imports from', run: ->
     await unimported_dependency()
   }

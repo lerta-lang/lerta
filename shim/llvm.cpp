@@ -280,6 +280,16 @@ std::unique_ptr<clang::FrontendAction> emit_action(const clang::CompilerInvocati
   }
 }
 
+// A flag among `options` that only a process of clang's compiler acts on, which this one would
+// ignore, or empty: an option of LLVM, which `-mllvm` gives, or the driver for a flag such as
+// `-moutline`, or a plugin. LLVM's options are the process's, and files compile at once, so that
+// one cannot be given to a file alone.
+std::string ignored_flag(const clang::FrontendOptions &options) {
+  if (!options.LLVMArgs.empty()) return "-mllvm " + options.LLVMArgs[0];
+  if (!options.Plugins.empty() || !options.AddPluginActions.empty()) return "a plugin";
+  return "";
+}
+
 // Compiles as `clang` does with `args`: clang's driver works out the arguments of its compiler, as
 // a process of clang's compiler would take them, and this process compiles with them. Its messages
 // go to `stream`, and the file that it compiles to `input`; whether it succeeds.
@@ -311,9 +321,16 @@ bool compile_jobs(ArrayRef<const char *> args, raw_ostream &stream, std::string 
     // ends, which this one does not.
     invocation->getFrontendOpts().DisableFree = false;
     input = invocation->getFrontendOpts().Inputs[0].getFile();
+    std::string ignored = ignored_flag(invocation->getFrontendOpts());
+    if (!ignored.empty()) {
+      stream << "lerta: the compiler's LLVM does not take " << ignored << " of the flags; build "
+                "with --clang\n";
+      return false;
+    }
     std::unique_ptr<clang::FrontendAction> action = emit_action(*invocation);
     if (!action) {
-      stream << "lerta: clang's driver gives a compilation other than into an object or IR\n";
+      stream << "lerta: clang's driver gives a compilation other than into an object or IR; build "
+                "with --clang\n";
       return false;
     }
     clang::CompilerInstance compiler(invocation);
