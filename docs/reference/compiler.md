@@ -114,7 +114,7 @@ Usage errors:
 | Objects | `.o`, `.obj` |
 | Archives | `.a`, `.lib` |
 
-- The compiler's LLVM reads surely only the IR of its own LLVM, and Xcode's clang writes attributes of Apple's own: a `.ll` file that clang writes links with [`--clang`](#--clang).
+- The compiler's LLVM reads surely only the IR of its own LLVM, and Xcode's clang writes attributes of Apple's own: a `.ll` file that clang writes, or an object of bitcode that `clang -flto` writes, links with [`--clang`](#--clang). Where the compiler's LLVM stops on one, as on arm64 Macs, the build fails with a message that tells of `--clang`.
 - With `-O`, `.c`, `.m` and `.ll` files are compiled with `-O2 -flto=thin` as the program is. Objects and archives built without it link too.
 - `.c` and `.m` files are compiled with the flag that [`cflags`](#cflags) prints, so that they may include `lerta.h`.
 - The [manifest of a package](modules.md#packages) adds the files and flags of its package to every build of a program that it reaches.

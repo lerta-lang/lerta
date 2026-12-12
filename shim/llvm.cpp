@@ -35,7 +35,9 @@
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/CrashRecoveryContext.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/Process.h"
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Support/thread.h"
@@ -239,6 +241,29 @@ bool run_in_parallel(int64_t count, const std::function<bool(int64_t)> &task) {
   return !failed;
 }
 
+// Whether LLVM has had a fatal error on this thread since the file or the link that it works on
+// began, rather than a crash, after which a build without `--clang` tells of it.
+thread_local bool had_fatal_error = false;
+
+// Why LLVM stopped on `what`, a file or the link, after its context recovered: a fatal error, as
+// LLVM has on attributes of Apple's own that Xcode's clang writes, or a crash.
+std::string stopped_message(const std::string &what) {
+  if (!had_fatal_error) return "lerta: LLVM crashed on " + what + "\n";
+  return "lerta: LLVM stopped on " + what + "; IR or bitcode of Xcode's clang may need --clang\n";
+}
+
+// Reports a fatal error of LLVM, as clang's compiler does, and ends the context that recovers from
+// it, rather than the process. A thread of lld's, as those of ThinLTO, has no such context, and the
+// process ends there, after telling of `--clang` itself.
+void end_on_fatal_error(void *, const char *message, bool) {
+  errs() << "LLVM ERROR: " << message << "\n";
+  had_fatal_error = true;
+  if (!CrashRecoveryContext::GetCurrent()) errs() << stopped_message("the link");
+  // Without the context, without the cleanup of the process, which may run under lld's other
+  // threads.
+  sys::Process::Exit(1, true);
+}
+
 // What clang's compiler writes: with `-flto=thin`, bitcode, which the link optimizes further;
 // without, an object; with `-S -emit-llvm`, IR as text, from which the compiler reads what clang
 // gives a function (see probe_ir in compiler/runtime_cache.lerta). Null for any other.
@@ -257,9 +282,8 @@ std::unique_ptr<clang::FrontendAction> emit_action(const clang::CompilerInvocati
 
 // Compiles as `clang` does with `args`: clang's driver works out the arguments of its compiler, as
 // a process of clang's compiler would take them, and this process compiles with them. Its messages
-// go to `messages`; whether it succeeds.
-bool compile_file(ArrayRef<const char *> args, std::string &messages) {
-  raw_string_ostream stream(messages);
+// go to `stream`, and the file that it compiles to `input`; whether it succeeds.
+bool compile_jobs(ArrayRef<const char *> args, raw_ostream &stream, std::string &input) {
   clang::DiagnosticOptions options;
   // The messages go to stderr later, which colors them only if it is a terminal.
   bool colors = errs().has_colors();
@@ -286,6 +310,7 @@ bool compile_file(ArrayRef<const char *> args, std::string &messages) {
     // The driver has a process of clang's compiler leave its memory for the system to free as it
     // ends, which this one does not.
     invocation->getFrontendOpts().DisableFree = false;
+    input = invocation->getFrontendOpts().Inputs[0].getFile();
     std::unique_ptr<clang::FrontendAction> action = emit_action(*invocation);
     if (!action) {
       stream << "lerta: clang's driver gives a compilation other than into an object or IR\n";
@@ -300,6 +325,21 @@ bool compile_file(ArrayRef<const char *> args, std::string &messages) {
     if (!compiler.ExecuteAction(*action)) return false;
   }
   return true;
+}
+
+// compile_jobs, recovering from LLVM's fatal errors and crashes, which end the process otherwise,
+// as clang's compiler does; lerta_llvm_compile_files enables the recovery. Its messages go to
+// `messages`; whether it succeeds.
+bool compile_file(ArrayRef<const char *> args, std::string &messages) {
+  raw_string_ostream stream(messages);
+  std::string input = "a file";
+  bool compiled = false;
+  had_fatal_error = false;
+  if (CrashRecoveryContext().RunSafely([&] { compiled = compile_jobs(args, stream, input); })) {
+    return compiled;
+  }
+  stream << stopped_message(input);
+  return false;
 }
 
 char *copy(const std::string &text) { return strdup(text.c_str()); }
@@ -345,6 +385,9 @@ EXPORT int lerta_llvm_compile_files(int64_t count, const int64_t *arg_counts,
   std::vector<int64_t> starts = {0};
   for (int64_t i = 0; i < count; i++) starts.push_back(starts.back() + arg_counts[i]);
   std::mutex output_lock;
+  // The recovery takes over the signals of crashes, and so only while the files compile.
+  CrashRecoveryContext::Enable();
+  ScopedFatalErrorHandler fatal_errors(end_on_fatal_error);
   bool succeeded = run_in_parallel(count, [&](int64_t i) {
     std::string messages;
     bool compiled = compile_file(ArrayRef(args + starts[i], (size_t)arg_counts[i]), messages);
@@ -352,6 +395,7 @@ EXPORT int lerta_llvm_compile_files(int64_t count, const int64_t *arg_counts,
     errs() << messages;
     return compiled;
   });
+  CrashRecoveryContext::Disable();
   return succeeded ? 0 : 1;
 }
 
@@ -363,9 +407,17 @@ EXPORT int lerta_llvm_link(int64_t count, const char *const *args) {
   // lld ends the process when it fails, unless it runs in a context that recovers, which takes
   // over the signals of crashes, and so only while it links.
   CrashRecoveryContext::Enable();
-  int code = lld::lldMain(*linker_args, outs(), errs(), LINKERS).retCode;
+  lld::Result result;
+  {
+    ScopedFatalErrorHandler fatal_errors(end_on_fatal_error);
+    had_fatal_error = false;
+    result = lld::lldMain(*linker_args, outs(), errs(), LINKERS);
+  }
   CrashRecoveryContext::Disable();
-  return code;
+  // It cannot run again after it has recovered, as from LLVM's fatal errors of the link time
+  // optimization.
+  if (!result.canRunAgain) errs() << stopped_message("the link");
+  return result.retCode;
 }
 
 EXPORT void lerta_llvm_free(char *text) { free(text); }

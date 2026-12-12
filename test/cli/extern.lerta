@@ -4,7 +4,7 @@ import Check, posix_check from '../lib/report'
 import compare_text, expect_status, reason_unless from '../lib/expect'
 import compiler, root_dir, host_executable_suffix from '../lib/lerta'
 import
-  expect_left, expect_success, succeed, run_command, run_in_new_dir, new_cli_dir
+  expect_left, expect_success, host_triple, succeed, run_command, run_in_new_dir, new_cli_dir
 from '../lib/cli'
 import list_dir, make_dir, make_link, read_file, write_file from 'std:io'
 import is_absolute from 'std:path'
@@ -50,6 +50,26 @@ link_check := (extension: String, flags: String[]) ->
     file := await input_file(extension, "input-#{flags.join('_')}", dir)
     clang_flags: String[] = extension == '.ll' then ['--clang'] else []
     await build_twice(file, flags + clang_flags, dir, "twice-#{extension}-#{flags.join('_')}")
+  )
+
+# Without `--clang`, the IR and the bitcode of Xcode's clang for arm64 fail the build, as the
+# compiler's LLVM does not take their `"probe-stack"="__chkstk_darwin"`, with a message that tells
+# of `--clang`.
+apple_ir_check := (kind: String, clang_flags: String[], extension: String) ->
+  Check(name: "lerta build <source> <#{kind}> of Xcode's clang tells of --clang", run: ->
+    return nil unless host_triple.starts_with('arm64-apple')
+    dir := new_cli_dir("extern-apple-#{kind.replace(' ', '-')}")
+    file := "#{dir}/twice#{extension}"
+    await run_tool('clang', [clang_flags..., c_source, '-o', file], dir)
+    built := await run_command(compiler, ['build', source, file, '-o', 'prog'], dir)
+
+    # The file by its real path, which differs from `dir`'s under macOS's /var.
+    stopped_on := kind == 'IR' then "/twice#{extension}" else ' the link'
+    hint := "#{stopped_on}; IR or bitcode of Xcode's clang may need --clang"
+    [
+      expect_status(1, built.status)...
+      reason_unless(built.stderr_text().contains(hint), "no '#{hint}' on stderr")...
+    ]
   )
 
 # The Objective-C source needs Foundation, which `--linker-flag` links.
@@ -221,3 +241,6 @@ checks.push relative_link_check()
 checks.push symlink_link_check()
 checks.push missing_link_check()
 checks.push cflags_check()
+checks.push apple_ir_check('IR', ['-S', '-emit-llvm'], '.ll')
+checks.push apple_ir_check('bitcode', ['-c', '-flto'], '.o')
+checks.push apple_ir_check('ThinLTO bitcode', ['-c', '-flto=thin'], '.o')
