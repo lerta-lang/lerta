@@ -1,10 +1,12 @@
-# Hashes and RSA, of the runtime's Mbed TLS (see runtime/crypto.c).
+# Hashes, HMAC, PBKDF2 and RSA, of the runtime's Mbed TLS (see runtime/crypto.c).
 
 extern lerta_sha1_new: () -> Int
 extern lerta_sha256_new: () -> Int
 extern lerta_digest_update: (Int, Binary) -> void
 extern lerta_digest_finish: (Int) -> Binary
 extern lerta_digest_free: (Int) -> void
+extern lerta_hmac: (Int, Binary, Binary) -> Binary
+extern lerta_pbkdf2: (Int, Binary, Binary, Int, Int) -> Binary
 extern lerta_rsa_parse: (String, Bool) -> Int
 extern lerta_rsa_oaep: (Int, Binary, Int, Bool) -> Binary
 extern lerta_rsa_free: (Int) -> void
@@ -61,10 +63,33 @@ class Hash
 
   deinit := -> lerta_digest_free @pointer
 
-## A hash that RSA-OAEP uses.
+## A hash that HMAC, PBKDF2 and RSA-OAEP use.
 export enum HashAlgorithm
   SHA1
   SHA256
+
+# The number that runtime/crypto.c knows the hash by.
+number_of := (hash: HashAlgorithm) ->
+  case hash
+    when SHA1 then 0
+    when SHA256 then 1
+
+## The HMAC (RFC 2104) of the data with the key, by the hash, as long as its digest.
+export hmac := (hash: HashAlgorithm, key: Binary, data: Binary): Binary ->
+  lerta_hmac(number_of(hash), key, data)
+
+MAX_ITERATIONS := 0xFFFFFFFF
+
+## The key of `length` bytes that PBKDF2 (RFC 8018) derives from the password and the salt, by HMAC
+## of the hash, in `iterations` rounds; a ValueError for iterations outside 1 to 4294967295 or a
+## length below 1. It holds up the program while it derives.
+export pbkdf2 := (
+  hash: HashAlgorithm, password: Binary, salt: Binary, iterations: Int, length: Int
+): Binary ->
+  unless iterations in 1..=MAX_ITERATIONS
+    throw ValueError("PBKDF2 of #{iterations} iterations, outside 1 to #{MAX_ITERATIONS}")
+  throw ValueError("PBKDF2 of a length of #{length}, below 1") if length < 1
+  lerta_pbkdf2(number_of(hash), password, salt, iterations, length)
 
 ## An RSA public key.
 export class RSAPublicKey
@@ -100,11 +125,6 @@ class RSAKey
     pointer: Int
 
   oaep := (data: Binary, hash: HashAlgorithm, { decrypt: Bool }) ->
-    # The number that runtime/crypto.c knows the hash by.
-    number :=
-      case hash
-        when SHA1 then 0
-        when SHA256 then 1
-    lerta_rsa_oaep(@pointer, data, number, decrypt)
+    lerta_rsa_oaep(@pointer, data, number_of(hash), decrypt)
 
   deinit := -> lerta_rsa_free @pointer

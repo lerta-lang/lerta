@@ -59,6 +59,80 @@ void lerta_digest_free(int64_t pointer) {
   free(operation_of(pointer));
 }
 
+// The hashes of std:crypto's HashAlgorithm, by the numbers that it gives them.
+static psa_algorithm_t hash_of(int64_t hash) {
+  switch (hash) {
+  case 0:
+    return PSA_ALG_SHA_1;
+  case 1:
+    return PSA_ALG_SHA_256;
+  default:
+    lerta_panic("an unknown hash of std:crypto");
+  }
+}
+
+// HMAC of PSA. PSA imports neither an empty key nor one over PSA_MAX_KEY_BITS, so the key is
+// made one that gives the same HMAC, as RFC 2104 does: a key longer than a block is its hash, and
+// one shorter is padded with zeros, so that an empty key is a zero byte.
+LertaString *lerta_hmac(int64_t hash, const LertaString *key, const LertaString *data) {
+  if (!lerta_start_crypto()) return NULL;
+  psa_algorithm_t hash_algorithm = hash_of(hash);
+  uint8_t hashed[PSA_HASH_MAX_SIZE] = {0};
+  const uint8_t *key_bytes = key->bytes;
+  size_t key_length = (size_t)key->length;
+  if (key_length > PSA_HASH_BLOCK_LENGTH(hash_algorithm)) {
+    if (psa_hash_compute(hash_algorithm, key->bytes, key_length, hashed, sizeof(hashed),
+                         &key_length) != PSA_SUCCESS)
+      lerta_panic("a hash of PSA failed");
+    key_bytes = hashed;
+  } else if (key_length == 0) {
+    key_bytes = hashed;
+    key_length = 1;
+  }
+
+  psa_algorithm_t algorithm = PSA_ALG_HMAC(hash_algorithm);
+  psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+  psa_set_key_type(&attributes, PSA_KEY_TYPE_HMAC);
+  psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_MESSAGE);
+  psa_set_key_algorithm(&attributes, algorithm);
+  psa_key_id_t id = PSA_KEY_ID_NULL;
+  if (psa_import_key(&attributes, key_bytes, key_length, &id) != PSA_SUCCESS)
+    lerta_panic("an HMAC key of PSA failed");
+  // The hash of a key is a secret, as the key is.
+  mbedtls_platform_zeroize(hashed, sizeof(hashed));
+  uint8_t mac[PSA_HASH_MAX_SIZE];
+  size_t length = 0;
+  psa_status_t status =
+      psa_mac_compute(id, algorithm, data->bytes, (size_t)data->length, mac, sizeof(mac), &length);
+  psa_destroy_key(id);
+  if (status != PSA_SUCCESS) lerta_panic("HMAC of PSA failed");
+  return lerta_string_from_bytes(mac, (int64_t)length);
+}
+
+// PBKDF2 of PSA, of iterations and a length that std:crypto has checked; PSA fails then only when
+// out of memory.
+LertaString *lerta_pbkdf2(int64_t hash, const LertaString *password, const LertaString *salt,
+                          int64_t iterations, int64_t length) {
+  if (!lerta_start_crypto()) return NULL;
+  LertaString *result = lerta_string_new(length);
+  psa_key_derivation_operation_t operation = PSA_KEY_DERIVATION_OPERATION_INIT;
+  psa_status_t status = psa_key_derivation_setup(&operation, PSA_ALG_PBKDF2_HMAC(hash_of(hash)));
+  if (status == PSA_SUCCESS)
+    status = psa_key_derivation_input_integer(&operation, PSA_KEY_DERIVATION_INPUT_COST,
+                                              (uint64_t)iterations);
+  if (status == PSA_SUCCESS)
+    status = psa_key_derivation_input_bytes(&operation, PSA_KEY_DERIVATION_INPUT_SALT, salt->bytes,
+                                            (size_t)salt->length);
+  if (status == PSA_SUCCESS)
+    status = psa_key_derivation_input_bytes(&operation, PSA_KEY_DERIVATION_INPUT_PASSWORD,
+                                            password->bytes, (size_t)password->length);
+  if (status == PSA_SUCCESS)
+    status = psa_key_derivation_output_bytes(&operation, (uint8_t *)result->bytes, (size_t)length);
+  psa_key_derivation_abort(&operation);
+  if (status != PSA_SUCCESS) lerta_panic("PBKDF2 of PSA failed");
+  return result;
+}
+
 // RSA keys for std:crypto, as Mbed TLS parses them from PEM. A key goes into PSA for each use, as
 // PSA fixes the algorithm, and so OAEP's hash, of a key when it takes it.
 
@@ -98,24 +172,12 @@ int64_t lerta_rsa_parse(const LertaString *pem, bool private) {
   return (int64_t)(intptr_t)key;
 }
 
-// The hashes of std:crypto's HashAlgorithm, by the numbers that it gives them.
-static psa_algorithm_t oaep_of(int64_t hash) {
-  switch (hash) {
-  case 0:
-    return PSA_ALG_RSA_OAEP(PSA_ALG_SHA_1);
-  case 1:
-    return PSA_ALG_RSA_OAEP(PSA_ALG_SHA_256);
-  default:
-    lerta_panic("an unknown hash of RSA-OAEP");
-  }
-}
-
 // Encrypts with a public key, or decrypts with a private one. PSA refuses data too long to encrypt,
 // and data that does not decrypt, as invalid; anything else that fails is no fault of the data.
 LertaString *lerta_rsa_oaep(int64_t pointer, const LertaString *data, int64_t hash,
                             bool decrypt) {
   mbedtls_pk_context *key = key_of(pointer);
-  psa_algorithm_t algorithm = oaep_of(hash);
+  psa_algorithm_t algorithm = PSA_ALG_RSA_OAEP(hash_of(hash));
   psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
   psa_key_usage_t usage = decrypt ? PSA_KEY_USAGE_DECRYPT : PSA_KEY_USAGE_ENCRYPT;
   psa_key_id_t id = PSA_KEY_ID_NULL;
