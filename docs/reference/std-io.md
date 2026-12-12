@@ -281,7 +281,7 @@ print 'working'
 - On Windows, the arguments reach the program as they were given, and so do the variables, even those that are not valid UTF-16.
 - The `Promise` is resolved with how the program ended, an `Exit`, once it ends.
 - **A cancel** stops the program: on POSIX systems, it is sent SIGTERM, then SIGKILL if it has not ended after `kill_after` seconds; on Windows, it is terminated at once.
-  - The `Promise` is then rejected with the `CancelledError` once the program has ended, its output dropped.
+  - The `Promise` is then rejected with the `CancelledError` once the program has ended, after what its pipes held then has reached the `Writer`s. What a program that it started writes after that is dropped, but for what a read takes along with the last of it.
   - A program that it started goes on.
 - **Failures.** The `Promise` is rejected with:
   - `cannot run: <command>` if the program cannot start, including when the command, an argument, the directory or a variable's value holds a NUL byte, and on Windows when the file is a `.bat` or `.cmd` batch file, whose arguments `cmd.exe` would parse again;

@@ -431,3 +431,8 @@ int64_t lerta_os_utc_offset(int64_t seconds) {
 }
 
 bool lerta_os_listen(int64_t socket) { return listen((SOCKET)socket, SOMAXCONN) != SOCKET_ERROR; }
+
+int64_t lerta_os_available(int64_t file) {
+  DWORD available = 0;
+  return PeekNamedPipe((HANDLE)(intptr_t)file, NULL, 0, NULL, &available, NULL) ? available : 0;
+}

@@ -359,6 +359,20 @@ LertaPromise *lerta_tcp_inherit(int64_t pointer) {
 
 bool lerta_handle_is_closed(int64_t pointer) { return handle_of(pointer)->stream == NULL; }
 
+// The bytes that reads would give without waiting: those of a chunk kept, and those that the system
+// holds for the stream. A closed one has none.
+int64_t lerta_handle_available(int64_t pointer) {
+  Handle *handle = handle_of(pointer);
+  int64_t kept = handle->kept_count > 0 ? handle->kept_count : 0;
+  uv_os_fd_t file;
+  if (handle->stream == NULL || uv_fileno((uv_handle_t *)handle->stream, &file) != 0) return kept;
+  return kept + lerta_os_available((int64_t)(intptr_t)file);
+}
+
+// Whether a read waits for what comes: not one that has been given its chunk, which the task that
+// awaits it has yet to take.
+bool lerta_handle_read_waits(int64_t pointer) { return handle_of(pointer)->pending != NULL; }
+
 static void cancel_accept(void *context) {
   Handle *listener = context;
   stop_waiting(listener);

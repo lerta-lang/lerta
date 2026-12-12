@@ -4,7 +4,8 @@ import Pipe, Reader, Writer from 'std:io'
 import ceil from 'std:math'
 import Listener, Socket from 'std:net'
 import
-  close_handle, Handle, INHERITED_SOCKET, is_closed_handle, pointer_of, reader_of, write_handle
+  available, close_handle, Handle, INHERITED_SOCKET, is_closed_handle, pointer_of, reader_of,
+  read_waits, write_handle
 from './internal/handle'
 import env as environment from './internal/environment'
 import add_exit_function, run_exit_functions_now from './internal/exit_functions'
@@ -121,13 +122,32 @@ export run := (
   give stderr, false
   copies := Copies(command)
   feeding := input.pipe then feed(input.pipe, input.source!, program, copies)
-  outputting := output.pipe then copy_output(output.pipe, output.sink!, program, copies)
-  erroring := errors.pipe then copy_output(errors.pipe, errors.sink!, program, copies)
+  stdout_copy := OutputCopy()
+  stderr_copy := OutputCopy()
+  outputting :=
+    if output.pipe
+      copy_output(output.pipe, output.sink!, program, copies, stdout_copy)
+    else
+      nil
+  erroring :=
+    if errors.pipe
+      copy_output(errors.pipe, errors.sink!, program, copies, stderr_copy)
+    else
+      nil
   status :=
     try
       await lerta_program_wait(program.pointer)
     catch error: CancelledError
-      await give_up(copies, feeding, outputting, erroring)
+      # The program has ended: what its pipes hold then still reaches the Writers, and no more, as a
+      # program that it started may write on.
+      await give_up(
+        copies
+        feeding
+        bound(outputting, output.pipe, stdout_copy)
+        bound(erroring, errors.pipe, stderr_copy)
+      )
+      await ended(outputting) if outputting
+      await ended(erroring) if erroring
       await end_writers(output.sink, errors.sink, copies)
       throw error
 
@@ -260,12 +280,29 @@ written := (pipe: Handle, bytes: Binary) ->
   catch _: IOError
     false
 
+# A copy of an output: the bytes that it reads at most once a cancel has ended the program.
+class OutputCopy
+  private
+    var left: Int?
+
+    # Whether it awaits a read, and whether the chunk of that read is not of what `left` counts.
+    var reading = false
+    var uncounted = false
+
 # What the program writes to the stream goes to the Writer as it comes, which run ends (see
 # end_writers).
-copy_output := (pipe: Handle, writer: Writer, program: Program, copies: Copies) ->
+copy_output := (pipe: Handle, writer: Writer, program: Program, copies: Copies, copy: OutputCopy) ->
   reader := reader_of(pipe)
   try
-    await writer.write(chunk) while chunk := await next_chunk(reader, program, copies)
+    while copy.left else 1 > 0
+      copy.reading = true
+      chunk := await next_chunk(reader, program, copies) else break
+      copy.reading = false
+      if copy.uncounted
+        copy.uncounted = false
+      else if left := copy.left
+        copy.left = left - chunk.length
+      await writer.write(chunk)
   catch error: CancelledError
     throw error if copies.outputs_given_up
     failed_copy copies, error, program
@@ -311,6 +348,17 @@ give_up := (copies: Copies, feeding: Promise?, outputting: Promise?, erroring: P
   await ended(feeding) if feeding
   await ended(outputting) if outputting
   await ended(erroring) if erroring
+
+# Has the copy read what its pipe holds as the program ends, and no more, besides a chunk that its
+# read has been given and it has yet to take. Gives the copy to give up if there is nothing to read
+# while its read waits, as a program that the program started may hold the pipe open, so that
+# nothing would end the read; else nil, and the copy ends once it has written.
+bound := (copying: Promise?, pipe: Handle?, copy: OutputCopy) ->
+  return nil unless copying
+  waits := read_waits(pipe!)
+  copy.uncounted = copy.reading and not waits
+  copy.left = available(pipe!)
+  copy.left == 0 and waits then copying
 
 ended := <T>(copy: Promise<T>) ->
   try

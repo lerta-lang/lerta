@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -491,3 +492,8 @@ int64_t lerta_os_utc_offset(int64_t seconds) {
 }
 
 bool lerta_os_listen(int64_t socket) { return listen((int)socket, SOMAXCONN) == 0; }
+
+int64_t lerta_os_available(int64_t file) {
+  int count = 0;
+  return ioctl((int)file, FIONREAD, &count) == 0 ? count : 0;
+}

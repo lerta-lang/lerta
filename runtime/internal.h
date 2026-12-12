@@ -306,6 +306,8 @@ _Noreturn void lerta_os_abort(void);
 
 // Listens with the bound socket, whose connections then wait for a program to accept them.
 bool lerta_os_listen(int64_t socket);
+// The bytes that the system holds for a read of the pipe or the socket; 0 if it cannot tell.
+int64_t lerta_os_available(int64_t file);
 // Memory from the system for the allocator (allocator.c): `size` bytes, a multiple of
 // LERTA_REGION_SIZE, aligned to it, or NULL; and back to the system. A region discarded stays
 // mapped, but the system may take its pages, so that what it held is undefined until written again.

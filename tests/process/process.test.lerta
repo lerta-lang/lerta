@@ -7,7 +7,7 @@ import INFINITY from 'std:math'
 import Buffer, is_file, make_dir, read_file, Reader, write_file from 'std:io'
 import is_absolute from 'std:path'
 import
-  argv, cpu_count, env, executable, exit, is_running, platform, process_id, run
+  argv, cpu_count, env, executable, exit, Exit, is_running, platform, process_id, run
 from 'std:process'
 import monotonic, sleep from 'std:time'
 import assert_rejects, assert_throws, describe, test from 'std:test'
@@ -168,6 +168,31 @@ ready := (output: Buffer) ->
     assert monotonic() < deadline
     await sleep(0.01)
 
+# A shell that prints `ready`, then writes 60000 bytes, which a pipe holds, to stdout, or where
+# `redirect` sends them, as SIGTERM stops it, after the short sleep that it is in.
+writing_as_stopped := (redirect: String) ->
+  loop := 'for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5 > /dev/null; done'
+  "trap \"head -c 60000 /dev/zero #{redirect}; exit 0\" TERM; echo ready; #{loop}"
+
+# Cancels the run once it is ready, then holds the event loop until the program has written and
+# ended, so that the loop finds its end and its output at once.
+cancel_busy := (ending: Promise<Exit>, told: Buffer) ->
+  await ready(told)
+  ending.cancel()
+  busy_until := monotonic() + 1.2
+  continue while monotonic() < busy_until
+  await assert_rejects(CANCELLED, ending)
+
+# Keeps what is written, each write a while after it is asked for.
+class SlowWriter
+  written := Buffer()
+
+  write := (data: String | Binary) ->
+    await sleep(0.2)
+    await @written.write(data)
+
+  end := -> await @written.end()
+
 # What the command prints when it is run.
 printed_by := (command: String, args: String...) ->
   output := Buffer()
@@ -255,6 +280,38 @@ unless platform == 'windows'
       await assert_rejects(CANCELLED, ending)
       assert monotonic() - started < 4
       assert told.text() == "ready\nterm\n"
+
+    # What it wrote before it ended is still in its pipe once it has, as its end is known.
+    test 'gives all that the program wrote before it ended', ->
+      told := Buffer()
+      ending := run('sh', '-c', writing_as_stopped(''), stdout: told)
+      await cancel_busy(ending, told)
+      assert told.binary.length == 60006
+
+    test 'gives all that the program wrote to stderr before it ended', ->
+      told := Buffer()
+      errors := Buffer()
+      ending := run('sh', '-c', writing_as_stopped('>&2'), stdout: told, stderr: errors)
+      await cancel_busy(ending, told)
+      assert errors.binary.length == 60000
+
+    # The copy may be writing as the program ends, which it finishes.
+    test 'gives all that the program wrote to a slow Writer', ->
+      slow := SlowWriter()
+      ending := run('sh', '-c', writing_as_stopped(''), stdout: slow)
+      await cancel_busy(ending, slow.written)
+      assert slow.written.binary.length == 60006
+
+    # What a program that it started writes on is not waited for.
+    test 'ends though a program that the program started writes on', ->
+      started := monotonic()
+      told := Buffer()
+      script := 'echo ready; head -c 100000000 /dev/zero & exec sleep 5'
+      ending := run('sh', '-c', script, stdout: told)
+      await ready(told)
+      ending.cancel()
+      await assert_rejects(CANCELLED, ending)
+      assert monotonic() - started < 4
 
     # The program ignores SIGTERM before the cancel, and the wait ends once it ends by itself.
     test 'with a kill_after longer than an Int of milliseconds holds kills no program', ->
