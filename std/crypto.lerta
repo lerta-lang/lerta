@@ -1,10 +1,13 @@
-# Hashes, of the runtime's Mbed TLS (see runtime/crypto.c).
+# Hashes and RSA, of the runtime's Mbed TLS (see runtime/crypto.c).
 
 extern lerta_sha1_new: () -> Int
 extern lerta_sha256_new: () -> Int
 extern lerta_digest_update: (Int, Binary) -> void
 extern lerta_digest_finish: (Int) -> Binary
 extern lerta_digest_free: (Int) -> void
+extern lerta_rsa_parse: (String, Bool) -> Int
+extern lerta_rsa_oaep: (Int, Binary, Int, Bool) -> Binary
+extern lerta_rsa_free: (Int) -> void
 
 ## The SHA-1 of the data, 20 bytes. SHA-1 is broken for signatures: it is for protocols that use
 ## it, not for telling data apart from data made to collide.
@@ -57,3 +60,51 @@ class Hash
     lerta_digest_finish(@pointer)
 
   deinit := -> lerta_digest_free @pointer
+
+## A hash that RSA-OAEP uses.
+export enum HashAlgorithm
+  SHA1
+  SHA256
+
+## An RSA public key.
+export class RSAPublicKey
+  args
+    private key: RSAKey
+
+  ## The key in PEM, of SubjectPublicKeyInfo (`BEGIN PUBLIC KEY`) or PKCS #1 (`BEGIN RSA PUBLIC
+  ## KEY`), of whole bytes up to 4096 bits; a ValueError if it is not one.
+  static parse := (pem: String): RSAPublicKey -> RSAPublicKey(RSAKey(lerta_rsa_parse(pem, false)))
+
+  ## The data encrypted by RSA-OAEP with the hash, as long as the key; a ValueError if the data is
+  ## too long for it, longer than the key's length less twice the hash's and 2.
+  encrypt_oaep := (data: Binary, hash: HashAlgorithm): Binary ->
+    @key.oaep(data, hash, decrypt: false)
+
+## An RSA private key.
+export class RSAPrivateKey
+  args
+    private key: RSAKey
+
+  ## The key in PEM, of PKCS #8 (`BEGIN PRIVATE KEY`) or PKCS #1 (`BEGIN RSA PRIVATE KEY`), not
+  ## encrypted, of whole bytes up to 4096 bits; a ValueError if it is not one.
+  static parse := (pem: String): RSAPrivateKey -> RSAPrivateKey(RSAKey(lerta_rsa_parse(pem, true)))
+
+  ## The data decrypted by RSA-OAEP with the hash; a ValueError if the key and the hash do not
+  ## decrypt it.
+  decrypt_oaep := (data: Binary, hash: HashAlgorithm): Binary ->
+    @key.oaep(data, hash, decrypt: true)
+
+# A key of the runtime, public or private as it was parsed.
+class RSAKey
+  args
+    pointer: Int
+
+  oaep := (data: Binary, hash: HashAlgorithm, { decrypt: Bool }) ->
+    # The number that runtime/crypto.c knows the hash by.
+    number :=
+      case hash
+        when SHA1 then 0
+        when SHA256 then 1
+    lerta_rsa_oaep(@pointer, data, number, decrypt)
+
+  deinit := -> lerta_rsa_free @pointer

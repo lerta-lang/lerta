@@ -4,7 +4,7 @@
  *
  * Lerta's, in place of the one that TF-PSA-Crypto comes with: what TLS 1.2 and 1.3 need, as
  * include/mbedtls/mbedtls_config.h configures them, with the ciphers, curves and signatures that
- * servers commonly use.
+ * servers commonly use, and RSA-OAEP for std:crypto.
  */
 /*
  *  Copyright The Mbed TLS Contributors
@@ -42,6 +42,9 @@
 #define PSA_WANT_ALG_SHA_256 1
 #define PSA_WANT_ALG_SHA_384 1
 #define PSA_WANT_ALG_SHA_512 1
+
+/* Encryption of std:crypto. */
+#define PSA_WANT_ALG_RSA_OAEP 1
 
 /* Curves. */
 #define PSA_WANT_ECC_MONTGOMERY_255 1

@@ -147,7 +147,7 @@ assert hasher.digest() == digest
 assert sha1(b'abc').length == 20
 ```
 
-- Hashes, of the Mbed TLS that the runtime has for TLS. Each throws an `IOError`, `cannot start the crypto of Mbed TLS`, if that cannot start.
+- Hashes and RSA, of the Mbed TLS that the runtime has for TLS. Each function and constructor throws an `IOError`, `cannot start the crypto of Mbed TLS`, if that cannot start.
 - A digest is a `Binary`; `digest.to_hex()` writes it in hexadecimal.
 
 | Name | |
@@ -155,6 +155,11 @@ assert sha1(b'abc').length == 20
 | `sha256(data: Binary): Binary` | The SHA-256 of the data, 32 bytes. |
 | `SHA256()` | A SHA-256 of data taken in parts, as a file read as it comes. `update(data: Binary)` takes the next part, and `digest(): Binary` gives that of them all, once: each throws a `ValueError` after it. |
 | `sha1(data: Binary): Binary`, `SHA1()` | The same of SHA-1, 20 bytes. SHA-1 is broken for signatures: it is for protocols that use it, not for telling data apart from data made to collide. |
+| `HashAlgorithm` | An enum of the hashes that RSA-OAEP uses, for its label and its mask: `SHA1` and `SHA256`. |
+| `RSAPublicKey.parse(pem: String): RSAPublicKey` | An RSA public key in PEM, of SubjectPublicKeyInfo (`BEGIN PUBLIC KEY`) or PKCS #1 (`BEGIN RSA PUBLIC KEY`), of whole bytes up to 4096 bits, as Mbed TLS takes them; a `ValueError`, `not an RSA public key in PEM, of whole bytes up to 4096 bits`, for any other text. |
+| `key.encrypt_oaep(data: Binary, hash: HashAlgorithm): Binary` | The data encrypted by RSA-OAEP with the hash and an empty label, as long as the key, and different each time. Data longer than the key's length less twice the hash's and 2 throws a `ValueError`, `data too long for RSA-OAEP with the key`. |
+| `RSAPrivateKey.parse(pem: String): RSAPrivateKey` | An RSA private key in PEM that is not encrypted, of PKCS #8 (`BEGIN PRIVATE KEY`) or PKCS #1 (`BEGIN RSA PRIVATE KEY`), of whole bytes up to 4096 bits, as Mbed TLS takes them; a `ValueError`, `not an RSA private key in PEM, of whole bytes up to 4096 bits`, for any other text. |
+| `key.decrypt_oaep(data: Binary, hash: HashAlgorithm): Binary` | The data decrypted by RSA-OAEP with the hash; a `ValueError`, `cannot decrypt the data with the key by RSA-OAEP`, if it is not data that the key's public key encrypted with that hash. |
 
 ## std:math
 

@@ -1,0 +1,96 @@
+# std:crypto: RSA-OAEP, round trips and ciphertexts of OpenSSL, and the keys that it refuses.
+# data/ was made by `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048` (rsa.key), its
+# `pkey -pubout` (rsa.pub), its PKCS #1 forms (rsa_pkcs1.*), a P-256 key (ec.*), and
+# a 4104-bit key, beyond the 4096 bits that PSA takes (rsa_4104.*), a 2047-bit one, not of whole
+# bytes (rsa_2047.*), another key (other.key), rsa.key encrypted by `pkcs8 -topk8`
+# (rsa_encrypted.key), and `pkeyutl -encrypt` of 'secret' by rsa.pub with OAEP of SHA-1 and of
+# SHA-256 (oaep_*.bin).
+import './data/ec.key' as EC_KEY: String
+import './data/ec.pub' as EC_PUB: String
+import './data/oaep_sha1.bin' as OPENSSL_SHA1: Binary
+import './data/oaep_sha256.bin' as OPENSSL_SHA256: Binary
+import './data/other.key' as OTHER_KEY: String
+import './data/rsa.key' as RSA_KEY: String
+import './data/rsa.pub' as RSA_PUB: String
+import './data/rsa_2047.key' as RSA_2047_KEY: String
+import './data/rsa_2047.pub' as RSA_2047_PUB: String
+import './data/rsa_4104.key' as RSA_4104_KEY: String
+import './data/rsa_4104.pub' as RSA_4104_PUB: String
+import './data/rsa_encrypted.key' as RSA_ENCRYPTED_KEY: String
+import './data/rsa_pkcs1.key' as RSA_PKCS1_KEY: String
+import './data/rsa_pkcs1.pub' as RSA_PKCS1_PUB: String
+import HashAlgorithm, RSAPrivateKey, RSAPublicKey from 'std:crypto'
+import assert_throws, describe, test from 'std:test'
+
+KEY_LENGTH := 256
+
+describe 'RSAPublicKey', ->
+  test 'encrypts what the private key decrypts, by each hash', ->
+    public := RSAPublicKey.parse(RSA_PUB)
+    private := RSAPrivateKey.parse(RSA_KEY)
+    for hash in [HashAlgorithm.SHA1, SHA256]
+      encrypted := public.encrypt_oaep(b'secret', hash)
+      assert encrypted.length == KEY_LENGTH
+      assert private.decrypt_oaep(encrypted, hash) == b'secret'
+
+  test 'encrypts no bytes', ->
+    encrypted := RSAPublicKey.parse(RSA_PUB).encrypt_oaep(b'', SHA256)
+    assert RSAPrivateKey.parse(RSA_KEY).decrypt_oaep(encrypted, SHA256) == b''
+
+  test 'encrypts the same data differently each time', ->
+    public := RSAPublicKey.parse(RSA_PUB)
+    assert public.encrypt_oaep(b'a', SHA1) != public.encrypt_oaep(b'a', SHA1)
+
+  test 'takes data up to the key length less twice the hash length and 2', ->
+    public := RSAPublicKey.parse(RSA_PUB)
+    for (hash, digest_length) in [(HashAlgorithm.SHA1, 20), (SHA256, 32)]
+      longest := 'a'.repeat(KEY_LENGTH - 2 * digest_length - 2).binary
+      assert public.encrypt_oaep(longest, hash).length == KEY_LENGTH
+      assert_throws ValueError('data too long for RSA-OAEP with the key'), ->
+        public.encrypt_oaep(longest + b'a', hash)
+
+  test 'parses PEM with text around it', ->
+    public := RSAPublicKey.parse("a key:\n#{RSA_PUB}\n\n")
+    private := RSAPrivateKey.parse("a key:\n#{RSA_KEY}\n\n")
+    assert private.decrypt_oaep(public.encrypt_oaep(b'x', SHA1), SHA1) == b'x'
+
+  test 'parses PKCS #1', ->
+    encrypted := RSAPublicKey.parse(RSA_PKCS1_PUB).encrypt_oaep(b'x', SHA1)
+    assert RSAPrivateKey.parse(RSA_PKCS1_KEY).decrypt_oaep(encrypted, SHA1) == b'x'
+
+  test 'refuses what is not an RSA public key', ->
+    for pem in ['', 'not PEM', EC_PUB, RSA_KEY, RSA_4104_PUB, RSA_2047_PUB]
+      assert_throws ValueError('not an RSA public key in PEM, of whole bytes up to 4096 bits'), ->
+        RSAPublicKey.parse(pem)
+
+describe 'RSAPrivateKey', ->
+  test 'decrypts what OpenSSL encrypted, by each hash', ->
+    private := RSAPrivateKey.parse(RSA_KEY)
+    assert private.decrypt_oaep(OPENSSL_SHA1, SHA1) == b'secret'
+    assert private.decrypt_oaep(OPENSSL_SHA256, SHA256) == b'secret'
+
+  test 'refuses a ciphertext of another hash', ->
+    private := RSAPrivateKey.parse(RSA_KEY)
+    assert_throws ValueError('cannot decrypt the data with the key by RSA-OAEP'), ->
+      private.decrypt_oaep(OPENSSL_SHA1, SHA256)
+
+  test 'refuses a ciphertext that was changed', ->
+    private := RSAPrivateKey.parse(RSA_KEY)
+    changed := OPENSSL_SHA1[..100] + (OPENSSL_SHA1[100] ^ 1) + OPENSSL_SHA1[101..]
+    assert_throws ValueError('cannot decrypt the data with the key by RSA-OAEP'), ->
+      private.decrypt_oaep(changed, SHA1)
+
+  test 'refuses a ciphertext of another key', ->
+    assert_throws ValueError('cannot decrypt the data with the key by RSA-OAEP'), ->
+      RSAPrivateKey.parse(OTHER_KEY).decrypt_oaep(OPENSSL_SHA1, SHA1)
+
+  test 'refuses a ciphertext that is not as long as the key', ->
+    private := RSAPrivateKey.parse(RSA_KEY)
+    for data in [b'short', OPENSSL_SHA1 + b'x']
+      assert_throws ValueError('cannot decrypt the data with the key by RSA-OAEP'), ->
+        private.decrypt_oaep(data, SHA1)
+
+  test 'refuses what is not an RSA private key', ->
+    for pem in ['', 'not PEM', EC_KEY, RSA_PUB, RSA_4104_KEY, RSA_2047_KEY, RSA_ENCRYPTED_KEY]
+      assert_throws ValueError('not an RSA private key in PEM, of whole bytes up to 4096 bits'), ->
+        RSAPrivateKey.parse(pem)
