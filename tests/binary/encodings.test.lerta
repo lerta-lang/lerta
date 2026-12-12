@@ -1,4 +1,5 @@
-# Binarys as text: hexadecimal, and base64 and base64url against the vectors of RFC 4648.
+# Binarys as text: hexadecimal, and base64 and base64url, written and parsed, against the vectors
+# of RFC 4648.
 import describe, test from 'std:test'
 
 describe 'to_hex', ->
@@ -22,3 +23,46 @@ describe 'to_base64url', ->
 
   test 'writes the last two letters as - and _', -> assert b"\xfb\xff".to_base64url() == '-_8'
   test 'reads a slice from its start', -> assert b"x\xfb\xff"[1..].to_base64url() == '-_8'
+
+describe 'parse_base64', ->
+  test 'reads each padding', ->
+    for (text, bytes) in [('', b''), ('Zg==', b'f'), ('Zm8=', b'fo'), ('Zm9v', b'foo')]
+      assert text.parse_base64() == bytes
+    assert 'Zm9vYmFy'.parse_base64() == b'foobar'
+    assert 'Zm9vYg=='.parse_base64() == b'foob'
+    assert 'Zm9vYmE='.parse_base64() == b'fooba'
+
+  test 'reads + and / as the last two letters', -> assert '+/8='.parse_base64() == b"\xfb\xff"
+  test 'reads what to_base64 writes of each byte', ->
+    bytes := [b.to_byte()! for b in 0..256].to_binary()
+    assert bytes.to_base64().parse_base64() == bytes
+
+  test 'gives nil for text that is not base64 with its padding', ->
+    for text in [
+      'Zg', 'Zm8', 'Z===', '====', '==', '=', '=Zm9', 'Zg==Zm9v', 'Zm9v=', 'Zm9-', 'Zm9_', 'Zm 9v',
+      "Zm9v\n"
+    ]
+      assert text.parse_base64() == nil
+
+  test 'gives nil for bits left over that are not zero', ->
+    assert 'Zh=='.parse_base64() == nil
+    assert 'Zm9='.parse_base64() == nil
+
+describe 'parse_base64url', ->
+  test 'reads text without padding', ->
+    for (text, bytes) in [('', b''), ('Zg', b'f'), ('Zm8', b'fo'), ('Zm9v', b'foo')]
+      assert text.parse_base64url() == bytes
+
+  test 'reads - and _ as the last two letters', -> assert '-_8'.parse_base64url() == b"\xfb\xff"
+  test 'reads a last group after whole ones', ->
+    assert 'Zm9v-_8'.parse_base64url() == b"foo\xfb\xff"
+  test 'reads what to_base64url writes of each byte', ->
+    bytes := [b.to_byte()! for b in 0..256].to_binary()
+    assert bytes.to_base64url().parse_base64url() == bytes
+
+  test 'gives nil for text that is not base64url without padding', ->
+    assert text.parse_base64url() == nil for text in ['Z', 'Zm9vY', 'Zg==', 'Zm8=', '+/8', 'Zm 9v']
+
+  test 'gives nil for bits left over that are not zero', ->
+    assert 'Zh'.parse_base64url() == nil
+    assert 'Zm9'.parse_base64url() == nil

@@ -28,32 +28,32 @@ encoded := (bytes: Binary, alphabet: Binary, padded: Bool) ->
 # The bytes of base64 with its padding, or nil for text that is not that.
 export from_base64 := (text: Binary): Binary? ->
   return nil if text.length % 4 != 0
+  padding :=
+    case
+      when text.ends_with(b'==') then 2
+      when text.ends_with(b'=') then 1
+      else 0
+  decoded(text[..(text.length - padding)], BASE64_LETTERS)
+
+# The bytes of base64url without padding, or nil for text that is not that.
+export from_base64url := (text: Binary): Binary? -> decoded(text, BASE64URL_LETTERS)
+
+# Each 4 letters as 3 bytes, and the last 2 or 3 as 1 or 2; nil for a letter outside the alphabet
+# or a last group of 1. The bits that the last group leaves over must be zero, so that each
+# Binary has one text.
+decoded := (letters: Binary, alphabet: Binary) ->
+  return nil if letters.length % 4 == 1
   bytes: Byte[]
-  for i in 0..text.length by 4
-    padding :=
-      case
-        when text[i + 3] != b'=' then 0
-        when text[i + 2] != b'=' then 1
-        else 2
-    return nil if padding > 0 and i + 4 < text.length
+  for i in 0..letters.length by 4
+    count := min(4, letters.length - i)
     var group = 0
-    for k in 0..(4 - padding)
-      value := base64_value(text[i + k]) else return nil
+    for k in 0..count
+      value := alphabet.index_of(letters[i + k]) else return nil
       group = group << 6 | value
-
-    # The bits that the padding leaves over must be zero, so that each Binary has one text.
-    return nil if group & (1 << (2 * padding) - 1) != 0
-    group = group << (6 * padding)
-
-    for k in 0..(3 - padding)
-      bytes.push (group >> (16 - 8 * k) & 0xFF).to_byte()!
+    left_over := 6 * count % 8
+    return nil if group & (1 << left_over - 1) != 0
+    group = group >> left_over
+    byte_count := count - 1
+    for k in 0..byte_count
+      bytes.push (group >> (8 * (byte_count - 1 - k)) & 0xFF).to_byte()!
   bytes.to_binary()
-
-base64_value := (letter: Byte) ->
-  case
-    when letter in b'A'..=b'Z' then (letter - b'A').to_int()
-    when letter in b'a'..=b'z' then (letter - b'a').to_int() + 26
-    when letter.is_digit() then (letter - b'0').to_int() + 52
-    when letter == b'+' then 62
-    when letter == b'/' then 63
-    else nil

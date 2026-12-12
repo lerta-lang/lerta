@@ -333,6 +333,8 @@ These throw a `ValueError`:
 
 `s.parse_int()` and `s.parse_float()` are under [parsing numbers](#parsing-numbers).
 
+`s.parse_base64()` gives the bytes that the text writes in base64 as `b.to_base64()` writes them, with its `=` padding, and `s.parse_base64url()` those that it writes in base64url without padding, as `b.to_base64url()` does (see [Binary](#methods)): `'Zm8='.parse_base64()` is `b'fo'`. Anything else gives nil, as do letters of the other alphabet, white space, and a last letter whose bits left over are not zero, so that each `Binary` has one text.
+
 ### String iteration
 
 - A `String` is [Iterable](builtins.md#iterable): `for c in s`, comprehensions and `s.iter()` give its code points as [`Char`](#char)s, in order. `'é'` gives the `Char` of 233.
