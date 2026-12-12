@@ -293,6 +293,19 @@ lerta test [<path>...] [--optimize off|on|both] [-O] [-j <jobs>] [--retry <count
 - `-k` runs only the tests whose names, with their groups', hold the text, or one of the texts if it is given more than once. It goes to std:test as the environment variable `LERTA_TEST_FILTER`, a text a line, so that a text that holds a line end is taken as two. Without `-k`, the test files are not given that variable, even where `lerta test` is. `-O` given as the value of an option, as `-k -O`, is that value.
 - It ends with the numbers of the files passed, failed and flaky, and the time, and exits with 1 if any failed, or else with 0.
 
+#### Test setup
+
+A file `test.llit`, of [llit](../internals/llit.md), names programs to run before and after the test files under its directory, those whose nearest `test.llit`, from their directory up to the root of the file system, it is. It is apart from [packages](modules.md#packages): it changes no module's package.
+
+```
+setup: 'setup.lerta'
+teardown: 'teardown.lerta'
+```
+
+- `setup` and `teardown`, each optional, are the paths of programs from its directory, which `lerta test` builds and runs there, the setup before any test file runs, and the teardown after all have ended, whether they passed or not, as when cancelled. Each `test.llit` is set up once, however many of its files run.
+- A setup that fails, or a `test.llit` that cannot be read, is reported, as `FAIL` and what it wrote, and no test file runs, nor is the summary written; the teardowns of those set up still run, that of the setup that failed included, as it may have left what its teardown removes. A teardown that fails is reported too, and fails the run. What a program that passes wrote is not shown.
+- An empty directory is made for each `test.llit` that names a program, and removed after its teardown. The programs and its test files are given its path as `LERTA_TEST_SETUP_DIR`, and the test files run with its `bin` first on `PATH`, so that a setup that builds commands there has them found by name. The programs are also given this compiler's path as `LERTA_COMPILER`, to build such commands with.
+
 ### fmt
 
 ```

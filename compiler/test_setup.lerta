@@ -1,0 +1,140 @@
+# The programs that a test.llit names to run before the test files under its directory and after
+# them (see docs/reference/compiler.md#test-setup), and the directory that they and the test files
+# share.
+import Buffer, is_file, make_dir, make_temp_dir, read_text, real_path, remove_tree from 'std:io'
+import env, executable, platform, run from 'std:process'
+import dir_name, join, normalize, relative from 'std:path'
+import decode_llit, LlitError from './llit'
+
+CONFIG_NAME := 'test.llit'
+
+# What the programs and the test files are given: the directory, and this compiler, with which a
+# program may build others.
+DIR_VARIABLE := 'LERTA_TEST_SETUP_DIR'
+COMPILER_VARIABLE := 'LERTA_COMPILER'
+
+# A test.llit: paths from its directory.
+struct TestConfig
+  setup: String?
+  teardown: String?
+
+# A program run, or one that failed to be: its label, whether it passed, and what it wrote.
+export struct SetupRun
+  label: String
+  passed: Bool
+  output: String
+
+# A test.llit's directory, set up, and the directory made for the programs and the test files.
+struct SetUpRoot
+  root: String
+  dir: String
+  teardown: String?
+
+# The roots of the test files that are set up, and each file's.
+export class SetUps
+  by_root := Map<String, SetUpRoot>()
+
+  # The root of each test file whose test.llit names a program.
+  roots := Map<String, String>()
+
+  # The variables that the file's test run adds: the setup's directory, and its `bin` before PATH.
+  env_of := (file: String): Map<String, String> ->
+    root := @roots[file] else return Map()
+    dir := @by_root[root]!.dir
+    variables: Map<String, String>
+    variables[DIR_VARIABLE] = dir
+    variables['PATH'] = "#{join(dir, 'bin')}#{PATH_DELIMITER}#{env['PATH'] else ''}"
+    variables
+
+  # Runs the teardown programs of the roots set up, those whose setup failed included, as it may
+  # have left what they remove, and removes their directories; one that cannot be run or removed
+  # fails, and leaves the others to run.
+  tear_down := ->
+    runs: SetupRun[]
+    for (_, set_up_root) in @by_root
+      label := relative_label(join(set_up_root.root, CONFIG_NAME))
+      try
+        try
+          if program := set_up_root.teardown
+            runs.push await run_program(set_up_root, program, 'teardown')
+        finally
+          await remove_tree(set_up_root.dir)
+      catch error: IOError
+        runs.push { label, passed: false, output: "#{error.message}\n" }
+    runs
+
+PATH_DELIMITER := platform == 'windows' then ';' else ':'
+
+# Sets up, into `set_ups`, the roots of the files' nearest test.llit that names a program, each
+# once, and gives the runs of their setups, up to the first that fails, or a test.llit that cannot
+# be read, which fails them all.
+export set_up := (files: String[], set_ups: SetUps) ->
+  runs: SetupRun[]
+  configs: Map<String, TestConfig>
+  for file in files
+    root := config_root(normalize(real_path(dir_name(file)))) else continue
+    unless root in configs
+      path := relative_label(join(root, CONFIG_NAME))
+      try
+        configs[root] =
+          decode_llit<TestConfig>(await read_text(join(root, CONFIG_NAME)) else '', path)
+        ran := await set_up_root(root, configs[root]!, set_ups)
+        runs.push ran if ran
+        return runs if ran and not ran.passed
+      catch error: LlitError | IOError
+        runs.push { label: path, passed: false, output: "#{error.message}\n" }
+        return runs
+    set_ups.roots[file] = root if root in set_ups.by_root
+  runs
+
+# Makes the root's directory, if its test.llit names a program, and runs its setup, if it names one.
+set_up_root := (root: String, config: TestConfig, set_ups: SetUps) ->
+  return nil if config.setup == nil and config.teardown == nil
+  made := SetUpRoot(root, dir: make_temp_dir(), teardown: config.teardown)
+  set_ups.by_root[root] = made
+  make_dir join(made.dir, 'bin')
+  setup := config.setup else return nil
+  await run_program(made, setup, 'setup')
+
+# The nearest directory, from the real path up, that holds a test.llit.
+config_root := (dir: String): String? ->
+  return dir if is_file(join(dir, CONFIG_NAME))
+  parent := dir_name(dir)
+  parent == dir then nil else config_root(parent)
+
+relative_label := (path: String) -> relative(real_path('.'), path)
+
+# Builds the program, a path from the root, and runs it there, with the variables.
+run_program := (set_up_root: SetUpRoot, program: String, role: String) ->
+  path := relative_label(join(set_up_root.root, program))
+  label := "#{path} (#{role})"
+  build_dir := make_temp_dir()
+  try
+    build_output := Buffer()
+    building := run
+      executable()
+      'build'
+      path
+      '-o'
+      join(build_dir, 'program')
+      stdout: build_output
+      stderr: build_output
+    if (await building).code != 0
+      return SetupRun(label, passed: false, output: shown(build_output))
+    variables := { env... }
+    variables[DIR_VARIABLE] = set_up_root.dir
+    variables[COMPILER_VARIABLE] = executable()
+    output := Buffer()
+    running := run
+      join(build_dir, 'program')
+      stdin: b''
+      cwd: set_up_root.root
+      env: variables
+      stdout: output
+      stderr: output
+    passed := (await running).code == 0
+    SetupRun(label, passed, output: shown(build_output) + shown(output))
+  finally
+    await remove_tree(build_dir)
+
+shown := (output: Buffer) -> output.text() else "what it wrote is not valid UTF-8\n"

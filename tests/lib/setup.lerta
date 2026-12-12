@@ -1,0 +1,21 @@
+# The test setup of tests/ (see test.llit): builds the commands of bin, which some test files
+# run, into the bin of the setup directory, which lerta test puts on their PATH.
+import 'std:async'
+import list_dir from 'std:io'
+import env, exit, platform, run from 'std:process'
+import join from 'std:path'
+
+COMMANDS_DIR := 'bin'
+EXE := platform == 'windows' then '.exe' else ''
+
+compiler := env['LERTA_COMPILER']!
+built_dir := join(env['LERTA_TEST_SETUP_DIR']!, 'bin')
+
+build := (file: String) ->
+  name := file.without_suffix('.lerta')!
+  output := join(built_dir, "#{name}#{EXE}")
+  (await run(compiler, 'build', join(COMMANDS_DIR, file), '-o', output, '-O')).code
+
+codes :=
+  await [build(file) for file in list_dir(COMMANDS_DIR) when file.ends_with('.lerta')].awaited()
+exit codes.all((code) -> code == 0) then 0 else 1

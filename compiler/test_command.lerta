@@ -6,6 +6,7 @@ import Buffer, is_dir, list_tree, make_temp_dir, remove_tree, stderr, stdout, St
 import env, executable, exit, run from 'std:process'
 import monotonic from 'std:time'
 import join from 'std:path'
+import set_up, SetupRun, SetUps from './test_setup'
 
 export TEST_SUFFIX := '.test.lerta'
 
@@ -45,16 +46,41 @@ export test_command := (request: TestRequest) ->
     tests.print_running()
     throw cancelled
 
+# The packages are set up before the cases run, none of which runs if one fails, and torn down after
+# them, whether they pass or not; a program of either that fails fails the run.
 test_all := (request: TestRequest, tests: Tests) ->
   started := monotonic()
-  cases := cases_of(request)
+  files := test_files(request.paths)
+  set_ups := SetUps()
+  var teardown_runs: SetupRun[]
+  ran :=
+    try
+      setup_runs := await set_up(files, set_ups)
+      print_runs setup_runs
+      if setup_runs.all((each) -> each.passed)
+        await run_cases(cases_of(files, request), request, tests, set_ups)
+      else
+        nil
+    finally
+      teardown_runs = await set_ups.tear_down()
+      print_runs teardown_runs
+  cases := ran else exit(1)
+  seconds := (monotonic() - started).to_fixed(1)
+  print "\n#{cases.summary} in #{seconds}s"
+  torn_down := teardown_runs.all((each) -> each.passed)
+  exit cases.all and torn_down then 0 else 1
+
+# Runs the cases, and gives the summary and whether all passed.
+run_cases := (cases: Case[], request: TestRequest, tests: Tests, set_ups: SetUps) ->
+  request_env := test_env(request)
+  env_of := (each: Case) -> { request_env..., set_ups.env_of(each.path)... }
   failed: Case[]
   report := (each: Case, outcome: Outcome, ms: Int) ->
     print_result outcome.passed then 'ok' else 'FAIL', each, outcome, ms
     failed.push each unless outcome.passed
   run_case := (each: Case) ->
     case_started := monotonic()
-    outcome := await test_case(each, request, tests)
+    outcome := await test_case(each, request, tests, env_of(each))
     report each, outcome, elapsed_ms(case_started)
 
   # The first of each optimization runs alone, so that the others find its runtime in the cache
@@ -66,25 +92,31 @@ test_all := (request: TestRequest, tests: Tests) ->
   rest := [each for each in cases when each not in first_cases]
   await in_parallel(rest, request.jobs, run_case)
 
-  flaky := await retried(failed, request, tests)
+  flaky := await retried(failed, request, tests, env_of)
   still_failed := [each for each in failed when each not in flaky]
   passed := cases.length - still_failed.length
   summary := ["#{passed} passed", "#{still_failed.length} failed"]
   summary.push "#{flaky.length} flaky" unless flaky.is_empty()
-  seconds := (monotonic() - started).to_fixed(1)
-  print "\n#{summary.join(', ')} in #{seconds}s"
-  exit still_failed.is_empty() then 0 else 1
+  { summary: summary.join(', '), all: still_failed.is_empty() }
+
+# The programs' runs that failed, with their output; one that passed shows nothing.
+print_runs := (runs: SetupRun[]) ->
+  for each in runs
+    continue if each.passed
+    print "FAIL  #{each.label}"
+    for line in each.output.split("\n")
+      print "      #{line}" unless line.is_empty()
 
 # The cases of the test files under the paths, in the order found, each built as the optimization
 # says.
-cases_of := (request: TestRequest) ->
+cases_of := (files: String[], request: TestRequest) ->
   optimizations :=
     case request.optimize
       when off then [false]
       when on then [true]
       when both then [false, true]
   [
-    for path in test_files(request.paths)
+    for path in files
       for optimized in optimizations
         Case(path, optimized)
   ]
@@ -116,12 +148,14 @@ in_parallel := <T>(items: T[], jobs: Int, work: (T) -> Promise) ->
   await [worker() for _ in 0..max(min(jobs, items.length), 1)].awaited()
 
 # The failed cases that pass when run again alone, within the retries.
-retried := (failed: Case[], request: TestRequest, tests: Tests) ->
+retried := (
+  failed: Case[], request: TestRequest, tests: Tests, env_of: (Case) -> Map<String, String>
+) ->
   flaky: Case[]
   for each in failed
     for _ in 0..request.retries
       started := monotonic()
-      outcome := await test_case(each, request, tests)
+      outcome := await test_case(each, request, tests, env_of(each))
       print_result outcome.passed then 'flaky' else 'FAIL', each, outcome, elapsed_ms(started)
       continue unless outcome.passed
       flaky.push each
@@ -129,10 +163,10 @@ retried := (failed: Case[], request: TestRequest, tests: Tests) ->
   flaky
 
 # Builds the case's file into a directory of its own, where it then runs.
-test_case := (each: Case, request: TestRequest, tests: Tests) ->
+test_case := (each: Case, request: TestRequest, tests: Tests, run_env: Map<String, String>) ->
   dir := make_temp_dir()
   try
-    await built_and_run(each, request, tests, dir)
+    await built_and_run(each, request, tests, dir, run_env)
   finally
     await removed_or_told(dir)
 
@@ -144,7 +178,9 @@ removed_or_told := (dir: String) ->
   catch error: IOError
     await stderr.write("lerta test: #{error.message}, which is left there\n")
 
-built_and_run := (each: Case, request: TestRequest, tests: Tests, dir: String) ->
+built_and_run := (
+  each: Case, request: TestRequest, tests: Tests, dir: String, run_env: Map<String, String>
+) ->
   executable_path := join(dir, 'test')
   optimize: String[] = each.optimized then ['-O'] else []
   build_args := [each.path, '-o', executable_path, optimize..., request.build_options...]
@@ -165,7 +201,7 @@ built_and_run := (each: Case, request: TestRequest, tests: Tests, dir: String) -
     executable_path
     stdin: b''
     cwd: dir
-    env: test_env(request)
+    env: run_env
     stdout: EventLines(output, take_event)
     stderr: EventLines(output, take_event)
   seconds := request.timeout

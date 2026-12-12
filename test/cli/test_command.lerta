@@ -1,7 +1,7 @@
 # lerta test: which files it finds, how it reports them, and its options, on the files of
 # test/cli/test_command/files and test/cli/test_command/other_files, which lie outside tests/, as
 # make test runs lerta test there.
-import real_path, remove_tree from 'std:io'
+import read_text, real_path, remove_tree from 'std:io'
 import Check from '../lib/report'
 import compare_text, expect_status, lines, reason_unless from '../lib/expect'
 import compiler, root_dir from '../lib/lerta'
@@ -9,6 +9,7 @@ import host_platform, new_cli_dir, run_command from '../lib/cli'
 
 FILES := "#{root_dir}/test/cli/test_command/files"
 OTHER_FILES := "#{root_dir}/test/cli/test_command/other_files"
+SETUP_FILES := "#{root_dir}/test/cli/test_command/setup"
 
 # What lerta test prints, without what varies: the times, gray or not, and the lines of places in
 # std.
@@ -111,6 +112,27 @@ unremovable_check := ->
         lines(['ok    leaves_locked.test.lerta', '', '1 passed, 0 failed'])
         steady(ran.stdout_text())
       )...
+    ]
+  )
+
+# lerta test run in `cwd` on the paths, of SETUP_FILES, whose teardown.lerta adds a line to the file
+# named of what the setup left, if anything, as `told` says.
+teardown_check := (
+  name: String
+  paths: String[]
+  status: Int
+  output: String[]
+  told: String
+  cwd: String = SETUP_FILES
+) ->
+  Check(name: "lerta test #{name}", run: ->
+    file := "#{new_cli_dir("test-#{paths.join('-').replace('/', '-')}")}/torn"
+    env := { 'LERTA_TEARDOWN_FILE': file }
+    ran := await run_command(compiler, ['test', paths...], cwd, b'', env)
+    [
+      expect_status(status, ran.status)...
+      compare_text('stdout', lines(output), steady(ran.stdout_text()))...
+      compare_text('teardown', told, await read_text(file) else '')...
     ]
   )
 
@@ -347,6 +369,79 @@ export checks: Check[] =
   cancel_check()
   test_color_check()
   unremovable_check()
+  # The setup builds a command that the test file finds on PATH and leaves a note in the directory
+  # that they share.
+  teardown_check(
+    'runs the setup and the teardown of the nearest test.llit, showing nothing of either'
+    ['uses_setup.test.lerta']
+    0
+    ['ok    uses_setup.test.lerta', '', '1 passed, 0 failed']
+    "torn down after set up\n"
+  )
+  teardown_check(
+    'runs no test file when the setup of its test.llit fails, but its teardown'
+    ['fails']
+    1
+    ['FAIL  fails/setup.lerta (setup)', '      cannot set up']
+    "torn down after nothing\n"
+  )
+  teardown_check(
+    'runs the teardown of a test.llit that names no setup'
+    ['teardown_only']
+    0
+    ['ok    teardown_only/passes.test.lerta', '', '1 passed, 0 failed']
+    "torn down after nothing\n"
+  )
+  teardown_check(
+    'sets up the test.llit of each file once, from another directory'
+    ['setup/uses_setup.test.lerta', 'setup/teardown_only']
+    0
+    [
+      'ok    setup/uses_setup.test.lerta'
+      'ok    setup/teardown_only/passes.test.lerta'
+      ''
+      '2 passed, 0 failed'
+    ]
+    "torn down after set up\ntorn down after nothing\n"
+    "#{root_dir}/test/cli/test_command"
+  )
+  teardown_check(
+    'runs the teardowns of those set up when a test.llit cannot be read'
+    ['teardown_only', 'unreadable']
+    1
+    ['FAIL  unreadable/test.llit', '      unreadable/test.llit:1:8: expected a String, found 1']
+    "torn down after nothing\n"
+  )
+  test_check(
+    'fails a run whose teardown fails, after its test files pass'
+    ['teardown_fails']
+    1
+    [
+      'ok    teardown_fails/passes.test.lerta'
+      'FAIL  teardown_fails/teardown.lerta (teardown)'
+      '      cannot tear down'
+      ''
+      '1 passed, 0 failed'
+    ]
+    SETUP_FILES
+  )
+  test_check(
+    'reports a setup that does not build'
+    ['does_not_build']
+    1
+    [
+      'FAIL  does_not_build/setup.lerta (setup)'
+      '      does_not_build/setup.lerta:2:10: error: expected Int, got String'
+    ]
+    SETUP_FILES
+  )
+  test_check(
+    'reports a test.llit that it cannot read'
+    ['unreadable']
+    1
+    ['FAIL  unreadable/test.llit', '      unreadable/test.llit:1:8: expected a String, found 1']
+    SETUP_FILES
+  )
   test_check(
     'takes an event that follows what a test wrote without a line end'
     ['no_line_end.test.lerta']
