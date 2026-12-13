@@ -76,6 +76,9 @@ See [the reference](../reference/std-data.md#stdjson).
   - Why: a format that has dates of its own, as TOML or the column of a database, writes one as such. And code that reads a type through a `Deserializer` of stand-ins, as std:args does for its [samples](../reference/std.md#samples), can give one for such a field, which needs a sample that the type takes now.
   - To settle with it: whether a `LocalDateTime` read keeps the offset given or takes that of local time then, as its `parse` does.
 
+- **The members of an enum** given to a `Deserializer`'s `read_member`, after the enum's name, as their names in the order declared.
+  - Why: a format can then say which names it takes, as a usage message of std:args or an error of std:json; and code that reads a type through a `Deserializer` of stand-ins can give one for a field of an enum, which needs a default now ([samples](../reference/std.md#samples)).
+
 ### std:io
 
 See [the reference](../reference/std-io.md#stdio).
