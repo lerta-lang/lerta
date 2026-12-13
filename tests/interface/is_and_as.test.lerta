@@ -1,5 +1,6 @@
-# `is` and `as` tell whether an interface value holds an object of a class or struct, to which `is`
-# narrows the value, also where the type is a type parameter bounded by the interface.
+# `is` and `as` tell whether an interface value holds an object of a class or struct, or of one of
+# a union of them, to which `is` narrows the value, also where the type is a type parameter bounded
+# by the interface.
 import assert_throws, describe, test from 'std:test'
 
 struct Bad: Error
@@ -9,6 +10,8 @@ struct Bad: Error
 class Odd: Error
   args
     message: String
+
+type BadOrOdd = Bad | Odd
 
 describe 'is and as of an interface value', ->
   bad := (): Error? -> Bad(message: 'm', code: 3)
@@ -72,6 +75,22 @@ describe 'is and as of an interface value', ->
       error.code
     assert code_of(bad()) == 3
     assert code_of(nil) == -1
+
+  test 'test for a union of types, and narrow to it', ->
+    kind_of := (error: Error?) ->
+      return 'other' unless error is Bad | Odd
+      error is Bad then "bad #{error.code}" else "odd #{error.message}"
+    assert kind_of(bad()) == 'bad 3'
+    assert kind_of(odd()) == 'odd o'
+    assert kind_of(IndexError('x')) == 'other'
+    assert kind_of(nil) == 'other'
+
+  test 'cast to a union of types that an alias names', ->
+    assert (bad() as BadOrOdd?) is Bad
+    other: Error = IndexError('x')
+    assert (other as BadOrOdd?) == nil
+    assert (odd() as BadOrOdd!) is Odd
+    assert_throws CastError('failed cast'), -> (other as BadOrOdd!) is Bad
 
 # Whether the body throws an error of E with the message of `expected`.
 matches := <E: Error>(expected: E, body: () -> void) ->
