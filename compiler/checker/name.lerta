@@ -186,39 +186,55 @@ module_export_name := (body: Body, member: Member): Identifier? ->
   name
 
 # `Type.name` of a static member of a class or struct, or `mod.Type.name`, or `T.name` of a type
-# parameter, where no local takes the type's name, as the name of its function (see
-# NodeFacts.statics), or of the static member of its bound (see bound_static_name).
+# parameter, where no local takes the type's name, as the name that replaces it (see
+# object_static_name and bound_static_name).
 static_name := (body: Body, member: Member): Identifier? ->
   object := member.object
   type_name := object is Member then qualified_name(body, object) else object
   return nil if type_name is not Identifier or lookup(body, type_name.name) != nil
   type := static_owner(body, type_name.name) else return nil
-  if type is TypeParameterType
-    unless member.object_args.is_empty()
-      fail body.program, type_name.position, 'a type parameter takes no type arguments'
-    return bound_static_name(body, member, type)
+  if type is ObjectType
+    return object_static_name(body, member, type_name, type)
+  unless member.object_args.is_empty()
+    fail body.program, type_name.position, 'a type parameter takes no type arguments'
+  bound_static_name(body, member, type)
+
+# `Type.name` of a static member of a class or struct, as its key, `Type.name`, which names its
+# function or its value among its module's top-level values.
+object_static_name := (
+  body: Body, member: Member, type_name: Identifier, type: ObjectType
+): Identifier? ->
   probe_statics body, type if member.name.name == COMPLETION_NAME
   info := info_of(body.program, type)
   is_value := member.name.name in info.static_values
   return nil if not is_value and member.name.name not in info.statics
   reject_private_member body.shared, type, member.name
-  key := method_key(info.declaration.name.name, member.name.name)
-  name := Identifier(member.name..., name: key)
+  name := Identifier(member.name..., name: method_key(info.declaration.name.name, member.name.name))
   body.facts.replacements[member] = name
-
-  # Resolved for a value too, whose type takes none, so that any written are an error.
-  type_arguments := static_type_arguments(body, member, type_name, type)
   if is_value
-    if info.module_index != body.shared.index
-      body.facts.static_values[name] = info.module_index
-    else if not body.sees_top_level and lookup(body, key) == nil
-      abort_if_failed body.shared.top_level, key
-      message := "'#{key}' has no value yet: this code runs before it is given one"
-      fail body.program, member.name.position, message
-    return name
-  body.facts.statics[name] = info.module_index
-  body.facts.static_type_args[name] = type_arguments unless type_arguments.is_empty()
+    reject_type_arguments body, member, type_name
+    record_static_value body, member, name, info.module_index
+  else
+    body.facts.statics[name] = info.module_index
+    type_arguments := static_type_arguments(body, member, type_name, type)
+    body.facts.static_type_args[name] = type_arguments unless type_arguments.is_empty()
   name
+
+# A static value: of another module, read through its module (see NodeFacts.static_values); of the
+# module, a top-level value, which top-level code above it cannot read.
+record_static_value := (body: Body, member: Member, name: Identifier, module_index: Int) ->
+  if module_index != body.shared.index
+    body.facts.static_values[name] = module_index
+  else if not body.sees_top_level and lookup(body, name.name) == nil
+    abort_if_failed body.shared.top_level, name.name
+    message := "'#{name.name}' has no value yet: this code runs before it is given one"
+    fail body.program, member.name.position, message
+
+# Type arguments written before a static value, of a type that is not generic, are an error, which
+# resolving the type with them gives.
+reject_type_arguments := (body: Body, member: Member, type_name: Identifier) ->
+  return if member.object_args.is_empty()
+  resolve body.program, body.resolver, written_owner(member, type_name)
 
 # The type arguments that `Type<Args>.name` gives the type's type parameters, or that a type
 # parameter standing for an instance of the type gives them; none where they are inferred.
@@ -226,11 +242,14 @@ static_type_arguments := (
   body: Body, member: Member, type_name: Identifier, type: ObjectType
 ): Type[] ->
   unless member.object_args.is_empty()
-    written :=
-      NamedType(name: type_name.name, args: member.object_args, position: type_name.position)
-    resolved := resolve(body.program, body.resolver, written) as ObjectType!
+    resolved :=
+      resolve(body.program, body.resolver, written_owner(member, type_name)) as ObjectType!
     return resolved.args
   type_name.name in body.resolver.type_parameters then type.args else []
+
+# The type that `Type<Args>.name` writes before the name.
+written_owner := (member: Member, type_name: Identifier) ->
+  NamedType(name: type_name.name, args: member.object_args, position: type_name.position)
 
 # The type that the name names, which may have static members: a class or struct, or a type
 # parameter, which stands for its type argument or for itself.
