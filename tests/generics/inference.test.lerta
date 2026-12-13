@@ -1,7 +1,9 @@
 # The type arguments of generic functions: inferred from the arguments, in their order and through
-# arrays, maps, anonymous structs, function types and optionals, or helped by the expected type;
-# or from never alone; written, all or the first alone; and the results that follow them.
+# arrays, maps, anonymous structs, function types, the Promise that a function converts to, and
+# optionals, or helped by the expected type; or from never alone; written, all or the first alone;
+# and the results that follow them.
 import describe, test from 'std:test'
+import sleep from 'std:time'
 
 enum Color
   RED
@@ -14,6 +16,20 @@ class ValueBox
 extend<T> T[]
   painted := (color: Color, names: String[]) -> "#{@length} #{color} #{names.length}"
   paired := <U, V>(other: V): (U?, V) -> (nil, other)
+
+# What the body gives, which may await.
+awaited_from := <T>(body: (Int) -> Promise<T>): Promise<T> -> await body(2)
+
+# What the body gives, if there is one.
+awaited_if_any := <T>(body: ((Int) -> Promise<T>)?): Promise<T?> ->
+  return nil unless body
+  await body(5)
+
+doubled := (n: Int) -> n * 2
+
+sleep_then := (n: Int) ->
+  await sleep(0)
+  n
 
 # What the body gives, or the message of what it throws; its code after the call cannot run where
 # the body never returns, of which no warning is given.
@@ -129,6 +145,14 @@ describe 'the type arguments of a call', ->
   test 'are inferred for a function literal from the other arguments', ->
     assert apply((x) -> x + 1, 2) == 3
     assert apply_first((x) -> x + 1, 2) == 3
+
+  # As the function converts to one that returns a Promise of its value.
+  test "are inferred from a function's value where a Promise of it is expected", ->
+    assert await awaited_from((n) -> n + 1) == 3
+    assert await awaited_from(doubled) == 4
+    assert await awaited_from((n) -> await sleep_then(n)) == 2
+    assert await awaited_from(sleep_then) == 2
+    assert await awaited_if_any(doubled) == 10
 
   test 'are inferred through an optional', -> assert or_else(nil, 3) == 3
 
