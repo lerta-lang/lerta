@@ -1,0 +1,31 @@
+# The static values of classes and structs: each is a `const` of the top level of its module, of the
+# name that its static functions' keys have (see method_key), which no source can write, declared
+# where its type is. So it is initialized, read, exported to the modules that read it and released
+# as any top-level `const` (see docs/internals/compiler.md#top-level-values).
+import
+  Declaration, Expression, FunctionLiteral, Identifier, MemberDeclaration, Statement,
+  TypeDeclaration
+from './ast'
+import method_key from './checker/functions'
+
+## The program with the `const` of each static value after the declaration of its type.
+export with_static_values := (program: Statement[]): Statement[] ->
+  declared: Statement[]
+  for statement in program
+    declared.push statement
+    continue unless statement is TypeDeclaration
+    for member in statement.members
+      value := static_value(member) else continue
+      key := method_key(statement.name.name, member.name.name)
+      name := Identifier(member.name..., name: key)
+      { type, position } := member
+      declared.push
+        Declaration(name, type, value, position, mutable: false, static_member: member.name)
+  declared
+
+# The value of the member if it is a static value; the checker rejects those that a type cannot
+# have (see add_static).
+static_value := (member: MemberDeclaration): Expression? ->
+  return nil unless member.is_static
+  value := member.value else return nil
+  value is not FunctionLiteral then value

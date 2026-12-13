@@ -178,7 +178,7 @@ add_fact_names := (add: AddCandidate, program: ProgramWide, module_index: Int, f
     if node is Identifier
       add {
         type
-        name: written_static(node, facts)
+        name: member_name(node)
         declaration: -> name_declaration(program, module_index, facts, node)
         names_alias: false
       }
@@ -205,15 +205,12 @@ add_generic_callees := (add: AddCandidate, program: ProgramWide, facts: NodeFact
     instance := link.instance
     generic := generic_of(program, instance.generic)
     declared := Declared(module_index: generic.module_index, name: member_name(generic.name))
-    name := written_static(callee, facts)
+    name := member_name(callee)
     add { name, type: instance.entry.type, declaration: -> declared, names_alias: false }
 
-# The name of a static member as `Type.name` writes it, where the checker names its function by its
-# key, `Type.name` (see static_name); any other name as it is.
-written_static := (name: Identifier, facts: NodeFacts) ->
-  name in facts.statics then member_name(name) else name
-
-# The member's name in a function's key, `Type.name`, or the name of any other function.
+# The name of a static member as `Type.name` writes it, where the checker names its function or its
+# value by its key, `Type.name` (see static_name), as it does a method's function; any other name as
+# it is.
 member_name := (name: Identifier) ->
   (_, member) := name.name.split_once('.') else return name
   Identifier(name..., name: member)
@@ -295,14 +292,14 @@ name_declaration := (
     when ExternReference then top_level_declaration(program, reference.module_index, reference.name)
     else
       local := facts.local_declarations[name] else return nil
-      { module_index, name: local }
+      { module_index, name: member_name(local) }
 
 # A top-level value, a function, a generic function, a type or an extern of the module, by its
 # name there.
 top_level_declaration := (program: ProgramWide, module_index: Int, name: String) ->
   shared := program.shared[module_index]
   declared := (identifier: Identifier) -> Declared(module_index, name: identifier)
-  return declared(local.identifier) if local := shared.top_level.locals[name]
+  return declared(member_name(local.identifier)) if local := shared.top_level.locals[name]
   return declared(entry.name) if entry := shared.functions.entries[name]
   is_generic := (each: GenericFunction) -> each.name.name == name and each.receiver == nil
   return declared(generic.name) if generic := shared.generics.find(is_generic)

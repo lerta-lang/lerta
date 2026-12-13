@@ -92,6 +92,39 @@ package_references_check := ->
       ]
   )
 
+static_value_references_check := ->
+  Check
+    name: 'lerta lsp leads a static value read in another module to its declaration and uses'
+    run: ->
+      dir := new_cli_dir('lsp-references-static-value')
+      lib := "#{dir}/lib.lerta"
+      main := "#{dir}/main.lerta"
+      main_text := "import Shape from './lib'\nimport './lib' as shapes\nprint Shape.sides\n" +
+        "print shapes.Shape.sides\n"
+      await write_file(lib, "export struct Shape\n  static sides := [4]\n")
+      await write_file(main, main_text)
+      lib_uri := uri_of(lib)
+      main_uri := uri_of(main)
+      messages :=
+        did_open(main_uri, main_text)
+        definition_request(main_uri, 2, 13, 1)
+        definition_request(main_uri, 3, 20, 2)
+        references_request(main_uri, 2, 13, 3)
+      .join()
+      ran := await session(dir, messages)
+      sides := [(lib_uri, 1, 9, 14), (main_uri, 2, 12, 17), (main_uri, 3, 19, 24)]
+      [
+        expect_status(0, ran.status)...
+        exact_responses(
+          ran.stdout_text()
+          [
+            location_fragment(1, lib_uri, 1, 9, 14)
+            location_fragment(2, lib_uri, 1, 9, 14)
+            locations_fragment(3, sides)
+          ]
+        )...
+      ]
+
 workspace_references_check := ->
   Check
     name: 'lerta lsp finds references in the files of the workspace that import the file'
@@ -433,6 +466,7 @@ limit_check := ->
 export checks :=
   program_references_check()
   workspace_references_check()
+  static_value_references_check()
   package_references_check()
   indirect_references_check()
   failed_entry_check()

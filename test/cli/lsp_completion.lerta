@@ -111,6 +111,26 @@ completion_names_check := ->
     ]
   )
 
+completion_top_level_check := ->
+  Check(name: 'lerta lsp completes no static value as a name in top-level code', run: ->
+    dir := new_cli_dir('lsp-completion-top-level')
+    path := "#{dir}/a.lerta"
+    text := "struct Own\n  static count := [3]\nplain := 1\nprint pl\n"
+    await write_file(path, text)
+    uri := uri_of(path)
+    messages := [did_open(uri, text), did_change(uri, text), completion_request(uri, 3, 8)].join()
+    ran := await session(dir, messages)
+    labels := [item.label for item in completion_items(ran.stdout_text(), 1)]
+    [
+      expect_status(0, ran.status)...
+      reason_unless('plain' in labels and 'Own' in labels, 'missing the names declared')...
+      reason_unless(
+        not labels.any((label) -> '.' in label)
+        'completion exposed a static value by the name of its type'
+      )...
+    ]
+  )
+
 # The name that completion puts at the cursor makes `{ p..., z: 1 }` read as `{ <name> p... }`.
 completion_before_spread_check := ->
   Check(name: 'lerta lsp completes before a spread in an anonymous struct', run: ->
@@ -152,7 +172,8 @@ completion_static_check := ->
     dir := new_cli_dir('lsp-completion-static')
     path := "#{dir}/a.lerta"
     shapes := "export class Shape\n  static make := -> Shape()\n" +
-      "  private static made := -> Shape()\n  size := -> 1\n"
+      "  private static made := -> Shape()\n  size := -> 1\n" +
+      "  static sides := 4\n  private static hidden := 5\n"
     await write_file("#{dir}/shapes.lerta", shapes)
     text := "import Shape from './shapes'\nf := ->\n  print Shape.\n  later := 1\n"
     await write_file(path, text)
@@ -162,7 +183,11 @@ completion_static_check := ->
     output := ran.stdout_text()
     [
       expect_status(0, ran.status)...
-      compare_text('completion labels', 'make', completion_labels(completion_items(output, 1)))...
+      compare_text(
+        'completion labels'
+        'make sides'
+        completion_labels(completion_items(output, 1))
+      )...
     ]
   )
 
@@ -632,6 +657,7 @@ export checks :=
   completion_before_spread_check()
   completion_enum_check()
   completion_static_check()
+  completion_top_level_check()
   completion_contexts_check()
   completion_imports_check()
   completion_reexports_check()

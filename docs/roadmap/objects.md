@@ -15,10 +15,9 @@ The planned design of classes and structs, interfaces, generics and equality.
   - `export`, `import`, `extend` and `extern` stay at the top level, where a module's names and the reach of its extends are decided.
 - **Static members in extends,** which an extend has none of now ([static members](../reference/objects.md#static-members)), so that a builtin type has functions that make it, as a class or struct has, as `URL.parse` gives a `URL?`. A value read from a `String` is not one: it is a method of the `String`, as `parse_int` and `parse_hex` are.
   - To settle with it: whether only std's extends of builtin types may declare them, or any extend, which would let a module add functions to another's type, in effect, as an extend's methods are, only where it is imported.
-- **Static values.** A static member may hold a value that is no function, `static table := 'teams'`, read as `Team.table`. Now it is a function only ([static members](../reference/objects.md#static-members)).
-  - It is a `const`. A [static interface member](../reference/objects.md#static-interface-members) may then be of any type, `static table: String`, which a type parameter that the interface bounds reads as `T.table`.
-  - Why: a value that belongs to a type, as the name of the table that a struct's rows are read from, is otherwise a function that gives it, called wherever it is read.
-  - To settle with it: when its initializer runs, as a top-level `const`'s where the type is declared or at its first read, and what it may name of the types declared after it; whether one may be `var`.
+- **Static values of generic types,** which have none now ([static values](../reference/objects.md#static-values)).
+  - To settle with it: whether each instance has its own value, made when which code runs, or the type has one, which then cannot name the type parameters.
+- **Static values that are assigned,** `static var count = 0`. One is a `const` now.
 - **Field references.** `Field<T, V>` is a builtin type of a field of a class or struct `T` whose values are `V`s. It holds the field's `name`, a `String`, and reads the field of an object, `field.get(person)`.
   - Where one is expected, a field named by its type, `Person.age`, is one, as it is a function where a function is expected ([functions as values](../reference/functions.md#functions-as-values)); so is the field's [name alone](language.md#syntax).
   - Only a field that the code may read makes one: not a method, and not a [private](../reference/objects.md#private-members) field outside its module.

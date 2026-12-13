@@ -19,7 +19,8 @@ import is_serializable_bound, reject_unserializable from './serializable'
 import is_enum_bound, reject_non_enum from './enums'
 import find_method from './methods'
 import info_of, ObjectInfo from './object_types'
-import Body from './shared'
+import Body, ProgramWide from './shared'
+import abort_if_failed from './top_level_values'
 import infer, substitute, type_parameter_names from './type_patterns'
 import
   binary_type, format_type, InterfaceType, is_kind, ObjectType, OptionalType, string_type, Type,
@@ -63,9 +64,10 @@ unsatisfied_static_reason := (
   expected := format_type(member.type)
   if type is ObjectType
     info := info_of(body.program, type)
-    is_own := name in info.statics
+    is_own := name in info.statics or name in info.static_values
     return "its static #{name} is private" if is_own and name in info.private_names
-    is_generic := is_own and not info.statics[name]!.type_params.is_empty()
+    literal := info.statics[name]
+    is_generic := literal != nil and not literal.type_params.is_empty()
     return "its static #{name} has type parameters of its own" if is_generic
   if found := static_type(body, type, name, at)
     return nil if found == member.type
@@ -81,6 +83,7 @@ static_type := (body: Body, type: Type, name: String, at: Position): Type? ->
   case type
     when ObjectType
       info := info_of(program, type)
+      return static_value_type(program, info, name, at) if name in info.static_values
       literal := info.statics[name] else return nil
       return nil unless literal.type_params.is_empty()
       key := static_key(info, name)
@@ -93,6 +96,18 @@ static_type := (body: Body, type: Type, name: String, at: Position): Type? ->
       bound := body.resolver.bounds[type.name] else return nil
       statics_for(program, bound, type).find((each) -> each.name == name)?.type
     else nil
+
+# The type of the static value of the type: as its top-level code has found it, or else as written,
+# which code that is checked before then, as that above the type, can ask of it too.
+static_value_type := (program: ProgramWide, info: ObjectInfo, name: String, at: Position) ->
+  { top_level } := program.shared[info.module_index]
+  key := static_key(info, name)
+  return local.type if local := top_level.locals[key]
+  abort_if_failed top_level, key
+  return written if written := info.static_types[name]
+  message :=
+    "the type of '#{key}' is not known here yet: write it, as `static #{name}: Type = value`"
+  fail(program, at, message)
 
 static_key := (info: ObjectInfo, name: String) -> method_key(info.declaration.name.name, name)
 

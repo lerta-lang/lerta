@@ -66,16 +66,19 @@ print area({ width: 2, height: 3 })
 struct Point
   x: Int
   y: Int
+  static dimensions := 2
   static origin := -> Point(x: 0, y: 0)
 
+print Point.dimensions
 print Point.origin()
 ```
 
 ```output
+2
 Point(x: 0, y: 0)
 ```
 
-A `static` member is a function of the type, called on it, with no `@`.
+A `static` member is a value or a function of the type, read or called on it, with no `@`.
 
 ## extend
 

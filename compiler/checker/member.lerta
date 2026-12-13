@@ -15,7 +15,7 @@ import
   field_type_by_name
 from './fields'
 import type_of_generic_method_call, type_of_receiver_instance from './generic_call'
-import interface_member, InterfaceMember, statics_for from './interfaces'
+import interface_member, statics_for from './interfaces'
 import
   builtin_property, FoundMember, InterfaceProperty, MemberTarget, Method, Property
 from './member_targets'
@@ -336,23 +336,30 @@ export type_of_property := (body: Body, member: Member, expected: Type?): Type -
 member_hint := (body: Body, type: Type, name: String) ->
   if name == 'length' and is_kind(type, 'String')
     return ': write `count()` for its code points, or `byte_count()` for its bytes'
-  return '' unless has_static(body, type, name)
-  called_on := type is InterfaceType then 'a type parameter that it bounds' else 'its type'
+  is_function := static_is_function(body, type, name) else return ''
+  on := type is InterfaceType then 'a type parameter that it bounds' else 'its type'
   type_name := type is InterfaceType then 'T' else format_type(type)
-  ": '#{name}' is static, called on #{called_on}, as `#{type_name}.#{name}()`"
+  written := "#{type_name}.#{name}"
+  use := is_function then "called on #{on}, as `#{written}()`" else "read on #{on}, as `#{written}`"
+  ": '#{name}' is static, #{use}"
 
-# Whether the type has a static member of the name: a class or struct, an interface, or a type
-# parameter standing for itself, by its bound.
-has_static := (body: Body, type: Type, name: String) ->
+# Whether the static member of the name that the type has is a function, or nil if it has none: a
+# class or struct, an interface, or a type parameter standing for itself, by its bound.
+static_is_function := (body: Body, type: Type, name: String): Bool? ->
   { program } := body
-  is_named := (member: InterfaceMember) -> member.name == name
+  of_interface := (bound: InterfaceType) ->
+    member := statics_for(program, bound, type).find((each) -> each.name == name) else return nil
+    member.type is FunctionType
   case type
-    when ObjectType then name in info_of(program, type).statics
-    when InterfaceType then statics_for(program, type, type).any(is_named)
+    when ObjectType
+      info := info_of(program, type)
+      return false if name in info.static_values
+      name in info.statics then true
+    when InterfaceType then of_interface(type)
     when TypeParameterType
-      bound := body.resolver.bounds[type.name] else return false
-      statics_for(program, bound, type).any(is_named)
-    else false
+      bound := body.resolver.bounds[type.name] else return nil
+      of_interface(bound)
+    else nil
 
 # Fails with the message of a member that the object, of the type, has not, saying why when the
 # object is a weak local that would have it if it were not nil, as a test of it does not narrow it.

@@ -47,7 +47,7 @@ import type_of_tuple, type_of_tuple_item from './tuple'
 import may_box_value_into from './value_layout'
 import resolve from './type_names'
 import
-  binary_type, bool_type, boxes_into, float_type, format_type, format_types, inner_of,
+  binary_type, bool_type, boxes_into, float_type, format_type, format_types, FunctionType, inner_of,
   inner_of_expected, InterfaceType, is_assignable, is_float, is_integer, is_kind, is_one_of_kinds,
   members_of, never_type, nil_type, ObjectType, optional_type, OptionalType, settles_into,
   string_type, Type, TypeParameterType, UnionType, void_type
@@ -252,15 +252,18 @@ reject_value_type_arguments := (body: Body, callee: Member, object: Expression?)
   message := 'only a generic type takes type arguments before `.`, as in `Stack<Int>.empty()`'
   fail body.program, callee.object.position, message
 
-# An interface's static member is called on a type parameter that it bounds, which stands for the
-# type that has it.
+# An interface's static member is called or read on a type parameter that it bounds, which stands
+# for the type that has it.
 reject_interface_static := (body: Body, object: Identifier, name: Identifier) ->
   return if lookup(body, object.name) != nil
   info := named_interface(body.program, body.resolver, object.name) else return
-  return unless interface_statics(body.program, info).any((member) -> member.name == name.name)
-  message :=
-    "'#{object.name}' is an interface, whose static members are called on a type parameter " +
-      "that it bounds, as `T.#{name.name}()` with `<T: #{object.name}>`"
+  member :=
+    interface_statics(body.program, info).find((member) -> member.name == name.name) else return
+  is_function := member.type is FunctionType
+  verb := is_function then 'called' else 'read'
+  written := is_function then "T.#{name.name}()" else "T.#{name.name}"
+  message := "'#{object.name}' is an interface, whose static '#{name.name}' is #{verb} on a type " +
+    "parameter that it bounds, as `#{written}` with `<T: #{object.name}>`"
   fail body.program, name.position, message
 
 # The type that the name names where no local takes it: a type parameter, a type, or a generic class

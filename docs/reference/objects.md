@@ -40,6 +40,7 @@ The members of a type, one per line, are declared as locals are (see [declaratio
 | `private` before any of the above or below | A member of a class that only the code of its module reaches (see [private members](#private-members)). |
 | `name := (params) -> body` | A method (see below). |
 | `static name := (params) -> body` | A function called on the type, as `Point.origin()` (see [static members](#static-members)). |
+| `static name := value`, `static name: Type = value` | A value read on the type, as `Point.dimensions` (see [static values](#static-values)). |
 | `pass` alone | No members: a type without them, as an empty struct (see [pass](syntax.md#pass)). |
 
 - A class that takes constructor arguments declares them in `args`, and one without `args` takes none. Outside `args`, a field of a type alone is an error, `a field outside 'args' is no constructor argument: give it a value`, but a `var` of an optional type, which starts nil as a local does. A field that its interface asks for is declared in `args` too: `A does not declare 'message' of Error: declare it in 'args'`.
@@ -89,10 +90,42 @@ Point(x: 0, y: 0)
 - It has no `@`: `a static member has no `@`: it is called on its type`. Its type's code calls it as `Type.name` too, not by its name alone. Otherwise it is written as a top-level function is, and may be generic, have defaults, yield or await.
 - It is not called on an object: `type Point has no method 'origin': 'origin' is static, called on its type, as `Point.origin()``. A call on a type of a name that is no static member is an error: `type Point has no static member 'parse'`, which adds `: 'sum' is called on an object` for a method.
 - Its name is one of the type's members, so that `Point.name` names one: a field or a method of the name is an error, `'origin' is already a member of Point`.
-- It is a function: neither `var`, `weak`, nor in `args`, and `init` and `deinit` cannot be static.
+- It is neither `var`, `weak`, nor in `args`, and `init` and `deinit` cannot be static.
 - `private` before it keeps it to the type's module, as for any member of a class: `private static`, in that order.
 - An extend has none. An interface's are [static interface members](#static-interface-members).
 - A trace names it by its type, as a method: `at Point.origin`.
+
+##### Static values
+
+```lerta
+struct Point
+  x: Int
+  y: Int
+  static dimensions := 2
+  static axes := ['x', 'y']
+  static last_axis := Point.axes[Point.dimensions - 1]
+
+print Point.dimensions
+print Point.last_axis
+```
+
+```output
+2
+y
+```
+
+- `static` before a member whose value is no function literal makes it a value of the type, read on the type, `Point.dimensions`, by its type's code too. Its type is written or inferred, as a field's: `static name: String? = nil`. A member with no value is an error: `a static member has a value, as in `static name := value``.
+  - Why: a value that belongs to a type, as the name of the table that a struct's rows are read from, is found by the type, and generic code reads it of a type parameter (see [static interface members](#static-interface-members)).
+- It is a top-level `const` of its type's module, declared where the type is (see [top-level values](functions.md#top-level-values)):
+  - its value is made once, as the top-level code reaches the type, and released at the end of the program;
+  - it is not assigned, `'Point.dimensions' is not a var`, though an array or an object that it holds changes as any does;
+  - top-level code above it cannot read it, `'Point.axes' has no value yet: this code runs before it is given one`, nor can the value of a static value above it in the type; a function that reads it before then throws an `InitError`, unless it is initialized from the start;
+  - its value names what top-level code may there: no `@`, and no field of the type.
+- A test of it does not [narrow](control-flow.md#narrowing) it, as none does `module.name`: bind it, `if found := Point.found`.
+- Code that is checked before the top-level code reaches it, as that above its type, can name a type that it satisfies a bound by (see [static interface members](#static-interface-members)) only if its type is written: `the type of 'Point.axes' is not known here yet: write it, as `static axes: Type = value``.
+- It is not a field: an object does not hold it, and it is not [serialized](std-data.md#serializable). Read on an object, it is an error: `type Point has no property 'dimensions': 'dimensions' is static, read on its type, as `Point.dimensions``.
+- What holds of a static function's name, of `private` and of the members that cannot be static holds of it.
+- A generic type has none so far: `a generic type has no static values so far, only functions`.
 
 #### Methods
 
@@ -379,10 +412,10 @@ print parsed<Count>('abc')
 Count(n: 3)
 ```
 
-- `static name: Type` declares a static member, which a type satisfies by a [static member](#static-members) of the name and of exactly its type, public and with no type parameters of its own. Its type is a function type, which may name `Self`.
-- A type parameter that the interface bounds calls it as a type calls its own: `T.parse(text)`, or `T.parse` as a function value. An instance calls the type argument's.
+- `static name: Type` declares a static member, which a type satisfies by a [static member](#static-members) of the name and of exactly its type, public and with no type parameters of its own. Its type may name `Self`.
+- A type parameter that the interface bounds calls it as a type calls its own: `T.parse(text)`, or `T.parse` as a function value. One that is no function, `static table: String`, which a [static value](#static-values) satisfies, it reads: `T.table`. An instance calls or reads the type argument's.
   - Why: a function that makes values, as one that parses them, has no value to be called on, so generic code finds it by the type.
-- An interface value has none, as the type of the value it holds is not known where it is called: `'Parsing' is an interface, whose static members are called on a type parameter that it bounds`. So an interface with static members does not satisfy itself (see [interface values](#interface-values)).
+- An interface value has none, as the type of the value it holds is not known where it is called: `'Parsing' is an interface, whose static 'parse' is called on a type parameter that it bounds`. So an interface with static members does not satisfy itself (see [interface values](#interface-values)).
 
 ### Satisfying an interface
 

@@ -1,0 +1,169 @@
+# Static members that hold values, read on their types.
+import describe, test from 'std:test'
+import Person, Table, table_of, Team from './lib/teams'
+import './lib/teams' as teams
+
+interface Limited
+  static limit: Int
+  static label: () -> String
+
+interface Sized
+  static sizes: Int[]
+
+shout := -> 'limited'
+
+struct Limits
+  static max := 10
+  static min := 1
+  static span := Limits.max - Limits.min
+  static steps := [Limits.min, Limits.max]
+  static none: String? = nil
+  static default: Limits = { value: 5 }
+  static all: Limits[] = []
+  static limit := 3
+
+  # A value that is a function is called as a static function is.
+  static label := shout
+
+  value: Int
+  clamped := -> min(max(@value, Limits.min), Limits.max)
+  static widest := -> Limits.span
+
+class Registry
+  private static names := ['a', 'b']
+  static count := -> Registry.names.length
+
+struct Local
+  static table := 'locals'
+
+both := <A: Table, B: Table>() -> [A.table, B.table]
+
+limit_of := <T: Limited>() -> "#{T.label()} to #{T.limit}"
+
+interface Defaulted
+  static default: Self
+  static all: Self[]
+
+# A type that says it satisfies the interface, by its static values.
+struct Level: Defaulted
+  static default := Level(1)
+  static all := [Level(1), Level(2)]
+  rank: Int
+
+default_of := <T: Defaulted>() -> T.default
+
+# The types that static values satisfy the bounds by, written where types are declared.
+class Shelf
+  args
+    levels: Holder<Level>
+    limits: Holder<Limits>?
+
+type Levels = Holder<Level>
+
+class Roster<T: Sized>
+  largest := -> T.sizes.last()
+
+extend Holder<Level>
+  ranks := -> [level.rank for level in Level.all]
+
+levels_of := (shelf: Shelf) -> shelf.levels
+roster: Roster<Team>? = Roster<Team>()
+largest_of := <T: Sized>(roster: Roster<T>) -> roster.largest()
+
+# A method of the name of a static value, in an extend outside the type's module.
+extend Person
+  table := -> "a row of #{Person.table}"
+
+struct Steps
+  static doubled := [n * 2 for n in [1, 2, 3]]
+  static scale := [(n: Int) -> n * 3, (n) -> n + 1]
+  static first := 1
+  from := Steps.first
+  to := Steps.doubled.length
+  spread := (by: Int = Steps.first) -> (@to - @from) * by
+  static name_of := (step: Int) ->
+    case step
+      when Steps.first then 'first'
+      when Steps.doubled.length then 'last'
+      else 'later'
+
+class Holder<T: Defaulted>
+  first := T.all[0]
+  count := -> T.all.length
+  static default := (): T -> T.default
+
+describe 'a static value', ->
+  test 'is read on its type', ->
+    assert Limits.max == 10
+    assert Limits.min == 1
+    assert Limits.none == nil
+    assert Limits.default.value == 5
+
+  test 'is made from those declared before it', ->
+    assert Limits.span == 9
+    assert Limits.steps == [1, 10]
+
+  test 'is read by the methods and static functions of its type', ->
+    assert Limits(50).clamped() == 10
+    assert Limits.widest() == 9
+    assert Registry.count() == 2
+
+  test 'that is a function is called', ->
+    assert Limits.label() == 'limited'
+    label := Limits.label
+    assert label() == 'limited'
+
+  test 'is read from another module, by an imported type or through the module', ->
+    assert Team.table == 'teams'
+    assert Team.sizes == [1, 2, 3]
+    assert Team.first.id == 1
+    assert teams.Team.table == 'teams'
+    assert teams.Person.table == 'people'
+    assert Team.told() == 'hidden'
+
+describe 'a static value of an interface', ->
+  test 'is read on a type parameter that the interface bounds', ->
+    assert table_of<Team>() == 'teams'
+    assert table_of<Person>() == 'people'
+    assert table_of<Local>() == 'locals'
+    assert limit_of<Limits>() == 'limited to 3'
+
+  test 'is read of each type parameter', -> assert both<Local, Team>() == ['locals', 'teams']
+
+  test 'of the type of Self is of the type that satisfies the interface', ->
+    assert default_of<Level>() == Level(1)
+    assert default_of<Limits>().value == 5
+
+  test 'is read in a generic type, of its type parameter', ->
+    holder := Holder<Level>()
+    assert holder.first == Level(1)
+    assert holder.count() == 2
+    assert Holder<Level>.default() == Level(1)
+
+  test 'satisfies the bound of a type written in a declaration', ->
+    shelf := Shelf(Holder<Level>())
+    assert levels_of(shelf).count() == 2
+    assert levels_of(shelf).ranks() == [1, 2]
+    assert shelf.limits == nil
+    assert largest_of(roster!) == 3
+
+describe 'a static value in the code of its type', ->
+  test 'is read by a default and by a field initializer', ->
+    steps := Steps()
+    assert steps.from == 1
+    assert steps.to == 3
+    assert steps.spread() == 2
+    assert steps.spread(2) == 4
+
+  test 'is a value that a case compares', ->
+    assert Steps.name_of(1) == 'first'
+    assert Steps.name_of(2) == 'later'
+    assert Steps.name_of(3) == 'last'
+
+  test 'holds what a comprehension or function literals make', ->
+    assert Steps.doubled == [2, 4, 6]
+    assert [scale(2) for scale in Steps.scale] == [6, 3]
+
+  test 'is apart from a method of its name in an extend of another module', ->
+    assert Person('ann').table() == 'a row of people'
+    assert Person.table == 'people'

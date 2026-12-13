@@ -57,6 +57,11 @@ export type_of_identifier := (body: Body, identifier: Identifier, is_callee: Boo
   { program, shared } := body
   { name, position } := identifier
   return type if type := body.facts.bound_statics[identifier]
+  if module_index := body.facts.static_values[identifier]
+    declared := static_value_local(body, identifier, module_index)
+    record_reference body, identifier, TopLevelValue(module_index, name)
+    record_name_constant body, identifier, declared.constant
+    return declared.type
   if module_index := body.facts.statics[identifier]
     fail_only_called body, identifier if generic_function(program.shared[module_index], name)
     record_reference body, identifier, FunctionReference(name, module_index)
@@ -112,6 +117,14 @@ export type_of_identifier := (body: Body, identifier: Identifier, is_callee: Boo
   undefined_name := -> fail(program, position, "undefined name '#{name}'#{hint}")
   builtin := builtin_export(shared, name) else undefined_name()
   type_of_export(body, builtin, identifier, is_callee)
+
+# The local of a static value of another module, by the name that replaces it, once that module's
+# top-level code has declared it.
+static_value_local := (body: Body, name: Identifier, module_index: Int): Local ->
+  declaring := body.program.shared[module_index]
+  return local if local := declaring.top_level.locals[name.name]
+  abort_if_failed declaring.top_level, name.name
+  fail_runs_later(body.program, name, 'its module', body.sees_top_level)
 
 # A local function read before its declaration: its closure is made where it is read, with what the
 # body reading it captures for it (see finish_local_functions).
@@ -186,13 +199,24 @@ static_name := (body: Body, member: Member): Identifier? ->
     return bound_static_name(body, member, type)
   probe_statics body, type if member.name.name == COMPLETION_NAME
   info := info_of(body.program, type)
-  return nil unless member.name.name in info.statics
+  is_value := member.name.name in info.static_values
+  return nil if not is_value and member.name.name not in info.statics
   reject_private_member body.shared, type, member.name
   key := method_key(info.declaration.name.name, member.name.name)
   name := Identifier(member.name..., name: key)
   body.facts.replacements[member] = name
-  body.facts.statics[name] = info.module_index
+
+  # Resolved for a value too, whose type takes none, so that any written are an error.
   type_arguments := static_type_arguments(body, member, type_name, type)
+  if is_value
+    if info.module_index != body.shared.index
+      body.facts.static_values[name] = info.module_index
+    else if not body.sees_top_level and lookup(body, key) == nil
+      abort_if_failed body.shared.top_level, key
+      message := "'#{key}' has no value yet: this code runs before it is given one"
+      fail body.program, member.name.position, message
+    return name
+  body.facts.statics[name] = info.module_index
   body.facts.static_type_args[name] = type_arguments unless type_arguments.is_empty()
   name
 

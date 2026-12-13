@@ -110,11 +110,18 @@ enum_items := (type: EnumType) ->
 static_items := (program: ProgramWide, shared: Shared, type: ObjectType) ->
   info := info_of(program, type)
   is_inside := shared.index == info.module_index
-  [
+  reached := (name: String) -> is_inside or name not in info.private_names
+  functions := [
     CompletionItem(label: name, kind: FUNCTION, detail: nil)
     for name in info.statics.keys()
-    when is_inside or name not in info.private_names
+    when reached(name)
   ]
+  values := [
+    CompletionItem(label: name, kind: VARIABLE, detail: nil)
+    for name in info.static_values
+    when reached(name)
+  ]
+  functions + values
 
 # The fields and methods of the type, those of the extends in effect where it is read, and the
 # builtin methods and properties of its kind; of the type without nil, for `?.`.
@@ -230,10 +237,12 @@ intrinsic_item := (name: String) -> CompletionItem(label: name, kind: FUNCTION, 
 # The top-level names that the module declares.
 names_of := (program: ProgramWide, shared: Shared) ->
   items: CompletionItem[]
-  for (name, local) in shared.top_level.locals
-    items.push { label: name, kind: VARIABLE, detail: format_type(local.type) }
 
-  # A method's or a static member's entry is named by its type too, as `Point.sum`.
+  # A static value's local, a method's entry and a static member's are named by their types too,
+  # as `Point.sum`.
+  for (name, local) in shared.top_level.locals
+    continue if '.' in name
+    items.push { label: name, kind: VARIABLE, detail: format_type(local.type) }
   for (name, entry) in shared.functions.entries
     continue if '.' in name
     items.push { label: name, kind: FUNCTION, detail: formatted(entry.type) }

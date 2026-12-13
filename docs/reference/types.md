@@ -445,7 +445,7 @@ A **constant expression** is one of these, or an operator applied to them:
 
 - an integer literal, of any [integer type](#sized-integers);
 - a string literal that is a `String`;
-- a top-level `const`, imported or not, whose value is a constant expression of the const's own type;
+- a top-level `const`, imported or not, read through its module too, `module.name`, or a [static value](objects.md#static-values), whose value is a constant expression of its own type;
 - `INT_MIN` and `INT_MAX`.
 
 The operators are the arithmetic and bitwise ones of integers, prefix `-` and `~` among them, `**` of `Int`s, and `+` of `String`s: `SIZE := 64 * KB`, `MASK := ~(2 ** 12 - 1)`, `PATH := ROOT + '/bin'`.

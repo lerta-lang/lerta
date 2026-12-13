@@ -32,3 +32,7 @@ n := total({
 ```
 
 The same call as a statement's argument, `print total({ ... })`, is reported by Long lists and Layout instead, and rewritten. The cause is not traced: the rewrites of Long lists (`compiler/format/walk_lists.lerta`) for the declaration leave a text that does not parse. To fix: find which rewrite of the rule the declaration takes and make it write what the statement's does; until then, naming the literal first, `sizes: Sizes = { ... }`, avoids it.
+
+## A `deserialize` that is a static value is not taken
+
+A class or struct whose `deserialize` is a [static value](reference/objects.md#static-values) holding a function, `static deserialize := from_text`, rather than a static function, is reported as having none: `Celsius has serialize without a static deserialize`. `own_serialization` in `compiler/checker/serializable.lerta` looks only among the static functions. To fix: take a static value of the function type too, calling it through its value, or say in the message that `deserialize` must be a static function.

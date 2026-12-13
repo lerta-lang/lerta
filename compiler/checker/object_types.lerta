@@ -84,9 +84,17 @@ export class ObjectInfo
   # The generic methods, those with type parameters, which have instances instead of a function.
   var generics: Map<String, GenericRef> = Map()
 
-  # The static members, functions called on the type, which are among its module's functions by
-  # their keys (see method_key).
+  # The static members that are functions, called on the type, which are among its module's
+  # functions by their keys (see method_key).
   var statics: Map<String, FunctionLiteral> = Map()
+
+  # The static members that are values, which are among its module's top-level values by the same
+  # keys (see compiler/static_values.lerta).
+  static_values := Set<String>()
+
+  # The types of those whose types are written, which code checked before the top-level code
+  # declares them can ask for (see static_value_type).
+  static_types := Map<String, Type>()
 
   var has_init = false
 
@@ -177,7 +185,7 @@ export add_members := (shared: Shared) ->
     if info.declaration.satisfies != nil
       add_interface_fields shared, info, seen
 
-# A function called on the type, which sees no `@`.
+# A function called on the type, which sees no `@`, or a value read on it.
 add_static := (shared: Shared, info: ObjectInfo, member: MemberDeclaration) ->
   program := shared.program
   if modifier := member.modifier
@@ -185,13 +193,19 @@ add_static := (shared: Shared, info: ObjectInfo, member: MemberDeclaration) ->
   if member.in_args
     message := "a static member is no constructor argument: declare it outside 'args'"
     fail program, member.position, message
-  literal := member.value
-  unless literal is FunctionLiteral
-    message := 'a static member is a function, as in `name := (x: Int) -> ...`'
-    fail program, member.position, message
   { name } := member.name
   if name in ['init', 'deinit']
     fail program, member.name.position, "#{name} runs on an object: it cannot be static"
+  literal := member.value
+  unless literal is FunctionLiteral
+    if literal == nil
+      fail program, member.position, 'a static member has a value, as in `static name := value`'
+    unless info.declaration.type_params.is_empty()
+      fail program, member.position, 'a generic type has no static values so far, only functions'
+    info.static_values.add name
+    if written := member.type
+      info.static_types[name] = resolve(program, module_resolver(shared.index), written)
+    return
   info.statics[name] = literal
   shared.static_literals.add literal
   key := method_key(info.declaration.name.name, name)

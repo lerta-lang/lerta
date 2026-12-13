@@ -15,6 +15,7 @@
 - A function always checks, since a `deinit` can run while the values are released at exit, each unset before its release.
 - A `const` whose value is a literal or a constant expression of its own type is read as that value, in place, in its module and in others, never through its global (`constant_of` in `compiler/codegen/top_level.lerta`). Nor is its global read as the values are released at exit, so that an optimized program, linked with LTO, keeps no such value that it does not read, as the tables of std's Unicode (see [representation](representation.md#unicode)).
 - The checker evaluates constant expressions in the compiler's own arithmetic of their types, as the program would, catching the `ArithmeticError` it throws for a compile error (`compiler/checker/constants.lerta`). It records their values in its facts, which codegen writes in their places; a top-level const's value goes with its local and its export.
+- A [static value](../reference/objects.md#static-values) is a top-level `const` named by its key, `Type.name`, as a static function is, which no source can write: the loader declares it after its type (`compiler/static_values.lerta`), and the checker replaces `Type.name` by the name (`static_name`). So the checker and the code generator know it only as a top-level value, but for what tells it from one: its privacy, another module reading it by its type, and a static interface member that it satisfies.
 
 ### Checking order
 
@@ -24,6 +25,7 @@
   3. their extends (those of the modules of the cycle that run later last);
   4. their top-level code, in the order it runs;
   5. the bodies of their functions and the initializers of their fields.
+- The bounds of the instances of generic classes and structs that declarations write, as a field's `Holder<Level>`, are checked after the top-level code (`check_early_bounds`): a type argument may satisfy a bound by an extend, or by a static value, whose type the top-level code gives.
 - An export is worked out when an importer asks for it, and an inferred type on demand, across modules as within one.
 
 ## Generics
