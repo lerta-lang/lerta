@@ -432,7 +432,10 @@ int64_t lerta_os_utc_offset(int64_t seconds) {
 
 bool lerta_os_listen(int64_t socket) { return listen((SOCKET)socket, SOMAXCONN) != SOCKET_ERROR; }
 
+// A socket or a pipe, as FIONREAD takes either on POSIX systems; ioctlsocket fails on a pipe.
 int64_t lerta_os_available(int64_t file) {
+  u_long count = 0;
+  if (ioctlsocket((SOCKET)file, FIONREAD, &count) == 0) return count;
   DWORD available = 0;
   return PeekNamedPipe((HANDLE)(intptr_t)file, NULL, 0, NULL, &available, NULL) ? available : 0;
 }
