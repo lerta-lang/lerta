@@ -17,3 +17,18 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 ## No test covers a system without trusted certificates
 
 `system_client_config` in `std/internal/tls.lerta` throws an `IOError`, `no trusted certificates on the system`, where none of the files that hold the system's certificates is there, which `connect_tls`, `upgrade_tls` and `https` fetches reach without `trusted`. No test reaches it, as the suite runs on machines that have one of those files. To fix: let a test name the files to look for, as by an environment variable that only tests set, and name one that is not there.
+
+## The formatter fails on a declaration whose value is a call of one literal over several lines
+
+`lerta fmt` reports `its rewrites would not parse: <file>:<line>:4: expected expression, found end of line, which is a fault of the formatter`, and `--fix` leaves the file, for a constant whose value is a call whose only argument is a map or struct literal that does not fit on one line and is written with a field on each line:
+
+```lerta
+n := total({
+  a_long_key_number_one: 1
+  a_long_key_number_two: 2
+  a_long_key_number_three: 3
+  a_long_key_number_four: 4
+})
+```
+
+The same call as a statement's argument, `print total({ ... })`, is reported by Long lists and Layout instead, and rewritten. The cause is not traced: the rewrites of Long lists (`compiler/format/walk_lists.lerta`) for the declaration leave a text that does not parse. To fix: find which rewrite of the rule the declaration takes and make it write what the statement's does; until then, naming the literal first, `sizes: Sizes = { ... }`, avoids it.
