@@ -15,7 +15,7 @@ import
   field_type_by_name
 from './fields'
 import type_of_generic_method_call, type_of_receiver_instance from './generic_call'
-import interface_member, statics_for from './interfaces'
+import bound_static, interface_member from './interfaces'
 import
   builtin_property, FoundMember, InterfaceProperty, MemberTarget, Method, Property
 from './member_targets'
@@ -140,9 +140,12 @@ bound_method := (body: Body, type: TypeParameterType, name: String): MethodSourc
   return nil if name != 'equals' or not bound_member(body, type, 'compare')
   BuiltinMethod(member: EQUALS, type: FunctionType(params: [type], result: bool_type))
 
+# The member of the name that one of the bounds of the type parameter gives it, which they agree on
+# (see reject_conflicting_bounds).
 bound_member := (body: Body, type: TypeParameterType, name: String) ->
-  bound := body.resolver.bounds[type.name] else return nil
-  interface_member(body.program, bound, name, type)
+  for bound in body.resolver.bounds[type.name] else []
+    return found if found := interface_member(body.program, bound, name, type)
+  nil
 
 # The method of the name that every member of the union has, of one type, or nil.
 union_method := (body: Body, union: UnionType, name: Identifier): UnionMethod? ->
@@ -347,18 +350,18 @@ member_hint := (body: Body, type: Type, name: String) ->
 # class or struct, an interface, or a type parameter standing for itself, by its bound.
 static_is_function := (body: Body, type: Type, name: String): Bool? ->
   { program } := body
-  of_interface := (bound: InterfaceType) ->
-    member := statics_for(program, bound, type).find((each) -> each.name == name) else return nil
+  of_bounds := (bounds: InterfaceType[]) ->
+    member := bound_static(program, bounds, name, type) else return nil
     member.type is FunctionType
   case type
     when ObjectType
       info := info_of(program, type)
       return false if name in info.static_values
       name in info.statics then true
-    when InterfaceType then of_interface(type)
+    when InterfaceType then of_bounds([type])
     when TypeParameterType
-      bound := body.resolver.bounds[type.name] else return nil
-      of_interface(bound)
+      bounds := body.resolver.bounds[type.name] else return nil
+      of_bounds(bounds)
     else nil
 
 # Fails with the message of a member that the object, of the type, has not, saying why when the

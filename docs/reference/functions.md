@@ -305,6 +305,10 @@ xs := empty<String>()
 - `T: Shape` bounds a type parameter by an [interface](objects.md#interfaces): its type argument must satisfy it, with the extends in effect where the function is called. `Stringable` is a builtin one (see [Stringable](builtins.md#stringable)).
 - A bound is checked at the call, so an argument that does not satisfy it is an error there.
 - The type parameter calls the bound's [static members](objects.md#static-interface-members) as a type calls its own, `T.parse(text)`.
+- `T: Table & Serializable` bounds it by each of several interfaces, which its type argument must satisfy each of: its members are those of all of them.
+  - Why: a function may need both what a type declares and what the compiler tells of it, as a `static table` and [Serializable](std-data.md#serializable), which no one interface can name together.
+  - One written twice is an error, `Named bounds T twice`.
+  - Members of one name in two of them must be of one type, and so must static members: `the bounds of T have 'name' of two types: () -> String in Named, () -> Int in Numbered`. They are compared as written, so `K` of `Keyed<K>` is not `Int`, though a type argument could make it one.
 - The bound of a generic interface may name the type parameters, as in `<T, S: Source<T>>`. The type argument of `S` then gives `T` by its members, as a `Counter` whose `next_value` is of type `() -> Int` gives `T = Int`.
 - A parameter of an interface type, `(s: Source<T>)` or `(s: Source<T>?)`, gives its type arguments so from the argument's type too, but not one in which the interface type is a part, as in `Source<T>[]`.
 
@@ -347,7 +351,7 @@ find_user := memo((): String? -> nil)
 
 ### Checking at the definition
 
-The body is checked at its definition, called or not, with each type parameter standing for itself: a type of its own, whose members are its bound's alone.
+The body is checked at its definition, called or not, with each type parameter standing for itself: a type of its own, whose members are its bounds' alone.
 
 - So `x * 2` in `twice := <T>(x: T) -> x * 2` is an error, `T has no mul, by which * applies`, and `"#{x}"` is one without `T: Stringable`.
 - The operators apply to it through the builtin interfaces that give them:

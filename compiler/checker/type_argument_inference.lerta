@@ -47,7 +47,7 @@ export receiver_type_arguments := (
 
   # The receiver of an extend of an interface is Self, the first type parameter.
   if pattern is TypeParameterType
-    infer_through_members body, generic.bounds[0]!, receiver, at, bind
+    infer_through_members body, generic.bounds[0][0], receiver, at, bind
 
   return nil if generic.type_params.any((param) -> param.name.name not in bindings)
   [bindings[param.name.name]! for param in generic.type_params]
@@ -147,19 +147,19 @@ class Inferrer
     # A function literal that never returns gives never, as one that throws or exits does; not to a
     # bounded type parameter, which never satisfies no bound, so that the call is asked to write it.
     bind_never := ->
-      for (type_param, bound) in @generic.type_params.zip(@generic.bounds)
+      for (type_param, bounds) in @generic.type_params.zip(@generic.bounds)
         name := type_param.name.name
-        continue if bound or name in @bindings
+        continue if not bounds.is_empty() or name in @bindings
         at := @never_at[name] else continue
         @bindings[name] = { at, type: never_type }
 
     # The type argument of a bounded type parameter gives those that its bound names, as `X:
     # Iterable<T>` gives T, before function literals take their parameters' types.
     bind_from_bounds := ->
-      for (type_param, written_bound) in @generic.type_params.zip(@generic.bounds)
-        bound := written_bound else continue
+      for (type_param, bounds) in @generic.type_params.zip(@generic.bounds)
         known := @bindings[type_param.name.name] else continue
-        infer_through_members @body, bound, known.type, known.at, @bind_at(known.at)
+        for bound in bounds
+          infer_through_members @body, bound, known.type, known.at, @bind_at(known.at)
 
 widens := (bound: Type, type: Type) -> type is OptionalType then type.inner == bound else false
 

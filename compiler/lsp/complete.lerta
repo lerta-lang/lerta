@@ -13,7 +13,8 @@ import builtin_property from '../checker/member_targets'
 import info_of from '../checker/object_types'
 import ProgramWide, Shared from '../checker/shared'
 import
-  EnumType, format_type, FunctionType, inner_of, InterfaceType, ObjectType, RecordType, Type
+  bool_type, EnumType, format_type, FunctionType, inner_of, InterfaceType, ObjectType, RecordType,
+  Type, TypeParameterType
 from '../types'
 
 export struct CompletionItem
@@ -145,11 +146,19 @@ member_items := (program: ProgramWide, shared: Shared, probe: CompletionProbe, r
   else if type is RecordType
     for field in type.fields
       add field.name, FIELD, format_type(field.type)
-  else if type is InterfaceType
-    for member in members_for(program, type, type)
-      kind := member.type is FunctionType then METHOD else PROPERTY
-      add member.name, kind, format_type(member.type)
-  for name in BUILTIN_MEMBER_NAMES
+  else
+    interfaces := type is InterfaceType then [type] else probe.object_bounds
+    for bound in interfaces
+      for member in members_for(program, bound, type)
+        kind := member.type is FunctionType then METHOD else PROPERTY
+        add member.name, kind, format_type(member.type)
+
+  # A type parameter has the members of its bounds alone, and equals with compare (see
+  # bound_method).
+  if type is TypeParameterType and 'compare' in items
+    add 'equals', METHOD, format_type(FunctionType(params: [type], result: bool_type))
+  builtin_names: String[] = type is TypeParameterType then [] else BUILTIN_MEMBER_NAMES
+  for name in builtin_names
     # A builtin of a struct reads the types of its fields, which abort the part if one does not
     # check: the member is left out then.
     check_part program, ->

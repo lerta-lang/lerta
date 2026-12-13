@@ -197,7 +197,7 @@ A weak reference holds an object of a class without keeping it alive, so that ob
 
 #### Bounds
 
-- A type parameter may have a bound, as a generic function's may, and the bound may name the type parameters: `struct Source<T, I: Iterable<T>>`.
+- A type parameter may have bounds, as a generic function's may (see [bounds](functions.md#bounds)), and a bound may name the type parameters: `struct Source<T, I: Iterable<T>>`.
 - The type arguments must satisfy the bounds wherever the type is written or constructed, with the extends in effect there.
 - So must the type arguments of the instances that its fields make: `box: Box<T>` in a `Holder<Bool>` makes a `Box<Bool>`.
 

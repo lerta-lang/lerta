@@ -12,8 +12,9 @@ import
 from './diagnostics'
 import add_function, add_generic, add_generic_function, CheckState, method_key from './functions'
 import
-  bounds_of, endless_instances, GenericRef, Instance, instantiate, make_generic_function,
-  MAX_INSTANCES, MAX_TYPE_DEPTH, Receiver, reject_bad_type_parameters
+  bounds_by_name, bounds_of, endless_instances, GenericRef, Instance, instantiate,
+  make_generic_function, MAX_INSTANCES, MAX_TYPE_DEPTH, Receiver, reject_bad_type_parameters,
+  reject_conflicting_bounds
 from './generics'
 import builtin_type, imported_type from './imports'
 import
@@ -77,7 +78,7 @@ export class ObjectInfo
 
   # Of a generic class or struct: the interface types that bound its type parameters (see
   # object_bounds).
-  var bounds: InterfaceType?[] = []
+  var bounds: InterfaceType[][] = []
 
   var methods: Map<String, FunctionLiteral> = Map()
 
@@ -168,6 +169,7 @@ export add_members := (shared: Shared) ->
     { type_params } := info.declaration
     reject_bad_type_parameters program, module_resolver(shared.index), type_params
     info.bounds = bounds_of(program, info.resolver, type_params)
+    reject_conflicting_bounds program, type_params, info.bounds
     seen: Set<String>
     for member in info.declaration.members
       { name, position } := member.name
@@ -415,10 +417,14 @@ definition_of := (generic: ObjectInfo) ->
   return found if found := generic.standing.first()
   { type_params } := generic.declaration
   standing := placeholders(type_params, true)
-  bounds: Map<String, InterfaceType>
-  for (param, bound) in type_params.zip(generic.bounds)
-    if bound
-      bounds[param.name.name] = substitute(bound, standing) as InterfaceType!
+  standing_bounds := [
+    for of_param in generic.bounds
+      [
+        for bound in of_param
+          substitute(bound, standing) as InterfaceType!
+      ]
+  ]
+  bounds := bounds_by_name(type_params, standing_bounds)
   args := [standing[param.name.name]! for param in type_params]
   view := make_instance(generic, { generic.type..., args }, bounds)
   generic.standing.push view
@@ -429,7 +435,7 @@ add_instance := (generic: ObjectInfo, type: ObjectType) ->
   generic.instances.push info
   info
 
-make_instance := (generic: ObjectInfo, type: ObjectType, bounds: Map<String, InterfaceType>) ->
+make_instance := (generic: ObjectInfo, type: ObjectType, bounds: Map<String, InterfaceType[]>) ->
   { declaration, module_index, methods, generics, has_init, has_deinit, private_names } := generic
   type_bindings := bindings_of(generic, type)
   with_arguments := with_type_parameters(module_resolver(module_index), type_bindings)

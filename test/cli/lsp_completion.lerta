@@ -111,6 +111,44 @@ completion_names_check := ->
     ]
   )
 
+completion_bounds_check := ->
+  Check(name: 'lerta lsp completes the members that the bounds of a type parameter give it', run: ->
+    dir := new_cli_dir('lsp-completion-bounds')
+    path := "#{dir}/a.lerta"
+    text := "interface Named\n  name: () -> String\ninterface Sized\n  size: () -> Int\n" +
+      "f := <T: Named & Sized>(value: T, maybe: T?) ->\n  print value.\n  print maybe?.\n" +
+      "g := <T: Named>(value: T) ->\n  print value.\n" +
+      "h := <T: Named & Comparable>(value: T) ->\n  print value.\n" +
+      "k := <T>(value: T) ->\n  print value.\n"
+    await write_file(path, text)
+    uri := uri_of(path)
+    messages :=
+      did_open(uri, text)
+      did_change(uri, text)
+      completion_request(uri, 5, 14)
+      completion_request(uri, 6, 15, 2)
+      completion_request(uri, 8, 14, 3)
+      completion_request(uri, 10, 14, 4)
+      completion_request(uri, 12, 14, 5)
+    .join()
+    ran := await session(dir, messages)
+    expected := "name 2 () -> String\nsize 2 () -> Int"
+    texts := (id: Int) ->
+      [completion_item_text(item) for item in completion_items(ran.stdout_text(), id)]
+    [
+      expect_status(0, ran.status)...
+      compare_text('completion items', expected, texts(1).join("\n"))...
+      compare_text('completion items after ?.', expected, texts(2).join("\n"))...
+      compare_text('completion items of one bound', 'name 2 () -> String', texts(3).join("\n"))...
+      compare_text(
+        'completion items of Comparable'
+        "name 2 () -> String\ncompare 2 (T) -> Ordering\nequals 2 (T) -> Bool"
+        texts(4).join("\n")
+      )...
+      compare_text('completion items of no bound', '', texts(5).join("\n"))...
+    ]
+  )
+
 completion_top_level_check := ->
   Check(name: 'lerta lsp completes no static value as a name in top-level code', run: ->
     dir := new_cli_dir('lsp-completion-top-level')
@@ -658,6 +696,7 @@ export checks :=
   completion_enum_check()
   completion_static_check()
   completion_top_level_check()
+  completion_bounds_check()
   completion_contexts_check()
   completion_imports_check()
   completion_reexports_check()

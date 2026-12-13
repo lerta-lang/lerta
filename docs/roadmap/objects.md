@@ -40,8 +40,6 @@ What is implemented, interfaces as bounds and as types of values, is in [the ref
   - A type that has it has it of `Type`, as any member's.
   - Why: what only some of the types declare, as the indexes of a table or a function to call when a value is closed, is otherwise a member that each of the others declares empty.
   - To settle with it: a member whose name is mistyped is one left out, which nothing reports. A warning of a static member that nothing reads, as of an [unused name](../reference/errors.md#unused-names), would.
-- **Several bounds** of one type parameter, `<T: Model & Serializable>`: the type argument must satisfy each, and the body reaches the members of all. Members of one name in two of them must be of one type.
-  - Why: a function that needs both what a type declares and what the compiler tells of it, as a `static table` and [Serializable](../reference/std-data.md#serializable), which no interface can name together, otherwise takes the first as an argument.
 
 ## Equality
 

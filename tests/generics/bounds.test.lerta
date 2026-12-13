@@ -2,7 +2,7 @@
 # by a method, an extend or a field, bodies checked at their definitions, instances that share a
 # body, and the generic methods of classes and structs.
 import Serializable from 'std:serialize'
-import parse from 'std:enums'
+import Enum, members, parse from 'std:enums'
 import encode_json from 'std:json'
 import Box as ImportedBox from './lib/box'
 import describe, test from 'std:test'
@@ -213,6 +213,57 @@ describe 'an instance of a generic', ->
     assert parsed(2) == '2:RED'
     assert parsed('b') == 'b:RED'
 
+# Several bounds of one type parameter, which it satisfies each of: its members are theirs.
+interface Titled
+  name: () -> String
+  static kind: String
+
+interface Sized
+  size: () -> Int
+  name: () -> String
+
+struct Shelf
+  static kind := 'shelf'
+  items: String[]
+  name := -> "#{Shelf.kind} of #{@items.length}"
+  size := -> @items.length
+
+shelved := <T: Titled & Sized>(value: T) -> "#{value.name()}: #{value.size()} #{T.kind}"
+
+stored := <T: Titled & Serializable>(value: T) -> "#{T.kind} #{encode_json(value)}"
+
+described := <T: Titled & Sized & Stringable>(value: T) -> "#{value} #{value.size()}"
+
+# Of the second bound alone: a static member, a builtin interface and an interface that gives
+# the type argument of another type parameter.
+interface Made
+  static made: () -> Self
+
+shelf_made := <T: Sized & Made>() -> T.made().size()
+
+shade_names := <E: Stringable & Enum>() -> [e.to_string() for e in members<E>()].join(',')
+
+first_of := <T, X: Sized & Iterable<T>>(items: X) -> items.iter().next()
+
+class Rack
+  args
+    shelves: String[]
+  name := -> 'rack'
+  size := -> @shelves.length
+  iter := -> @shelves.iter()
+  static made := -> Rack(['top'])
+
+extend<T: Titled & Sized> T[]
+  sizes := -> [item.size() for item in @]
+
+class Holder<T: Titled & Sized>
+  args
+    item: T
+  label := -> shelved(@item)
+
+extend Shelf
+  to_string := -> @name()
+
 describe 'a generic method', ->
   test 'of a class takes its type arguments from its arguments', ->
     b := MethodBox(2)
@@ -238,3 +289,23 @@ describe 'a generic method', ->
     names.push 'a'
     assert names[0] == 'a'
     assert [1, 2].mapped<String>((x) -> "#{x}").join(',') == '1,2'
+
+describe 'several bounds of a type parameter', ->
+  test 'give it the members and static members of each', ->
+    assert shelved(Shelf(['a', 'b'])) == 'shelf of 2: 2 shelf'
+
+  test 'may be one that the compiler tells, as Serializable', ->
+    assert stored(Shelf(['a'])) == 'shelf {"items":["a"]}'
+
+  test 'are as many as written', -> assert described(Shelf([])) == 'shelf of 0 0'
+
+  test 'bound a type parameter of a generic class', ->
+    assert Holder(Shelf(['a'])).label() == 'shelf of 1: 1 shelf'
+
+  test 'give the members of a bound that is not the first', ->
+    assert shelf_made<Rack>() == 1
+    assert shade_names<Shade>() == 'RED,BLUE'
+    assert first_of(Rack(['a', 'b'])) == 'a'
+
+  test 'bound the type parameter of an extend', ->
+    assert [Shelf(['a']), Shelf([])].sizes() == [1, 0]

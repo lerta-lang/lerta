@@ -126,11 +126,14 @@ add_witnesses := (
   body: Body, generic: GenericFunction, type_bindings: Map<String, Type>, witnesses: Witnesses
 ): void ->
   { program } := body
-  for (param, bound) in generic.type_params.zip(generic.bounds)
+  for (param, bounds) in generic.type_params.zip(generic.bounds)
     type := type_bindings[param.name.name] else continue
-    written := bound else continue
-    bound_type := substitute(written, type_bindings) as InterfaceType!
-    for member in members_for(program, bound_type, type)
+    members := [
+      for bound in bounds
+        for member in members_for(program, substitute(bound, type_bindings) as InterfaceType!, type)
+          member
+    ]
+    for member in members
       source := find_method(program, type, member.name, body.extensions)
       witnesses.methods.add source.method if source is ExtensionSource
       if source == nil
@@ -193,7 +196,7 @@ reject_unsatisfied_bounds := (
 ) ->
   type_bindings := bindings(generic, types)
   for i in 0..types.length
-    if bound := generic.bounds[i]
+    for bound in generic.bounds[i]
       bound_type := substitute(bound, type_bindings) as InterfaceType!
       reject_unsatisfied body, types[i], bound_type, places[i]
 
