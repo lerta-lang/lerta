@@ -1,14 +1,16 @@
 # llit, Lerta literals as data (see docs/internals/llit.md): a file of a bracketless block of
 # literals, as a file of settings, read as a value of a Serializable type through the code that the
-# compiler generates for it, by an LlitReader, its Deserializer, which walks the literals that the
-# parser gives.
+# compiler generates for it, by an LlitReader, its Deserializer (see std:serialize), which walks the
+# literals that the parser gives.
 import
   ArrayLiteral, BooleanLiteral, Call, Expression, FloatLiteral, Identifier, IntegerLiteral,
   entries_of, has_spreads, Interpolation, MapEntry, MapLiteral, NilLiteral, Position, RecordLiteral,
   StringLiteral, TupleLiteral, uint64_value
 from './ast'
-import Serializable, deserialize, Kind from 'std:serialize'
-import INFINITY from 'std:math'
+import
+  Expected, Kind, Miscount, MissingKey, read_value, ReadFailure, Refused, Repeated, Serializable,
+  ShapeKind
+from 'std:serialize'
 import CompileError from './errors'
 import TextPart from './lexer/string_literal'
 import Token, TokenKind, tokenize from './lexer/tokens'
@@ -22,7 +24,7 @@ export struct LlitError: Error
 # The value of type T that the text holds, whose errors name the path.
 export decode_llit := <T: Serializable>(text: String, path: String): T ->
   reader := LlitReader(path, value: parse_llit(text, path))
-  deserialize<T>(reader)
+  read_value<T>(reader)
 
 # The literals of the text, read as the lines of a block literal are, after its first line. A text
 # of nothing but blank lines and comments holds a record without fields.
@@ -77,8 +79,14 @@ class LlitReader
   private
     levels: Level[] = []
 
+    # The level that ended last, which a failure of a tuple of fewer items names.
+    var ended: Level?
+
     # Where the last literal read is, or the last level that ended, which a failure after it names.
     var last: Position = { line: 1, column: 1 }
+
+    # The last literal read.
+    var taken: Expression?
 
     # The name of the last field read, which a field that the type has not fails with.
     var field = ''
@@ -89,39 +97,38 @@ class LlitReader
     true
 
   read_bool := ->
-    literal := @value as BooleanLiteral else @fail_expected('a Bool')
+    value := (@value as BooleanLiteral?)?.value else return nil
     @take()
-    literal.value
+    value
 
-  read_integer := (expected: String, least: Int, most: Int) ->
-    value := @integer(expected)
-    @fail_last "expected #{expected}, found #{value}" unless value in least..=most
+  # An integer that an Int holds, which the parser gives with its minus.
+  read_int := ->
+    value := (@value as IntegerLiteral?)?.value else return nil
+    @take()
     value
 
   read_uint64 := ->
-    literal := @value as IntegerLiteral else @fail_expected('a UInt64')
-    value := uint64_value(literal) else @fail_expected('a UInt64')
+    literal := @value as IntegerLiteral else return nil
+    value := uint64_value(literal) else return nil
     @take()
     value
 
-  read_float := -> @number('a Float')
-
-  # A number beyond the finite Float32s is none.
-  read_float32 := ->
-    text := number_text(@value!)
-    value := @number('a Float32').to_float32()
-    is_finite := value.to_float() != INFINITY and value.to_float() != -INFINITY
-    @fail_last "expected a Float32, found #{text!}" unless is_finite
+  # A number, an integer or not, which the parser gives with its minus.
+  read_float := ->
+    value := number_of(@value!) else return nil
+    @take()
     value
 
-  read_string := ->
-    literal := @value as StringLiteral else @fail_expected('a String')
+  # A member of an enum is its name, as Lerta writes it; a String and a Char a string literal.
+  read_string := (kind: ShapeKind) ->
+    text := kind == MEMBER then (@value as Identifier?)?.name else (@value as StringLiteral?)?.value
+    return nil if text == nil
     @take()
-    literal.value
+    text
 
   read_binary := ->
-    literal := @value as Interpolation else @fail_expected('a Binary')
-    @fail_expected 'a Binary' unless literal.binary
+    literal := @value as Interpolation else return nil
+    return nil unless literal.binary
     @take()
     var bytes = b''
     for part in literal.parts
@@ -129,24 +136,20 @@ class LlitReader
       bytes += part.bytes
     bytes
 
-  read_char := ->
-    text := @read_string()
-    chars := [c for c in text]
-    @fail_last "expected a Char, found '#{text}'" if chars.length != 1
-    chars[0]
-
-  read_member := (enum_name: String) ->
-    name := @value as Identifier else @fail_expected("a member of #{enum_name}")
+  # An array, a set as an array, a tuple, or the entries of a map, each read as a tuple of its key
+  # and value.
+  begin_list := (kind: ShapeKind) ->
+    value := @value!
+    items :=
+      case kind
+        when TUPLE then (value as TupleLiteral else @fail_expected('a tuple')).items
+        when ENTRIES
+          entries := map_entries(value) else @fail_expected('a map')
+          [entry_tuple(entry) for entry in entries]
+        when SET then (value as ArrayLiteral else @fail_expected('a set, as an array')).elements
+        else (value as ArrayLiteral else @fail_expected('an array')).elements
     @take()
-    name.name
-
-  begin_array := ->
-    literal := @value as ArrayLiteral else @fail_expected('an array')
-    @begin_items literal
-
-  begin_set := ->
-    literal := @value as ArrayLiteral else @fail_expected('a set, as an array')
-    @begin_items literal
+    @levels.push Level(values: items, position: value.position)
 
   next_item := ->
     level := @levels.last()!
@@ -155,72 +158,40 @@ class LlitReader
     level.at += 1
     true
 
-  begin_tuple := (count: Int) ->
-    tuple := @value as TupleLiteral else @fail_expected("a tuple of #{count} items")
-    @take()
-    if tuple.items.length != count
-      @fail_last "expected a tuple of #{count} items, found #{tuple.items.length}"
-    @levels.push Level(values: tuple.items, position: tuple.position)
-
-  next_tuple_item := (count: Int): void -> @next_item()
-
-  end_tuple := (count: Int): void -> @end_level()
-
-  # `Map()` is the empty map, which `{}` cannot write.
-  begin_map := ->
+  # A map of String keys, as `{ 'a': 1 }`, `Map()` the empty one, which `{}` cannot write; or a
+  # record, as `{ x: 1 }`.
+  begin_map := (kind: ShapeKind) ->
     value := @value!
-    entries := map_entries(value) else @fail_expected('a map')
+    level :=
+      if kind == RECORD
+        record := value as RecordLiteral else @fail_expected('a struct')
+        values := [field.value for field in record.fields]
+        names := [field.name for field in record.fields]
+        Level(values, names, position: record.position)
+      else
+        entries := map_entries(value) else @fail_expected('a map')
+        values := [entry.value for entry in entries]
+        keys := [entry.key for entry in entries]
+        Level(values, keys, position: value.position)
     @take()
-    values := [entry.value for entry in entries]
-    keys := [entry.key for entry in entries]
-    @levels.push Level(values, keys, position: value.position)
+    @levels.push level
 
   read_key := ->
     level := @levels.last()!
     if level.is_done()
       @end_level()
       return nil
-    key := level.keys[level.at]
-    text :=
-      key as StringLiteral else @fail_at(key.position, "expected a String key, found #{found(key)}")
-    @next_named(text.value, key.position, 'key')
-
-  begin_entries := -> @begin_map()
-
-  next_entry := ->
-    level := @levels.last()!
-    return @end_level() if level.is_done()
-    @value = level.keys[level.at]
-    true
-
-  entry_value := ->
-    level := @levels.last()!
-    @value = level.values[level.at]
-
-  end_entry := -> @levels.last()!.at += 1
-
-  fail_duplicate := -> @fail_last 'the same as one before'
-
-  begin_record := ->
-    record := @value as RecordLiteral else @fail_expected('a struct')
-    @take()
-    values := [field.value for field in record.fields]
-    names := [field.name for field in record.fields]
-    @levels.push Level(values, names, position: record.position)
-
-  read_field := ->
-    level := @levels.last()!
-    if level.is_done()
-      @end_level()
-      return nil
+    if level.names.is_empty()
+      key := level.keys[level.at]
+      text := key as StringLiteral else @fail_at(
+        key.position
+        "expected a String key, found #{found(key)}"
+      )
+      return @next_named(text.value, key.position, 'key')
     name := level.names[level.at]
     @field = name.name
     @last = name.position
     @next_named(name.name, name.position, 'field')
-
-  is_field := (key: String, name: String) -> key == name
-
-  fail_missing_field := (name: String) -> @fail_last "missing the field #{name}"
 
   # A field that the type has not is a mistake, as in a struct literal of Lerta.
   skip_value := (): void -> @fail_last "no field #{@field}"
@@ -234,30 +205,42 @@ class LlitReader
       when value is RecordLiteral then RECORD
       else OTHER
 
-  fail_expected := (expected: String) ->
-    value := @value!
-    @fail_at value.position, "expected #{expected}, found #{found(value)}"
+  # A failure of a value read names it where it is; one of a value not read, the literal to read.
+  fail := (failure: ReadFailure) ->
+    case failure
+      when Expected
+        # A number is written as it is in the text, not as read.
+        if found := failure.found
+          @fail_last "expected #{failure.what}, found #{number_text(@taken!) else found}"
 
-  fail_member := (enum_name: String, name: String) ->
-    @fail_last "expected a member of #{enum_name}, found #{name}"
+        # A member's name read is written as it is, a String's text in quotes.
+        if text := failure.text
+          written := @taken is Identifier then text else "'#{text}'"
+          @fail_last "expected #{failure.what}, found #{written}"
+        @fail_expected failure.what
+      when Miscount
+        level := failure.more then @levels.last()! else @ended!
+        @fail_at
+          level.position
+          "expected a tuple of #{failure.count} items, found #{level.values.length}"
+      when MissingKey then @fail_last("missing the field #{failure.key}")
+      when Repeated then @fail_last(failure.what)
+      when Refused then @fail_last(failure.error.message)
 
-  fail_value := (error: Error) -> @fail_last error.message
-
-  # The literal to read, which it takes.
   private
+    # The literal to read, which it takes.
     take := ->
       value := @value!
       @value = nil
       @last = value.position
+      @taken = value
       value
-
-    begin_items := (array: ArrayLiteral) ->
-      @take()
-      @levels.push Level(values: array.elements, position: array.position)
 
     # Ends the innermost level, as reading it does when it has nothing more.
     end_level := ->
-      @last = @levels.pop().position
+      level := @levels.pop()
+      @ended = level
+      @last = level.position
       false
 
     # Starts reading the value of the field or the key of the name, which the level must not have
@@ -269,24 +252,18 @@ class LlitReader
       level.at += 1
       name
 
-    # The integer to read, which the parser gives with its minus, if it is one that an Int holds.
-    integer := (expected: String) ->
-      literal := @value as IntegerLiteral else @fail_expected(expected)
-      value := literal.value else @fail_expected(expected)
-      @take()
-      value
-
-    # The number to read, an integer or not, which the parser gives with its minus.
-    number := (expected: String) ->
+    fail_expected := (expected: String) ->
       value := @value!
-      number := number_of(value) else @fail_expected(expected)
-      @take()
-      number
+      @fail_at value.position, "expected #{expected}, found #{found(value)}"
 
     fail_last := (message: String) -> @fail_at(@last, message)
 
     fail_at := (at: Position, message: String) ->
       throw LlitError("#{@path}:#{at.line}:#{at.column}: #{message}")
+
+# An entry of a map, as a tuple of its key and value.
+entry_tuple := (entry: MapEntry): Expression ->
+  TupleLiteral(items: [entry.key, entry.value], position: entry.key.position)
 
 # The text of a number literal, an integer or not, with its minus, if any.
 number_text := (value: Expression) -> value is IntegerLiteral | FloatLiteral then value.text
