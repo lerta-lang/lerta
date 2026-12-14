@@ -75,6 +75,7 @@ See [the reference](../reference/std-data.md#stdjson).
 
 ### std:serialize
 
+- **The members' names in llit's errors.** llit's errors list the enum's names for a member not read, as std:json's and std:args' do (`Expected`'s `names`), once a seed's std:serialize has them: the seed's minilerta builds `compiler/llit.lerta` (see [the bootstrap](../internals/architecture.md#bootstrap)).
 - **`defaults` of a struct that is not Serializable.** `defaults<T>()` asks of `T` only that it is a struct. Now it asks that it is Serializable too ([fields and defaults](../reference/std-data.md#fields-and-defaults)), as `field_shapes<T>()` does, which gives the fields as they are written and read: `Options does not satisfy Serializable: $.on_fail is of type () -> void, which is not data`.
   - Why: a default is no matter of how the type is written, and a struct of options that holds a function, as a callback, has defaults to show as any has.
   - To settle with it: what bounds a type parameter given to it, as `Serializable` does now; and whether it stays in std:serialize.
@@ -86,9 +87,6 @@ See [the reference](../reference/std-data.md#stdjson).
   - std:json and std:args write and read the ISO 8601 text, as now. For a union, each is of `Kind.TEXT` still.
   - Why: a format that has dates of its own, as TOML or the column of a database, writes one as such.
   - To settle with it: whether a `LocalDateTime` read keeps the offset given or takes that of local time then, as its `parse` does.
-
-- **The members of an enum** given to a `Deserializer`'s `read_string` of a `MEMBER`, and the enum's name, as their names in the order declared.
-  - Why: a format can then say which names it takes, as a usage message of std:args or an error of std:json.
 
 ### std:io
 

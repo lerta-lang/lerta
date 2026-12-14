@@ -103,16 +103,22 @@ class Deserializing
     # ruled out.
     Unwrap(type, value: @builtin(word, "to_#{name.to_lower()}"))
 
-  # The member that the name read names.
+  # The member that the name read names, failing with the enum's names where none is read or it
+  # names none.
   read_member := (out: Statement[], type: EnumType) ->
-    enum_name := @text(format_type(type))
-    text := @held(out, @call('read_member', [enum_name]))
-    optional := optional_type(type)
-    member :=
-      @held(out, Call(callee: ParseCallee(type), arguments: [@read_var(text)], type: optional))
-    fail := @call('fail_member', [enum_name, @read_var(text)])
-    out.push
-      @only_if(@negated(Present(value: @read_var(member), type: bool_type)), [@discard(fail)])
+    text := @held(out, @call('read_member', []))
+    names: Expr[] = [@text(member.text) for member in type.members]
+    fail := ->
+      args: Expr[] =
+        @text(format_type(type))
+        @read_var(text)
+        MakeArray(type: ArrayType(string_type), items: names)
+      [@discard(@call('fail_member', args))]
+    out.push @only_if(@absent(text), fail())
+    name := Unwrap(type: string_type, value: @read_var(text))
+    parsed := Call(callee: ParseCallee(type), arguments: [name], type: optional_type(type))
+    member := @held(out, parsed)
+    out.push @only_if(@absent(member), fail())
     Read(type, variable: member)
 
   # The array, which the function holds while it reads the items.
@@ -360,6 +366,8 @@ class Deserializing
     @discard(If(condition, then_block, else_block, type: void_type))
 
   discard := (value: Expr): Statement -> Discard(value)
+
+  absent := (variable: Var) -> @negated(Present(value: @read_var(variable), type: bool_type))
 
   negated := (value: Expr) -> Unary(operator: 'not', operand: value, type: bool_type)
 

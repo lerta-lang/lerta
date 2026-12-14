@@ -45,7 +45,7 @@ args := parse_args<Args>(argv, SPEC)
 `T` is a struct of a name, which may have no fields, not an anonymous one, whose defaults could not be found (see [`defaults`](std-data.md#fields-and-defaults)). Its fields are the options and the positional arguments:
 
 - A field is an option, `--` and its name with `-` for `_`, or `-x` for a name of one letter.
-  - A `Bool` is a switch, true if given and false if not, with no default written. Another field takes a value, the next argument even if it starts with `-`, or what follows `=` after a `--` option: `--jobs 4`, `--jobs=4`. A `String` takes it as it is, a number or a `Char` as its text, in the type's range, and an enum's member as its name with `-` for `_`, as a command.
+  - A `Bool` is a switch, true if given and false if not, with no default written. Another field takes a value, the next argument even if it starts with `-`, or what follows `=` after a `--` option: `--jobs 4`, `--jobs=4`. A `String` takes it as it is, a number or a `Char` as its text, in the type's range, and an enum's member as its name with `-` for `_`, as a command, which an error lists for a text that names none: `--color takes a member of Color (red, light-blue), not 'blue'`.
   - A list takes one value each time it is given; another field given twice is an error.
   - A field with a [default](objects.md#members) or of an optional type may be left out; the others are required.
 - `--` ends the options: the arguments after it are positional, or go to the field that is `after_dashes`.

@@ -67,7 +67,7 @@ class Celsius
 - `begin_list` and `begin_map` throw where the value is of another kind, as a format words it.
 - A union: `peek_kind(): Kind` gives the kind of the value, without reading it: `Kind.BOOL`, `Kind.NUMBER`, `Kind.TEXT` (a `String`, a `Binary`, a `Char` or an enum's member), `Kind.RECORD` (a class or struct) or `Kind.OTHER`, and the member of that kind is read.
 - std:serialize checks what is read, and gives the deserializer's `fail` a `ReadFailure` for what does not fit:
-  - `Expected(what, found, text)`: a value of another type, out of its type's range, or that names no member of its enum, where `what` is expected, as `an Int8` or `a member of Color`. `found` is the value read, as `300`, and `text` a `String` read, as a `Char` of more than one character, which the format writes as it writes `String`s; where both are nil, the format says what is where it reads, as std:json says `found an array`.
+  - `Expected(what, found, text)`: a value of another type, out of its type's range, or that names no member of its enum, where `what` is expected, as `an Int8` or `a member of Color`. `found` is the value read, as `300`, and `text` a `String` read, as a `Char` of more than one character, which the format writes as it writes `String`s; where both are nil, the format says what is where it reads, as std:json says `found an array`. For a member not read, of a name that is none or of no name, `names` holds the enum's members' names, in their order, which `described(names)` follows with the names as the format writes them: `a member of Color (RED, GREEN)`.
   - `Miscount(count, more)`: a tuple of `count` items has more, or fewer.
   - `MissingKey(key)`: a record has no key of a field that needs one. After the last key, it is given for each field in turn that has no default, is not optional and was not given, of which the first throws.
   - `Repeated(what)`: an item of a set, or a key of a map of other keys, that came before.
@@ -161,7 +161,7 @@ xs := decode_json<Int[]>(text)
 
 - Its message gives the path to the value it is about: `$` for the whole value, `[i]` for an item of an array and `.name` for the value of a key.
 - Then what was expected and found: `$.items[1]: expected an Int, found 2.5`.
-- For an object: `$.position: missing the key "line"` and `$.kind: the key "kind" twice`. For an enum: `$.color: expected a member of Color, found "BLUE"`.
+- For an object: `$.position: missing the key "line"` and `$.kind: the key "kind" twice`. For an enum: `$.color: expected a member of Color ("RED", "GREEN"), found "BLUE"`.
 - What is found is written as one of: a number as it is written, `null`, `true`, `false`, `a string`, `an array`, `an object`, `a number that is not JSON`, a character in quotes, or `the end of the text`.
 - A string that does not end, an escape that is not JSON, a lone surrogate and a control character in a string give messages of their own.
 - **Cycles.** `encode_json` throws a `JSONError` for a value that holds itself, through any of its parts, naming the path to where it does and the path it comes back to: `$.children[0].parent: a cycle back to $`.
