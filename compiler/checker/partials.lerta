@@ -1,12 +1,21 @@
 # Partial<T> of std:builtins, of some of the fields of a struct T: an instance of it is a struct
 # with T's fields, each optional, and GIVEN, the bits of those given, in their order (see
-# docs/reference/types.md#partial). It is made only from a record where one is expected.
-import BinaryOperation, Expression, Identifier, IntegerLiteral, Member, Position from '../ast'
+# docs/reference/types.md#partial). It is made only from a record where one is expected, or
+# `Partial<T>(...)`. Here too is the code that the checker makes to make one, to spread it over a
+# struct and to read its fields given.
+import
+  BinaryOperation, Call, Conditional, construction_arguments, Expression, Identifier,
+  IntegerLiteral, is_spread, Member, NamedType, NamedValue, Position, RecordLiteral, Unwrap
+from '../ast'
 import fail from './diagnostics'
+import set_type, type_of from './expression'
+import reject_positional_args, struct_construction from './object'
 import field_type, FieldInfo, info_of, ObjectInfo from './object_types'
 import Body, ProgramWide from './shared'
+import instantiate_object from './type_names'
 import
-  format_type, inner_of_expected, int_type, ObjectType, optional_type, Type, TypeParameterType
+  format_type, inner_of_expected, int_type, ObjectType, optional_type, OptionalType, Type,
+  TypeParameterType
 from '../types'
 
 PARTIAL_MODULE := 'std:builtins/partial'
@@ -58,6 +67,74 @@ export reject_partial_argument := (program: ProgramWide, info: ObjectInfo, at: P
     fail program, at, "Partial takes a struct, not #{format_type(of)}"
   if info_of(program, of).fields.length > MAX_FIELDS
     fail program, at, "Partial takes a struct of #{MAX_FIELDS} fields at most"
+
+# `Partial<Person>(name: 'ann')`, as the record `{ name: 'ann' }` where a Partial<Person> is
+# expected (see partial_construction), which a Partial's text reads as; nil for any other call.
+export type_of_partial_call := (body: Body, call: Call, declared: ObjectType): ObjectType? ->
+  program := body.program
+  return nil if declared.args.is_empty() or body.facts.made_constructions[call] != nil
+  return nil unless is_partial(program, info_of(program, declared))
+  if call.type_args.is_empty()
+    fail program, call.position, 'a Partial is made with its type written, `Partial<Person>(...)`'
+  if spread := call.args.find(is_spread)
+    fail program, spread.position, 'a Partial is made of the fields written, without a spread'
+  reject_positional_args body, call, declared
+  type_name := NamedType(name: declared.name, args: call.type_args, position: call.position)
+  type := instantiate_object(program, body.resolver, declared, type_name)
+  record := RecordLiteral(fields: construction_arguments(call), position: call.position)
+  body.facts.replacements[call] = record
+  set_type body, record, type_of(body, record, type)
+  type
+
+# The type of the value of a Partial's field, that of the field of its struct, which the Partial
+# holds optional.
+export partial_value_type := (body: Body, of: ObjectType?, arg: NamedValue) ->
+  struct_type := of else return nil
+  info := info_of(body.program, struct_type)
+  field := info.field_named(arg.name.name) else return nil
+  field_type(body.program, info, field, arg.name.position)
+
+# A Partial of the struct from the record, with GIVEN of the bits of the fields that it names in the
+# struct's order; a name that is no field is the construction's error.
+export partial_construction := (
+  body: Body, record: RecordLiteral, type: ObjectType, of: ObjectInfo
+) ->
+  if spread := record.spread
+    fail body.program, spread.position, 'a Partial is made of the fields written, without a spread'
+  names := [field.name.name for field in record.fields]
+  var bits = 0
+  for field at i in of.fields
+    bits |= 1 << i if field.name.name in names
+  { position } := record
+  bits_literal := IntegerLiteral(position, text: "#{bits}", value: bits)
+  given := NamedValue(name: Identifier(position, name: GIVEN), value: bits_literal)
+  struct_construction(type, [record.fields..., given], nil, position)
+
+# A spread after the first is of a Partial of the struct of the first.
+export reject_other_partial := (body: Body, partial: Expression, object: ObjectType) ->
+  type := type_of(body, partial)
+  return if partial_of(body.program, type) == object
+  message :=
+    "a spread after the first is of a Partial of #{format_type(object)}, not #{format_type(type)}"
+  fail body.program, partial.position, message
+
+# The value of the field of the index in its struct, read where it is: that of the last Partial
+# that gives it, or else that of the source. A Partial holds a field that it gives as optional, so
+# one that is not is unwrapped, which a value given is not nil of.
+export spread_value := (
+  body: Body, source: Expression, partials: Expression[], info: ObjectInfo, field: FieldInfo,
+  index: Int
+) ->
+  { position } := source
+  name := field.name.name
+  is_optional := field_type(body.program, info, field, position) is OptionalType
+  var value: Expression = Member(position, object: source, name: Identifier(position, name))
+  for partial in partials
+    read := partial_read(body, partial, name)
+    given := is_optional then read else Unwrap(position, operand: read)
+    condition := gives_field(body, partial, index, position)
+    value = Conditional(condition, position, then_value: given, else_value: value)
+  value
 
 # Whether the Partial gives the field of the index in its struct, by the field's bit of GIVEN.
 gives_field := (body: Body, partial: Expression, index: Int, position: Position) ->

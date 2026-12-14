@@ -1,8 +1,8 @@
 # Types classes and structs: construction, `@` and methods; and anonymous struct literals. Their
 # fields are in fields.
 import
-  Call, Comprehension, Conditional, construction_arguments, Expression, Identifier, IntegerLiteral,
-  is_spread, Member, NamedType, MapLiteral, NamedValue, Position, RecordLiteral, This, Unwrap
+  Call, Comprehension, construction_arguments, Expression, Identifier, is_spread, Member, NamedType,
+  MapLiteral, NamedValue, Position, RecordLiteral, This
 from '../ast'
 import fail, fail_cannot_infer from './diagnostics'
 import expect_type, reject_type_arguments, require_type, set_type, type_of from './expression'
@@ -11,7 +11,10 @@ import float_first from './literals'
 import lookup, record_reference from './name'
 import Constructor from './references'
 import field_type, FieldInfo, info_of, is_argument, object_type, ObjectInfo from './object_types'
-import GIVEN, gives_field, is_partial, partial_of, partial_read from './partials'
+import
+  is_partial, partial_construction, partial_of, partial_value_type, reject_other_partial,
+  spread_value, type_of_partial_call
+from './partials'
 import Body from './shared'
 import instantiate_object from './type_names'
 import reject_invalid_instance from './type_validity'
@@ -110,32 +113,6 @@ export type_of_construction := (
   body.facts.full_constructions.add call if info.fields.all(is_given)
   body.facts.alone_constructions.add call if may_give_alone(call, info, required)
   type
-
-# `Partial<Person>(name: 'ann')`, as the record `{ name: 'ann' }` where a Partial<Person> is
-# expected (see partial_construction), which a Partial's text reads as; nil for any other call.
-type_of_partial_call := (body: Body, call: Call, declared: ObjectType): ObjectType? ->
-  program := body.program
-  return nil if declared.args.is_empty() or body.facts.made_constructions[call] != nil
-  return nil unless is_partial(program, info_of(program, declared))
-  if call.type_args.is_empty()
-    fail program, call.position, 'a Partial is made with its type written, `Partial<Person>(...)`'
-  if spread := call.args.find(is_spread)
-    fail program, spread.position, 'a Partial is made of the fields written, without a spread'
-  reject_positional_args body, call, declared
-  type_name := NamedType(name: declared.name, args: call.type_args, position: call.position)
-  type := instantiate_object(program, body.resolver, declared, type_name)
-  record := RecordLiteral(fields: construction_arguments(call), position: call.position)
-  body.facts.replacements[call] = record
-  set_type body, record, type_of(body, record, type)
-  type
-
-# The type of the value of a Partial's field, that of the field of its struct, which the Partial
-# holds optional.
-partial_value_type := (body: Body, of: ObjectType?, arg: NamedValue) ->
-  struct_type := of else return nil
-  info := info_of(body.program, struct_type)
-  field := info.field_named(arg.name.name) else return nil
-  field_type(body.program, info, field, arg.name.position)
 
 # The construction that the call stands for, if it is written with a spread or a value alone.
 expanded_construction := (body: Body, call: Call, declared: ObjectType): Call? ->
@@ -324,32 +301,6 @@ spread_construction := (body: Body, call: Call, declared: ObjectType): Call? ->
   ]
   Call(callee, type_args, position, args: rest, named_args: copied + named_args)
 
-# A spread after the first is of a Partial of the struct of the first.
-reject_other_partial := (body: Body, partial: Expression, object: ObjectType) ->
-  type := type_of(body, partial)
-  return if partial_of(body.program, type) == object
-  message :=
-    "a spread after the first is of a Partial of #{format_type(object)}, not #{format_type(type)}"
-  fail body.program, partial.position, message
-
-# The value of the field of the index in its struct, read where it is: that of the last Partial
-# that gives it, or else that of the source. A Partial holds a field that it gives as optional, so
-# one that is not is unwrapped, which a value given is not nil of.
-spread_value := (
-  body: Body, source: Expression, partials: Expression[], info: ObjectInfo, field: FieldInfo,
-  index: Int
-) ->
-  { position } := source
-  name := field.name.name
-  is_optional := field_type(body.program, info, field, position) is OptionalType
-  var value: Expression = Member(position, object: source, name: Identifier(position, name))
-  for partial in partials
-    read := partial_read(body, partial, name)
-    given := is_optional then read else Unwrap(position, operand: read)
-    condition := gives_field(body, partial, index, position)
-    value = Conditional(condition, position, then_value: given, else_value: value)
-  value
-
 # A field of the value of a spread, read where it is, as the argument of that name.
 read_field := (source: Expression, name: String) ->
   { position } := source
@@ -432,20 +383,6 @@ export type_of_record := (body: Body, record: RecordLiteral, expected: Type?): T
     { name, type }
   record_type([type_of_field(field) for field in record.fields])
 
-# A Partial of the struct from the record, with GIVEN of the bits of the fields that it names in the
-# struct's order; a name that is no field is the construction's error.
-partial_construction := (body: Body, record: RecordLiteral, type: ObjectType, of: ObjectInfo) ->
-  if spread := record.spread
-    fail body.program, spread.position, 'a Partial is made of the fields written, without a spread'
-  names := [field.name.name for field in record.fields]
-  var bits = 0
-  for field at i in of.fields
-    bits |= 1 << i if field.name.name in names
-  { position } := record
-  bits_literal := IntegerLiteral(position, text: "#{bits}", value: bits)
-  given := NamedValue(name: Identifier(position, name: GIVEN), value: bits_literal)
-  struct_construction(type, [record.fields..., given], nil, position)
-
 # Whether `{ m... }` copies a map: as one is expected, or as `m` is no struct, anonymous or not,
 # which the parser cannot tell.
 spreads_map := (body: Body, spread: Comprehension, expected: Type?) ->
@@ -474,7 +411,7 @@ expected_record_fields := (expected: Type?): RecordField[] ->
   record is RecordType then record.fields else []
 
 # A construction's arguments are named, or names alone (see construction_arguments).
-reject_positional_args := (body: Body, call: Call, type: ObjectType) ->
+export reject_positional_args := (body: Body, call: Call, type: ObjectType) ->
   if not_named := call.args.find((arg) -> arg is not Identifier)
     example := "Point(x: 1) or Point(x), or with one value alone, as in Error('failed')"
     message := "#{format_type(type)} is constructed with named arguments, as in #{example}"
