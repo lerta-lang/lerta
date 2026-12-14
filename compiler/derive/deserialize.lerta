@@ -17,7 +17,7 @@ import
   Text, Try, Unary, Unwrap, Var, While
 from '../core/core'
 import
-  coder_method, is_inline, map_shape, MAP, own_serialization, SCALARS, SET
+  coder_method, is_inline, map_shape, MAP, own_serialization, scalar_methods, SET
 from './serialization'
 import FunctionReference from '../checker/references'
 import
@@ -68,7 +68,12 @@ class Deserializing
       when ArrayType then @read_array(out, type)
       when MapType then @read_map(out, type)
       when TupleType then @read_tuple(out, type)
-      when RecordType, ObjectType then @read_fields(out, type)
+      when RecordType then @read_fields(out, type)
+      when ObjectType
+        if is_inline(type)
+          @read(out, type)
+        else
+          @read_fields(out, type)
       when UnionType then @read_union(out, type)
       else @read(out, type)
 
@@ -87,10 +92,10 @@ class Deserializing
         If(type, condition, then_block: absent, else_block: present)
       when EnumType then @read_member(out, type)
       else
-        return @call(scalar.read, []) if scalar := SCALARS[kind_of(type)]
+        return @call(scalar.read, []) if scalar := scalar_methods(type)
         @read_integer(type)
 
-  # An integer of a type that SCALARS has not, read as an Int in the type's range.
+  # An integer of a type that scalar_methods has not, read as an Int in the type's range.
   read_integer := (type: Type): Expr ->
     { least, most } := integer_range(type)
     name := format_type(type)

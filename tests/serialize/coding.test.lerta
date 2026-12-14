@@ -1,11 +1,12 @@
 # The generated code reads and writes each type through the methods of the deserializer or
 # serializer that it is given, and each format through its own, though another format reads and
 # writes the same type in the program.
-import Expected, read_value, Serializable, Serializer, serialize from 'std:serialize'
+import Expected, field_shapes, read_value, Serializable, Serializer, serialize from 'std:serialize'
 import decode_json, encode_json from 'std:json'
 import ForwardReader, ForwardWriter from './lib/forward'
 import Script from './lib/script'
 import Trace from './lib/trace'
+import LocalDateTime, UTCDateTime from 'std:time'
 import assert_throws, describe, test from 'std:test'
 
 enum Color
@@ -88,6 +89,22 @@ describe 'serialize', ->
   # Which only std:json's camel case refuses.
   test 'writes fields that camel case writes as one key as data', ->
     assert encoded({ a_b: 1, aB: 2 }) == '{ field:aB int:2 field:a_b int:1 }'
+
+describe 'a time', ->
+  test 'is written and read by the seconds, of local time or of UTC', ->
+    assert encoded(UTCDateTime.at(1.5)) == 'utc:1.5'
+    assert encoded(LocalDateTime.at(1.5)) == 'local:1.5'
+    assert decoded<UTCDateTime>('utc:1.5') == 'utc:1.5'
+    assert decoded<LocalDateTime>('local:1.5') == 'local:1.5'
+    assert decoded<UTCDateTime>('string:x') == 'error: expected a date and time, found string:x'
+
+  test 'is of its kind in the shapes of fields', ->
+    kinds := [field.shape.kind for field in field_shapes<Times>()]
+    assert kinds == [LOCAL_DATETIME, UTC_DATETIME]
+
+struct Times
+  local: LocalDateTime
+  utc: UTCDateTime
 
 describe 'Expected', ->
   test 'is described with the names given, if any', ->

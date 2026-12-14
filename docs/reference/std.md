@@ -75,8 +75,8 @@ options:
 
 - `<program>` is std:process's [`program`](std-io.md#stdprocess), and the command follows it if given.
 - A positional argument is shown as `<name>`, with `...` for a list and in brackets if it may be left out; the field that is `after_dashes` as `[-- <name>...]`.
-- An option's value is called after its type, as `<int>` or `<text>`, unless the spec says otherwise. Its default is the one that `T` gives, as [`defaults`](std-data.md#fields-and-defaults) gives it, so not one that reads another field with `@`, unless it is nil, false, blank or a list of nothing to show. The sample follows the default, as `(default: sync, e.g. retro)`.
-- A spec or a `T` that std:args cannot read arguments into throws a `ValueError` whatever the arguments are: a spec of a name or a key that is none, of a value of another type, or of two options of one name, or a field of a type that is no `Bool`, `String`, number, `Char` or enum, or an optional or a list of one; an optional `Bool`, a list of optional values, a `Bool` of the default true or a list of them, or a sample of a `Bool`.
+- An option's value is called after its type, as `<int>`, `<text>` or `<datetime>`, unless the spec says otherwise. Its default is the one that `T` gives, as [`defaults`](std-data.md#fields-and-defaults) gives it, so not one that reads another field with `@`, unless it is nil, false, blank or a list of nothing to show. The sample follows the default, as `(default: sync, e.g. retro)`.
+- A spec or a `T` that std:args cannot read arguments into throws a `ValueError` whatever the arguments are: a spec of a name or a key that is none, of a value of another type, or of two options of one name, or a field of a type that is no `Bool`, `String`, number, `Char`, enum or time, or an optional or a list of one; an optional `Bool`, a list of optional values, a `Bool` of the default true or a list of them, or a sample of a `Bool`.
 
 ## std:async
 
@@ -337,7 +337,7 @@ The static members and methods of each are of its own calendar, written here of 
 - `to_string` writes the milliseconds only if they are not 0. They are cut, but a time less than a microsecond under the next millisecond is written as that one, as a Float's fraction is a little under its decimal one: `UTCDateTime.at(1796119200.123)` is written with `.123`.
 - It writes the offset as `Z` if it is 0, and with its seconds only if it has any, as `+00:20:34`.
 - It writes a year outside 0 to 9999 in six digits after its sign, as `-000001` and `+010000`, as JavaScript does.
-- Each is [converted](std-data.md#a-types-own-conversion) as the text of `to_string`, to the millisecond, as std:json writes it, and read as `parse` reads it: text that it does not take is an error, `not a date and time of ISO 8601: <text>`.
+- Each is [converted](std-data.md#a-types-own-conversion) to a time of its calendar, which std:json and std:args write as the text of `to_string`, to the millisecond, and read as `parse` reads it, a `LocalDateTime` in local time whatever offset the text gives: text that they do not take is an error, `$.at: expected a date and time, found "soon"`.
 - `at` throws a `ValueError`, `no date for the time <at>`, for a time that has no `Int` of seconds, and `LocalDateTime.at` that of `utc_offset` for one that it cannot convert.
 
 #### of

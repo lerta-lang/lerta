@@ -14,11 +14,11 @@ import
   Var
 from '../core/core'
 import
-  coder_method, is_inline, map_shape, MAP, own_serialization, SCALARS, SET
+  coder_method, is_inline, map_shape, MAP, own_serialization, scalar_methods, SET
 from './serialization'
 import info_of, OwnSerialization from '../checker/object_types'
 import
-  ArrayType, bool_type, EnumType, format_type, FunctionType, int_type, kind_of, MapType, ObjectType,
+  ArrayType, bool_type, EnumType, format_type, FunctionType, int_type, MapType, ObjectType,
   OptionalType, RecordType, string_type, TupleType, Type, type_key, UnionType, void_type
 from '../types'
 
@@ -54,7 +54,12 @@ class Serializing
       when ArrayType then @write_array(out, value, type)
       when MapType then @write_map(out, value, type)
       when TupleType then @write_tuple(out, value, type)
-      when RecordType, ObjectType then @write_fields(out, value, type)
+      when RecordType then @write_fields(out, value, type)
+      when ObjectType
+        if is_inline(type)
+          @write out, value, type
+        else
+          @write_fields out, value, type
       when UnionType then @write_union(out, value, type)
       else @write(out, value, type)
 
@@ -77,7 +82,7 @@ class Serializing
         args: Expr[] = [Text(bytes: format_type(type).binary, type: string_type), name]
         out.push @method('write_member', args)
       else
-        if scalar := SCALARS[kind_of(type)]
+        if scalar := scalar_methods(type)
           out.push @method(scalar.write, [value])
         else
           out.push @method('write_int', [@builtin(value, 'to_int', int_type)])

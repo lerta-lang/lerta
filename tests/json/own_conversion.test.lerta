@@ -3,6 +3,7 @@
 # ones, and ones whose fields are private or no data.
 import decode_json, encode_json, JSONError from 'std:json'
 import LocalDateTime, UTCDateTime from 'std:time'
+import UTCSeconds from 'std:serialize'
 import URL from 'std:url'
 import assert_throws, describe, test from 'std:test'
 
@@ -92,11 +93,30 @@ describe 'a UTCDateTime and a URL', ->
 
   test 'are, of local time, written and read as its text', ->
     at := LocalDateTime.of(2026, 12, 1, hour: 10)!
+    assert encode_json(at) == "\"#{at}\""
     assert decode_json<LocalDateTime>(encode_json(at)) == at
-    assert_throws JSONError('$: not a date and time of ISO 8601: soon'), ->
+    assert decode_json<LocalDateTime>('"2026-12-01T10:00"') == at
+    elsewhere := decode_json<LocalDateTime>('"2026-12-01T10:00:00+09:00"')
+    assert elsewhere == LocalDateTime.at(UTCDateTime.of(2026, 12, 1, hour: 1)!.time())
+    assert decode_json<Int | LocalDateTime>(encode_json(at)) == at
+    assert_throws JSONError('$: expected a date and time, found 1'), ->
+      decode_json<LocalDateTime>('1')
+    assert decode_json<UTCDateTime>('"2026-12-01T10:00"') == UTCDateTime.of(2026, 12, 1, hour: 10)
+    assert_throws JSONError('$: expected a date and time, found "soon"'), ->
       decode_json<LocalDateTime>('"soon"')
 
+  test 'are, as LocalSeconds and UTCSeconds, written and read as times', ->
+    seconds := UTCDateTime.of(2026, 12, 1, hour: 10)!.time()
+    text := encode_json<{ at: UTCSeconds }>({ at: { seconds } })
+    assert text == '{"at":"2026-12-01T10:00:00Z"}'
+    assert decode_json<{ at: UTCSeconds }>(text).at.seconds == seconds
+
+  test 'are text as members of a union', ->
+    at := UTCDateTime.of(2026, 12, 1, hour: 10)!
+    assert decode_json<Int | UTCDateTime>('"2026-12-01T10:00:00Z"') == at
+    assert decode_json<Int | UTCDateTime>('1') == 1
+
   test 'read text that is none as a JSONError', ->
-    assert_throws JSONError('$[0]: not a date and time of ISO 8601: 2026-13-01'), ->
+    assert_throws JSONError('$[0]: expected a date and time, found "2026-13-01"'), ->
       decode_json<UTCDateTime[]>('["2026-13-01"]')
     assert_throws JSONError('$: not a URL: lerta.org'), -> decode_json<URL>('"lerta.org"')

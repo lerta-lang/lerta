@@ -204,6 +204,19 @@ class PartFinder
       type := function_type_of(@program, info.module_index, key, @at)!
       (type as FunctionType!, nil)
 
+# The times of std:serialize, structs of the seconds since the Unix epoch that a format writes as
+# a time of its own, of local time or of UTC.
+export enum DatetimeKind
+  LOCAL
+  UTC
+
+export datetime_kind := (type: Type): DatetimeKind? ->
+  return nil if type is not ObjectType or type.module != SERIALIZE_MODULE
+  case type.name
+    when 'LocalSeconds' then LOCAL
+    when 'UTCSeconds' then UTC
+    else nil
+
 # The kind of a member of a union, as the index of its member of std:serialize's Kind, which a
 # Deserializer's peek_kind gives for its value, that of its own conversion's type for a class or
 # struct with one; nil for an array, a map, a tuple or an anonymous struct, which deserializing does
@@ -214,6 +227,7 @@ export serialized_kind := (program: ProgramWide, member: Type): Int? ->
     if own := info_of(program, member).own_serialization
       return serialized_kind(program, own.serialized)
   case
+    when datetime_kind(member) != nil then 2
     when is_kind(member, 'Bool') then 0
     when is_number(member) then 1
     when is_one_of_kinds(member, ['String', 'Binary', 'Char']) or member is EnumType then 2
