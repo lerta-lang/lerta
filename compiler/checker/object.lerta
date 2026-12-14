@@ -68,6 +68,7 @@ export type_of_construction := (
   body: Body, call: Call, declared: ObjectType, expected: Type?
 ): ObjectType ->
   program := body.program
+  return partial if partial := type_of_partial_call(body, call, declared)
   if expanded := expanded_construction(body, call, declared)
     body.facts.replacements[call] = expanded
     type := type_of_construction(body, expanded, declared, expected)
@@ -108,6 +109,24 @@ export type_of_construction := (
   is_given := (field: FieldInfo) -> not is_argument(field) or field.name.name in given
   body.facts.full_constructions.add call if info.fields.all(is_given)
   body.facts.alone_constructions.add call if may_give_alone(call, info, required)
+  type
+
+# `Partial<Person>(name: 'ann')`, as the record `{ name: 'ann' }` where a Partial<Person> is
+# expected (see partial_construction), which a Partial's text reads as; nil for any other call.
+type_of_partial_call := (body: Body, call: Call, declared: ObjectType): ObjectType? ->
+  program := body.program
+  return nil if declared.args.is_empty() or body.facts.made_constructions[call] != nil
+  return nil unless is_partial(program, info_of(program, declared))
+  if call.type_args.is_empty()
+    fail program, call.position, 'a Partial is made with its type written, `Partial<Person>(...)`'
+  if spread := call.args.find(is_spread)
+    fail program, spread.position, 'a Partial is made of the fields written, without a spread'
+  reject_positional_args body, call, declared
+  type_name := NamedType(name: declared.name, args: call.type_args, position: call.position)
+  type := instantiate_object(program, body.resolver, declared, type_name)
+  record := RecordLiteral(fields: construction_arguments(call), position: call.position)
+  body.facts.replacements[call] = record
+  set_type body, record, type_of(body, record, type)
   type
 
 # The type of the value of a Partial's field, that of the field of its struct, which the Partial
@@ -196,11 +215,8 @@ constructed_instance := (
     return declared
   info := info_of(program, declared)
 
-  # A Partial is made only from a record where one is expected (see partial_construction).
-  if is_partial(program, info)
-    unless named_args.any((arg) -> arg.name.name == GIVEN)
-      fail program, call.position, 'a Partial is made by `{ name: value }` where one is expected'
-    return inner_of(expected!) as ObjectType!
+  # A Partial is made only from a record (see partial_construction).
+  return made if made := body.facts.made_constructions[call]
   unless call.type_args.is_empty()
     type_name := NamedType(name: declared.name, args: call.type_args, position: call.position)
     return instantiate_object(program, body.resolver, declared, type_name)
@@ -380,7 +396,9 @@ export type_of_record := (body: Body, record: RecordLiteral, expected: Type?): T
   if struct_type := expected_struct(expected)
     construction :=
       if of := partial_of(program, struct_type)
-        partial_construction(body, record, struct_type, info_of(program, of))
+        made := partial_construction(body, record, struct_type, info_of(program, of))
+        body.facts.made_constructions[made] = struct_type
+        made
       else if is_partial(program, info_of(program, struct_type))
         fail(program, record.position, 'a Partial of a type parameter cannot be made')
       else
