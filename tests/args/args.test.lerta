@@ -78,6 +78,13 @@ struct Meeting
   title := 'sync'
   note: String?
 
+struct Labeled
+  title := 'x'
+  label := "#{@title}!"
+
+struct Starting
+  at: UTCDateTime?
+
 MEETING_SPEC :=
   at: { help: 'when it starts', sample: '2026-12-01T10:00:00Z' }
   room: { positional: true, sample: 'north' }
@@ -178,31 +185,21 @@ describe 'decode_args', ->
     assert colors == [red, light_blue]
 
   test 'a type of its own conversion takes what it converts from', ->
-    at := decode_args<{ at: UTCDateTime? }>(['--at', '2026-12-01T10:00:00Z'], {}).at
+    at := decode_args<Starting>(['--at', '2026-12-01T10:00:00Z'], {}).at
     assert at == UTCDateTime.of(2026, 12, 1, hour: 10)
     assert_throws ArgsError('--at: not a date and time of ISO 8601: soon'), ->
-      decode_args<{ at: UTCDateTime? }>(['--at', 'soon'], {})
+      decode_args<Starting>(['--at', 'soon'], {})
 
-  describe 'a required field of a type of its own conversion', ->
-    test 'stands in with its sample, to find the defaults after it', ->
-      read := decode_args<Meeting>(['--at', '2026-12-01T10:00:00Z', 'room'], MEETING_SPEC)
-      assert read.at == UTCDateTime.of(2026, 12, 1, hour: 10)
-      assert read.minutes == 30
-      assert read.title == 'sync'
-      assert read.room == 'room'
+  test 'a required field of a type of its own conversion needs no sample', ->
+    read :=
+      decode_args<Meeting>(['--at', '2026-12-01T10:00:00Z', 'room'], { room: { positional: true } })
+    assert read.at == UTCDateTime.of(2026, 12, 1, hour: 10)
+    assert read.minutes == 30
+    assert read.title == 'sync'
+    assert read.room == 'room'
 
-    test 'leaves a required field with a sample required', ->
-      assert_throws ArgsError('missing <room>'), ->
-        decode_args<Meeting>(['--at', '2026-12-01T10:00:00Z'], MEETING_SPEC)
-
-    test 'without a sample asks for one', ->
-      message := 'std:args: at needs a sample: see https://lerta.org/reference/std.html#samples'
-      assert_throws ValueError(message), -> decode_args<{ at: UTCDateTime }>([], {})
-
-    test 'with a sample that it refuses names the sample', ->
-      message := 'std:args: the sample of at: not a date and time of ISO 8601: soon'
-      assert_throws ValueError(message), ->
-        decode_args<{ at: UTCDateTime }>([], { at: { sample: 'soon' } })
+  test 'a required enum takes its member', ->
+    assert decode_args<RequiredEnum>(['--order', 'LESS'], {}).order == LESS
 
   test 'a struct that needs no spec takes {}', ->
     bare := decode_args<Bare>(['--verbose', '--name', 'x'], {})
@@ -346,6 +343,14 @@ describe 'usage', ->
         -h, --help  show this help'''
     assert usage_of(usage<Optional>({ file: { positional: true } })) == optional
 
+  test 'shows no default that reads another field', ->
+    text := usage<Labeled>({})
+    assert '(default: x)' in text
+    assert 'default: x!' not in text
+
+  test 'shows a sample of a number', ->
+    assert usage<Meeting>({ minutes: { sample: '45' } }).contains('(default: 30, e.g. 45)')
+
   test 'shows a sample after the help and the default', ->
     expected := '''
       usage: tool [options] <room>
@@ -458,6 +463,9 @@ struct Help
 struct TrueFlag
   on := true
 
+struct Flag
+  on: Bool
+
 struct Flags
   flags: Bool[] = []
 
@@ -475,10 +483,6 @@ describe 'a spec that does not fit the struct throws a ValueError', ->
   test 'for a name that is no field', ->
     message := "std:args: the spec names 'nope', which is not one of name, file, files, more, flag"
     assert_throws ValueError(message), -> usage<Plain>({ nope: { help: 'x' } })
-
-  test 'for a sample of a field that reads no text', ->
-    message := 'std:args: minutes reads no text, so it takes no sample'
-    assert_throws ValueError(message), -> usage<Meeting>({ minutes: { sample: '5' } })
 
   test 'for a key that a spec does not take', ->
     message := "std:args: the spec of name gives 'hlep', which is not one of #{keys}"
@@ -578,14 +582,13 @@ describe 'a struct that std:args cannot read arguments into throws a ValueError'
     assert_throws ValueError('std:args: on is a Bool, which cannot be true by default'), ->
       usage<TrueFlag>({ on: { help: 'x' } })
 
+  test 'for a sample of a Bool', ->
+    message := 'std:args: on is a Bool, which takes no value, so it takes no sample'
+    assert_throws ValueError(message), -> usage<Flag>({ on: { sample: 'yes' } })
+
   test 'for a list of Bools', ->
     assert_throws ValueError('std:args: flags is a list of Bools, which a switch cannot be'), ->
       usage<Flags>({ flags: { help: 'x' } })
-
-  test 'for an enum without a default', ->
-    assert_throws
-      ValueError('std:args: order is an enum without a default, which std:args does not read')
-      -> usage<RequiredEnum>({ order: { help: 'x' } })
 
   test 'for a short option that a field of one letter has as its name', ->
     assert_throws ValueError('std:args: -a names two options'), ->

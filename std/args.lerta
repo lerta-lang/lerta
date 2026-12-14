@@ -3,7 +3,7 @@
 import Serializable, deserialize, serialize from 'std:serialize'
 import Enum, members from 'std:enums'
 import exit, program from 'std:process'
-import Field, fields_of, find_defaults from './internal/args_fields'
+import Field, fields_of from './internal/args_fields'
 import ArgsError, ArgsReader, Given from './internal/args_reader'
 import Node, TreeWriter from './internal/args_tree'
 
@@ -165,8 +165,8 @@ struct Part
     return value if value := @spec.value
     return @field.name.replace('_', ' ') if @is_positional()
     case @field.kind
-      when INTEGER then @field.expected.split(' ').last()!.to_lower()
-      when MEMBER then @field.expected
+      when INTEGER then @field.type_name.to_lower()
+      when MEMBER then @field.type_name
       else @field.kind.to_string().to_lower()
 
 # The fields of T with what the spec says of them, for the command of the name if given.
@@ -194,12 +194,6 @@ form_of := <T: Serializable, S: Serializable>(spec: S, command: String?) ->
     for field in fields
       Part(field, spec: specs[field.name] else FieldSpec())
   ]
-  samples: Map<String, String>
-  for part in parts
-    sample := part.spec.sample else continue
-    invalid "#{part.field.name} reads no text, so it takes no sample" if part.field.kind != TEXT
-    samples[part.field.name] = sample
-  find_defaults<T> fields, samples
   check_parts parts
   Form<T>(parts, command)
 
@@ -222,6 +216,8 @@ check_parts := (parts: Part[]) ->
 
     if field.kind == SWITCH and field.list
       invalid "#{name} is a list of Bools, which a switch cannot be"
+    if field.kind == SWITCH and spec.sample != nil
+      invalid "#{name} is a Bool, which takes no value, so it takes no sample"
     if part.is_positional()
       invalid "#{name} is positional, which a Bool cannot be" if field.kind == SWITCH
       invalid "#{name} has a short option, as no positional argument does" if spec.short != nil

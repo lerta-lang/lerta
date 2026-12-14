@@ -11,6 +11,9 @@ JSON, the serialization that it is built on, and the members of enums. The other
 | `serialize<S: Serializer, T: Serializable>(serializer: S, value: T)` | Writes the value through the serializer. |
 | `deserialize<T: Serializable, D: Deserializer>(deserializer: D): T` | The value of type `T` that the deserializer reads, `T` written, as `deserialize<Config>(reader)`. |
 | `Kind` | The enum of the kinds of values that a `Deserializer`'s `peek_kind` gives: `BOOL`, `NUMBER`, `TEXT`, `RECORD` and `OTHER` (below). |
+| `field_shapes<T>(): FieldShape[]` | The fields of the class or struct `T`, in their order, as they are written and read (below). |
+| `defaults<T>(): Partial<T>` | The fields of the struct `T` that have a default, each with its default's value (below). |
+| `FieldShape`, `Shape`, `ShapeKind` | What `field_shapes` gives (below). |
 
 - A format is a class or struct with the members of `Serializer` or `Deserializer`, as std:json's own `JSONWriter` and `JSONReader`; a union of such types is not one. The code that the compiler generates for each type calls its methods directly, with no interface value between.
 
@@ -68,10 +71,28 @@ class Celsius
 - Another map: `begin_entries`, then `next_entry(): Bool` before each entry, false at the end, its key, `entry_value`, its value and `end_entry`.
 - `fail_duplicate()` throws for an item of a set, or a key of an entry, that came before, as a key of a map of `String` keys read twice throws.
 - A record: `begin_record`, then `read_field(): String?`, as `read_key`. `is_field(key, name)` tells the field whose key it is, `skip_value` skips the value of a key that is none, and `fail_missing_field(name)` throws for a field that needs a key.
-  - For each key, `is_field` is asked of the fields in their order until one has it, all of them for a key that none has; the value of a key read twice is that of the last. After the last key, `fail_missing_field` is called for each field in turn that has no default, is not optional and was not given, of which the first throws. [std:args](std.md#stdargs) finds the fields of a struct by these.
+  - For each key, `is_field` is asked of the fields in their order until one has it, all of them for a key that none has; the value of a key read twice is that of the last. After the last key, `fail_missing_field` is called for each field in turn that has no default, is not optional and was not given, of which the first throws.
 - A union: `peek_kind(): Kind` gives the kind of the value, without reading it: `Kind.BOOL`, `Kind.NUMBER`, `Kind.TEXT` (a `String`, a `Binary`, a `Char` or an enum's member), `Kind.RECORD` (a class or struct) or `Kind.OTHER`, and the member of that kind is read; `fail_expected(expected)` throws for one of no member's kind.
 - `fail_member(enum_name, name)` throws for a name read that names no member.
 - `fail_value(error)` throws for the error that a type's [own conversion](#a-types-own-conversion) threw for the value just read.
+
+### Fields and defaults
+
+```lerta
+struct Options
+  jobs: Int8 = 4
+  files: String[]
+
+[field.field.name for field in field_shapes<Options>()]  # ['jobs', 'files']
+defaults<Options>()                                      # Partial<Options>(jobs: 4)
+```
+
+- `field_shapes<T>()` gives each field of the class or struct `T`, as the code that the compiler generates writes and reads it, as a `FieldShape`: its `name`, its `shape`, and `required`, whether a record read must give its key, as one without a default or an optional type must. A field computed at construction is written but not read, so it is never required.
+- A `Shape` is a type as it is written and read: its `kind`, a member of `ShapeKind`, and its `name`, as `Int8`, `Color` or `Person`. An `INTEGER`, of any integer type but `UInt64`, has its range, `least` and `most`; a `MEMBER` the names of its enum's `members`, in their order; and its `items` are what an `ARRAY`, a `SET` or an `OPTIONAL` holds, the items of a `TUPLE`, the key and the value of a `MAP` (of `String` keys) or of `ENTRIES` (of other keys), and the members of a `UNION`. The others are `BOOL`, `UINT64`, `FLOAT`, `FLOAT32`, `STRING`, `BINARY`, `CHAR` and `RECORD`.
+  - A type of its [own conversion](#a-types-own-conversion) is the shape of what it converts to, and a class, a struct or an anonymous struct a `RECORD` of its name alone, so that a type that holds itself has a shape of an end; `field_shapes` of a class or struct gives its fields.
+- `defaults<T>()` gives a [Partial](types.md#partial) of the fields of the struct `T` that have a default, each with its default's value, computed at the call; a default that reads another field with `@`, which needs the object, is left out. So `{ options..., defaults<Options>()... }` gives each field with a default its default.
+- `T` is a class or struct, or a type parameter that Serializable bounds, of which its type argument is checked: a struct for `defaults`, and neither of its own conversion, which is not written by its fields, as `Celsius is written as the value of its serialize, not by its fields`. They take no arguments.
+- Why: code that works on a type's fields, as [std:args](std.md#stdargs) does to read the command line into a struct and show its defaults, would otherwise find them through a `Deserializer` of its own, which can only stand in a value for each required field and let the type's code run on it.
 
 ## std:enums
 

@@ -1,0 +1,170 @@
+# field_shapes gives the fields of a class or struct as the generated code writes and reads them,
+# and defaults the values of those of a struct's defaults that read no other field.
+import defaults, field_shapes, Serializable, Shape from 'std:serialize'
+import Pair, Remote from './lib/shaped'
+import assert_throws, describe, test from 'std:test'
+
+enum Color
+  RED
+  GREEN
+
+struct Celsius
+  degrees: Float
+  serialize := -> "#{@degrees}"
+  static deserialize := (text: String) -> Celsius(text.parse_float()!)
+
+struct Spot
+  x: Int
+
+struct Kinds
+  flag: Bool
+  small: Int8
+  big: UInt64
+  ratio: Float32
+  name: String
+  data: Binary
+  letter: Char
+  color: Color
+  names: String[]
+  ids: Set<Int>
+  pair: (Int, String)
+  counts: Map<String, Int>
+  by_spot: Map<Spot, Int>
+  team: String?
+  either: Int | String
+  spot: Spot
+  temperature: Celsius
+
+class Node
+  args
+    name: String
+    next: Node?
+  size := 0
+
+struct Defaults
+  required: String
+  optional: String?
+  count := 3
+  tags: String[] = ['a']
+  color: Color = GREEN
+  label := "#{@required}!"
+
+struct Bare
+  name: String
+  at: { x: Int }
+
+# Small enough to be a value rather than an object on the heap.
+struct Small
+  x := 1
+  y := 2
+
+struct Failing
+  count: Int = fail()
+
+fail := (): Int -> throw ValueError('no default')
+
+struct Box<T>
+  value: T
+  count := 7
+
+# A shape's kind, its name and its range or members where it has them, with the items after it.
+text := (shape: Shape): String ->
+  range := shape.kind == INTEGER then " #{shape.least}..=#{shape.most}" else ''
+  members := shape.members.is_empty() then '' else " #{shape.members.join('|')}"
+  items :=
+    shape.items.is_empty() then '' else "[#{[text(item) for item in shape.items].join(', ')}]"
+  "#{shape.kind} #{shape.name}#{range}#{members}#{items}"
+
+shape_of := <T: Serializable>(name: String) ->
+  text(field_shapes<T>().find((field) -> field.name == name)!.shape)
+
+names_of := <T: Serializable>() -> [field.name for field in field_shapes<T>()]
+
+defaults_of := <T: Serializable>() -> defaults<T>()
+
+describe 'field_shapes', ->
+  test 'gives the fields in their order, by their names', ->
+    names := [field.name for field in field_shapes<Kinds>()]
+    assert
+      names ==
+        [
+          'flag', 'small', 'big', 'ratio', 'name', 'data', 'letter', 'color', 'names', 'ids',
+          'pair', 'counts', 'by_spot', 'team', 'either', 'spot', 'temperature'
+        ]
+
+  test 'gives the scalars by their kinds', ->
+    assert shape_of<Kinds>('flag') == 'BOOL Bool'
+    assert shape_of<Kinds>('big') == 'UINT64 UInt64'
+    assert shape_of<Kinds>('ratio') == 'FLOAT32 Float32'
+    assert shape_of<Kinds>('name') == 'STRING String'
+    assert shape_of<Kinds>('data') == 'BINARY Binary'
+    assert shape_of<Kinds>('letter') == 'CHAR Char'
+
+  test 'gives an integer with its range', ->
+    assert shape_of<Kinds>('small') == 'INTEGER Int8 -128..=127'
+
+  test 'gives an enum with its members', ->
+    assert shape_of<Kinds>('color') == 'MEMBER Color RED|GREEN'
+
+  test 'gives what a collection, a tuple, an optional or a union holds', ->
+    assert shape_of<Kinds>('names') == 'ARRAY String[][STRING String]'
+    assert shape_of<Kinds>('ids') == "SET Set<Int>[INTEGER Int #{INT_MIN}..=#{INT_MAX}]"
+    assert shape_of<Kinds>('pair').starts_with('TUPLE (Int, String)[INTEGER Int')
+    assert shape_of<Kinds>('counts').starts_with('MAP Map<String, Int>[STRING String, INTEGER')
+    assert
+      shape_of<Kinds>('by_spot') ==
+        "ENTRIES Map<Spot, Int>[RECORD Spot, INTEGER Int #{INT_MIN}..=#{INT_MAX}]"
+    assert shape_of<Kinds>('team') == 'OPTIONAL String?[STRING String]'
+    assert shape_of<Kinds>('either').starts_with('UNION ')
+
+  test 'gives an anonymous struct by its type alone', ->
+    assert shape_of<Bare>('at') == 'RECORD { x: Int }'
+
+  test 'gives a class or struct by its name alone', ->
+    assert shape_of<Kinds>('spot') == 'RECORD Spot'
+    assert shape_of<Node>('next') == 'OPTIONAL Node?[RECORD Node]'
+
+  test 'gives a type of its own conversion as what it converts to', ->
+    assert shape_of<Kinds>('temperature') == 'STRING String'
+
+  test 'tells the fields that a record read must give', ->
+    required := [field.name for field in field_shapes<Defaults>() when field.required]
+    assert required == ['required']
+
+  test 'tells the arguments of a class that a record read must give', ->
+    required := [(field.name, field.required) for field in field_shapes<Node>()]
+    assert required == [('name', true), ('next', false), ('size', false)]
+
+  test 'gives a field computed at construction, which no record read gives', ->
+    size := field_shapes<Node>().find((field) -> field.name == 'size')!
+    assert not size.required
+
+  test 'gives the fields of the type argument of a type parameter', ->
+    assert names_of<Spot>() == ['x']
+
+describe 'defaults', ->
+  test 'gives the defaults that read no other field', ->
+    assert defaults<Defaults>() == { count: 3, tags: ['a'], color: GREEN }
+
+  test 'of a struct without defaults gives none', -> assert defaults<Bare>() == {}
+
+  test 'of a struct that is a value', -> assert defaults<Small>() == { x: 1, y: 2 }
+
+  test 'throws what a default throws', ->
+    assert_throws ValueError('no default'), -> defaults<Failing>()
+
+  test 'of a struct of another module', ->
+    assert defaults<Remote>() == { count: 2 }
+    assert defaults<Pair<String>>() == { second: 5 }
+
+  test 'of a generic struct', -> assert defaults<Box<String>>() == { count: 7 }
+
+  test 'of the type argument of a type parameter', ->
+    assert defaults_of<Defaults>() == { count: 3, tags: ['a'], color: GREEN }
+
+  test 'spreads over the struct', ->
+    given := Defaults(required: 'x', count: 0, tags: [])
+    taken := defaults<Defaults>()
+    made: Defaults = { given..., taken... }
+    assert made.count == 3
+    assert made.label == 'x!'

@@ -75,11 +75,11 @@ See [the reference](../reference/std-data.md#stdjson).
 - **Dates and times.** A `LocalDateTime` and a `UTCDateTime` are written by a `Serializer`'s `write_datetime(seconds: Float, offset: Int)`, the time as `time` gives it and the seconds that its calendar is ahead of UTC, 0 for a `UTCDateTime`, and read by a `Deserializer`'s `read_datetime()`, which gives both, as a `Binary` is by methods of its own. Now each converts itself to its text ([a type's own conversion](../reference/std-data.md#a-types-own-conversion)), which a format cannot tell from a `String`.
   - One method serves both, as both are a time that passes, in the calendars of two offsets. A format without calendars leaves the offset out, and gives 0 for it.
   - std:json and std:args write and read the ISO 8601 text, as now. For a union, each is of `Kind.TEXT` still.
-  - Why: a format that has dates of its own, as TOML or the column of a database, writes one as such. And code that reads a type through a `Deserializer` of stand-ins, as std:args does for its [samples](../reference/std.md#samples), can give one for such a field, which needs a sample that the type takes now.
+  - Why: a format that has dates of its own, as TOML or the column of a database, writes one as such.
   - To settle with it: whether a `LocalDateTime` read keeps the offset given or takes that of local time then, as its `parse` does.
 
 - **The members of an enum** given to a `Deserializer`'s `read_member`, after the enum's name, as their names in the order declared.
-  - Why: a format can then say which names it takes, as a usage message of std:args or an error of std:json; and code that reads a type through a `Deserializer` of stand-ins can give one for a field of an enum, which needs a default now ([samples](../reference/std.md#samples)).
+  - Why: a format can then say which names it takes, as a usage message of std:args or an error of std:json.
 
 ### std:io
 

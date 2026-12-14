@@ -1,8 +1,6 @@
-# The fields of the struct that std:args reads the arguments into, which it finds by having the code
-# that the compiler generates read the struct through a Probe (see std/args.lerta). That code asks
-# `is_field` of each field in turn for each key it reads, then reads the value by the method of its
-# type, and calls `fail_missing_field` for a field without a default whose key it did not read.
-import Kind, Serializable, deserialize, serialize from 'std:serialize'
+# The fields of the struct that std:args reads the arguments into, from their shapes, and the
+# defaults that a usage message shows (see std/args.lerta).
+import defaults, field_shapes, Serializable, serialize, Shape, ShapeKind from 'std:serialize'
 import TreeWriter from './args_tree'
 
 # How a field takes its value from the command line.
@@ -19,187 +17,66 @@ export enum FieldKind
 export class Field
   args
     name: String
-  var kind: FieldKind = TEXT
+    kind: FieldKind
+    list: Bool
+    required: Bool
 
-  # What read_integer is told, as `an Int8`, with its range, or the name of an enum, for INTEGER
-  # and MEMBER.
-  var expected = ''
-
-  private
-    var least = 0
-    var most = 0
-    var optional = false
-  var list = false
-  var required = false
+    # The name of the type of an INTEGER, as `Int8`, or of the enum of a MEMBER.
+    type_name: String
 
   # The default, as a usage message shows it, or nil.
   var shown_default: String?
 
-# The fields of T, in their order, with their kinds.
+# The fields of T, in their order, with their kinds, and the defaults that they show.
 export fields_of := <T: Serializable>(): Field[] ->
-  [
-    for name in field_names<T>()
-      kind_of<T>(name)
+  fields := [
+    for shape in field_shapes<T>()
+      field_of(shape.name, shape.shape, shape.required)
   ]
+  writer := TreeWriter()
+  serialize writer, defaults<T>()
+  for (name, node) in writer.root!.fields
+    fields.find((field) -> field.name == name)!.shown_default = node.shown()
+  fields
 
-# The names of the fields: the probe gives one key that no field has.
-field_names := <T: Serializable>() ->
-  probe := Probe(keys: [''], target: nil)
-  read<T> probe
-  probe.names
+# The field of the name, of the shape: a value, or a list or a set of them, either optional.
+field_of := (name: String, shape: Shape, required: Bool) ->
+  is_optional := shape.kind == OPTIONAL
+  held := is_optional then shape.items[0] else shape
+  is_list := held.kind in [ARRAY, SET]
+  value := is_list then held.items[0] else held
+  kind := value_kind(value.kind) else unsupported(name, what(value, is_list))
+  unsupported name, 'an optional Bool' if kind == SWITCH and is_optional and not is_list
+  Field(name, kind, required, list: is_list, type_name: value.name)
 
-# The field of the name, with its kind: the probe gives its key alone, and stops at the first read
-# of a value that is no list or optional.
-kind_of := <T: Serializable>(name: String) ->
-  field := Field(name)
-  read<T> Probe(keys: [name], target: field)
+# What std:args does not read, as its message names it, of a list's item if it is one.
+what := (shape: Shape, is_list: Bool) ->
+  case
+    when is_list and shape.kind == OPTIONAL then 'a list of optionals'
+    when is_list and shape.kind in [ARRAY, SET] then 'a list of lists'
+    else what_kind(shape.kind)
 
-  # A switch is given or not, so it has no nil.
-  unsupported field, 'an optional Bool' if field.kind == SWITCH and field.optional
-  field
+# How a field of a value of the kind takes it, nil if none does.
+value_kind := (kind: ShapeKind): FieldKind? ->
+  case kind
+    when BOOL then SWITCH
+    when STRING then TEXT
+    when INTEGER then INTEGER
+    when UINT64 then UINT64
+    when FLOAT then FLOAT
+    when FLOAT32 then FLOAT32
+    when CHAR then CHAR
+    when MEMBER then MEMBER
+    else nil
 
-# Marks the fields without a default as required, and shows the defaults of the others: T is read
-# with a stand-in value for each required field, which the probe finds one by one, then written. A
-# field that reads text stands in with its sample, if it has one.
-export find_defaults := <T: Serializable>(fields: Field[], samples: Map<String, String>): void ->
-  while true
-    required := [field for field in fields when field.required]
-    probe := Probe(keys: [field.name for field in required], target: nil, samples: samples)
-    try
-      value := deserialize<T>(probe)
-      writer := TreeWriter()
-      serialize writer, value
-      for (name, node) in writer.root!.fields
-        field := fields.find((each) -> each.name == name)!
-        field.shown_default = node.shown() unless field.required
-      return
-    catch missing: Missing
-      field := fields.find((each) -> each.name == missing.name)!
+# What std:args does not read, of the kind, as a message names it.
+what_kind := (kind: ShapeKind) ->
+  case kind
+    when BINARY then 'a Binary'
+    when TUPLE then 'a tuple'
+    when MAP, ENTRIES then 'a map'
+    when RECORD then 'a class or struct'
+    else 'a union'
 
-      # A required list stands in empty, but no member stands in for a required enum.
-      unsupported field, 'an enum without a default' if field.kind == MEMBER and not field.list
-      field.required = true
-
-# Reads T, as far as the probe lets it.
-read := <T: Serializable>(probe: Probe) ->
-  try
-    deserialize<T> probe
-    return
-  catch _: Found | Missing
-    return
-
-# Ends a read once the probe has found what it was to find.
-struct Found: Error
-  message := 'found'
-
-# The field of the name has no default and was not given.
-struct Missing: Error
-  name: String
-  message := 'missing'
-
-# A Deserializer that gives the keys, then tells the kind of the target's value, or gives a stand-in
-# value of each kind: an empty list, false, zero, or an empty String.
-class Probe
-  args
-    keys: String[]
-    target: Field?
-    samples := Map<String, String>()
-  private
-    var names: String[] = []
-    var at = 0
-    var depth = 0
-
-  begin_record := (): void ->
-    @depth += 1
-    @unsupported 'a class or struct' if @depth > 1
-  read_field := ->
-    return nil if @at == @keys.length
-    @at += 1
-    @keys[@at - 1]
-  is_field := (key: String, name: String) ->
-    @names.push name unless name in @names
-    key == name
-  skip_value := (): void -> return
-  fail_missing_field := (name: String) -> throw Missing(name)
-
-  # The target takes the kind, or nil if the probe gives stand-ins.
-  private found := (kind: FieldKind) ->
-    target := @target else return
-    target.kind = kind
-    throw Found()
-
-  read_nil := ->
-    if target := @target
-      @unsupported 'a list of optionals' if target.list
-      target.optional = true
-    false
-  read_bool := ->
-    @found SWITCH
-    false
-  read_string := ->
-    @found TEXT
-    @samples[@keys[@at - 1]] else ''
-  read_integer := (expected: String, least: Int, most: Int) ->
-    if target := @target
-      target.expected = expected
-      target.least = least
-      target.most = most
-    @found INTEGER
-    least
-  read_uint64 := ->
-    @found UINT64
-    0.to_uint64()!
-  read_float := ->
-    @found FLOAT
-    0.0
-  read_float32 := ->
-    @found FLOAT32
-    0.0.to_float32()
-  read_char := ->
-    @found CHAR
-    [c for c in ' '][0]
-  read_member := (enum_name: String) ->
-    target := @target else throw Found()
-    target.expected = enum_name
-    @found MEMBER
-    ''
-  begin_array := ->
-    target := @target else return
-    @unsupported 'a list of lists' if target.list
-    target.list = true
-  begin_set := -> @begin_array()
-
-  # The target's list has an item, whose kind it tells; a stand-in list has none.
-  next_item := -> @target != nil
-
-  read_binary := (): Binary -> @unsupported('a Binary')
-  begin_tuple := (count: Int): void -> @unsupported 'a tuple'
-  next_tuple_item := (count: Int): void -> return
-  end_tuple := (count: Int): void -> return
-  begin_map := (): void -> @unsupported 'a map'
-  read_key := (): String? -> nil
-  begin_entries := (): void -> @unsupported 'a map'
-  next_entry := -> false
-  entry_value := (): void -> return
-  end_entry := (): void -> return
-  fail_duplicate := -> throw Found()
-  peek_kind := (): Kind -> @unsupported('a union')
-  fail_expected := (expected: String) -> throw Found()
-  fail_member := (enum_name: String, name: String) -> throw Found()
-
-  # Only a required field's stand-in is converted, which its type may refuse, so that no value
-  # shows the defaults: the error says which stand-in, its sample or an empty one.
-  fail_value := (error: Error) ->
-    name := @keys[@at - 1]
-    throw ValueError("std:args: the sample of #{name}: #{error.message}") if name in @samples
-    throw ValueError("std:args: #{name} needs a sample: see #{SAMPLES_URL}")
-
-  private unsupported := (what: String) ->
-    unsupported_field @target?.name else @keys.get(@at - 1) else 'a field', what
-
-SAMPLES_URL := 'https://lerta.org/reference/std.html#samples'
-
-unsupported := (field: Field, what: String) -> unsupported_field(field.name, what)
-
-unsupported_field := (name: String, what: String) ->
+unsupported := (name: String, what: String) ->
   throw ValueError("std:args: #{name} is #{what}, which std:args does not read")
