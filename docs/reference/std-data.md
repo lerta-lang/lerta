@@ -10,7 +10,7 @@ JSON, the serialization that it is built on, and the members of enums. The other
 | `Serializer`, `Deserializer` | The interfaces of what a format writes and reads a value through (below). |
 | `serialize<S: Serializer, T: Serializable>(serializer: S, value: T, keys: Keys = AS_WRITTEN)` | Writes the value through the serializer. |
 | `read_value<T: Serializable, D: Deserializer>(deserializer: D, keys: Keys = AS_WRITTEN): T` | The value of type `T` that the deserializer reads, `T` written, as `read_value<Config>(reader)`. |
-| `Keys` | How the keys of the fields of records are written and read: `AS_WRITTEN`, as the fields' names, or `CAMEL_CASE`, as std:json's [JSONKeys](#jsonkeys) says. |
+| `Keys` | How the keys of the fields of records are written and read: `AS_WRITTEN`, as the fields' names, or `CAMEL_CASE`, as [below](#keys). |
 | `Kind` | The enum of the kinds of values that a `Deserializer`'s `peek_kind` gives: `BOOL`, `NUMBER`, `TEXT`, `RECORD` and `OTHER` (below). |
 | `WriteFailure`, `ReadFailure` | Why a value cannot be written or read, which a format's `fail` is given (below). |
 | `field_shapes<T>(): FieldShape[]` | The fields of the class or struct `T`, in their order, as they are written and read (below). |
@@ -75,6 +75,14 @@ class Celsius
   - `Refused(error)`: the error that a type's [own conversion](#a-types-own-conversion) threw for the value read.
 - For each key of a record, the fields are compared in their order until one has it, all of them for a key that none has; the value of a key read twice is that of the last.
 
+### Keys
+
+- `AS_WRITTEN`: the fields' names.
+- `CAMEL_CASE`: each `_` between another character and a lowercase ASCII letter left out, and the letter in uppercase, as `textDocument` for `text_document`, for formats such as the LSP's.
+  - A leading `_`, one after another, and one before anything else, stay.
+- The `String` keys of maps, which are data, stay as they are; keys of other types are written as any other value.
+- Two fields that camel case writes as one key, as `ab_c` and `abC`, which would give a record two values of the key, are a `SameKeys` given to the serializer's `fail`: for std:json, `$.pair: two fields of the key "abC"`. Reading, the key is read into the first of them.
+
 ### Fields and defaults
 
 ```lerta
@@ -115,18 +123,9 @@ xs := decode_json<Int[]>(text)
 
 | Name | |
 |---|---|
-| `encode_json<T: Serializable>(value: T, keys: JSONKeys = JSONKeys.AS_WRITTEN): String` | The value as JSON, with no whitespace, a value of any [Serializable](#serializable) type. |
-| `decode_json<T: Serializable>(text: String, keys: JSONKeys = JSONKeys.AS_WRITTEN): T` | The value of type `T` that the text holds, with whitespace around its parts and nothing but whitespace after it. Throws a `JSONError` for text that is not JSON, does not fit `T` or nests arrays and objects more than 128 deep. |
-| `JSONKeys` | How the keys of the fields of objects are written (below). |
+| `encode_json<T: Serializable>(value: T, keys: Keys = AS_WRITTEN): String` | The value as JSON, with no whitespace, a value of any [Serializable](#serializable) type. |
+| `decode_json<T: Serializable>(text: String, keys: Keys = AS_WRITTEN): T` | The value of type `T` that the text holds, with whitespace around its parts and nothing but whitespace after it. Throws a `JSONError` for text that is not JSON, does not fit `T` or nests arrays and objects more than 128 deep. |
 | `JSONError` | The error of `decode_json`, and of `encode_json` for a value that holds itself or that camel case cannot write (below), a struct of a `message`. |
-
-### JSONKeys
-
-- `AS_WRITTEN`: the fields' names.
-- `CAMEL_CASE`: each `_` between another character and a lowercase ASCII letter left out, and the letter in uppercase, as `textDocument` for `text_document`, for formats such as the LSP's.
-  - A leading `_`, one after another, and one before anything else, stay.
-- The `String` keys of maps, which are data, stay as they are; keys of other types are written as any other value.
-- `encode_json` throws a `JSONError` for an object with two fields that camel case writes as one key, as `ab_c` and `abC`, which would give it two values of the key: `$.pair: two fields of the key "abC"`. `decode_json` reads the key into the first of them.
 
 ### Types
 
@@ -145,7 +144,7 @@ xs := decode_json<Int[]>(text)
 | `Map<String, V>` | An object, of the entries in their order. |
 | `Map<K, V>` of other keys | An array of the entries in their order, each an array of its key and its value: `[[1,"one"]]`; `decode_json` takes no key twice. |
 | classes and structs of their [own conversion](#a-types-own-conversion) | What `serialize` gives. |
-| classes, structs, anonymous structs | An object, of a key for each field, as `JSONKeys` writes its name, in the order of the fields (below). |
+| classes, structs, anonymous structs | An object, of a key for each field, as [`Keys`](#keys) writes its name, in the order of the fields (below). |
 | enums | The member's text, as `to_string` gives it, as a string. |
 | unions | The member, as it is written alone (below). |
 
