@@ -25,6 +25,8 @@ The planned design of classes and structs, interfaces, generics and equality.
   - `Field<T>` is one of a value of any type, which every `Field<T, V>` converts to, for the fields of several types that one list holds, as the columns of an index, `index(team_id, name)`. It holds the `name` alone.
   - To settle with it: a path of fields, `Person.team.name`.
 - **Reading a [`Partial<T>`](../reference/types.md#partial).** How one field is read, as an optional result cannot tell a field left out from an optional field that holds `nil`; whether `T` may be a class.
+- **A `T` of a Partial that gives enough,** each field that has no default and is not optional. Now `{ changes... }` alone is an error, and the `T` is made only by writing the Partial as text and reading it back, `decode_json<T>(encode_json(changes))`.
+  - To settle with it: its form, and whether a field left out makes it `nil` or throws, naming the field.
 
 ## Interfaces
 

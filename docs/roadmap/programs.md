@@ -67,11 +67,20 @@ Later:
 
 - Unions with an array, a map, a tuple or an anonymous struct as a member. An array and a tuple are written as JSON arrays, a map and an anonymous struct as objects, so deserializing tells apart one of each kind, as it does a class from the others.
 - Unions of objects told apart by a field, as `kind`, and a dynamic JSON value type, once a program needs them. Meanwhile, a message whose fields depend on another field is decoded twice: first as a type with only that field, then as the type it names.
+- **Keys that are no fields refused.** A way to have `decode_json` throw for a key that is no field of the object that it reads, which it skips now ([types](../reference/std-data.md#types)).
+  - Why: a [`Partial<T>`](../reference/types.md#partial) read from the body of an HTTP `PATCH` whose key is mistyped, `{"nam": "x"}`, is one of no fields, and nothing reports it, where a `T` read at least misses a key that it needs.
+  - To settle with it: its form, as an argument beside `keys`.
 
 See [the reference](../reference/std-data.md#stdjson).
 
 ### std:serialize
 
+- **`defaults` of a struct that is not Serializable.** `defaults<T>()` asks of `T` only that it is a struct. Now it asks that it is Serializable too ([fields and defaults](../reference/std-data.md#fields-and-defaults)), as `field_shapes<T>()` does, which gives the fields as they are written and read: `Options does not satisfy Serializable: $.on_fail is of type () -> void, which is not data`.
+  - Why: a default is no matter of how the type is written, and a struct of options that holds a function, as a callback, has defaults to show as any has.
+  - To settle with it: what bounds a type parameter given to it, as `Serializable` does now; and whether it stays in std:serialize.
+- **The fields of a `RECORD` Shape.** The [`Shape`](../reference/std-data.md#fields-and-defaults) of a class, a struct or an anonymous struct gives the shapes of its fields too. Now it gives the type's name alone, so that code that holds the FieldShapes of a `Member`, of a `user: User` and a `team: Team`, reaches the fields of neither, unless it writes `field_shapes<User>()` itself, which no anonymous struct has.
+  - Why: generic code works on the fields of the fields too, as to list the columns of a join of two tables, or the options of a struct that another holds.
+  - To settle with it: where a type that holds itself ends, as at a function that gives them when it is called.
 - **Dates and times.** A `LocalDateTime` and a `UTCDateTime` are written by a `Serializer`'s `write_datetime(seconds: Float, offset: Int)`, the time as `time` gives it and the seconds that its calendar is ahead of UTC, 0 for a `UTCDateTime`, and read by a `Deserializer`'s `read_datetime()`, which gives both, as a `Binary` is by methods of its own. Now each converts itself to its text ([a type's own conversion](../reference/std-data.md#a-types-own-conversion)), which a format cannot tell from a `String`.
   - One method serves both, as both are a time that passes, in the calendars of two offsets. A format without calendars leaves the offset out, and gives 0 for it.
   - std:json and std:args write and read the ISO 8601 text, as now. For a union, each is of `Kind.TEXT` still.
