@@ -689,6 +689,20 @@ completion_coverage_check := ->
     ]
   )
 
+completion_partial_check := ->
+  Check(name: 'lerta lsp completes no field of a Partial', run: ->
+    dir := new_cli_dir('lsp-completion-partial')
+    path := "#{dir}/a.lerta"
+    text := "struct P\n  x: Int\n\nf := (changes: Partial<P>) ->\n  print changes.\n"
+    await write_file(path, text)
+    uri := uri_of(path)
+    messages := [did_open(uri, text), did_change(uri, text), completion_request(uri, 4, 16)].join()
+    ran := await session(dir, messages)
+    texts := [completion_item_text(item) for item in completion_items(ran.stdout_text(), 1)]
+    fields := texts.filter((text) -> text.starts_with('x ') or text.starts_with('#given'))
+    [expect_status(0, ran.status)..., compare_text('completion items', '', fields.join("\n"))...]
+  )
+
 export checks :=
   completion_check()
   completion_names_check()
@@ -697,6 +711,7 @@ export checks :=
   completion_static_check()
   completion_top_level_check()
   completion_bounds_check()
+  completion_partial_check()
   completion_contexts_check()
   completion_imports_check()
   completion_reexports_check()

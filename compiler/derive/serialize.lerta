@@ -4,12 +4,14 @@
 # recursive call. What the function holds, and what a method's exception releases, are Core's.
 import BuiltinMethod, builtin_method from '../checker/builtins'
 import OwnMethod from '../checker/methods'
+import GIVEN, partial_of from '../checker/partials'
 import field_names, part_types from '../checker/object_types'
 import ProgramWide from '../checker/shared'
 import is_value_type from '../checker/value_layout'
 import
   Block, BuiltinCallee, Call, SerializationCallee, Constant, Discard, Expr, Field, For, Function,
-  Holds, If, IterSource, Let, MethodCallee, Present, Read, SequenceSource, Statement, Text, Var
+  Holds, If, IterSource, Let, MethodCallee, Operate, Present, Read, SequenceSource, Statement, Text,
+  Var
 from '../core/core'
 import is_inline, map_shape, MAP, own_serialization, SCALARS, SET from './serialization'
 import info_of, OwnSerialization from '../checker/object_types'
@@ -160,12 +162,19 @@ class Serializing
     @enter out, held if may_cycle
     out.push @method('begin_record', [], [])
     names := field_names(@program, type)
+    partial := partial_of(@program, type) != nil
     for part at i in part_types(@program, type, nil)
+      continue if names[i] == GIVEN
+      written: Statement[]
       name := Text(bytes: names[i].binary, type: string_type)
-      out.push @method('write_field', [name], [string_type])
+      written.push @method('write_field', [name], [string_type])
       object := Read(type, variable: held)
       field := Field(object, name: names[i], declared: part, type: part)
-      @write out, field, part
+      @write written, field, part
+      if partial
+        out.push @branch(@is_given(held, type, i), written, [])
+      else
+        out.append written
     out.push @method('end_record', [], [])
     out.push @method('leave', [], []) if may_cycle
 
@@ -206,6 +215,15 @@ class Serializing
     source := OwnMethod(receiver: @coder, generic: nil)
     callee := MethodCallee(source, name, type, instance: nil)
     Discard(Call(callee, arguments: [@serializer(), args...], type: void_type))
+
+  # Whether the field at the index of the Partial held is given, by its bit in GIVEN.
+  is_given := (held: Var, type: Type, index: Int): Expr ->
+    object := Read(type, variable: held)
+    given := Field(object, name: GIVEN, declared: int_type, type: int_type)
+    bit := Constant(text: "#{1 << index}", type: int_type, position: nil)
+    masked := Operate(operator: '&', left: given, right: bit, type: int_type, position: nil)
+    zero := Constant(text: '0', type: int_type, position: nil)
+    Operate(operator: '!=', left: masked, right: zero, type: bool_type, position: nil)
 
   branch := (condition: Expr, chosen: Statement[], otherwise: Statement[]): Statement ->
     then_block := Block(statements: chosen, value: nil)

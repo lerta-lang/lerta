@@ -4,7 +4,7 @@
 |---|---|
 | Numbers | `Int`, `Byte`, the [sized integers](#sized-integers) such as `Int32`, `Float`, `Float32` |
 | Text and bytes | `Char`, `String`, `Binary`, `Regex` |
-| Other builtin types | `Bool`; the [collections](collections.md) `T[]`, `Map<K, V>`, `Set<T>`, `Iter<T>`, `Promise<T>` and `Promise` |
+| Other builtin types | `Bool`; [`Partial<T>`](#partial); the [collections](collections.md) `T[]`, `Map<K, V>`, `Set<T>`, `Iter<T>`, `Promise<T>` and `Promise` |
 | Composed | `T?`, unions `A \| B`, function types, anonymous structs such as `{ x: Int }`, tuples such as `(Int, String)` |
 | Named | classes, structs, enums, interfaces and `type` aliases |
 | In generic code | `Self` in an [interface](objects.md#interfaces) or an extend of one; the type parameters of a generic function, class, struct or extend, inside it |
@@ -698,3 +698,21 @@ swap := (t: (String, Int)) ->
 ### Why
 
 - Tuples beside [anonymous structs](#anonymous-structs): a tuple's items are named by the code that uses it, as fits what `zip` gives; an anonymous struct's fields by the code that makes it, as for the several results of a function.
+
+## Partial
+
+```lerta
+struct Person
+  name: String
+  team: String?
+
+rename := (changes: Partial<Person>) -> encode_json(changes)
+rename({ name: 'ann' })  # '{"name":"ann"}'
+```
+
+- `Partial<T>` holds some of the fields of the struct `T`, each with a value of the field's type. `T` is a struct of 63 fields at most, and no Partial. In a generic function, a type parameter stands for one: a `Partial<T>` of it is taken and passed on, but not made.
+- Where one is expected, `{ name: 'ann', team: nil }` makes one: each name must be a field of `T`, each value fit the field's type, and a field left out is not one given `nil`. `{}` holds none. It takes no spread, and nothing else makes one: `Partial<Person>(name: 'ann')` is an error.
+- Its fields cannot be read, nor destructured: only the code that takes it apart, such as a serializer's, reads them.
+- It is [Serializable](std-data.md#serializable) if `T` is: written as a record of the fields it holds, in the order of `T`'s, and read from a record of any of them.
+- Its text is that of the fields it holds, `Partial<Person>(name: 'ann')`. Two are equal if they hold the same fields of equal values.
+- Why: the values to change in an object, as the body of an HTTP `PATCH`, the columns of an `UPDATE` or the options that override a default, are otherwise a struct of optional fields written beside `T`, which cannot tell a field left out from one set to `nil`, or a map, whose names and values nothing checks.

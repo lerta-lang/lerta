@@ -6,6 +6,7 @@
 import BuiltinMethod, builtin_method from '../checker/builtins'
 import serialized_kind from '../checker/serializable'
 import OwnMethod from '../checker/methods'
+import GIVEN, partial_of from '../checker/partials'
 import method_key from '../checker/functions'
 import info_of, is_argument, OwnSerialization from '../checker/object_types'
 import ProgramWide from '../checker/shared'
@@ -184,21 +185,29 @@ class Deserializing
   # An anonymous struct, or a class or struct, which is constructed as a call of its constructor
   # does it, of the fields that are its arguments, each with a default given or not.
   read_fields := (out: Statement[], type: Type): Expr ->
-    fields := @fields_to_read(out, type)
+    partial := partial_of(@program, type)
+
+    # A Partial's fields are read as its struct's, each of the type that its value has.
+    var read_type: Type = type
+    read_type = struct_type if struct_type := partial
+    fields := @fields_to_read(out, read_type)
     out.push @discard(@call('begin_record', [], [], void_type))
     @for_each_key out, 'read_field', (key, body) -> body.push @read_field_of_key(fields, key)
     for field in fields
-      continue if field.has_default or field.type is OptionalType
+      continue if partial or field.has_default or field.type is OptionalType
       fail := @call('fail_missing_field', [@text(field.name)], [string_type], never_type)
       out.push @only_if(@negated(@read_var(field.given)), [@discard(fail)])
     arguments := [
       for field in fields
-        # A field with a default is passed as it is held, nil where its key is not given.
-        value :=
-          Read(variable: field.value, type: field.has_default then field.value.type else field.type)
+        # A field with a default, or one of a Partial, is passed as it is held, nil where its key
+        # is not given.
+        is_held := partial or field.has_default
+        value := Read(variable: field.value, type: is_held then field.value.type else field.type)
         given := field.has_default then @read_var(field.given)
         Argument(value, given, name: field.name)
     ]
+    if partial
+      arguments.push { value: @given_bits(fields), given: nil, name: GIVEN }
     return Construct(type, arguments) if type is ObjectType
     MakeValues(type, values: arguments)
 
@@ -224,6 +233,16 @@ class Deserializing
         out.push Let(variable: given, value: @bool(false))
         FieldToRead(name, has_default, value, given, type: field_type)
     ]
+
+  # The bits of GIVEN of a Partial, of the fields read.
+  given_bits := (fields: FieldToRead[]): Expr ->
+    var bits: Expr = @int(0)
+    for field at i in fields
+      block := (value: Int) -> Block(statements: [], value: @int(value))
+      given := @read_var(field.given)
+      bit := If(condition: given, then_block: block(1 << i), else_block: block(0), type: int_type)
+      bits = Operate(operator: '|', left: bits, right: bit, type: int_type, position: nil)
+    bits
 
   # Reads the value of the key into the field whose key it is, as the deserializer tells, or skips
   # it if no field has it as its key.

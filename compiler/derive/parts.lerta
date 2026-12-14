@@ -6,14 +6,16 @@
 import BuiltinMethod, ordering_type from '../checker/builtins'
 import Method, Property from '../checker/member_targets'
 import field_names, part_types from '../checker/object_types'
+import GIVEN, partial_of from '../checker/partials'
 import PartCall, PartsPlan from '../checker/parts'
 import ProgramWide from '../checker/shared'
 import
-  Block, BuiltinCallee, Call, Callee, Concat, Constant, Expr, Field, Function, If, Let,
-  MethodCallee, Operate, Present, Read, Statement, Text, Unwrap, ValueCallee, Var
+  Assign, Block, BuiltinCallee, Call, Callee, Concat, Constant, Discard, Do, Expr, Field, Function,
+  If, Let, MethodCallee, Operate, Present, Read, Statement, Text, Unwrap, ValueCallee, Var
 from '../core/core'
 import
-  bool_type, FunctionType, ObjectType, OptionalType, RecordType, string_type, TupleType, Type
+  bool_type, format_type, FunctionType, int_type, ObjectType, OptionalType, RecordType, string_type,
+  TupleType, Type, void_type
 from '../types'
 
 # The function of the plan: `(value) -> String` for a to_literal, `(value, other) -> Ordering` for a
@@ -49,6 +51,8 @@ literal_of := (program: ProgramWide, plan: PartsPlan, value: Var): Expr ->
     chosen := Block(statements: [], value: part_literal(plan.calls[0], inner))
     absent := Block(statements: [], value: text('nil'))
     return If(condition: present, then_block: chosen, else_block: absent, type: string_type)
+  if partial_of(program, type)
+    return partial_literal(program, plan, value)
   names := part_names(program, type)
   texts := texts_around(program, type)
   parts: Expr[] = [text(texts[0])]
@@ -57,6 +61,36 @@ literal_of := (program: ProgramWide, plan: PartsPlan, value: Var): Expr ->
     parts.push part_literal(plan.calls[i], field)
     parts.push text(texts[i + 1])
   Concat(parts, type: string_type)
+
+# The literal of a Partial, of the fields given alone: `Partial<Point>(y: 2)`.
+partial_literal := (program: ProgramWide, plan: PartsPlan, value: Var): Expr ->
+  type := plan.type
+  literal := Var(name: 'literal', type: string_type, mutable: true)
+  separator := Var(name: 'separator', type: string_type, mutable: true)
+  read := (variable: Var) -> Read(variable, type: variable.type)
+  statements: Statement[] =
+    Let(variable: literal, value: text("#{format_type(type)}("))
+    Let(variable: separator, value: text(''))
+  names := field_names(program, type)
+  given := Field(object: read(value), name: GIVEN, declared: int_type, type: int_type)
+  for part at i in part_types(program, type, nil)
+    continue if names[i] == GIVEN
+    field := Field(object: read(value), name: names[i], declared: part, type: part)
+    name := text("#{names[i]}: ")
+    parts: Expr[] = [read(literal), read(separator), name, part_literal(plan.calls[i], field)]
+    appended: Statement[] =
+      Assign(target: read(literal), operator: '=', value: Concat(parts, type: string_type))
+      Assign(target: read(separator), operator: '=', value: text(', '))
+    bit := Operate(operator: '&', left: given, right: int(1 << i), type: int_type)
+    is_given := Operate(operator: '!=', left: bit, right: int(0), type: bool_type)
+    chosen := Block(statements: appended, value: nil)
+    otherwise := Block(statements: [], value: nil)
+    appending := If(condition: is_given, then_block: chosen, else_block: otherwise, type: void_type)
+    statements.push Discard(appending)
+  closed := Concat(parts: [read(literal), text(')')], type: string_type)
+  Do(block: Block(statements, value: closed), type: string_type)
+
+int := (value: Int) -> Constant(text: "#{value}", type: int_type)
 
 # The names that read the parts: a tuple's items by their places.
 export part_names := (program: ProgramWide, type: Type) ->

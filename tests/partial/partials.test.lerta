@@ -1,0 +1,202 @@
+# Partial<T>: some of the fields of a struct, made from a record where one is expected, printed and
+# serialized with the fields given alone.
+import decode_json, encode_json, JSONError from 'std:json'
+import assert_throws, describe, test from 'std:test'
+
+struct Person
+  name: String
+  age: Int
+  team: String?
+
+struct Box<T>
+  value: T
+
+struct Change
+  of: Partial<Person>
+  note: String
+
+struct Wide
+  f0: Int
+  f1: Int
+  f2: Int
+  f3: Int
+  f4: Int
+  f5: Int
+  f6: Int
+  f7: Int
+  f8: Int
+  f9: Int
+  f10: Int
+  f11: Int
+  f12: Int
+  f13: Int
+  f14: Int
+  f15: Int
+  f16: Int
+  f17: Int
+  f18: Int
+  f19: Int
+  f20: Int
+  f21: Int
+  f22: Int
+  f23: Int
+  f24: Int
+  f25: Int
+  f26: Int
+  f27: Int
+  f28: Int
+  f29: Int
+  f30: Int
+  f31: Int
+  f32: Int
+  f33: Int
+  f34: Int
+  f35: Int
+  f36: Int
+  f37: Int
+  f38: Int
+  f39: Int
+  f40: Int
+  f41: Int
+  f42: Int
+  f43: Int
+  f44: Int
+  f45: Int
+  f46: Int
+  f47: Int
+  f48: Int
+  f49: Int
+  f50: Int
+  f51: Int
+  f52: Int
+  f53: Int
+  f54: Int
+  f55: Int
+  f56: Int
+  f57: Int
+  f58: Int
+  f59: Int
+  f60: Int
+  f61: Int
+  f62: Int
+
+struct Chain
+  next: Partial<Chain>?
+  n: Int
+
+struct Shape
+  width: Float
+  height := 1
+
+struct Form
+  changes: Partial<Shape> = { height: 2 }
+
+boxed := <T>(changes: Partial<Box<T>>) -> "#{changes}"
+
+# A Partial as a default and as a result, made from records.
+with_default := (changes: Partial<Person> = { age: 0 }) -> "#{changes}"
+made := (): Partial<Person> -> { name: 'made' }
+
+# A Partial passed to a function, as an ORM's update would take it.
+encoded := (changes: Partial<Person>) -> encode_json(changes)
+
+# A Partial of the type parameter, which stands for a struct.
+written := <T>(changes: Partial<T>) -> "#{changes}"
+
+describe 'Partial', ->
+  test 'is made of the fields written, in any order, nil for an optional one', ->
+    changes: Partial<Person> = { team: nil, age: 3 }
+    assert "#{changes}" == 'Partial<Person>(age: 3, team: nil)'
+
+  test 'is made of no field', ->
+    none: Partial<Person> = {}
+    assert "#{none}" == 'Partial<Person>()'
+    assert encode_json(none) == '{}'
+
+  test 'is made where an argument is expected', ->
+    assert encoded({ name: 'ann' }) == '{"name":"ann"}'
+
+  test 'passes through a generic function', ->
+    assert written<Person>({ age: 1 }) == 'Partial<Person>(age: 1)'
+
+  test 'is written with the fields given alone, in the order of the struct', ->
+    changes: Partial<Person> = { team: 'a', name: 'ann' }
+    assert encode_json(changes) == '{"name":"ann","team":"a"}'
+
+  test 'writes nil for an optional field given nil', ->
+    changes: Partial<Person> = { team: nil }
+    assert encode_json(changes) == '{"team":null}'
+
+  test 'is read with the fields given alone', ->
+    changes := decode_json<Partial<Person>>('{"team":null,"age":4}')
+    assert "#{changes}" == 'Partial<Person>(age: 4, team: nil)'
+    assert encode_json(changes) == '{"age":4,"team":null}'
+
+  test 'is made where an optional one is expected', ->
+    changes: Partial<Person>? = { age: 1 }
+    assert "#{changes!}" == 'Partial<Person>(age: 1)'
+
+  test 'is one of a generic struct', ->
+    changes: Partial<Box<Int>> = { value: 2 }
+    assert "#{changes}" == 'Partial<Box<Int>>(value: 2)'
+
+  test 'is one of a struct of 63 fields', ->
+    changes: Partial<Wide> = { f62: 1 }
+    assert encode_json(changes) == '{"f62":1}'
+
+  test 'is written and read inside another struct', ->
+    change: Change = { of: { age: 5 }, note: 'n' }
+    assert "#{change}" == "Change(of: Partial<Person>(age: 5), note: 'n')"
+    text := encode_json(change)
+    assert text == '{"of":{"age":5},"note":"n"}'
+    assert "#{decode_json<Change>(text)}" == "#{change}"
+
+  test 'skips a key that no field has', ->
+    changes := decode_json<Partial<Person>>('{"x":1,"age":2}')
+    assert "#{changes}" == 'Partial<Person>(age: 2)'
+
+  test 'fails to read a key given twice', ->
+    assert_throws JSONError('$.age: the key "age" twice'), ->
+      decode_json<Partial<Person>>('{"age":1,"age":2}')
+
+  test 'fails to read nil for a field that is not optional', ->
+    assert_throws JSONError('$.name: expected a String, found null'), ->
+      decode_json<Partial<Person>>('{"name":null}')
+
+  test 'is made from a record as a default and as a result', ->
+    assert with_default() == 'Partial<Person>(age: 0)'
+    assert "#{made()}" == "Partial<Person>(name: 'made')"
+
+  test 'is one of a struct that holds a Partial of itself', ->
+    chain: Chain = { next: { n: 2 }, n: 1 }
+    assert "#{chain}" == 'Chain(next: Partial<Chain>(n: 2), n: 1)'
+
+  test 'read equals and hashes as one made of the same fields', ->
+    read := decode_json<Partial<Person>>('{"age":3}')
+    made: Partial<Person> = { age: 3 }
+    assert read == made
+    assert read.hash() == made.hash()
+    all := Set<Partial<Person>>([made])
+    assert read in all
+
+  test 'converts a value to the type of its field, and leaves out a field with a default', ->
+    changes: Partial<Shape> = { width: 1 }
+    assert "#{changes}" == 'Partial<Shape>(width: 1.0)'
+    assert encode_json(decode_json<Partial<Shape>>('{}')) == '{}'
+
+  test 'is the default of a field, and an item of an array', ->
+    assert "#{Form()}" == 'Form(changes: Partial<Shape>(height: 2))'
+    all: Partial<Shape>[] = [{ height: 3 }, {}]
+    assert "#{all}" == '[Partial<Shape>(height: 3), Partial<Shape>()]'
+
+  test 'is one of a generic struct of a type parameter', ->
+    assert boxed<Int>({ value: 2 }) == 'Partial<Box<Int>>(value: 2)'
+
+  test 'equals another of the same fields given', ->
+    a: Partial<Person> = { age: 3 }
+    b: Partial<Person> = { age: 3 }
+    c: Partial<Person> = { age: 3, team: nil }
+    assert a == b
+    assert a != c
+    d: Partial<Person> = { age: 4 }
+    assert a != d

@@ -1,8 +1,8 @@
 # Types classes and structs: construction, `@` and methods; and anonymous struct literals. Their
 # fields are in fields.
 import
-  Call, Comprehension, construction_arguments, Expression, Identifier, is_spread, Member, NamedType,
-  MapLiteral, NamedValue, Position, RecordLiteral, This
+  Call, Comprehension, construction_arguments, Expression, Identifier, IntegerLiteral, is_spread,
+  Member, NamedType, MapLiteral, NamedValue, Position, RecordLiteral, This
 from '../ast'
 import fail, fail_cannot_infer from './diagnostics'
 import expect_type, reject_type_arguments, require_type, set_type, type_of from './expression'
@@ -11,6 +11,7 @@ import float_first from './literals'
 import lookup, record_reference from './name'
 import Constructor from './references'
 import field_type, FieldInfo, info_of, is_argument, object_type, ObjectInfo from './object_types'
+import GIVEN, is_partial, partial_of from './partials'
 import Body from './shared'
 import instantiate_object from './type_names'
 import reject_invalid_instance from './type_validity'
@@ -78,17 +79,23 @@ export type_of_construction := (
   record_reference body, call.callee as Identifier!, Constructor(type)
 
   info := info_of(program, type)
+  of := partial_of(program, type)
   given: Set<String>
   for arg in named_args
     { name, position } := arg.name
     unless given.add(name)
       fail program, position, "the argument '#{name}' is given twice"
     field_type := argument_type(body, info, arg)
+    expected_value := partial_value_type(body, of, arg) else field_type
     value := arg.value
     if value_type := typed[value]
-      require_type body, value, value_type, field_type
+      require_type body, value, value_type, expected_value
     else
-      expect_type body, value, field_type
+      expect_type body, value, expected_value
+
+    # Checked against the struct's field for its message, the value converts to the Partial's.
+    if expected_value != field_type
+      require_type body, value, body.facts.types[value]!, field_type
   required := required_fields(info)
   for field in required
     name := field.name.name
@@ -98,6 +105,14 @@ export type_of_construction := (
   body.facts.full_constructions.add call if info.fields.all(is_given)
   body.facts.alone_constructions.add call if may_give_alone(call, info, required)
   type
+
+# The type of the value of a Partial's field, that of the field of its struct, which the Partial
+# holds optional.
+partial_value_type := (body: Body, of: ObjectType?, arg: NamedValue) ->
+  struct_type := of else return nil
+  info := info_of(body.program, struct_type)
+  field := info.field_named(arg.name.name) else return nil
+  field_type(body.program, info, field, arg.name.position)
 
 # The construction that the call stands for, if it is written with a spread or a value alone.
 expanded_construction := (body: Body, call: Call, declared: ObjectType): Call? ->
@@ -176,6 +191,12 @@ constructed_instance := (
     reject_type_arguments body, call
     return declared
   info := info_of(program, declared)
+
+  # A Partial is made only from a record where one is expected (see partial_construction).
+  if is_partial(program, info)
+    unless named_args.any((arg) -> arg.name.name == GIVEN)
+      fail program, call.position, 'a Partial is made by `{ name: value }` where one is expected'
+    return inner_of(expected!) as ObjectType!
   unless call.type_args.is_empty()
     type_name := NamedType(name: declared.name, args: call.type_args, position: call.position)
     return instantiate_object(program, body.resolver, declared, type_name)
@@ -316,7 +337,13 @@ export type_of_record := (body: Body, record: RecordLiteral, expected: Type?): T
     body.facts.replacements[record] = empty_map
     return set_type(body, empty_map, map_type)
   if struct_type := expected_struct(expected)
-    construction := struct_construction(struct_type, record.fields, record.spread, record.position)
+    construction :=
+      if of := partial_of(program, struct_type)
+        partial_construction(body, record, struct_type, info_of(program, of))
+      else if is_partial(program, info_of(program, struct_type))
+        fail(program, record.position, 'a Partial of a type parameter cannot be made')
+      else
+        struct_construction(struct_type, record.fields, record.spread, record.position)
     body.facts.replacements[record] = construction
     return type_of_expected_construction(body, construction, expected!)
   if spread := record.spread
@@ -344,6 +371,20 @@ export type_of_record := (body: Body, record: RecordLiteral, expected: Type?): T
       fail program, value.position, "a field cannot hold a value of type #{format_type(type)}"
     { name, type }
   record_type([type_of_field(field) for field in record.fields])
+
+# A Partial of the struct from the record, with GIVEN of the bits of the fields that it names in the
+# struct's order; a name that is no field is the construction's error.
+partial_construction := (body: Body, record: RecordLiteral, type: ObjectType, of: ObjectInfo) ->
+  if spread := record.spread
+    fail body.program, spread.position, 'a Partial is made of the fields written, without a spread'
+  names := [field.name.name for field in record.fields]
+  var bits = 0
+  for field at i in of.fields
+    bits |= 1 << i if field.name.name in names
+  { position } := record
+  bits_literal := IntegerLiteral(position, text: "#{bits}", value: bits)
+  given := NamedValue(name: Identifier(position, name: GIVEN), value: bits_literal)
+  struct_construction(type, [record.fields..., given], nil, position)
 
 # Whether `{ m... }` copies a map: as one is expected, or as `m` is no struct, anonymous or not,
 # which the parser cannot tell.

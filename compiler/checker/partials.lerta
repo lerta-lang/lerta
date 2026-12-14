@@ -1,0 +1,53 @@
+# Partial<T> of std:builtins, of some of the fields of a struct T: an instance of it is a struct
+# with T's fields, each optional, and GIVEN, the bits of those given, in their order (see
+# docs/reference/types.md#partial). It is made only from a record where one is expected.
+import Identifier, Position from '../ast'
+import fail from './diagnostics'
+import field_type, FieldInfo, info_of, ObjectInfo from './object_types'
+import ProgramWide from './shared'
+import format_type, int_type, ObjectType, optional_type, Type, TypeParameterType from '../types'
+
+PARTIAL_MODULE := 'std:builtins/partial'
+
+# The field of the bits of the fields given, by a name that no source can write.
+export GIVEN := '#given'
+
+# The bits of an Int hold the fields given.
+MAX_FIELDS := 63
+
+# Whether the class or struct is Partial itself, of std:builtins.
+export is_partial := (program: ProgramWide, info: ObjectInfo) ->
+  generic := info.generic else info
+  generic.declaration.name.name == 'Partial' and
+    program.shared[generic.module_index].name == PARTIAL_MODULE
+
+# The struct of which the type is a Partial, if it is one of a struct.
+export partial_of := (program: ProgramWide, type: Type): ObjectType? ->
+  return nil if type is not ObjectType or type.args.length != 1
+  of := type.args[0]
+  return nil if of is not ObjectType or not of.is_struct
+  is_partial(program, program.infos[type.symbol]!) then of
+
+# The fields of an instance of Partial, of its type argument's fields, made optional, and GIVEN.
+export partial_fields := (program: ProgramWide, of: Type, at: Position): FieldInfo[] ->
+  return [] if of is not ObjectType or not of.is_struct
+  info := info_of(program, of)
+  field_of := (name: Identifier, type: Type) ->
+    FieldInfo(name, type, mutable: false, value: nil, has_default: false, weak: false)
+  fields := [
+    for field in info.fields
+      field_of(field.name, optional_type(field_type(program, info, field, at)))
+  ]
+  fields.push field_of(Identifier(name: GIVEN, position: at), int_type)
+  fields
+
+# Rejects a Partial of a type that is no struct, or of a struct of more fields than GIVEN holds; a
+# type parameter standing for itself stands for a struct.
+export reject_partial_argument := (program: ProgramWide, info: ObjectInfo, at: Position) ->
+  return unless is_partial(program, info)
+  of := info.type.args[0]
+  return if of is TypeParameterType
+  if of is not ObjectType or not of.is_struct or is_partial(program, program.infos[of.symbol]!)
+    fail program, at, "Partial takes a struct, not #{format_type(of)}"
+  if info_of(program, of).fields.length > MAX_FIELDS
+    fail program, at, "Partial takes a struct of #{MAX_FIELDS} fields at most"
