@@ -15,7 +15,7 @@ from './generics'
 import reject_unsatisfied from './satisfaction'
 import Body, InstanceLink, ProgramWide from './shared'
 import infer_type_arguments, receiver_type_arguments, TypeBinding from './type_argument_inference'
-import infer, substitute, type_parameter_names from './type_patterns'
+import infer, is_pattern, substitute, type_parameter_names from './type_patterns'
 import reject_invalid_type from './type_validity'
 import inner_of, InterfaceType, RecordType, Type, type_key from '../types'
 
@@ -71,10 +71,16 @@ type_of_instance_call := (
     generic.literal
     given: passed.length
     params: generic.params.length
-  if gathered
-    expect_type body, gathered, generic.params.last()!
+
+  # A Partial of a type parameter gathered takes its type once the type arguments are known, as a
+  # record passed to it does.
+  checks_late := gathered != nil and is_pattern(generic.params.last()!)
+  if given := gathered
+    unless checks_late
+      expect_type body, given, generic.params.last()!
   body.facts.arguments[call] = passed if packed or gathered
-  inference := infer_type_arguments(body, call, args, generic, expected, receiver)
+  inferred := checks_late then passed else args
+  inference := infer_type_arguments(body, call, inferred, generic, expected, receiver)
   type_arguments := type_arguments_of(body, call, generic, inference.bindings)
   reject_invalid_signature body, generic, type_arguments, call.position
   instance := instantiate_here(body, ref, type_arguments, call.position)
