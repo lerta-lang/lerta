@@ -1,0 +1,214 @@
+# What the code that the compiler generates for each type writes and reads through (see
+# compiler/derive), between it and a format's Serializer or Deserializer: it calls a method for
+# each kind of type, which these give the format as the few kinds that it tells apart, and checks
+# what no format decides, failing through the format's `fail`.
+import
+  Cycle, Deserializer, Expected, Keys, Kind, Miscount, MissingKey, Refused, Repeated, SameKeys,
+  Serializer, ShapeKind
+from '../serialize'
+import INFINITY from '../math'
+import scan from '../scanner'
+
+export class Writing<S: Serializer>
+  args
+    to: S
+    keys: Keys
+  private
+    field_keys := FieldKeys(@keys)
+
+    # The lists and maps begun and not ended.
+    var depth = 0
+
+    # Each class or struct being written that may lead back to itself, by its address, the
+    # innermost last, and the depth where it was entered.
+    entered: Int[] = []
+    depths := Map<Int, Int>()
+
+    # The keys of each record being written in camel case, the innermost last.
+    record_keys: Set<String>[] = []
+
+  write_nil := (): void -> @to.write_nil()
+  write_bool := (value: Bool): void -> @to.write_bool(value)
+  write_int := (value: Int): void -> @to.write_int(value)
+  write_uint64 := (value: UInt64): void -> @to.write_uint64(value)
+  write_float := (value: Float): void -> @to.write_float(value)
+
+  # The Float of the decimal text of the Float32, which the format writes as it writes the
+  # Float32's: 0.1 rather than 0.10000000149011612.
+  write_float32 := (value: Float32): void -> @to.write_float(float_of(value))
+
+  write_string := (value: String): void -> @to.write_string(value, STRING)
+  write_binary := (value: Binary): void -> @to.write_binary(value)
+  write_char := (value: Char): void -> @to.write_string(value.to_string(), CHAR)
+  write_member := (enum_name: String, member: String): void -> @to.write_string(member, MEMBER)
+
+  begin_array := (): void -> @begin_list(ARRAY)
+  next_item := (): void -> @to.next_item()
+  end_array := (): void -> @end_list()
+  begin_tuple := (count: Int): void -> @begin_list(TUPLE)
+  end_tuple := (): void -> @end_list()
+  begin_set := (): void -> @begin_list(SET)
+  end_set := (): void -> @end_list()
+
+  begin_map := (): void -> @begin_map_of(MAP)
+  write_key := (key: String): void -> @to.write_key(key)
+  end_map := (): void -> @end_map_of()
+
+  # A map of other keys than Strings is a list of its entries, each a tuple of its key and value.
+  begin_entries := (): void -> @begin_list(ENTRIES)
+  next_entry := (): void ->
+    @to.next_item()
+    @begin_list TUPLE
+    @to.next_item()
+  entry_value := (): void -> @to.next_item()
+  end_entry := (): void -> @end_list()
+  end_entries := (): void -> @end_list()
+
+  begin_record := (): void ->
+    @record_keys.push Set<String>() if @keys == CAMEL_CASE
+    @begin_map_of RECORD
+  write_field := (name: String): void ->
+    key := @field_keys.key(name)
+    if keys := @record_keys.last()
+      @to.fail SameKeys(key) unless keys.add(key)
+    @to.write_key key
+  end_record := (): void ->
+    @record_keys.pop() if @keys == CAMEL_CASE
+    @end_map_of()
+
+  # A class or struct that may hold itself, by its address, which must not be written already.
+  enter := (address: Int): void ->
+    @to.fail Cycle(depth) if depth := @depths[address]
+    @depths[address] = @depth
+    @entered.push address
+  leave := (): void -> @depths.remove @entered.pop()
+
+  private
+    begin_list := (kind: ShapeKind) ->
+      @depth += 1
+      @to.begin_list kind
+
+    end_list := ->
+      @depth -= 1
+      @to.end_list()
+
+    begin_map_of := (kind: ShapeKind) ->
+      @depth += 1
+      @to.begin_map kind
+
+    end_map_of := ->
+      @depth -= 1
+      @to.end_map()
+
+export class Reading<D: Deserializer>
+  args
+    from: D
+    keys: Keys
+  private field_keys := FieldKeys(@keys)
+
+  read_nil := (): Bool -> @from.read_nil()
+  read_bool := (): Bool -> @from.read_bool() else @fail_expected('a Bool')
+
+  # An integer of the type that `expected` names, as `an Int8`, from `least` to `most`.
+  read_integer := (expected: String, least: Int, most: Int): Int ->
+    value := @from.read_int() else @fail_expected(expected)
+    unless value in least..=most
+      @from.fail Expected(what: expected, found: "#{value}")
+    value
+
+  read_uint64 := (): UInt64 -> @from.read_uint64() else @fail_expected('a UInt64')
+  read_float := (): Float -> @from.read_float() else @fail_expected('a Float')
+
+  # A finite Float beyond the finite Float32s is no Float32.
+  read_float32 := (): Float32 ->
+    value := @from.read_float() else @fail_expected('a Float32')
+    narrowed := value.to_float32()
+    is_infinite :=
+      narrowed.to_float() in [INFINITY, -INFINITY] and value not in [INFINITY, -INFINITY]
+    if is_infinite
+      @from.fail Expected(what: 'a Float32', found: "#{value}")
+    narrowed
+
+  read_string := (): String -> @from.read_string(STRING) else @fail_expected('a String')
+  read_binary := (): Binary -> @from.read_binary() else @fail_expected('a Binary')
+
+  # A Char is a String of it alone.
+  read_char := (): Char ->
+    text := @from.read_string(CHAR) else @fail_expected('a Char')
+    chars := [c for c in text]
+    if chars.length != 1
+      @from.fail Expected(what: 'a Char', text: text)
+    chars[0]
+
+  read_member := (enum_name: String): String ->
+    @from.read_string(MEMBER) else @fail_expected("a member of #{enum_name}")
+  fail_member := (enum_name: String, name: String): never ->
+    @from.fail Expected(what: "a member of #{enum_name}", text: name)
+
+  begin_array := (): void -> @from.begin_list(ARRAY)
+  begin_set := (): void -> @from.begin_list(SET)
+  next_item := (): Bool -> @from.next_item()
+
+  # A tuple is a list of its count of items.
+  begin_tuple := (count: Int): void -> @from.begin_list(TUPLE)
+  next_tuple_item := (count: Int): void ->
+    unless @from.next_item()
+      @from.fail Miscount(count, more: false)
+  end_tuple := (count: Int): void ->
+    if @from.next_item()
+      @from.fail(Miscount(count, more: true))
+
+  begin_map := (): void -> @from.begin_map(MAP)
+  read_key := (): String? -> @from.read_key()
+
+  # A map of other keys than Strings is a list of its entries, each a tuple of its key and value.
+  begin_entries := (): void -> @from.begin_list(ENTRIES)
+  next_entry := (): Bool ->
+    return false unless @from.next_item()
+    @from.begin_list TUPLE
+    @next_tuple_item 2
+    true
+  entry_value := (): void -> @next_tuple_item(2)
+  end_entry := (): void -> @end_tuple(2)
+  fail_duplicate := (): never -> @from.fail(Repeated(what: 'the same as one before'))
+
+  begin_record := (): void -> @from.begin_map(RECORD)
+  read_field := (): String? -> @from.read_key()
+  is_field := (key: String, name: String): Bool -> key == @field_keys.key(name)
+  fail_missing_field := (name: String): never -> @from.fail(MissingKey(@field_keys.key(name)))
+  skip_value := (): void -> @from.skip_value()
+  peek_kind := (): Kind -> @from.peek_kind()
+  fail_expected := (expected: String): never -> @from.fail(Expected(what: expected))
+  fail_value := (error: Error): never -> @from.fail(Refused(error))
+
+# The Float of the Float32's decimal text, which is the Float32's own where that text is a number.
+float_of := (value: Float32) -> value.to_string().parse_float() else value.to_float()
+
+# The keys of fields by their names, as Keys writes them: in camel case, each made once.
+class FieldKeys
+  args
+    keys: Keys
+  private made := Map<String, String>()
+
+  key := (name: String) ->
+    return name if @keys == AS_WRITTEN
+    return made if made := @made[name]
+    key := camel_case(name)
+    @made[name] = key
+    key
+
+# The name in camel case: each `_` between another character and a lowercase ASCII letter is left
+# out, and the letter written in uppercase; a leading `_`, and one after another, stay.
+camel_case := (name: String) ->
+  scanner := scan(name)
+  var written = ''
+  var follows_other = false
+  while c := scanner.next()
+    after := scanner.peek()
+    if c == '_' and follows_other and after and after.is_ascii() and after.is_lower()
+      written += after.to_upper()
+      scanner.next()
+    else
+      written += c
+      follows_other = c != '_'
+  written

@@ -1,39 +1,61 @@
-# An Serializer that writes each call it is given as a word, for the checks of what the generated
-# code calls. A struct, whose value the generated code is given, where std:json's serializer is a
-# class.
+# A Serializer that writes each call it is given as a word, for the checks of what a format is
+# given. A struct, whose value std:serialize holds, where std:json's serializer is a class.
+import Cycle, SameKeys, ShapeKind, WriteFailure from 'std:serialize'
+
 export struct Trace
   calls: String[] = []
+
+  # The word that closes each list and map begun, the innermost last, and whether each is a
+  # record, whose keys are its fields'.
+  closers: String[] = []
+  records: Bool[] = []
 
   write_nil := -> @calls.push 'nil'
   write_bool := (value: Bool) -> @calls.push "bool:#{value}"
   write_int := (value: Int) -> @calls.push "int:#{value}"
   write_uint64 := (value: UInt64) -> @calls.push "uint64:#{value}"
   write_float := (value: Float) -> @calls.push "float:#{value}"
-  write_float32 := (value: Float32) -> @calls.push "float32:#{value}"
-  write_string := (value: String) -> @calls.push "string:#{value}"
+  write_string := (value: String, kind: ShapeKind) -> @calls.push "#{prefix_of(kind)}#{value}"
   write_binary := (value: Binary) -> @calls.push "binary:#{value.length}"
-  write_char := (value: Char) -> @calls.push "char:#{value}"
-  write_member := (enum_name: String, member: String) ->
-    @calls.push "member:#{enum_name}.#{member}"
-  begin_array := -> @calls.push '['
+  begin_list := (kind: ShapeKind) ->
+    (open, close) := delimiters_of(kind)
+    @begin open, close, false
   next_item := -> @calls.push ','
-  end_array := -> @calls.push ']'
-  begin_tuple := (count: Int) -> @calls.push "(#{count}"
-  end_tuple := -> @calls.push ')'
-  begin_set := -> @calls.push 'set['
-  end_set := -> @calls.push ']'
-  begin_entries := -> @calls.push 'entries['
-  next_entry := -> @calls.push 'entry('
-  entry_value := -> @calls.push ':'
-  end_entry := -> @calls.push ')'
-  end_entries := -> @calls.push ']'
-  begin_map := -> @calls.push 'map{'
-  write_key := (key: String) -> @calls.push "key:#{key}"
-  end_map := -> @calls.push '}'
-  begin_record := -> @calls.push '{'
-  write_field := (name: String) -> @calls.push "field:#{name}"
-  end_record := -> @calls.push '}'
-  enter := (address: Int) -> @calls.push 'enter'
-  leave := -> @calls.push 'leave'
+  end_list := (): void -> @end()
+  begin_map := (kind: ShapeKind) ->
+    (open, close) := delimiters_of(kind)
+    @begin open, close, kind == RECORD
+  write_key := (key: String) -> @calls.push "#{@records.last()! then 'field' else 'key'}:#{key}"
+  end_map := (): void -> @end()
+  fail := (failure: WriteFailure) ->
+    case failure
+      when Cycle then throw ValueError("a cycle at depth #{failure.depth}")
+      when SameKeys then throw ValueError("two fields of the key #{failure.key}")
+
+  begin := (open: String, close: String, is_record: Bool) ->
+    @calls.push open
+    @closers.push close
+    @records.push is_record
+
+  end := ->
+    @calls.push @closers.pop()
+    @records.pop()
 
   text := -> @calls.join(' ')
+
+# The prefix of the word of a String, a Char or an enum's member.
+export prefix_of := (kind: ShapeKind) ->
+  case kind
+    when CHAR then 'char:'
+    when MEMBER then 'member:'
+    else 'string:'
+
+# The words that open and close a list or a map of the kind.
+export delimiters_of := (kind: ShapeKind) ->
+  case kind
+    when TUPLE then ('(', ')')
+    when SET then ('set[', ']')
+    when ENTRIES then ('entries[', ']')
+    when MAP then ('map{', '}')
+    when RECORD then ('{', '}')
+    else ('[', ']')

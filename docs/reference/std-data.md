@@ -8,14 +8,16 @@ JSON, the serialization that it is built on, and the members of enums. The other
 |---|---|
 | `Serializable` | The interface of the types that the compiler writes and reads by their parts (below). |
 | `Serializer`, `Deserializer` | The interfaces of what a format writes and reads a value through (below). |
-| `serialize<S: Serializer, T: Serializable>(serializer: S, value: T)` | Writes the value through the serializer. |
-| `deserialize<T: Serializable, D: Deserializer>(deserializer: D): T` | The value of type `T` that the deserializer reads, `T` written, as `deserialize<Config>(reader)`. |
+| `serialize<S: Serializer, T: Serializable>(serializer: S, value: T, keys: Keys = AS_WRITTEN)` | Writes the value through the serializer. |
+| `read_value<T: Serializable, D: Deserializer>(deserializer: D, keys: Keys = AS_WRITTEN): T` | The value of type `T` that the deserializer reads, `T` written, as `read_value<Config>(reader)`. |
+| `Keys` | How the keys of the fields of records are written and read: `AS_WRITTEN`, as the fields' names, or `CAMEL_CASE`, as std:json's [JSONKeys](#jsonkeys) says. |
 | `Kind` | The enum of the kinds of values that a `Deserializer`'s `peek_kind` gives: `BOOL`, `NUMBER`, `TEXT`, `RECORD` and `OTHER` (below). |
+| `WriteFailure`, `ReadFailure` | Why a value cannot be written or read, which a format's `fail` is given (below). |
 | `field_shapes<T>(): FieldShape[]` | The fields of the class or struct `T`, in their order, as they are written and read (below). |
 | `defaults<T>(): Partial<T>` | The fields of the struct `T` that have a default, each with its default's value (below). |
 | `FieldShape`, `Shape`, `ShapeKind` | What `field_shapes` gives (below). |
 
-- A format is a class or struct with the members of `Serializer` or `Deserializer`, as std:json's own `JSONWriter` and `JSONReader`; a union of such types is not one. The code that the compiler generates for each type calls its methods directly, with no interface value between.
+- A format is a class or struct with the members of `Serializer` or `Deserializer`, as std:json's own `JSONWriter` and `JSONReader`; a union of such types is not one. The code that the compiler generates for each type calls its methods through std:serialize, with no interface value between, which tells them few kinds of types apart and checks what no format decides (below).
 
 ### Serializable
 
@@ -46,35 +48,31 @@ class Celsius
   - `J` may not be the type itself, made optional or a member of a union, nor convert back to it so through other types' `serialize`, which would convert itself without end.
   - These are errors at the call that asks Serializable of the type, as the others are.
 - As a member of a union, it is of the kind of `J`.
-- An error that `deserialize` throws is the deserializer's `fail_value`: for std:json, a `JSONError` at the path of the value, `$.at: not Celsius: 3F`.
+- An error that `deserialize` throws is given to the deserializer's `fail` as a `Refused`: for std:json, a `JSONError` at the path of the value, `$.at: not Celsius: 3F`.
 - Every format converts it so, as std:args does: `LocalDateTime`, `UTCDateTime` and `URL` are written and read as their text.
 
 ### Serializer
 
-- A scalar is written by the method of its type: `write_nil`, `write_bool`, `write_int` (an integer of another type than `UInt64`, as an `Int`), `write_uint64`, `write_float`, `write_float32`, `write_string`, `write_binary` and `write_char`; an enum's member by `write_member(enum_name, member)`.
-- The others are written between a `begin_` and an `end_`:
-  - an array: `begin_array`, `next_item` before each item, the first too, `end_array`;
-  - a tuple: `begin_tuple(count)`, `next_item` before each item, the first too, `end_tuple`;
-  - a set: `begin_set`, `next_item` before each item, the first too, `end_set`;
-  - a map of `String` keys: `begin_map`, `write_key(key)` before each value, `end_map`;
-  - another map: `begin_entries`, then for each entry `next_entry`, its key, `entry_value`, its value and `end_entry`, then `end_entries`;
-  - a class, a struct or an anonymous struct: `begin_record`, `write_field(name)` before each field's value, `end_record`.
-- A class or struct whose type can hold itself is written between `enter(address)` and `leave`, around its record, so that a format that cannot hold a cycle can throw.
+- A scalar is written by the method of its type: `write_nil`, `write_bool`, `write_int` (an integer of another type than `UInt64`, as an `Int`), `write_uint64`, `write_float` (a `Float32` too, as the `Float` of its decimal text: `0.1` rather than `0.10000000149011612`), `write_string(text, kind)`, where `kind`, a [ShapeKind](#fields-and-defaults), is `STRING`, `CHAR` for a `Char` of it alone or `MEMBER` for an enum's member's name, and `write_binary`.
+- A list is written by `begin_list(kind)`, `next_item` before each item, the first too, and `end_list`: an `ARRAY`, a `TUPLE`, a `SET`, or the `ENTRIES` of a map of other keys than `String`s, each a `TUPLE` of its key and its value.
+- A map is written by `begin_map(kind)`, `write_key(key)` before each value and `end_map`: a `MAP` of `String` keys, or a `RECORD`, a class, a struct or an anonymous struct, of a key for each field, as `keys` writes its name.
+- So a format that does not tell the kinds apart leaves them unread, and writes a tuple as it writes an array.
+- `fail(failure)` throws for what cannot be written, a `WriteFailure`: a `Cycle`, a class or struct that leads back to itself, whose `depth` is the count of lists and maps around it where it was entered, or `SameKeys`, two fields of a record that camel case writes as one `key`.
 
 ### Deserializer
 
-- Each method reads what its `Serializer` counterpart writes, and throws where it finds something else: `read_nil(): Bool`, which reads a nil if there is one, `read_bool`, `read_integer(expected, least, most)` (an integer of another type than `UInt64`, in its range, with `expected` naming it, as `an Int8`), `read_uint64`, `read_float`, `read_float32`, `read_string`, `read_binary`, `read_char` and `read_member(enum_name): String`.
-- An array: `begin_array`, then `next_item(): Bool` before each item, false at the end.
-- A tuple: `begin_tuple(count)`, `next_tuple_item(count)` before each item and `end_tuple(count)`, which throw if there are fewer or more.
-- A set: `begin_set`, then `next_item(): Bool` before each item, as an array.
-- A map of `String` keys: `begin_map`, then `read_key(): String?` before each value, nil at the end.
-- Another map: `begin_entries`, then `next_entry(): Bool` before each entry, false at the end, its key, `entry_value`, its value and `end_entry`.
-- `fail_duplicate()` throws for an item of a set, or a key of an entry, that came before, as a key of a map of `String` keys read twice throws.
-- A record: `begin_record`, then `read_field(): String?`, as `read_key`. `is_field(key, name)` tells the field whose key it is, `skip_value` skips the value of a key that is none, and `fail_missing_field(name)` throws for a field that needs a key.
-  - For each key, `is_field` is asked of the fields in their order until one has it, all of them for a key that none has; the value of a key read twice is that of the last. After the last key, `fail_missing_field` is called for each field in turn that has no default, is not optional and was not given, of which the first throws.
-- A union: `peek_kind(): Kind` gives the kind of the value, without reading it: `Kind.BOOL`, `Kind.NUMBER`, `Kind.TEXT` (a `String`, a `Binary`, a `Char` or an enum's member), `Kind.RECORD` (a class or struct) or `Kind.OTHER`, and the member of that kind is read; `fail_expected(expected)` throws for one of no member's kind.
-- `fail_member(enum_name, name)` throws for a name read that names no member.
-- `fail_value(error)` throws for the error that a type's [own conversion](#a-types-own-conversion) threw for the value just read.
+- A scalar is read by the method of its type, which gives nil, and reads nothing, where the value is of another type: `read_bool(): Bool?`, `read_int(): Int?`, `read_uint64(): UInt64?`, `read_float(): Float?`, `read_string(kind): String?` and `read_binary(): Binary?`. `read_nil(): Bool` reads a nil if there is one.
+- A list: `begin_list(kind)`, then `next_item(): Bool` before each item, false at the end.
+- A map: `begin_map(kind)`, then `read_key(): String?` before each value, nil at the end. `skip_value` skips the value of a key that is no field.
+- `begin_list` and `begin_map` throw where the value is of another kind, as a format words it.
+- A union: `peek_kind(): Kind` gives the kind of the value, without reading it: `Kind.BOOL`, `Kind.NUMBER`, `Kind.TEXT` (a `String`, a `Binary`, a `Char` or an enum's member), `Kind.RECORD` (a class or struct) or `Kind.OTHER`, and the member of that kind is read.
+- std:serialize checks what is read, and gives the deserializer's `fail` a `ReadFailure` for what does not fit:
+  - `Expected(what, found, text)`: a value of another type, out of its type's range, or that names no member of its enum, where `what` is expected, as `an Int8` or `a member of Color`. `found` is the value read, as `300`, and `text` a `String` read, as a `Char` of more than one character, which the format writes as it writes `String`s; where both are nil, the format says what is where it reads, as std:json says `found an array`.
+  - `Miscount(count, more)`: a tuple of `count` items has more, or fewer.
+  - `MissingKey(key)`: a record has no key of a field that needs one. After the last key, it is given for each field in turn that has no default, is not optional and was not given, of which the first throws.
+  - `Repeated(what)`: an item of a set, or a key of a map of other keys, that came before.
+  - `Refused(error)`: the error that a type's [own conversion](#a-types-own-conversion) threw for the value read.
+- For each key of a record, the fields are compared in their order until one has it, all of them for a key that none has; the value of a key read twice is that of the last.
 
 ### Fields and defaults
 

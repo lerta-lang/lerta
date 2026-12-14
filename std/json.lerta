@@ -1,7 +1,7 @@
 # JSON (see docs/reference/std-data.md#stdjson), a format of std:serialize: the code that the
 # compiler generates for each type writes and reads it through the methods of a JSONWriter and a
 # JSONReader (std/internal/), its Serializer and Deserializer.
-import Serializable, deserialize, serialize from './serialize'
+import Keys, read_value, Serializable, serialize from './serialize'
 import JSONReader from './internal/json_reader'
 import JSONWriter from './internal/json_writer'
 
@@ -16,18 +16,23 @@ export enum JSONKeys
 
 ## The value as JSON text, the keys of its fields as `keys` says.
 export encode_json := <T: Serializable>(value: T, keys: JSONKeys = JSONKeys.AS_WRITTEN): String ->
-  writer := new_writer(keys)
-  serialize writer, value
+  writer := new_writer()
+  serialize writer, value, keys_of(keys)
   writer.text()
 
 ## The value of type T that the JSON text writes; throws a JSONError if it writes none.
 export decode_json := <T: Serializable>(text: String, keys: JSONKeys = JSONKeys.AS_WRITTEN): T ->
-  reader := new_reader(text, keys)
-  value := deserialize<T>(reader)
+  reader := new_reader(text)
+  value := read_value<T>(reader, keys_of(keys))
   reader.end()
   value
 
 # Not generic, so that the checker checks JSONWriter and JSONReader, of std/internal/, when std:json
 # is built on its own, which checks no instance of encode_json or decode_json.
-new_writer := (keys: JSONKeys) -> JSONWriter(keys)
-new_reader := (text: String, keys: JSONKeys) -> JSONReader(keys, bytes: text.binary)
+new_writer := -> JSONWriter()
+new_reader := (text: String) -> JSONReader(text.binary)
+
+keys_of := (keys: JSONKeys): Keys ->
+  case keys
+    when AS_WRITTEN then AS_WRITTEN
+    when CAMEL_CASE then CAMEL_CASE

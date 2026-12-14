@@ -4,6 +4,8 @@
 # `deserialize_value` call: it calls the methods of the Serializer or the Deserializer that it is
 # given, of its own type, directly.
 
+import Reading, Writing from './internal/coding'
+
 # `serialize_value(serializer, value)` and `deserialize_value<T>(deserializer)`, the calls of that
 # code.
 intrinsic serialize_value
@@ -67,136 +69,118 @@ export enum ShapeKind
   UNION
   RECORD
 
-## What the generated code writes a value through: a scalar by its type, an enum's member by its
-## name, and the parts of the others between a begin_ and an end_, each after next_item, write_key,
-## write_field or next_entry.
+## What a format writes a value through, as std:serialize's code between gives it: a scalar by
+## its type, a String, a Char and an enum's member as text, and the others as lists and maps, each
+## item after next_item and each value after write_key. The ShapeKind tells which type each is.
 export interface Serializer
   write_nil: () -> void
   write_bool: (Bool) -> void
+
+  ## An integer of a type other than UInt64.
   write_int: (Int) -> void
+
   write_uint64: (UInt64) -> void
+
+  ## A Float, or a Float32 as the Float of its decimal text.
   write_float: (Float) -> void
-  write_float32: (Float32) -> void
-  write_string: (String) -> void
+
+  ## A String, a Char or an enum's member's name: STRING, CHAR or MEMBER.
+  write_string: (String, ShapeKind) -> void
+
   write_binary: (Binary) -> void
-  write_char: (Char) -> void
 
-  ## The enum's name, and the member's.
-  write_member: (String, String) -> void
+  ## An array, a tuple, a set, or a map of other keys than Strings as a list of its entries, each a
+  ## TUPLE of its key and its value: ARRAY, TUPLE, SET or ENTRIES.
+  begin_list: (ShapeKind) -> void
 
-  begin_array: () -> void
   next_item: () -> void
-  end_array: () -> void
+  end_list: () -> void
 
-  ## The count of the items.
-  begin_tuple: (Int) -> void
-  end_tuple: () -> void
+  ## A map of String keys, or a class, a struct or an anonymous struct: MAP or RECORD.
+  begin_map: (ShapeKind) -> void
 
-  begin_set: () -> void
-  end_set: () -> void
-
-  ## A map of String keys.
-  begin_map: () -> void
   write_key: (String) -> void
   end_map: () -> void
 
-  ## A map of other keys, of entries each after next_entry, the first too, of a key, then
-  ## entry_value and its value, then end_entry.
-  begin_entries: () -> void
-  next_entry: () -> void
-  entry_value: () -> void
-  end_entry: () -> void
-  end_entries: () -> void
+  ## What cannot be written: a value that leads back to itself, or two fields of one key.
+  fail: (WriteFailure) -> never
 
-  begin_record: () -> void
-
-  ## The field's name.
-  write_field: (String) -> void
-
-  end_record: () -> void
-
-  ## A class or struct that may hold itself, by its address, around its record: a format that
-  ## cannot hold a cycle throws if it is entered again before it is left.
-  enter: (Int) -> void
-  leave: () -> void
-
-## What the generated code reads a value through, as Serializer writes it. A method that finds what
-## it does not expect throws, as do the fail_ ones.
+## What a format reads a value through, as Serializer writes it. A scalar's method gives nil, and
+## reads nothing, where the value is of another type; a list's or a map's throws.
 export interface Deserializer
   ## Whether the value is nil, which it then reads.
   read_nil: () -> Bool
-  read_bool: () -> Bool
 
-  ## An integer of a type other than UInt64, from the least to the most of that type, as an Int,
-  ## which the generated code narrows; the text names the type, as `an Int8`, for an error.
-  read_integer: (String, Int, Int) -> Int
+  read_bool: () -> Bool?
+  read_int: () -> Int?
+  read_uint64: () -> UInt64?
+  read_float: () -> Float?
+  read_string: (ShapeKind) -> String?
+  read_binary: () -> Binary?
+  begin_list: (ShapeKind) -> void
 
-  read_uint64: () -> UInt64
-  read_float: () -> Float
-  read_float32: () -> Float32
-  read_string: () -> String
-  read_binary: () -> Binary
-  read_char: () -> Char
-
-  ## The name of a member of the enum of the name.
-  read_member: (String) -> String
-
-  begin_array: () -> void
-
-  ## A set, whose items next_item starts.
-  begin_set: () -> void
-
-  ## Whether another item of the innermost array, set or tuple follows, which it then starts
-  ## reading.
+  ## Whether another item of the innermost list follows, which it then starts reading.
   next_item: () -> Bool
 
-  ## The count of the items, which next_tuple_item and end_tuple are given too.
-  begin_tuple: (Int) -> void
-  next_tuple_item: (Int) -> void
-  end_tuple: (Int) -> void
+  begin_map: (ShapeKind) -> void
 
-  begin_map: () -> void
-
-  ## The next key of the innermost map of String keys, whose value it then starts reading, or nil at
-  ## its end.
+  ## The next key of the innermost map, whose value it then starts reading, or nil at its end.
   read_key: () -> String?
-
-  ## A map of other keys: whether another entry follows, whose key it then starts reading; its value
-  ## follows entry_value, and end_entry ends it.
-  begin_entries: () -> void
-  next_entry: () -> Bool
-  entry_value: () -> void
-  end_entry: () -> void
-
-  ## The item of a set, or the key of an entry, just read is one that came before.
-  fail_duplicate: () -> never
-
-  begin_record: () -> void
-
-  ## As read_key, of the innermost record.
-  read_field: () -> String?
-
-  ## Whether the key read is that of the field of the name.
-  is_field: (String, String) -> Bool
-
-  ## The record just read has no key of the field of the name, which needs one.
-  fail_missing_field: (String) -> never
 
   ## The value of a key that is no field.
   skip_value: () -> void
 
-  ## The kind of the value, a member of Kind, which tells the member of a
-  ## union it is.
+  ## The kind of the value, a member of Kind, which tells the member of a union it is.
   peek_kind: () -> Kind
 
-  ## The value read is not of the kind that the argument names, as `a Bool`.
-  fail_expected: (String) -> never
+  ## What is not of the type it is read as.
+  fail: (ReadFailure) -> never
 
-  ## The name read names no member of the enum of the name.
-  fail_member: (String, String) -> never
+## Why a value cannot be written, which a Serializer's `fail` words and places.
+export type WriteFailure = Cycle | SameKeys
 
-  ## The `deserialize` of a class or struct threw the error for the value just read.
-  fail_value: (Error) -> never
+## Why a value cannot be read, which a Deserializer's `fail` words and places.
+export type ReadFailure = Expected | Miscount | MissingKey | Repeated | Refused
+
+## A value of another type, out of the range of its type, or not a member of its enum: `what` is
+## expected, as `an Int8`. The format says what it found where `found` and `text` are nil: `found`
+## is the value read, as `300`, and `text` a String read, which the format writes as it writes
+## Strings, as a Char of more than one character.
+export struct Expected
+  what: String
+  found: String?
+  text: String?
+
+## A tuple of `count` items has more, or fewer.
+export struct Miscount
+  count: Int
+  more: Bool
+
+## A record has no key of a field that needs one.
+export struct MissingKey
+  key: String
+
+## An item of a set, or a key of a map of other keys than Strings, came before.
+export struct Repeated
+  what: String
+
+## Two fields of a record are written as one key, as `ab_c` and `abC` in camel case.
+export struct SameKeys
+  key: String
+
+## A class or struct leads back to itself, which is `depth` lists and maps deep.
+export struct Cycle
+  depth: Int
+
+## A type's own `deserialize` threw the error for the value read.
+export struct Refused
+  error: Error
+
+## How the keys of the fields of records are written and read: as the fields' names, or in camel
+## case, as `textDocument` for `text_document`.
+export enum Keys
+  AS_WRITTEN
+  CAMEL_CASE
 
 ## The kinds of values that peek_kind gives, which tell the member of a union: of a Bool, a number,
 ## a String, a Binary, a Char or an enum's member, a class or struct, and anything else. The
@@ -208,10 +192,20 @@ export enum Kind
   RECORD
   OTHER
 
-## Writes the value through the serializer.
-export serialize := <S: Serializer, T: Serializable>(serializer: S, value: T): void ->
-  serialize_value serializer, value
+## Writes the value through the serializer, the keys of its fields as `keys` says.
+export serialize := <S: Serializer, T: Serializable>(
+  serializer: S
+  value: T
+  keys: Keys = AS_WRITTEN
+): void -> serialize_value(Writing<S>(keys, to: serializer), value)
 
-## The value of type T that the deserializer reads.
-export deserialize := <T: Serializable, D: Deserializer>(deserializer: D): T ->
-  deserialize_value<T>(deserializer)
+## The value of type T that the deserializer reads, the keys of its fields as `keys` says.
+export read_value := <T: Serializable, D: Deserializer>(
+  deserializer: D
+  keys: Keys = AS_WRITTEN
+): T -> deserialize_value<T>(Reading<D>(keys, from: deserializer))
+
+# The value of type T that the generated code reads through the methods that it calls, as the seed's
+# std:serialize did, for compiler/llit.lerta, which the seed's minilerta builds too, until it reads
+# through read_value.
+export deserialize := <T: Serializable, D>(deserializer: D): T -> deserialize_value<T>(deserializer)

@@ -1,12 +1,12 @@
 # The generated code reads and writes each type through the methods of the deserializer or
 # serializer that it is given, and each format through its own, though another format reads and
 # writes the same type in the program.
-import Serializable, Serializer, deserialize, serialize from 'std:serialize'
+import read_value, Serializable, Serializer, serialize from 'std:serialize'
 import decode_json, encode_json from 'std:json'
 import ForwardReader, ForwardWriter from './lib/forward'
 import Script from './lib/script'
 import Trace from './lib/trace'
-import describe, test from 'std:test'
+import assert_throws, describe, test from 'std:test'
 
 enum Color
   RED
@@ -47,7 +47,7 @@ encoded := <T: Serializable>(value: T) ->
 # What is read, as Trace writes it, but for the `,` before each item; or the message of the error.
 decoded := <T: Serializable>(words: String) ->
   try
-    value := deserialize<T>(Script(words: words.split(' ')))
+    value := read_value<T>(Script(words: words.split(' ')))
     trace := Trace()
     serialize trace, value
     [call for call in trace.calls when call != ','].join(' ')
@@ -57,26 +57,26 @@ decoded := <T: Serializable>(words: String) ->
 describe 'serialize', ->
   test 'writes collections, tuples, maps and anonymous structs', ->
     assert encoded([1, 2]) == '[ , int:1 , int:2 ]'
-    assert encoded((2.5, true, b'ab')) == '(3 , float:2.5 , bool:true , binary:2 )'
+    assert encoded((2.5, true, b'ab')) == '( , float:2.5 , bool:true , binary:2 )'
     assert encoded({ 'a': 1 }) == 'map{ key:a int:1 }'
     assert encoded({ id: 7 }) == '{ field:id int:7 }'
     assert encoded(Set([3, 1])) == 'set[ , int:3 , int:1 ]'
     by_id := { 1: 'one', 2: 'two' }
-    assert encoded(by_id) == 'entries[ entry( int:1 : string:one ) entry( int:2 : string:two ) ]'
+    assert encoded(by_id) == 'entries[ , ( , int:1 , string:one ) , ( , int:2 , string:two ) ]'
 
   test 'writes a struct, its enum, and a class that holds itself', ->
     assert
       encoded(Point(x: 1, label: nil, color: GREEN)) ==
-        '{ field:x int:1 field:label nil field:color member:Color.GREEN }'
+        '{ field:x int:1 field:label nil field:color member:GREEN }'
     tree := Node(name: 'root', children: [Node(name: 'leaf', children: [])])
-    leaf := 'enter { field:name string:leaf field:children [ ] } leave'
-    assert encoded(tree) == "enter { field:name string:root field:children [ , #{leaf} ] } leave"
+    leaf := '{ field:name string:leaf field:children [ ] }'
+    assert encoded(tree) == "{ field:name string:root field:children [ , #{leaf} ] }"
 
   test 'writes unions, optionals, Chars and other numbers', ->
     values: (Int | String)[] = [1, 'one']
     assert encoded(values) == '[ , int:1 , string:one ]'
     big: UInt64 = 4000000000
-    assert encoded((big, 1.5.to_float32())) == '(2 , uint64:4000000000 , float32:1.5 )'
+    assert encoded((big, 1.5.to_float32())) == '( , uint64:4000000000 , float:1.5 )'
     none: Int? = nil
     assert encoded(none) == 'nil'
     letter: Char = 'x'
@@ -93,59 +93,59 @@ describe 'deserialize', ->
   test 'reads collections, tuples and maps', ->
     assert decoded<Int[]>('[ int:1 int:2 ]') == '[ int:1 int:2 ]'
     assert
-      decoded<(Float, Bool, String)>('(3 float:2.5 bool:true string:a )') ==
-        '(3 float:2.5 bool:true string:a )'
+      decoded<(Float, Bool, String)>('( float:2.5 bool:true string:a )') ==
+        '( float:2.5 bool:true string:a )'
     assert
       decoded<Map<String, Int>>('map{ key:a int:1 key:b int:2 }') ==
         'map{ key:a int:1 key:b int:2 }'
     assert decoded<Set<Int>>('set[ int:3 int:1 ]') == 'set[ int:3 int:1 ]'
-    entries := 'entries[ entry( int:1 : string:one ) entry( int:2 : string:two ) ]'
+    entries := 'entries[ ( int:1 string:one ) ( int:2 string:two ) ]'
     assert decoded<Map<Int, String>>(entries) == entries
 
   # Skipping a field it does not know, and giving the default of one left out.
   test 'reads a struct', ->
-    full := '{ field:x int:1 field:label nil field:color member:Color.GREEN }'
+    full := '{ field:x int:1 field:label nil field:color member:GREEN }'
     assert decoded<Point>(full) == full
     assert
       decoded<Point>('{ field:unknown int:5 field:x int:2 }') ==
-        '{ field:x int:2 field:label nil field:color member:Color.RED }'
+        '{ field:x int:2 field:label nil field:color member:RED }'
     assert
       decoded<(Int | Point)[]>('[ int:1 { field:x int:3 } ]') ==
-        '[ int:1 { field:x int:3 field:label nil field:color member:Color.RED } ]'
+        '[ int:1 { field:x int:3 field:label nil field:color member:RED } ]'
 
   test 'reads defaults of value types and of a union in a box, given or left out', ->
     spot := '{ field:x int:1 field:y int:2 }'
     either := '{ field:x int:4 field:y int:5 }'
-    pair := '(2 int:3 bool:true )'
+    pair := '( int:3 bool:true )'
     left_out := "{ field:at #{spot} field:pair #{pair} field:either #{either} field:maybe int:6 }"
     assert decoded<Defaults>('{ }') == left_out
     other := '{ field:x int:6 field:y int:7 }'
     given :=
-      "{ field:at #{other} field:pair (2 int:8 bool:false ) field:either int:9 field:maybe nil }"
+      "{ field:at #{other} field:pair ( int:8 bool:false ) field:either int:9 field:maybe nil }"
     assert decoded<Defaults>(given) == given
 
   # The defaults read so far, and the value that a key given twice held first, are released.
   test 'reads a key twice and fails after a default, releasing what it read', ->
     twice := 'map{ key:a [ string:x ] key:a [ string:y ] }'
     assert decoded<Map<String, String[]>>(twice) == 'map{ key:a [ string:y ] }'
-    bad := '{ field:at { field:x int:6 field:y int:7 } field:either member:Color.RED }'
-    assert decoded<Defaults>(bad) == 'error: expected Spot | Int, found member:Color.RED'
+    bad := '{ field:at { field:x int:6 field:y int:7 } field:either member:RED }'
+    assert decoded<Defaults>(bad) == 'error: expected Spot | Int, found member:RED'
 
   test 'reads integers of other types to their limits', ->
-    assert decoded<(Int8, Int8)>('(2 int:-128 int:127 )') == '(2 int:-128 int:127 )'
+    assert decoded<(Int8, Int8)>('( int:-128 int:127 )') == '( int:-128 int:127 )'
     assert decoded<Byte>('int:256') == 'error: expected a Byte, found 256'
 
   test 'reads entries of enum keys and optional values', ->
-    entries := 'entries[ entry( member:Color.RED : nil ) entry( member:Color.GREEN : int:2 ) ]'
+    entries := 'entries[ ( member:RED nil ) ( member:GREEN int:2 ) ]'
     assert decoded<Map<Color, Int?>>(entries) == entries
-    twice := 'entries[ entry( member:Color.RED : nil ) entry( member:Color.RED : int:2 ) ]'
+    twice := 'entries[ ( member:RED nil ) ( member:RED int:2 ) ]'
     assert decoded<Map<Color, Int?>>(twice) == 'error: the same as one before'
 
   test 'reads unions, optionals, Chars and other numbers', ->
     assert decoded<(Int | String)[]>('[ int:1 string:one ]') == '[ int:1 string:one ]'
     assert
-      decoded<(UInt64, Float32)>('(2 uint64:4000000000 float32:1.5 )') ==
-        '(2 uint64:4000000000 float32:1.5 )'
+      decoded<(UInt64, Float32)>('( uint64:4000000000 float:1.5 )') ==
+        '( uint64:4000000000 float:1.5 )'
     assert decoded<Int?>('nil') == 'nil'
     assert decoded<Char>('char:z') == 'char:z'
     assert decoded<(Char | Int)[]>('[ char:y int:4 ]') == '[ char:y int:4 ]'
@@ -154,17 +154,17 @@ describe 'deserialize', ->
     assert decoded<Point>('{ field:label string:a }') == 'error: missing the field x'
     assert decoded<Point>('{ field:x int:300 }') == 'error: expected an Int8, found 300'
     assert
-      decoded<Point>('{ field:x int:1 field:color member:Color.BLUE }') ==
-        'error: no member BLUE of Color'
+      decoded<Point>('{ field:x int:1 field:color member:BLUE }') ==
+        'error: expected a member of Color, found BLUE'
     assert
       decoded<(Int | String)[]>('[ bool:true ]') == 'error: expected Int | String, found bool:true'
-    assert decoded<(Int, Int)>('(2 int:1 )') == 'error: fewer items than the tuple has'
-    assert decoded<(Int, Int)>('(2 int:1 int:2 int:3 )') == 'error: expected ), found int:3'
+    assert decoded<(Int, Int)>('( int:1 )') == 'error: fewer items than the tuple has'
+    assert decoded<(Int, Int)>('( int:1 int:2 int:3 )') == 'error: more items than the tuple has'
     assert
-      decoded<Map<String, Int>>('map{ key:a string:x }') == 'error: expected int:, found string:x'
+      decoded<Map<String, Int>>('map{ key:a string:x }') == 'error: expected an Int, found string:x'
     assert decoded<Set<Int>>('set[ int:1 int:1 ]') == 'error: the same as one before'
     assert
-      decoded<Map<Int, String>>('entries[ entry( int:1 : string:a ) entry( int:1 : string:b ) ]') ==
+      decoded<Map<Int, String>>('entries[ ( int:1 string:a ) ( int:1 string:b ) ]') ==
         'error: the same as one before'
 
 # The type's function, and those of the types it holds.
@@ -174,7 +174,7 @@ describe 'two formats of one type', ->
     assert [line.from.x, line.from.y, line.to.x, line.to.y] == [1, 2, 3, 4]
     words :=
       '{ field:from { field:x int:5 field:y int:6 } field:to { field:x int:7 field:y int:8 } }'
-    read := deserialize<Line>(Script(words.split(' ')))
+    read := read_value<Line>(Script(words.split(' ')))
     assert [read.from.x, read.from.y, read.to.x, read.to.y] == [5, 6, 7, 8]
     written := Line(from: { x: 1, y: 2 }, to: { x: 3, y: 4 })
     assert encode_json(written) == '{"from":{"x":1,"y":2},"to":{"x":3,"y":4}}'
@@ -197,7 +197,7 @@ forwarded := <C: Serializer, T: Serializable>(to: C, value: T) ->
 # What ForwardReader reads of the words, or the message of the error.
 read_forwarded := <T: Serializable>(words: String) ->
   try
-    value := deserialize<T>(ForwardReader<Script>(Script(words.split(' '))))
+    value := read_value<T>(ForwardReader<Script>(Script(words.split(' '))))
     trace := Trace()
     serialize trace, value
     [call for call in trace.calls when call != ','].join(' ')
@@ -208,9 +208,9 @@ describe 'formats of generic classes', ->
   test 'write and read through the instances of their methods', ->
     trace := Trace()
     serialize ForwardWriter<Trace>(trace), Point(x: 1, label: nil, color: GREEN)
-    assert trace.text() == '{ field:x int:1 field:label nil field:color member:Color.GREEN }'
+    assert trace.text() == '{ field:x int:1 field:label nil field:color member:GREEN }'
     words := '[ int:1 string:a ]'.split(' ')
-    values := deserialize<(Int | String)[]>(ForwardReader<Script>(Script(words)))
+    values := read_value<(Int | String)[]>(ForwardReader<Script>(Script(words)))
     assert values == [1, 'a']
 
   test 'write and read collections, tuples and maps, in a generic function too', ->
@@ -218,12 +218,34 @@ describe 'formats of generic classes', ->
     forwarded trace, ((1, 'a'), Set([2]), { 3: true })
     assert
       trace.text() ==
-        '(3 , (2 , int:1 , string:a ) , set[ , int:2 ] , entries[ entry( int:3 : bool:true ) ] )'
-    entries := 'entries[ entry( int:1 : string:one ) ]'
+        '( , ( , int:1 , string:a ) , set[ , int:2 ] , entries[ , ( , int:3 , bool:true ) ] )'
+    entries := 'entries[ ( int:1 string:one ) ]'
     assert read_forwarded<Map<Int, String>>(entries) == entries
-    assert read_forwarded<(Int, Bool)>('(2 int:1 bool:true )') == '(2 int:1 bool:true )'
+    assert read_forwarded<(Int, Bool)>('( int:1 bool:true )') == '( int:1 bool:true )'
 
   test 'fail through the instances of their methods', ->
     assert read_forwarded<Digits>('string:x') == 'error: no digits: x'
     assert read_forwarded<Point>('{ field:label string:a }') == 'error: missing the field x'
     assert read_forwarded<Set<Int>>('set[ int:1 int:1 ]') == 'error: the same as one before'
+
+describe 'what std:serialize checks for every format', ->
+  test 'writes and reads the keys of fields in camel case', ->
+    trace := Trace()
+    serialize trace, { text_document: 1 }, CAMEL_CASE
+    assert trace.text() == '{ field:textDocument int:1 }'
+    words := '{ field:textDocument int:1 }'.split(' ')
+    read := read_value<{ text_document: Int }>(Script(words), CAMEL_CASE)
+    assert read.text_document == 1
+    assert_throws ValueError('two fields of the key abC'), ->
+      serialize Trace(), { ab_c: 1, abC: 2 }, CAMEL_CASE
+
+  test 'refuses a cycle, at the depth of the object it leads back to', ->
+    node := Node(name: 'root', children: [])
+    node.children.push node
+    assert_throws ValueError('a cycle at depth 0'), -> serialize(Trace(), node)
+    assert_throws ValueError('a cycle at depth 1'), -> serialize(Trace(), [node])
+    node.children.pop()
+
+  test 'refuses a Float32 beyond the finite ones, but not an infinity', ->
+    assert decoded<Float32>('float:1e39') == 'error: expected a Float32, found 1e+39'
+    assert decoded<Float32>('float:1') == 'float:1.0'

@@ -1,13 +1,14 @@
 # What std:json's generated code reads through, as a Deserializer (see std/serialize.lerta).
 import from_base64 from './base64'
-import Kind from '../serialize'
-import FieldKeys, is_finite, Level, path_of, quoted from './json_text'
-import JSONError, JSONKeys from '../json'
+import
+  Expected, Kind, Miscount, MissingKey, ReadFailure, Refused, Repeated, ShapeKind
+from '../serialize'
+import Level, path_of, quoted from './json_text'
+import JSONError from '../json'
 
 export class JSONReader
   args
     bytes: Binary
-    keys: JSONKeys
   private
     var at = 0
 
@@ -17,111 +18,52 @@ export class JSONReader
     # The keys that each object being read has given, the innermost last.
     seen_keys: Set<String>[] = []
 
-    field_keys := FieldKeys(@keys)
-
-  read_bool := (): Bool ->
+  read_bool := (): Bool? ->
     return true if @read_literal('true')
     return false if @read_literal('false')
-    @fail_expected('a Bool')
+    nil
 
   read_nil := (): Bool -> @read_literal('null')
 
-  # A Char is written as a string of it alone.
-  read_char := (): Char ->
-    text := @read_string()
-    chars := [c for c in text]
-    @fail "expected a Char, found #{quoted(text)}" if chars.length != 1
-    chars[0]
-
-  # An enum's member is written as a string of its name.
-  read_member := (enum_name: String): String -> @read_string()
-
-  # A tuple is written as an array of its items.
-  begin_tuple := (count: Int): void -> @begin_array()
-
-  # A set is written as an array of its items.
-  begin_set := (): void -> @begin_array()
-
-  # A map of other keys than Strings is written as an array of its entries, each an array of its
-  # key and its value.
-  begin_entries := (): void -> @begin_array()
-  next_entry := (): Bool ->
-    return false unless @next_item()
-    @begin_tuple 2
-    @next_tuple_item 2
-    true
-  entry_value := (): void -> @next_tuple_item 2
-  end_entry := (): void -> @end_tuple 2
-  fail_duplicate := (): never -> @fail 'the same as one before'
-
-  # A map and a record are written as objects, of a key for each entry or field.
-  begin_map := (): void -> @begin_object()
-  read_key := (): String? -> @next_key()
-  begin_record := (): void -> @begin_object()
-  read_field := (): String? -> @next_key()
-
-  # Whether the key read is that of the field, as write_field writes it.
-  is_field := (key: String, name: String): Bool -> key == @field_keys.key(name)
-
-  fail_missing_field := (name: String): never ->
-    @fail "missing the key #{quoted(@field_keys.key(name))}"
-
-  # A number that `parse` reads as what `expected` names, as `an Int8`, or gives nil for.
-  private read_number := <T>(expected: String, parse: (String) -> T?): T ->
-    number := @number() else @fail_expected(expected)
-    value := parse(number) else @fail("expected #{expected}, found #{number}")
+  # The number that `parse` reads, or nil where there is none, which reads nothing.
+  private read_number := <T>(parse: (String) -> T?): T? ->
+    number := @number() else return nil
+    value := parse(number) else return nil
     @at += number.binary.length
     value
 
-  # An integer of the type that `expected` names, from `least` to `most`.
-  read_integer := (expected: String, least: Int, most: Int): Int ->
-    @read_number(expected, (number) ->
-      value := number.parse_int()
-      value != nil and value in least..=most then value
-    )
+  read_int := (): Int? -> @read_number(String.parse_int)
 
   # Its digits are read on their own, as a UInt64 may be above the largest Int; `-0` reads as 0, as
   # it does for the other integer types.
-  read_uint64 := (): UInt64 ->
-    number := @number() else @fail_expected('a UInt64')
-    out_of_range := -> @fail "expected a UInt64, found #{number}"
-    digits := number.without_prefix('-')
-    var value: UInt64 = 0
-    for byte in (digits else number).binary
-      out_of_range() unless byte.is_digit()
-      digit := (byte - b'0').to_uint64()
-      out_of_range() if value > (MAX_UINT64 - digit) / 10
-      value = value * 10 + digit
-    out_of_range() if digits != nil and value != 0
-    @at += number.binary.length
-    value
+  read_uint64 := (): UInt64? -> @read_number(uint64_of)
 
-  # A number that is not finite as a Float32 is no Float32.
-  read_float32 := (): Float32 -> @read_number('a Float32', finite_float32)
-
-  read_binary := (): Binary ->
+  read_binary := (): Binary? ->
     @skip_space()
-    @fail_expected 'a Binary' if @peek() != b'"'
+    return nil if @peek() != b'"'
     at := @at
-    text := @read_string()
+    text := @read_text()
     return bytes if bytes := from_base64(text.binary)
     @at = at
-    @fail('expected a Binary, found a string that is not base64')
+    @fail_here('expected a Binary, found a string that is not base64')
 
   # A number that is not finite as a Float is no Float.
-  read_float := (): Float -> @read_number('a Float', String.parse_float)
+  read_float := (): Float? -> @read_number(String.parse_float)
 
-  read_string := (): String ->
+  # A Char and an enum's member are written as strings too.
+  read_string := (kind: ShapeKind): String? ->
     @skip_space()
-    @fail_expected 'a String' if @peek() != b'"'
+    @peek() == b'"' then @read_text()
+
+  private read_text := ->
     @at += 1
 
     # The bytes from `start` up to an escape or the end need no change, and are taken whole.
     var text = ''
     var start = @at
-    while @peek() else @fail('a string that does not end') != b'"'
+    while @peek() else @fail_here('a string that does not end') != b'"'
       byte := @bytes[@at]
-      @fail "a control character in a string, #{byte_text(byte)}" if byte < 0x20
+      @fail_here "a control character in a string, #{byte_text(byte)}" if byte < 0x20
       if byte == b'\'
         text += @bytes.text(start, @at)!
         @at += 1
@@ -133,8 +75,9 @@ export class JSONReader
     @at += 1
     text
 
-  # Reads `[` of an array, whose items next_item then starts.
-  begin_array := (): void -> @begin(b'[', 'an array')
+  # Reads `[` of an array, as a tuple, a set and the entries of a map are written too, whose items
+  # next_item then starts.
+  begin_list := (kind: ShapeKind): void -> @begin(b'[', 'an array')
 
   # Whether another item of the innermost array follows, which it then starts reading.
   next_item := (): Bool ->
@@ -144,7 +87,11 @@ export class JSONReader
     level.step = "[#{count}]"
     true
 
-  # Reads `{` of an object, whose keys next_key then gives.
+  # Reads `{` of an object, as a map and a record are written, whose keys read_key then gives.
+  begin_map := (kind: ShapeKind): void -> @begin_object()
+
+  read_key := (): String? -> @next_key()
+
   private
     begin_object := ->
       @begin b'{', 'an object'
@@ -161,12 +108,12 @@ export class JSONReader
       @skip_space()
       @fail_expected 'a key' if @peek() != b'"'
 
-      key := @read_string()
+      key := @read_text()
       @levels.last()!.step = ".#{key}"
       @skip_space()
       @fail_expected "':'" if @peek() != b':'
       @at += 1
-      @fail "the key #{quoted(key)} twice" unless @seen_keys.last()!.add(key)
+      @fail_here "the key #{quoted(key)} twice" unless @seen_keys.last()!.add(key)
       key
 
   # The value where the reader is, of whatever kind, as that of a key that is no field.
@@ -174,9 +121,9 @@ export class JSONReader
     @skip_space()
     byte := @peek()
     if byte == b'"'
-      @read_string()
+      @read_text()
     else if byte == b'['
-      @begin_array()
+      @begin_list ARRAY
       @skip_value() while @next_item()
     else if byte == b'{'
       @begin_object()
@@ -198,22 +145,10 @@ export class JSONReader
       when byte == b'{' then RECORD
       else OTHER
 
-  # Starts reading the next of the `count` items of a tuple, which must be there.
-  next_tuple_item := (count: Int): void ->
-    @fail "expected an array of #{count} items, found fewer" unless @next_item()
-
-  # Reads the end of a tuple of `count` items, which must have no more.
-  end_tuple := (count: Int): void ->
-    @fail "expected an array of #{count} items, found more" if @next_item()
-
-  # The string just read names no member of the enum.
-  fail_member := (enum_name: String, text: String): never ->
-    @fail "expected a member of #{enum_name}, found #{quoted(text)}"
-
   private begin := (open: Byte, expected: String) ->
     @skip_space()
     @fail_expected expected if @peek() != open
-    @fail "nesting deeper than #{MAX_DEPTH}" if @levels.length == MAX_DEPTH
+    @fail_here "nesting deeper than #{MAX_DEPTH}" if @levels.length == MAX_DEPTH
     @at += 1
     @levels.push Level()
 
@@ -246,17 +181,17 @@ export class JSONReader
 
     # Reads the escape after a backslash in a string, as the Char it gives.
     read_escape := ->
-      byte := @peek() else @fail('a string that does not end')
+      byte := @peek() else @fail_here('a string that does not end')
       @at += 1
       return @read_escaped_char() if byte == b'u'
-      escaped := unescaped(byte) else @fail("an escape that is not JSON, \\#{byte_text(byte)}")
+      escaped := unescaped(byte) else @fail_here("an escape that is not JSON, \\#{byte_text(byte)}")
       escaped.to_char()
 
     # A surrogate pair is one Char, written as two escapes.
     read_escaped_char := ->
       code := @read_hex_unit()
       return code.to_char()! unless code in 0xD800..=0xDFFF
-      lone := -> @fail "a lone surrogate in a string, \\u#{code.to_hex(4)}"
+      lone := -> @fail_here "a lone surrogate in a string, \\u#{code.to_hex(4)}"
       lone() if code > 0xDBFF or not @bytes.occurs_at(@at, b'\u')
       @at += 2
       low := @read_hex_unit()
@@ -266,7 +201,8 @@ export class JSONReader
     read_hex_unit := ->
       var code = 0
       for _ in 0..4
-        digit := (@peek() else 0).hex_value() else @fail('an escape \u without four hex digits')
+        digit :=
+          (@peek() else 0).hex_value() else @fail_here('an escape \u without four hex digits')
         code = code * 16 + digit
         @at += 1
       code
@@ -298,27 +234,41 @@ export class JSONReader
 
     peek := -> @bytes.get(@at)
 
-  fail_value := (error: Error): never -> @fail error.message
-  fail_expected := (expected: String): never -> @fail "expected #{expected}, found #{@found()}"
+  fail := (failure: ReadFailure): never ->
+    message :=
+      case failure
+        when Expected
+          { text } := failure
+          found := failure.found else (text then quoted(text) else @found())
+          "expected #{failure.what}, found #{found}"
+        when Miscount
+          found := failure.more then 'more' else 'fewer'
+          "expected an array of #{failure.count} items, found #{found}"
+        when MissingKey then "missing the key #{quoted(failure.key)}"
+        when Repeated then failure.what
+        when Refused then failure.error.message
+    @fail_here message
 
-  fail := (message: String): never -> throw JSONError("#{path_of(@levels)}: #{message}")
+  private
+    fail_expected := (expected: String) -> @fail Expected(expected)
+    fail_here := (message: String) -> throw JSONError("#{path_of(@levels)}: #{message}")
 
-  # What is where the reader is, as an error says it.
-  private found := ->
-    @skip_space()
-    byte := @peek() else return 'the end of the text'
-    return number if number := @number()
-    for literal in ['null', 'true', 'false']
-      return literal if @bytes.occurs_at(@at, literal.binary)
-    case byte
-      when b'"' then 'a string'
-      when b'[' then 'an array'
-      when b'{' then 'an object'
-      else
-        if byte == b'-' or byte.is_digit()
-          'a number that is not JSON'
+    # What is where the reader is, as an error says it.
+    found := ->
+      @skip_space()
+      byte := @peek() else return 'the end of the text'
+      return number if number := @number()
+      for literal in ['null', 'true', 'false']
+        return literal if @bytes.occurs_at(@at, literal.binary)
+      case byte
+        when b'"' then 'a string'
+        when b'[' then 'an array'
+        when b'{' then 'an object'
         else
-          "'#{byte_text(byte)}'"
+          if byte == b'-' or byte.is_digit()
+            'a number that is not JSON'
+          else
+            "'#{byte_text(byte)}'"
 
 # The deepest that arrays and objects may nest, as each is read by a call of its own, so that text
 # nested deeper throws rather than overflowing the stack.
@@ -343,11 +293,18 @@ ZERO: UInt64 = 0
 ONE: UInt64 = 1
 MAX_UINT64 := ZERO.wrapping_sub(ONE)
 
-# The Float32 nearest to the number, or nil where it is beyond the finite ones, as JSON holds no
-# infinity.
-finite_float32 := (number: String) ->
-  value := number.parse_float()?.to_float32() else return nil
-  is_finite(value.to_float()) then value
+# The UInt64 of the number's digits, read on their own, as a UInt64 may be above the largest Int;
+# `-0` reads as 0, as it does for the other integer types.
+uint64_of := (number: String) ->
+  digits := number.without_prefix('-')
+  var value: UInt64 = 0
+  for byte in (digits else number).binary
+    return nil unless byte.is_digit()
+    digit := (byte - b'0').to_uint64()
+    return nil if value > (MAX_UINT64 - digit) / 10
+    value = value * 10 + digit
+  return nil if digits != nil and value != 0
+  value
 
 # The whitespace of JSON, which Byte.is_space takes more than.
 is_json_space := (byte: Byte?) -> byte != nil and byte in [b' ', b"\t", b"\n", b"\r"]

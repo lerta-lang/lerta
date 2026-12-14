@@ -1,65 +1,57 @@
 # A Deserializer that reads the words that Trace writes (see trace.lerta), but for the `,` before an
-# item, for the checks of what the generated code reads.
-import Kind from 'std:serialize'
+# item, for the checks of what a format is given.
+import
+  Expected, Kind, Miscount, MissingKey, ReadFailure, Refused, Repeated, ShapeKind
+from 'std:serialize'
+import delimiters_of, prefix_of from './trace'
 
 export class Script
   args
     words: String[]
   var at = 0
 
+  # The word that closes each list and map begun, the innermost last, and whether each is a
+  # record, whose keys are its fields'.
+  closers: String[] = []
+  records: Bool[] = []
+
   take := ->
-    @fail 'the end of the words' if @at == @words.length
+    @fail_with 'the end of the words' if @at == @words.length
     word := @words[@at]
     @at += 1
     word
 
   peek := -> @words.get(@at) else ''
 
-  # The rest of the next word after the prefix, which it must have.
+  # The rest of the next word after the prefix, which it reads, or nil if it has none.
   value := (prefix: String) ->
-    word := @take()
-    word.without_prefix(prefix) else @fail("expected #{prefix}, found #{word}")
+    rest := @peek().without_prefix(prefix) else return nil
+    @take()
+    rest
 
   read_nil := ->
     return false if @peek() != 'nil'
     @take()
     true
 
-  read_bool := -> @value('bool:') == 'true'
+  read_bool := -> @value('bool:')?.equals('true')
+  read_int := -> @value('int:')?.parse_int()
+  read_uint64 := -> @value('uint64:')?.parse_int()?.to_uint64()
+  read_float := -> @value('float:')?.parse_float()
+  read_string := (kind: ShapeKind) -> @value(prefix_of(kind))
+  read_binary := -> @value('binary:')?.binary
 
-  read_integer := (expected: String, least: Int, most: Int) ->
-    value := @value('int:').parse_int()!
-    @fail "expected #{expected}, found #{value}" unless value in least..=most
-    value
-
-  read_uint64 := -> @value('uint64:').parse_int()!.to_uint64()!
-  read_float := -> @value('float:').parse_float()!
-  read_float32 := -> @value('float32:').parse_float()!.to_float32()
-  read_string := -> @value('string:')
-  read_binary := -> @value('binary:').binary
-  read_char := -> [c for c in @value('char:')][0]
-  read_member := (enum_name: String) -> @value("member:#{enum_name}.")
-
-  begin_array := -> @expect '['
-  next_item := -> not @ends_with(']')
-  begin_tuple := (count: Int) -> @expect "(#{count}"
-  next_tuple_item := (count: Int) -> @expect_more()
-  end_tuple := (count: Int) -> @expect ')'
-  begin_set := -> @expect 'set['
-  begin_entries := -> @expect 'entries['
-  next_entry := ->
-    return false if @ends_with(']')
-    @expect 'entry('
-    true
-  entry_value := -> @expect ':'
-  end_entry := -> @expect ')'
-  fail_duplicate := -> @fail 'the same as one before'
-  begin_map := -> @expect 'map{'
-  read_key := -> @ends_with('}') then nil else @value('key:')
-  begin_record := -> @expect '{'
-  read_field := -> @ends_with('}') then nil else @value('field:')
-  is_field := (key: String, name: String) -> key == name
-  fail_missing_field := (name: String) -> @fail "missing the field #{name}"
+  begin_list := (kind: ShapeKind) ->
+    (open, close) := delimiters_of(kind)
+    @begin open, close, false
+  next_item := -> not @ends()
+  begin_map := (kind: ShapeKind) ->
+    (open, close) := delimiters_of(kind)
+    @begin open, close, kind == RECORD
+  read_key := ->
+    return nil if @ends()
+    prefix := @records.last()! then 'field:' else 'key:'
+    @value(prefix) else @fail_with("expected #{prefix}, found #{@peek()}")
   skip_value := (): void -> @take()
 
   peek_kind := (): Kind ->
@@ -67,24 +59,33 @@ export class Script
     case
       when word.starts_with('bool:') then BOOL
       when word.starts_with('int:') or word.starts_with('float:') then NUMBER
-      when word.starts_with('string:') or word.starts_with('char:') then TEXT
+      when ['string:', 'char:', 'member:'].any(word.starts_with) then TEXT
       when word == '{' then RECORD
       else OTHER
 
-  fail_expected := (expected: String) -> @fail "expected #{expected}, found #{@peek()}"
-  fail_member := (enum_name: String, name: String) -> @fail "no member #{name} of #{enum_name}"
-  fail_value := (error: Error) -> @fail error.message
+  fail := (failure: ReadFailure) ->
+    case failure
+      when Expected
+        found := failure.found else failure.text else @peek()
+        @fail_with "expected #{failure.what}, found #{found}"
+      when Miscount
+        @fail_with "#{failure.more then 'more' else 'fewer'} items than the tuple has"
+      when MissingKey then @fail_with("missing the field #{failure.key}")
+      when Repeated then @fail_with(failure.what)
+      when Refused then @fail_with(failure.error.message)
 
-  expect := (word: String): void ->
+  begin := (open: String, close: String, is_record: Bool) ->
     found := @take()
-    @fail "expected #{word}, found #{found}" if found != word
+    @fail_with "expected #{open}, found #{found}" if found != open
+    @closers.push close
+    @records.push is_record
 
-  expect_more := (): void -> @fail 'fewer items than the tuple has' if @peek() == ')'
-
-  # Whether the next word closes, which it then reads.
-  ends_with := (close: String) ->
-    return false if @peek() != close
+  # Whether the next word closes the innermost list or map, which it then reads.
+  ends := ->
+    return false if @peek() != @closers.last()!
     @take()
+    @closers.pop()
+    @records.pop()
     true
 
-  fail := (message: String) -> throw ValueError(message)
+  fail_with := (message: String) -> throw ValueError(message)

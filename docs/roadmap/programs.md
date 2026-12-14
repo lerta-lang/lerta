@@ -75,57 +75,10 @@ See [the reference](../reference/std-data.md#stdjson).
 
 ### std:serialize
 
-- **Smaller `Serializer` and `Deserializer`.** A format writes 14 methods of each, which every format has a use for. Now a [`Serializer`](../reference/std-data.md#serializer) has 30 and a [`Deserializer`](../reference/std-data.md#deserializer) 32, a method for each kind of type and each failure, and each format checks what no format decides: an integer's range, a tuple's count, a set's items, a record's fields.
-  ```lerta
-  interface Serializer
-    write_nil: () -> void
-    write_bool: (Bool) -> void
-    write_int: (Int) -> void
-    write_uint64: (UInt64) -> void
-    write_float: (Float) -> void
-    write_string: (String, ShapeKind) -> void  # STRING, CHAR or MEMBER
-    write_binary: (Binary) -> void
-    begin_list: (ShapeKind) -> void            # ARRAY, TUPLE, SET or ENTRIES
-    next_item: () -> void
-    end_list: () -> void
-    begin_map: (ShapeKind) -> void             # MAP or RECORD
-    write_key: (String) -> void
-    end_map: () -> void
-    fail: (Failure) -> never
-
-  interface Deserializer
-    read_nil: () -> Bool
-    read_bool: () -> Bool
-    read_int: () -> Int
-    read_uint64: () -> UInt64
-    read_float: () -> Float
-    read_string: (ShapeKind) -> String
-    read_binary: () -> Binary
-    begin_list: (ShapeKind) -> void
-    next_item: () -> Bool
-    begin_map: (ShapeKind) -> void
-    read_key: () -> String?
-    skip_value: () -> void
-    peek_kind: () -> Kind
-    fail: (Failure) -> never
-  ```
-  - A method is given the [`ShapeKind`](../reference/std-data.md#fields-and-defaults) of the type that it writes or reads. A format that does not tell the kinds apart leaves it unread, and so writes a tuple and a set as it writes an array; one that does, as llit reads a tuple from a tuple literal, branches on it.
-  - What no format decides is done once, by two generic classes of std:serialize between the code that the compiler generates and the format. The generated code calls them as it calls a format now, and they call the format:
-    - an integer is checked against its type's range, a `Float32` goes through a `Float` of the same decimal text, and a `Char` through a `String` of it alone;
-    - a tuple is a list of its count of items, a set a list of no item twice, and a map of other keys than Strings a list of lists of a key and a value;
-    - an enum's member is a `String` that names one, and a record has a key for each field that needs one;
-    - a class or struct that holds itself is found by its address, for every format, where now a format finds it or does not;
-    - the keys of a record's fields are written and read in camelCase by an argument of `serialize` and `deserialize`, `keys`, as [`JSONKeys`](../reference/std-data.md#jsonkeys) does for std:json, whose own functions stay as they are.
-  - A check that fails gives the format's `fail` a `Failure`: its kind, what was expected and found, the field's name, or the error of a type's [own conversion](../reference/std-data.md#a-types-own-conversion). The format words it and says where it is, as std:json by a path, llit by a line and a column, and std:args by an option's name.
-  - Why: a format is written for what it writes and reads, and a new one, as that of a database's columns, is a class of methods that all do something. A kind of type added later, as a date, is written as an older one where a format does not tell it apart.
-  - Why not default methods in the interfaces: which code runs would depend on whether the type declares a member ([extends of interfaces](../reference/objects.md#extends-of-interfaces)), and a method's name mistyped would be the default, silently.
-  - It changes, besides the interfaces: an integer that a format finds is none is expected as `an integer`, not by its type's name; and no format tells a `Float32` from a `Float`.
-  - In order, as the compiler's llit is a `Deserializer` that the seed's std:serialize must take too (see [the bootstrap](../internals/architecture.md#bootstrap)):
-    1. The classes between and the new interfaces, with std:json, std:args and the tests on them. The `deserialize` of now stays for llit, beside the new one under another name. A new seed.
-    2. llit on the new interfaces, and `deserialize` the new one, the other name still beside it. A new seed.
-    3. The other name removed.
-  - To settle with it: the form of `Failure`; and how llit reads a map of other keys, which is a list of lists there.
-  - The items below are written of the interfaces as they are now, and are settled anew with it.
+- **llit through `read_value`.** The compiler's llit (`compiler/llit.lerta`) reads through [`read_value`](../reference/std-data.md#deserializer), as a `Deserializer` of 14 methods, and `deserialize`, which now calls the generated code on it directly for it alone, is removed.
+  - Why: until a seed's std:serialize has `read_value`, the minilerta that it builds the compiler with reads llit as the seed's std:serialize does (see [the bootstrap](../internals/architecture.md#bootstrap)).
+  - In order: a new seed; llit on `read_value`, with `deserialize` still beside it; a new seed; `deserialize` removed.
+  - To settle with it: how llit reads a map of other keys than `String`s, which is a list of lists of a key and a value now.
 - **`defaults` of a struct that is not Serializable.** `defaults<T>()` asks of `T` only that it is a struct. Now it asks that it is Serializable too ([fields and defaults](../reference/std-data.md#fields-and-defaults)), as `field_shapes<T>()` does, which gives the fields as they are written and read: `Options does not satisfy Serializable: $.on_fail is of type () -> void, which is not data`.
   - Why: a default is no matter of how the type is written, and a struct of options that holds a function, as a callback, has defaults to show as any has.
   - To settle with it: what bounds a type parameter given to it, as `Serializable` does now; and whether it stays in std:serialize.
@@ -138,7 +91,7 @@ See [the reference](../reference/std-data.md#stdjson).
   - Why: a format that has dates of its own, as TOML or the column of a database, writes one as such.
   - To settle with it: whether a `LocalDateTime` read keeps the offset given or takes that of local time then, as its `parse` does.
 
-- **The members of an enum** given to a `Deserializer`'s `read_member`, after the enum's name, as their names in the order declared.
+- **The members of an enum** given to a `Deserializer`'s `read_string` of a `MEMBER`, and the enum's name, as their names in the order declared.
   - Why: a format can then say which names it takes, as a usage message of std:args or an error of std:json.
 
 ### std:io
