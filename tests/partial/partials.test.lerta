@@ -298,6 +298,36 @@ describe 'a Partial spread over a struct', ->
     assert changed_box(maybe, { value: nil }) == Box<Int?>(nil)
     assert changed_box(maybe, {}) == maybe
 
+describe 'a Partial of spreads', ->
+  ann := Person(name: 'ann', age: 3, team: 'a')
+
+  test 'gives the fields that its Partials give, the later in place of the earlier', ->
+    defaults: Partial<Person> = { age: 1, team: 'core' }
+    changes: Partial<Person> = { team: nil }
+    merged: Partial<Person> = { defaults..., changes... }
+    assert merged == { age: 1, team: nil }
+    none: Partial<Person> = {}
+    assert Partial<Person>(none..., none...) == {}
+
+  test 'gives the fields written in place of those spread', ->
+    defaults: Partial<Person> = { age: 1, team: 'core' }
+    assert Partial<Person>(defaults..., age: 2) == { age: 2, team: 'core' }
+    named := changed(1, { defaults..., name: 'z' })
+    assert named == "1: Partial<Person>(name: 'z', age: 1, team: 'core')"
+
+  test 'gives every field of a struct spread first', ->
+    some_value: Partial<Box<Int?>> = { value: 2 }
+    changes: Partial<Person> = { team: nil }
+    whole: Partial<Person> = { ann..., changes... }
+    assert whole == { name: 'ann', age: 3, team: nil }
+    maybe: Box<Int?> = Box(nil)
+    boxes: Partial<Box<Int?>> = { maybe..., some_value... }
+    assert boxes == { value: 2 }
+    alone: Partial<Person> = { ann... }
+    assert alone == { name: 'ann', age: 3, team: 'a' }
+    assert Partial<Person>(ann..., changes..., team: 'z') == { name: 'ann', age: 3, team: 'z' }
+    assert Person(ann..., whole...) == { name: 'ann', age: 3, team: nil }
+
 describe 'Partial<T>(...)', ->
   test 'is the Partial of the fields written, as its text is', ->
     made := Partial<Person>(team: nil, name: 'ann')

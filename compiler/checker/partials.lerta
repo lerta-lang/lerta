@@ -4,12 +4,13 @@
 # `Partial<T>(...)`. Here too is the code that the checker makes to make one, to spread it over a
 # struct and to read its fields given.
 import
-  BinaryOperation, Call, Conditional, construction_arguments, Expression, Identifier,
-  IntegerLiteral, is_spread, Member, NamedType, NamedValue, Position, RecordLiteral, Unwrap
+  BinaryOperation, Call, Comprehension, Conditional, construction_arguments, Expression, Identifier,
+  IntegerLiteral, is_spread, Member, NamedType, NamedValue, NilLiteral, Position, RecordLiteral,
+  Unwrap
 from '../ast'
 import fail from './diagnostics'
 import set_type, type_of from './expression'
-import reject_positional_args, struct_construction from './object'
+import reject_positional_args, spread_arguments, struct_construction from './object'
 import field_type, FieldInfo, info_of, ObjectInfo from './object_types'
 import Body, ProgramWide from './shared'
 import instantiate_object from './type_names'
@@ -76,39 +77,99 @@ export type_of_partial_call := (body: Body, call: Call, declared: ObjectType): O
   return nil unless is_partial(program, info_of(program, declared))
   if call.type_args.is_empty()
     fail program, call.position, 'a Partial is made with its type written, `Partial<Person>(...)`'
-  if spread := call.args.find(is_spread)
-    fail program, spread.position, 'a Partial is made of the fields written, without a spread'
-  reject_positional_args body, call, declared
+  { callee, type_args, position, named_args } := call
+  written_args := [arg for arg in call.args when not is_spread(arg)]
+  reject_positional_args
+    body
+    Call(callee, type_args, position, named_args, args: written_args)
+    declared
   type_name := NamedType(name: declared.name, args: call.type_args, position: call.position)
   type := instantiate_object(program, body.resolver, declared, type_name)
-  record := RecordLiteral(fields: construction_arguments(call), position: call.position)
+  spreads := [arg as Comprehension! for arg in call.args when is_spread(arg)]
+  record := RecordLiteral
+    fields: construction_arguments(call)
+    position: call.position
+    spread: spreads.first()
+    partials: [spread for spread at i in spreads when i > 0]
   body.facts.replacements[call] = record
   set_type body, record, type_of(body, record, type)
   type
 
 # The type of the value of a Partial's field, that of the field of its struct, which the Partial
-# holds optional.
+# holds optional; nil of one that its spreads give, which is the Partial's own.
 export partial_value_type := (body: Body, of: ObjectType?, arg: NamedValue) ->
   struct_type := of else return nil
+  return nil if arg.name in body.facts.spread_partial_fields
   info := info_of(body.program, struct_type)
   field := info.field_named(arg.name.name) else return nil
   field_type(body.program, info, field, arg.name.position)
 
-# A Partial of the struct from the record, with GIVEN of the bits of the fields that it names in the
-# struct's order; a name that is no field is the construction's error.
+# A Partial of the struct from the record, of the fields written and of those that its spreads
+# give, with GIVEN of the bits of them all in the struct's order; a name that is no field is the
+# construction's error. A field written takes the place of those spread, and a spread of those
+# before it: the first may be a value of the struct, which gives every field, and the others are
+# Partials of it, `{ person..., defaults..., changes..., name: 'ann' }`.
 export partial_construction := (
   body: Body, record: RecordLiteral, type: ObjectType, of: ObjectInfo
 ) ->
-  if spread := record.spread
-    fail body.program, spread.position, 'a Partial is made of the fields written, without a spread'
-  names := [field.name.name for field in record.fields]
+  spreads: Expression[] = [spread for spread in [record.spread, record.partials...] when spread]
+  sources := [spread.iterable for spread in spread_arguments(body, spreads, 'a Partial')]
+  names := Set([field.name.name for field in record.fields])
+  if sources.is_empty()
+    return given_construction(body, record, type, of, names, nil, [], [])
+  whole := whole_source(body, sources, of)
+  partials := [source for source in sources when source != whole]
+  for partial in partials
+    partial_type := type_of(body, partial)
+    unless partial_of(body.program, partial_type) == of.type
+      expected := "a #{format_type(of.type)} first, or of Partials of it"
+      message := "a spread of a Partial is of #{expected}, not #{format_type(partial_type)}"
+      fail body.program, partial.position, message
+  spread_field := (field: FieldInfo, index: Int) ->
+    before := whole_read(whole, field, record.position)
+    NamedValue(
+      name: spread_field_name(body, field, record.position)
+      value: latest_given(body, before, partials, field, index, false)
+    )
+  spread_fields := [
+    for field at index in of.fields when field.name.name not in names
+      spread_field(field, index)
+  ]
+  given_construction(body, record, type, of, names, whole, partials, spread_fields)
+
+# The construction of the Partial of the fields written, whose names are given, and those spread,
+# with GIVEN of the bits of those written, of every field if a value of the struct is spread, and
+# of those that the Partials spread give.
+given_construction := (
+  body: Body, record: RecordLiteral, type: ObjectType, of: ObjectInfo, names: Set<String>,
+  whole: Expression?, partials: Expression[], spread_fields: NamedValue[]
+) ->
+  { position } := record
   var bits = 0
   for field at i in of.fields
-    bits |= 1 << i if field.name.name in names
-  { position } := record
-  bits_literal := IntegerLiteral(position, text: "#{bits}", value: bits)
-  given := NamedValue(name: Identifier(position, name: GIVEN), value: bits_literal)
-  struct_construction(type, [record.fields..., given], nil, position)
+    bits |= 1 << i if whole != nil or field.name.name in names
+  var given_bits: Expression = IntegerLiteral(position, text: "#{bits}", value: bits)
+  for partial in partials
+    read := partial_read(body, partial, GIVEN)
+    given_bits = BinaryOperation(position, operator: '|', left: given_bits, right: read)
+  given := NamedValue(name: Identifier(position, name: GIVEN), value: given_bits)
+  struct_construction(type, [record.fields..., spread_fields..., given], nil, position)
+
+# The name of the field of a Partial that its spreads give (see spread_partial_fields).
+spread_field_name := (body: Body, field: FieldInfo, position: Position) ->
+  name := Identifier(field.name..., position)
+  body.facts.spread_partial_fields.add name
+  name
+
+# The first of the sources if it is a value of the struct, rather than a Partial of it.
+whole_source := (body: Body, sources: Expression[], of: ObjectInfo): Expression? ->
+  first := sources.first() else return nil
+  type_of(body, first) == of.type then first
+
+# The read of the field of the value of the struct spread first, or nil if none is.
+whole_read := (whole: Expression?, field: FieldInfo, position: Position): Expression ->
+  return NilLiteral(position) unless whole
+  Member(position, object: whole, name: Identifier(field.name..., position))
 
 # A spread after the first is of a Partial of the struct of the first.
 export reject_other_partial := (body: Body, partial: Expression, object: ObjectType) ->
@@ -126,12 +187,21 @@ export spread_value := (
   index: Int
 ) ->
   { position } := source
-  name := field.name.name
   is_optional := field_type(body.program, info, field, position) is OptionalType
-  var value: Expression = Member(position, object: source, name: Identifier(position, name))
+  read := Member(position, object: source, name: Identifier(field.name..., position))
+  latest_given(body, read, partials, field, index, not is_optional)
+
+# The value of the field of the index from the last Partial that gives it, or else the value
+# before them, unwrapped if asked, as one that a field of a struct takes.
+latest_given := (
+  body: Body, before: Expression, partials: Expression[], field: FieldInfo, index: Int, unwrap: Bool
+) ->
+  { position } := before
+  name := field.name.name
+  var value = before
   for partial in partials
     read := partial_read(body, partial, name)
-    given := is_optional then read else Unwrap(position, operand: read)
+    given := unwrap then Unwrap(position, operand: read) else read
     condition := gives_field(body, partial, index, position)
     value = Conditional(condition, position, then_value: given, else_value: value)
   value
