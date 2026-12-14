@@ -6,7 +6,8 @@ import
 from '../ast'
 import fail from './diagnostics'
 import is_equatable, is_hashable from './equality'
-import expect_type, type_of from './expression'
+import expect_type, set_type, type_of from './expression'
+import expected_struct from './object'
 import has_function from './functions'
 import reject_steps, type_of_iterated from './loop'
 import float_first, is_contextual from './literals'
@@ -144,6 +145,9 @@ export type_of_map := (body: Body, map: MapLiteral, expected: Type?) ->
 # does (see NodeFacts.replacements).
 export type_of_spread_map := (body: Body, map: MapLiteral, expected: Type?) ->
   { position } := map
+  if record := struct_of_spreads(map, expected)
+    body.facts.replacements[map] = record
+    return set_type(body, record, type_of(body, record, expected))
   for item in map.items
     if item is Comprehension
       check_spread_entries body, map, item
@@ -153,6 +157,15 @@ export type_of_spread_map := (body: Body, map: MapLiteral, expected: Type?) ->
   call := Call(callee, position, args: [array], named_args: [], type_args: [], makes_builtin: true)
   body.facts.replacements[map] = call
   type_of(body, call, expected)
+
+# Spreads alone where a struct is expected, `{ person..., changes... }`, which the parser cannot
+# tell from a map's, spread the struct and Partials of it (see RecordLiteral.partials).
+struct_of_spreads := (map: MapLiteral, expected: Type?): RecordLiteral? ->
+  return nil unless expected_struct(expected)
+  spreads := [item for item in map.items when item is Comprehension]
+  return nil if spreads.length != map.items.length
+  partials := [spread for spread at i in spreads when i > 0]
+  RecordLiteral(partials, fields: [], position: map.position, spread: spreads.first())
 
 # An entry as a (key, value) tuple, or a spread as it is.
 element_of := (item: MapItem): Expression ->
@@ -169,7 +182,7 @@ check_spread_entries := (body: Body, map: MapLiteral, spread: Comprehension) ->
     fail
       body.program
       (map.items[1] as Comprehension!).position
-      'a spread comes first in an anonymous struct, once'
+      'a spread after the first is of a Partial, of a struct'
   item := iterable_item(type) else iterable_item_of(body, type, at) else type
   return if item is TupleType and item.items.length == 2
   message := "a spread in a map literal gives (key, value) tuples, not #{format_type(item)}"

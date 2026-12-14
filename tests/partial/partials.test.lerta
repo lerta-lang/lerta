@@ -91,7 +91,7 @@ struct Shape
 struct Form
   changes: Partial<Shape> = { height: 2 }
 
-boxed := <T>(changes: Partial<Box<T>>) -> "#{changes}"
+boxed := <T: Literal>(changes: Partial<Box<T>>) -> "#{changes}"
 
 # A Partial as the last parameter, of a struct and of a type parameter, of a function and a method.
 changed := (id: Int, changes: Partial<Person>) -> "#{id}: #{changes}"
@@ -119,6 +119,13 @@ encoded := (changes: Partial<Person>) -> encode_json(changes)
 
 # A Partial of the type parameter, which stands for a struct.
 written := <T>(changes: Partial<T>) -> "#{changes}"
+
+# A struct of a field with an initializer.
+struct Counted
+  count: Int = 0
+
+# The Box with the value that the Partial gives, if it gives one.
+changed_box := <T: Literal>(box: Box<T>, changes: Partial<Box<T>>): Box<T> -> { box..., changes... }
 
 describe 'Partial', ->
   test 'is made of the fields written, in any order, nil for an optional one', ->
@@ -160,6 +167,13 @@ describe 'Partial', ->
   test 'is one of a struct of 63 fields', ->
     changes: Partial<Wide> = { f62: 1 }
     assert encode_json(changes) == '{"f62":1}'
+
+  test 'spreads the last field of a struct of 63 fields', ->
+    fields := ["\"f#{i}\":#{i}" for i in 0..63].join(',')
+    wide := decode_json<Wide>("{#{fields}}")
+    changes: Partial<Wide> = { f62: 7 }
+    merged: Wide = { wide..., changes... }
+    assert merged.f62 == 7 and merged.f61 == 61
 
   test 'is written and read inside another struct', ->
     change: Change = { of: { age: 5 }, note: 'n' }
@@ -241,3 +255,42 @@ describe 'Partial', ->
     assert a != c
     d: Partial<Person> = { age: 4 }
     assert a != d
+
+describe 'a Partial spread over a struct', ->
+  ann := Person(name: 'ann', age: 3, team: 'a')
+
+  test 'takes the fields that it gives, nil too, and the rest from the struct', ->
+    changes: Partial<Person> = { age: 4, team: nil }
+    moved: Person = { ann..., changes... }
+    assert moved == { name: 'ann', age: 4, team: nil }
+    none: Partial<Person> = {}
+    assert Person(ann..., none...) == ann
+
+  test 'is written in braces, with fields after it, or alone', ->
+    changes: Partial<Person> = { team: 'b' }
+    braced: Person = { ann..., changes..., age: 6 }
+    assert braced == { name: 'ann', age: 6, team: 'b' }
+    alone: Person = { ann... }
+    assert alone == ann
+
+  test 'gives a field with an initializer', ->
+    changes: Partial<Counted> = { count: 5 }
+    counted := Counted(count: 1)
+    assert Counted(counted..., changes...).count == 5
+
+  test 'is of an optional struct expected', ->
+    changes: Partial<Person> = { age: 4 }
+    maybe: Person? = { ann..., changes... }
+    assert maybe!.age == 4
+
+  test 'gives way to a later Partial, and to the fields written', ->
+    changes: Partial<Person> = { age: 4, team: 'b' }
+    later: Partial<Person> = { age: 5 }
+    assert Person(ann..., changes..., later...) == { name: 'ann', age: 5, team: 'b' }
+    assert Person(ann..., changes..., age: 6) == { name: 'ann', age: 6, team: 'b' }
+
+  test 'is of a struct of a type parameter', ->
+    assert changed_box(Box(1), { value: 2 }) == Box(2)
+    maybe: Box<Int?> = Box(1)
+    assert changed_box(maybe, { value: nil }) == Box<Int?>(nil)
+    assert changed_box(maybe, {}) == maybe

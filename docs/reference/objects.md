@@ -141,8 +141,8 @@ y
 - **A value alone.** If a construction must give exactly one argument, that argument may be written alone, as the only argument: `ValueError('failed')` is `ValueError(message: 'failed')`. Arguments with defaults or of optional types do not count. If any other argument is written, all are named.
   - Why: a name tells apart the values of several arguments but adds nothing to a single one, such as `message:` to an error. Counting only the required arguments lets a type add an argument with a default without breaking its constructions.
 - **Shorthand.** A name alone is short for the argument of that name, as in an [anonymous struct](types.md#anonymous-structs): `Point(x, y: 2)` is `Point(x: x, y: 2)`. Such arguments come before the others. Where a value alone is also taken, a name of an argument is still the shorthand for that argument.
-- **Spread.** `Point(p..., x: 1)`, with the spread first, takes the arguments not written from `p`.
-  - `p` must be a value of the type constructed, not optional, and a name, `@`, or a path of fields from one.
+- **Spread.** `Point(p..., x: 1)`, with the spread first, takes the arguments not written from `p`. Spreads of [Partials](types.md#partial) of the struct may follow it, `Point(p..., changes..., x: 1)`, which take the place of `p` in the fields that they give.
+  - `p` must be a value of the type constructed, not optional, and a name, `@`, or a path of fields from one, as must each Partial.
   - Fields that are not arguments, a class's, are computed again. A struct's field with an initializer is an argument, so the spread takes its value, computed from the fields of `p`: one computed from others is a method instead, `sum := -> @x + @y`.
   - For a class, it constructs a new object, which shares what the fields hold.
 - **Order.** The arguments given are assigned first. Then the initializers, and the defaults of the arguments left out, run in declaration order; each sees the arguments and the fields before it. Then `init` runs.

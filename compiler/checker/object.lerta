@@ -1,8 +1,8 @@
 # Types classes and structs: construction, `@` and methods; and anonymous struct literals. Their
 # fields are in fields.
 import
-  Call, Comprehension, construction_arguments, Expression, Identifier, IntegerLiteral, is_spread,
-  Member, NamedType, MapLiteral, NamedValue, Position, RecordLiteral, This
+  Call, Comprehension, Conditional, construction_arguments, Expression, Identifier, IntegerLiteral,
+  is_spread, Member, NamedType, MapLiteral, NamedValue, Position, RecordLiteral, This, Unwrap
 from '../ast'
 import fail, fail_cannot_infer from './diagnostics'
 import expect_type, reject_type_arguments, require_type, set_type, type_of from './expression'
@@ -11,7 +11,7 @@ import float_first from './literals'
 import lookup, record_reference from './name'
 import Constructor from './references'
 import field_type, FieldInfo, info_of, is_argument, object_type, ObjectInfo from './object_types'
-import GIVEN, is_partial, partial_of from './partials'
+import GIVEN, gives_field, is_partial, partial_of, partial_read from './partials'
 import Body from './shared'
 import instantiate_object from './type_names'
 import reject_invalid_instance from './type_validity'
@@ -43,10 +43,14 @@ export constructed_type := (body: Body, callee: Expression) ->
 # or another type where the call is made, as type_of_expected_construction finds the struct by its
 # type.
 export struct_construction := (
-  type: ObjectType, named_args: NamedValue[], spread: Comprehension?, position: Position
+  type: ObjectType
+  named_args: NamedValue[]
+  spread: Comprehension?
+  position: Position
+  partials: Comprehension[] = []
 ) ->
   callee := Identifier(position, name: type.name)
-  Call(callee, position, named_args, args: spread then [spread] else [], type_args: [])
+  Call(callee, position, named_args, args: spread then [spread, partials...] else [], type_args: [])
 
 # The struct that the expected type is, or makes optional.
 export expected_struct := (expected: Type?) ->
@@ -273,10 +277,12 @@ in_static := (body: Body): Bool ->
   literal := body.context?.literal else return false
   literal in body.shared.static_literals
 
-# A construction from a spread, `Point(p..., x: 1)`, as the construction of the arguments of p but
-# those written, read from p (see NodeFacts.replacements): a value of the type constructed.
+# A construction from spreads, `Point(p..., x: 1)` or `Point(p..., changes..., x: 1)`, as the
+# construction of the arguments of p but those written, read from p, or from the last Partial of p's
+# struct after it that gives them (see NodeFacts.replacements): a value of the type constructed.
 spread_construction := (body: Body, call: Call, declared: ObjectType): Call? ->
-  spread := spread_argument(body, call.args, 'a construction') else return nil
+  spreads := spread_arguments(body, call.args, 'a construction')
+  spread := spreads.first() else return nil
   source := spread.iterable
   type := type_of(body, source)
   object := type as ObjectType?
@@ -284,18 +290,49 @@ spread_construction := (body: Body, call: Call, declared: ObjectType): Call? ->
   unless is_same
     message := "a spread of #{format_type(declared)} must be one, not #{format_type(type)}"
     fail body.program, source.position, message
-  rest := [arg for arg in call.args when arg != spread]
+  partials := [each.iterable for each at i in spreads when i > 0]
+  for partial in partials
+    reject_other_partial body, partial, object!
+  rest := [arg for arg in call.args when not is_spread(arg)]
   { callee, type_args, position, named_args } := call
   written := Call(callee, type_args, position, named_args, args: rest)
   reject_positional_args body, written, declared
   names := Set([arg.name.name for arg in construction_arguments(written)])
-  fields := info_of(body.program, object!).fields
-  arguments := (field.name.name for field in fields when is_argument(field))
+  info := info_of(body.program, object!)
   copied := [
-    for name in arguments when name not in names
-      read_field(source, name)
+    for field at index in info.fields when is_argument(field) and field.name.name not in names
+      NamedValue(
+        name: Identifier(field.name..., position)
+        value: spread_value(body, source, partials, info, field, index)
+      )
   ]
   Call(callee, type_args, position, args: rest, named_args: copied + named_args)
+
+# A spread after the first is of a Partial of the struct of the first.
+reject_other_partial := (body: Body, partial: Expression, object: ObjectType) ->
+  type := type_of(body, partial)
+  return if partial_of(body.program, type) == object
+  message :=
+    "a spread after the first is of a Partial of #{format_type(object)}, not #{format_type(type)}"
+  fail body.program, partial.position, message
+
+# The value of the field of the index in its struct, read where it is: that of the last Partial
+# that gives it, or else that of the source. A Partial holds a field that it gives as optional, so
+# one that is not is unwrapped, which a value given is not nil of.
+spread_value := (
+  body: Body, source: Expression, partials: Expression[], info: ObjectInfo, field: FieldInfo,
+  index: Int
+) ->
+  { position } := source
+  name := field.name.name
+  is_optional := field_type(body.program, info, field, position) is OptionalType
+  var value: Expression = Member(position, object: source, name: Identifier(position, name))
+  for partial in partials
+    read := partial_read(body, partial, name)
+    given := is_optional then read else Unwrap(position, operand: read)
+    condition := gives_field(body, partial, index, position)
+    value = Conditional(condition, position, then_value: given, else_value: value)
+  value
 
 # A field of the value of a spread, read where it is, as the argument of that name.
 read_field := (source: Expression, name: String) ->
@@ -305,18 +342,22 @@ read_field := (source: Expression, name: String) ->
     value: Member(position, object: source, name: Identifier(position, name))
   )
 
-# The spread among the items, which must come first, alone, and be of a name, `@` or a path of
+# The spreads among the items, which must come first, and each be of a name, `@` or a path of
 # fields from one, which reads nothing that the reads of its fields could change.
-spread_argument := (body: Body, items: Expression[], holder: String) ->
-  spreads := [item for item in items when is_spread(item)]
-  first := spreads.first() else return nil
-  if spreads.length > 1 or items[0] != first
-    fail body.program, first.position, "a spread comes first in #{holder}, once"
-  assert first is Comprehension
-  unless is_path(first.iterable)
-    message := 'a spread of a struct is of a name, `@` or a path of fields from one, so far'
-    fail body.program, first.iterable.position, message
-  first
+spread_arguments := (body: Body, items: Expression[], holder: String): Comprehension[] ->
+  leading := items.find_index((item) -> not is_spread(item)) else items.length
+  later := [
+    for item at i in items when i >= leading and is_spread(item)
+      item
+  ]
+  if misplaced := later.first()
+    fail body.program, misplaced.position, "spreads come first in #{holder}"
+  spreads := [item as Comprehension! for item in items when is_spread(item)]
+  for spread in spreads
+    unless is_path(spread.iterable)
+      message := 'a spread of a struct is of a name, `@` or a path of fields from one, so far'
+      fail body.program, spread.iterable.position, message
+  spreads
 
 is_path := (value: Expression): Bool ->
   if value is Member
@@ -343,7 +384,8 @@ export type_of_record := (body: Body, record: RecordLiteral, expected: Type?): T
       else if is_partial(program, info_of(program, struct_type))
         fail(program, record.position, 'a Partial of a type parameter cannot be made')
       else
-        struct_construction(struct_type, record.fields, record.spread, record.position)
+        { fields, spread, position, partials } := record
+        struct_construction(struct_type, fields, spread, position, partials)
     body.facts.replacements[record] = construction
     return type_of_expected_construction(body, construction, expected!)
   if spread := record.spread
@@ -394,7 +436,9 @@ spreads_map := (body: Body, spread: Comprehension, expected: Type?) ->
 # An anonymous struct from a spread, `{ r..., z: 1 }`, as the anonymous struct of the fields of r
 # but those written, read from r, and those (see NodeFacts.replacements).
 spread_record := (body: Body, record: RecordLiteral, spread: Comprehension) ->
-  spread_argument body, [spread], 'an anonymous struct'
+  spread_arguments body, [spread], 'an anonymous struct'
+  if partial := record.partials.first()
+    fail body.program, partial.position, 'a spread after the first is of a Partial, of a struct'
   source := spread.iterable
   type := type_of(body, source)
   unless type is RecordType

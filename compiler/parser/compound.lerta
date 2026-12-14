@@ -354,7 +354,7 @@ export item_ends_with_spread := (tokens: TokenStream) ->
     index = tokens.index_after(index)
   false
 
-# `{ x: 1, y }`; a field without a value takes that of the name. A spread comes first, alone.
+# `{ x: 1, y }`; a field without a value takes that of the name. Spreads come first.
 parse_record_literal := (tokens: TokenStream, position: Position) ->
   items := tokens.parse_list_rest<RecordItem>('}', -> parse_record_item(tokens), [])
   record_of(tokens, items, position)
@@ -366,16 +366,17 @@ parse_record_item := (tokens: TokenStream): RecordItem ->
   parse_element(tokens) as Comprehension else tokens.fail_expecting(tokens.peek(), "'}'")
 
 record_of := (tokens: TokenStream, items: RecordItem[], position: Position) ->
+  leading := items.find_index((item) -> item is not Comprehension) else items.length
   later_spreads := [
-    for item at i in items when i > 0 and item is Comprehension
+    for item at i in items when i >= leading and item is Comprehension
       item
   ]
   if misplaced := later_spreads.first()
-    tokens.fail misplaced.position, 'a spread comes first in an anonymous struct, once'
+    tokens.fail misplaced.position, 'spreads come first in an anonymous struct'
   fields := [item for item in items when item is NamedValue]
-  first := items.first()
-  spread := first is Comprehension then first
-  RecordLiteral(fields, position, spread)
+  spreads := [item for item in items when item is Comprehension]
+  partials := [spread for spread at i in spreads when i > 0]
+  RecordLiteral(fields, position, partials, spread: spreads.first())
 
 parse_record_field := (tokens: TokenStream) ->
   unless at_record_field(tokens)

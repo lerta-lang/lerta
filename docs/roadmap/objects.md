@@ -24,7 +24,7 @@ The planned design of classes and structs, interfaces, generics and equality.
   - Why: code that works on a field by its name, as one that builds a query from `where(Person.age, '>=', 18)` or the columns of a table from the fields given, otherwise takes the name as a `String`, which nothing checks against the type, nor its value against the field's type. The name is known where the reference is written, as the names that [`write_field`](../reference/std-data.md#serializer) takes are, so it needs no type information at run time.
   - `Field<T>` is one of a value of any type, which every `Field<T, V>` converts to, for the fields of several types that one list holds, as the columns of an index, `index(team_id, name)`. It holds the `name` alone.
   - To settle with it: a path of fields, `Person.team.name`.
-- **Reading a [`Partial<T>`](../reference/types.md#partial).** How one field is read, as an optional result cannot tell a field left out from an optional field that holds `nil`; whether a `T` converts to one that holds every field; a spread of one over a `T`, `{ person..., changes... }`; whether `T` may be a class.
+- **Reading a [`Partial<T>`](../reference/types.md#partial).** How one field is read, as an optional result cannot tell a field left out from an optional field that holds `nil`; whether a `T` converts to one that holds every field; a spread of Partials alone, `{ defaults..., changes... }`, into a Partial; whether `T` may be a class.
 
 ## Interfaces
 

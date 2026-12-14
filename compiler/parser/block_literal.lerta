@@ -41,11 +41,11 @@ export parse_block_literal := (tokens: TokenStream) ->
 add_item := (tokens: TokenStream, items: Item[]) ->
   start := tokens.peek().position()
   item := parse_item(tokens)
-  if is_spread_element(item) and not items.is_empty()
-    tokens.fail start, 'a spread comes first in a block, once'
+  leading := items.all(is_spread_element)
+  tokens.fail start, 'spreads come first in a block' if is_spread_element(item) and not leading
 
-  # A spread first, then fields, spreads a struct (see record_of).
-  spread_first := items.length == 1 and is_spread_element(items[0]) and item is NamedValue
+  # Spreads first, then fields, spread a struct (see record_of).
+  spread_first := not items.is_empty() and leading and item is NamedValue
 
   if previous := items.last()
     if not spread_first and kind_of(item) != kind_of(previous)
@@ -75,9 +75,9 @@ to_literal := (items: Item[], position: Position): Expression ->
   fields := [item for item in items when item is NamedValue]
   entries := [item for item in items when item is MapEntry]
   unless fields.is_empty()
-    first := items[0]
-    spread := first is Element then first.value as Comprehension?
-    return RecordLiteral(fields, position, spread)
+    spreads := [item.value as Comprehension! for item in items when is_spread_element(item)]
+    partials := [spread for spread at i in spreads when i > 0]
+    return RecordLiteral(fields, position, partials, spread: spreads.first())
   unless entries.is_empty()
     return MapLiteral(position, items: [entry for entry in entries])
   elements := [item.value for item in items when item is Element]

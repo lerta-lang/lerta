@@ -1,10 +1,10 @@
 # Partial<T> of std:builtins, of some of the fields of a struct T: an instance of it is a struct
 # with T's fields, each optional, and GIVEN, the bits of those given, in their order (see
 # docs/reference/types.md#partial). It is made only from a record where one is expected.
-import Identifier, Position from '../ast'
+import BinaryOperation, Expression, Identifier, IntegerLiteral, Member, Position from '../ast'
 import fail from './diagnostics'
 import field_type, FieldInfo, info_of, ObjectInfo from './object_types'
-import ProgramWide from './shared'
+import Body, ProgramWide from './shared'
 import
   format_type, inner_of_expected, int_type, ObjectType, optional_type, Type, TypeParameterType
 from '../types'
@@ -58,3 +58,18 @@ export reject_partial_argument := (program: ProgramWide, info: ObjectInfo, at: P
     fail program, at, "Partial takes a struct, not #{format_type(of)}"
   if info_of(program, of).fields.length > MAX_FIELDS
     fail program, at, "Partial takes a struct of #{MAX_FIELDS} fields at most"
+
+# Whether the Partial gives the field of the index in its struct, by the field's bit of GIVEN.
+gives_field := (body: Body, partial: Expression, index: Int, position: Position) ->
+  bit_value := IntegerLiteral(position, value: 1 << index, text: "#{1 << index}")
+  given_bits := partial_read(body, partial, GIVEN)
+  bit := BinaryOperation(position, operator: '&', left: given_bits, right: bit_value)
+  zero := IntegerLiteral(position, value: 0, text: '0')
+  BinaryOperation(position, operator: '!=', left: bit, right: zero)
+
+# The read of the field of the name of the Partial, which the checker lets through, as it makes it.
+partial_read := (body: Body, partial: Expression, name: String): Expression ->
+  { position } := partial
+  read := Identifier(position, name)
+  body.facts.made_partial_reads.add read
+  Member(position, object: partial, name: read)

@@ -648,7 +648,7 @@ divide := (a: Int, b: Int): { quotient: Int, remainder: Int } ->
 ### Spread
 
 - A spread first, `{ r..., z: 3 }`, gives the fields of the anonymous struct `r`, but for those written after it: a new anonymous struct, whose fields written may have other types than those of `r`.
-- The spread is of a name, `@` or a path of fields from one, which the fields are read from where it is. It is the only one, before the fields.
+- The spread is of a name, `@` or a path of fields from one, which the fields are read from where it is. It is the only one, before the fields: those of [Partials](#partial) that follow it are of a struct alone.
 
 ### Constructing a struct
 
@@ -713,7 +713,8 @@ rename(name: 'ann')  # '{"name":"ann"}'
 - `Partial<T>` holds some of the fields of the struct `T`, each with a value of the field's type. `T` is a struct of 63 fields at most, and no Partial. In a generic function, a type parameter stands for one: a `Partial<T>` of it is taken and passed on, but not made.
 - Where one is expected, `{ name: 'ann', team: nil }` makes one: each name must be a field of `T`, each value fit the field's type, and a field left out is not one given `nil`. `{}` holds none. It takes no spread, and nothing else makes one: `Partial<Person>(name: 'ann')` is an error.
 - As the last parameter of a call, it may be given as named arguments without `{}`, as an [anonymous struct](#as-arguments) is: `rename(name: 'ann')` is `rename({ name: 'ann' })`. A Partial of a type parameter so takes the type argument written or given by the receiver, `insert<Person>(name: 'ann')`. None is `{}` only written: a call that leaves the parameter out takes its default.
+- It spreads over a `T`: where a `T` is expected, `{ person..., changes... }`, as `Person(person..., changes...)`, is the `T` of the fields that `changes` gives, `nil` too, and of those of `person` for the rest. Several may follow the `T`, `{ person..., defaults..., changes... }`, each taking the place of those before it, and the fields written after them take the place of all. Only a `T` is spread first: `{ changes... }` alone is an error, as it gives no value of the fields that it does not give.
 - Its fields cannot be read, nor destructured: only the code that takes it apart, such as a serializer's, reads them.
 - It is [Serializable](std-data.md#serializable) if `T` is: written as a record of the fields it holds, in the order of `T`'s, and read from a record of any of them.
-- Its text is that of the fields it holds, `Partial<Person>(name: 'ann')`. Two are equal if they hold the same fields of equal values.
+- Its text is that of the fields it holds, `Partial<Person>(name: 'ann')`. Two are equal if they hold the same fields of equal values. It is printed, compared or serialized only if each field of `T` is: a `Partial<Box<T>>` of a type parameter `T` needs a bound to be, as `Box<T>` does.
 - Why: the values to change in an object, as the body of an HTTP `PATCH`, the columns of an `UPDATE` or the options that override a default, are otherwise a struct of optional fields written beside `T`, which cannot tell a field left out from one set to `nil`, or a map, whose names and values nothing checks.
