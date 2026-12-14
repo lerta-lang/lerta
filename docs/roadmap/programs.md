@@ -75,7 +75,6 @@ See [the reference](../reference/std-data.md#stdjson).
 
 ### std:serialize
 
-- **llit on a seed's std:serialize of today.** Once a seed's std:serialize has them, llit's errors list the enum's names for a member not read, as std:json's and std:args' do (`Expected`'s `names`), and llit reads a time, as `read_datetime` of a string literal of ISO 8601, which it does not now: the seed's minilerta builds `compiler/llit.lerta` (see [the bootstrap](../internals/architecture.md#bootstrap)).
 - **`defaults` of a struct that is not Serializable.** `defaults<T>()` asks of `T` only that it is a struct. Now it asks that it is Serializable too ([fields and defaults](../reference/std-data.md#fields-and-defaults)), as `field_shapes<T>()` does, which gives the fields as they are written and read: `Options does not satisfy Serializable: $.on_fail is of type () -> void, which is not data`.
   - Why: a default is no matter of how the type is written, and a struct of options that holds a function, as a callback, has defaults to show as any has.
   - To settle with it: what bounds a type parameter given to it, as `Serializable` does now; and whether it stays in std:serialize.

@@ -3,6 +3,7 @@ import decode_llit from '../../compiler/llit'
 import Serializable from 'std:serialize'
 import encode_json from 'std:json'
 import describe, test from 'std:test'
+import LocalDateTime, UTCDateTime from 'std:time'
 
 enum Color
   RED
@@ -32,6 +33,17 @@ struct Settings
 shown := <T: Serializable>(text: String) -> encode_json(decode_llit<T>(text, 'settings.llit'))
 
 describe 'decode_llit', ->
+  test 'reads a time from a string of ISO 8601, in its calendar', ->
+    assert shown<UTCDateTime>("'2026-12-01T10:00'") == '"2026-12-01T10:00:00Z"'
+    assert shown<UTCDateTime>("'2026-12-01T19:00+09:00'") == '"2026-12-01T10:00:00Z"'
+    at := LocalDateTime.of(2026, 12, 1, hour: 10)!
+    assert shown<LocalDateTime>("'2026-12-01T10:00'") == encode_json(at)
+    elsewhere := LocalDateTime.at(UTCDateTime.of(2026, 12, 1, hour: 1)!.time())
+    assert shown<LocalDateTime>("'2026-12-01T10:00+09:00'") == encode_json(elsewhere)
+    assert
+      shown<{ at: UTCDateTime? }[]>("[{ at: nil }, { at: '2026-12-01T10:00' }]") ==
+        '[{"at":null},{"at":"2026-12-01T10:00:00Z"}]'
+
   test 'reads a text as values of each type', ->
     settings := """
       # A comment.

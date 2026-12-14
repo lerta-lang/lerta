@@ -31,6 +31,7 @@ The value is read as the type that the code gives, which takes the literal of it
 | `Bool`, `String`, `Binary` | Their literals. |
 | `Char` | A string of one character. |
 | enums | The name of a member alone. |
+| `LocalDateTime`, `UTCDateTime` | A string of ISO 8601, as std:json reads it: `'2026-12-01T10:00'`, of local time for a `LocalDateTime` and of UTC for a `UTCDateTime` without an offset. |
 | `T?` | `nil`, or as `T`. |
 | `T[]`, `Set<T>` | An array literal. A set's items are no two the same. |
 | tuples | A tuple of as many items. |
@@ -38,5 +39,5 @@ The value is read as the type that the code gives, which takes the literal of it
 | classes, structs, anonymous structs | An anonymous struct, of a field for each one that the constructor takes, but those with a default or of an optional type, which may be left out. A field that the type has not is an error, as in Lerta, and so is a field written twice. |
 | unions | The member that the kind of the literal tells, as std:json's [unions](../reference/std-data.md#types). |
 
-- Errors name where in the text the value is that they are about: `settings.llit:3:9: expected an Int8, found 300`, `settings.llit:1:1: missing the field name`.
+- Errors name where in the text the value is that they are about: `settings.llit:3:9: expected an Int8, found 300`, `settings.llit:1:1: missing the field name`. One of an enum lists its members: `expected a member of Color (RED, GREEN), found BLUE`.
 - A `Float` of a hexadecimal integer beyond `Int` cannot be written.

@@ -12,6 +12,7 @@ import
   ShapeKind
 from 'std:serialize'
 import CompileError from './errors'
+import LocalDateTime, UTCDateTime from 'std:time'
 import TextPart from './lexer/string_literal'
 import Token, TokenKind, tokenize from './lexer/tokens'
 import parse_block_literal from './parser/block_literal'
@@ -126,8 +127,18 @@ class LlitReader
     @take()
     text
 
-  # Not yet a time, which the seed's std:serialize has not.
-  read_datetime := (kind: ShapeKind): Float? -> nil
+  # A string literal of ISO 8601, as std:json reads one, which fails for text of no time; another
+  # literal is left to the caller to report.
+  read_datetime := (kind: ShapeKind) ->
+    literal := @value as StringLiteral else return nil
+    @take()
+    text := literal.value
+    time :=
+      if kind == UTC_DATETIME
+        UTCDateTime.parse(text)?.time()
+      else
+        LocalDateTime.parse(text)?.time()
+    time else @fail(Expected(text, what: 'a date and time'))
 
   read_binary := ->
     literal := @value as Interpolation else return nil
@@ -212,15 +223,18 @@ class LlitReader
   fail := (failure: ReadFailure) ->
     case failure
       when Expected
+        # The enum's names are written as llit takes them, bare.
+        what := failure.described(failure.names)
+
         # A number is written as it is in the text, not as read.
         if found := failure.found
-          @fail_last "expected #{failure.what}, found #{number_text(@taken!) else found}"
+          @fail_last "expected #{what}, found #{number_text(@taken!) else found}"
 
         # A member's name read is written as it is, a String's text in quotes.
         if text := failure.text
           written := @taken is Identifier then text else "'#{text}'"
-          @fail_last "expected #{failure.what}, found #{written}"
-        @fail_expected failure.what
+          @fail_last "expected #{what}, found #{written}"
+        @fail_expected what
       when Miscount
         level := failure.more then @levels.last()! else @ended!
         @fail_at
