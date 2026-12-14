@@ -121,10 +121,9 @@ See [the reference](../reference/std-data.md#stdjson).
   - Why not default methods in the interfaces: which code runs would depend on whether the type declares a member ([extends of interfaces](../reference/objects.md#extends-of-interfaces)), and a method's name mistyped would be the default, silently.
   - It changes, besides the interfaces: an integer that a format finds is none is expected as `an integer`, not by its type's name; and no format tells a `Float32` from a `Float`.
   - In order, as the compiler's llit is a `Deserializer` that the seed's std:serialize must take too (see [the bootstrap](../internals/architecture.md#bootstrap)):
-    1. A generic class as a `Serializer` or a `Deserializer`, which the classes between are. Now the generated code calls its methods without their instances, and the IR does not link.
-    2. The classes between and the new interfaces, with std:json, std:args and the tests on them. The `deserialize` of now stays for llit, beside the new one under another name. A new seed.
-    3. llit on the new interfaces, and `deserialize` the new one, the other name still beside it. A new seed.
-    4. The other name removed.
+    1. The classes between and the new interfaces, with std:json, std:args and the tests on them. The `deserialize` of now stays for llit, beside the new one under another name. A new seed.
+    2. llit on the new interfaces, and `deserialize` the new one, the other name still beside it. A new seed.
+    3. The other name removed.
   - To settle with it: the form of `Failure`; and how llit reads a map of other keys, which is a list of lists there.
   - The items below are written of the interfaces as they are now, and are settled anew with it.
 - **`defaults` of a struct that is not Serializable.** `defaults<T>()` asks of `T` only that it is a struct. Now it asks that it is Serializable too ([fields and defaults](../reference/std-data.md#fields-and-defaults)), as `field_shapes<T>()` does, which gives the fields as they are written and read: `Options does not satisfy Serializable: $.on_fail is of type () -> void, which is not data`.

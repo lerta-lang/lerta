@@ -1,11 +1,15 @@
 # What the code that writes and reads values through a Serializer and a Deserializer (see
 # std:serialize) calls their methods for, which serialize.lerta and deserialize.lerta share.
+import method_key from '../checker/functions'
+import instantiate from '../checker/generics'
+import OwnMethod from '../checker/methods'
 import info_of from '../checker/object_types'
 import ProgramWide from '../checker/shared'
 import
   binary_type, bool_type, char_type, EnumType, float32_type, float_type, is_integer, is_kind,
   is_set, kind_of, MapType, ObjectType, OptionalType, SimpleType, string_type, Type, TypeKind
 from '../types'
+import MethodCallee from '../core/core'
 
 # The methods that write and read a scalar of the type, which they take and give as it is; an
 # integer of another type goes through an Int (see serialize and deserialize).
@@ -43,3 +47,20 @@ export own_serialization := (program: ProgramWide, type: Type) ->
 # Whether the type is written and read inline rather than by a function of its own.
 export is_inline := (type: Type) ->
   kind_of(type) in SCALARS or is_integer(type) or type is EnumType | OptionalType
+
+# The serializer's or deserializer's method of the name, of the type that it declares, with its
+# instance if the class or struct is generic: the checker made them all (see instantiate_methods),
+# which this finds.
+export coder_method := (program: ProgramWide, coder: ObjectType, name: String): MethodCallee ->
+  info := info_of(program, coder)
+  if ref := info.generics[name]
+    instance := instantiate(program, ref, coder.args, [], info.declaration.name.position)
+    return {
+      source: OwnMethod(receiver: coder, generic: ref)
+      name
+      instance
+      type: instance.entry.type!
+    }
+  key := method_key(info.declaration.name.name, name)
+  type := program.shared[info.module_index].functions.entries[key]!.type!
+  { source: OwnMethod(receiver: coder, generic: nil), name, type, instance: nil }

@@ -251,5 +251,18 @@ export type_of_serialization_call := (body: Body, call: Call, direction: Seriali
         call.type_args.first() else fail(program, call.position, "#{callee.name}<T> needs T")
       resolve(program, body.resolver, written)
   reject_unserializable body, type, call.position
+  if coder is ObjectType
+    instantiate_methods program, coder, call.position
   record_reference body, callee, Serialization(type, direction)
   serializes then void_type else type
+
+# The instances of the methods of a generic class or struct given as a Serializer or a
+# Deserializer, which the generated code calls with no call that the checker sees (see
+# coder_method in compiler/derive/serialization.lerta): all those without type parameters of their
+# own, as which it calls is the generated code's to know.
+instantiate_methods := (program: ProgramWide, coder: ObjectType, at: Position) ->
+  info := info_of(program, coder)
+  for (name, literal) in info.methods
+    ref := info.generics[name] else continue
+    if literal.type_params.is_empty()
+      instantiate program, ref, coder.args, [], at

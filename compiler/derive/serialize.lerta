@@ -13,7 +13,9 @@ import
   Holds, If, IterSource, Let, MethodCallee, Operate, Present, Read, SequenceSource, Statement, Text,
   Var
 from '../core/core'
-import is_inline, map_shape, MAP, own_serialization, SCALARS, SET from './serialization'
+import
+  coder_method, is_inline, map_shape, MAP, own_serialization, SCALARS, SET
+from './serialization'
 import info_of, OwnSerialization from '../checker/object_types'
 import
   ArrayType, bool_type, EnumType, format_type, FunctionType, int_type, kind_of, MapType, ObjectType,
@@ -67,27 +69,27 @@ class Serializing
         held := @held(out, value, type)
         present: Statement[]
         @write present, Read(variable: held, type: type.inner), type.inner
-        absent: Statement[] = [@method('write_nil', [], [])]
+        absent: Statement[] = [@method('write_nil', [])]
         condition := Present(value: Read(type, variable: held), type: bool_type)
         out.push @branch(condition, present, absent)
       when EnumType
         name := @builtin(value, 'to_string', string_type)
         args: Expr[] = [Text(bytes: format_type(type).binary, type: string_type), name]
-        out.push @method('write_member', args, [string_type, string_type])
+        out.push @method('write_member', args)
       else
         if scalar := SCALARS[kind_of(type)]
-          out.push @method(scalar.write, [value], [type])
+          out.push @method(scalar.write, [value])
         else
-          out.push @method('write_int', [@builtin(value, 'to_int', int_type)], [int_type])
+          out.push @method('write_int', [@builtin(value, 'to_int', int_type)])
 
   write_array := (out: Statement[], array: Expr, type: ArrayType) ->
     held := @held(out, array, type)
     may_cycle := leads_to_value_cycle(@program, type.element, Set())
     @enter out, held if may_cycle
-    out.push @method('begin_array', [], [])
+    out.push @method('begin_array', [])
     item := Var(name: 'item', type: type.element)
     body: Statement[]
-    body.push @method('next_item', [], [])
+    body.push @method('next_item', [])
     @write body, Read(variable: item, type: type.element), type.element
     source := SequenceSource(Read(type, variable: held))
     out.push
@@ -98,8 +100,8 @@ class Serializing
         body: Block(statements: body, value: nil)
         position: nil
       )
-    out.push @method('end_array', [], [])
-    out.push @method('leave', [], []) if may_cycle
+    out.push @method('end_array', [])
+    out.push @method('leave', []) if may_cycle
 
   # The entries in their order: a set's items, a map's keys of String with their values, or another
   # map's entries, each of a key and a value (see map_shape).
@@ -108,7 +110,7 @@ class Serializing
     held := @held(out, map, type)
     may_cycle := [type.key, type.value].any((part) -> leads_to_value_cycle(@program, part, Set()))
     @enter out, held if may_cycle
-    out.push @method("begin_#{shape}", [], [])
+    out.push @method("begin_#{shape}", [])
     entry_type := shape == SET then type.key else TupleType([type.key, type.value])
     entry := Var(name: 'entry', type: entry_type)
     read_entry := Read(variable: entry, type: entry_type)
@@ -117,17 +119,17 @@ class Serializing
     body: Statement[]
     case shape
       when SET
-        body.push @method('next_item', [], [])
+        body.push @method('next_item', [])
         @write body, read_entry, type.key
       when MAP
-        body.push @method('write_key', [part(0, type.key)], [string_type])
+        body.push @method('write_key', [part(0, type.key)])
         @write body, part(1, type.value), type.value
       else
-        body.push @method('next_entry', [], [])
+        body.push @method('next_entry', [])
         @write body, part(0, type.key), type.key
-        body.push @method('entry_value', [], [])
+        body.push @method('entry_value', [])
         @write body, part(1, type.value), type.value
-        body.push @method('end_entry', [], [])
+        body.push @method('end_entry', [])
     iter := @builtin(Read(type, variable: held), 'iter', nil)
     source := IterSource(iter)
     out.push
@@ -138,19 +140,19 @@ class Serializing
         body: Block(statements: body, value: nil)
         position: nil
       )
-    out.push @method("end_#{shape}", [], [])
-    out.push @method('leave', [], []) if may_cycle
+    out.push @method("end_#{shape}", [])
+    out.push @method('leave', []) if may_cycle
 
   write_tuple := (out: Statement[], tuple: Expr, type: TupleType) ->
     held := @held(out, tuple, type)
     count := Constant(text: "#{type.items.length}", type: int_type, position: nil)
-    out.push @method('begin_tuple', [count], [int_type])
+    out.push @method('begin_tuple', [count])
     for item_type at i in type.items
-      out.push @method('next_item', [], [])
+      out.push @method('next_item', [])
       object := Read(type, variable: held)
       item := Field(object, name: "#{i}", declared: item_type, type: item_type)
       @write out, item, item_type
-    out.push @method('end_tuple', [], [])
+    out.push @method('end_tuple', [])
 
   # The fields of an anonymous struct, a class or a struct. A class or struct that may hold itself
   # is entered, so that the serializer finds a cycle; a struct's value has no address, so the array
@@ -160,14 +162,14 @@ class Serializing
     may_cycle :=
       type is ObjectType and not is_value_type(@program, type) and may_hold_itself(@program, type)
     @enter out, held if may_cycle
-    out.push @method('begin_record', [], [])
+    out.push @method('begin_record', [])
     names := field_names(@program, type)
     partial := partial_of(@program, type) != nil
     for part at i in part_types(@program, type, nil)
       continue if names[i] == GIVEN
       written: Statement[]
       name := Text(bytes: names[i].binary, type: string_type)
-      written.push @method('write_field', [name], [string_type])
+      written.push @method('write_field', [name])
       object := Read(type, variable: held)
       field := Field(object, name: names[i], declared: part, type: part)
       @write written, field, part
@@ -175,8 +177,8 @@ class Serializing
         out.push @branch(@is_given(held, type, i), written, [])
       else
         out.append written
-    out.push @method('end_record', [], [])
-    out.push @method('leave', [], []) if may_cycle
+    out.push @method('end_record', [])
+    out.push @method('leave', []) if may_cycle
 
   # The member that the value is, as it is written alone: each but the last is tested in turn.
   write_union := (out: Statement[], union: Expr, type: UnionType) ->
@@ -205,15 +207,13 @@ class Serializing
 
   enter := (out: Statement[], held: Var) ->
     address := @address_of(Read(variable: held, type: held.type))
-    out.push @method('enter', [address], [int_type])
+    out.push @method('enter', [address])
 
   serializer := -> Read(variable: @writer, type: @coder)
 
-  # A call of the serializer's method of the name, of the parameters, with the arguments.
-  method := (name: String, args: Expr[], params: Type[]): Statement ->
-    type := FunctionType(params, result: void_type)
-    source := OwnMethod(receiver: @coder, generic: nil)
-    callee := MethodCallee(source, name, type, instance: nil)
+  # A call of the serializer's method of the name with the arguments.
+  method := (name: String, args: Expr[]): Statement ->
+    callee := coder_method(@program, @coder, name)
     Discard(Call(callee, arguments: [@serializer(), args...], type: void_type))
 
   # Whether the field at the index of the Partial held is given, by its bit in GIVEN.

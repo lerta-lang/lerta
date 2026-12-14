@@ -1,8 +1,9 @@
 # The generated code reads and writes each type through the methods of the deserializer or
 # serializer that it is given, and each format through its own, though another format reads and
 # writes the same type in the program.
-import Serializable, deserialize, serialize from 'std:serialize'
+import Serializable, Serializer, deserialize, serialize from 'std:serialize'
 import decode_json, encode_json from 'std:json'
+import ForwardReader, ForwardWriter from './lib/forward'
 import Script from './lib/script'
 import Trace from './lib/trace'
 import describe, test from 'std:test'
@@ -180,3 +181,49 @@ describe 'two formats of one type', ->
     assert
       encoded(written) ==
         '{ field:from { field:x int:1 field:y int:2 } field:to { field:x int:3 field:y int:4 } }'
+
+# A type of its own conversion, whose deserialize throws for what is not a number.
+class Digits
+  args
+    value: Int
+  serialize := -> "#{@value}"
+  static deserialize := (text: String) ->
+    Digits(text.parse_int() else throw ValueError("no digits: #{text}"))
+
+# Through a generic class whose type argument is the type parameter of a generic function.
+forwarded := <C: Serializer, T: Serializable>(to: C, value: T) ->
+  serialize ForwardWriter<C>(to), value
+
+# What ForwardReader reads of the words, or the message of the error.
+read_forwarded := <T: Serializable>(words: String) ->
+  try
+    value := deserialize<T>(ForwardReader<Script>(Script(words.split(' '))))
+    trace := Trace()
+    serialize trace, value
+    [call for call in trace.calls when call != ','].join(' ')
+  catch error: ValueError
+    "error: #{error.message}"
+
+describe 'formats of generic classes', ->
+  test 'write and read through the instances of their methods', ->
+    trace := Trace()
+    serialize ForwardWriter<Trace>(trace), Point(x: 1, label: nil, color: GREEN)
+    assert trace.text() == '{ field:x int:1 field:label nil field:color member:Color.GREEN }'
+    words := '[ int:1 string:a ]'.split(' ')
+    values := deserialize<(Int | String)[]>(ForwardReader<Script>(Script(words)))
+    assert values == [1, 'a']
+
+  test 'write and read collections, tuples and maps, in a generic function too', ->
+    trace := Trace()
+    forwarded trace, ((1, 'a'), Set([2]), { 3: true })
+    assert
+      trace.text() ==
+        '(3 , (2 , int:1 , string:a ) , set[ , int:2 ] , entries[ entry( int:3 : bool:true ) ] )'
+    entries := 'entries[ entry( int:1 : string:one ) ]'
+    assert read_forwarded<Map<Int, String>>(entries) == entries
+    assert read_forwarded<(Int, Bool)>('(2 int:1 bool:true )') == '(2 int:1 bool:true )'
+
+  test 'fail through the instances of their methods', ->
+    assert read_forwarded<Digits>('string:x') == 'error: no digits: x'
+    assert read_forwarded<Point>('{ field:label string:a }') == 'error: missing the field x'
+    assert read_forwarded<Set<Int>>('set[ int:1 int:1 ]') == 'error: the same as one before'
