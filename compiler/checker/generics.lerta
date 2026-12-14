@@ -273,7 +273,8 @@ new_instance := (
 ) ->
   generic := generic_of(program, ref)
   type_bindings := opaque_bindings(ref, bindings(generic, type_arguments))
-  resolver := with_type_parameters(module_resolver(generic.module_index), type_bindings)
+  standing := with_type_parameters(module_resolver(generic.module_index), type_bindings)
+  resolver := Resolver(standing..., bounds: standing_bounds(generic, type_arguments))
   receiver := generic.receiver
   this_type := receiver then substitute(receiver.type, type_bindings)
   entry := FunctionEntry(this_type, literal: generic.literal, name: generic.name)
@@ -281,6 +282,16 @@ new_instance := (
   instance := Instance(entry, type_arguments, methods, extensions, resolver, variant, generic: ref)
   entry.type = resolve_annotation(program, generic, instance, at)
   instance
+
+# The bounds of the type arguments that are the caller's type parameters, which stand for
+# themselves here. Each takes the bounds of the parameter it is given for, which the call checked
+# already, so that the instance's own types that name it, as a method's result `Inner<T>`, satisfy
+# them.
+standing_bounds := (generic: GenericFunction, type_arguments: Type[]) ->
+  bounds: Map<String, InterfaceType[]>
+  for (arg, of_param) in type_arguments.zip(generic.bounds)
+    bounds[arg.name] = of_param if arg is TypeParameterType
+  bounds
 
 # The type arguments as the body of an instance sees them: an optional one opaque (see
 # OptionalType).
