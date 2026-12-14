@@ -11,8 +11,8 @@ HOST_WINDOWS := $(filter windows,$(HOST_SYSTEM))
 # What a program built for the host ends with; that shell runs it without.
 HOST_EXE := $(if $(HOST_WINDOWS),.exe)
 # Where the compilers that the build runs find the compiler's home, std's sources among them (see
-# compiler/home.lerta): the repository, laid out as the home is, as minilerta, stage1 and the
-# bootstrap's stages run before bin/lerta's lib/lerta is made, or away from it.
+# compiler/home.lerta): the repository, laid out as the home is, as stage1 and the bootstrap's
+# stages run before bin/lerta's lib/lerta is made, or away from it; minilerta's is the seed's.
 export LERTA_HOME := $(CURDIR)
 # What the host builds libuv with (see compiler/platform_description.lerta).
 DESCRIPTION := third_party/libuv_$(HOST_SYSTEM).mk
@@ -28,13 +28,13 @@ RUNTIME_C := \
   runtime/platform_$(if $(HOST_WINDOWS),windows,posix).c
 RUNTIME := $(wildcard runtime/*.c runtime/*.h) include/lerta.h
 # What tools/build.lerta is built from: itself, the compiler's modules and the site's, some of
-# which it imports, the description of Mbed TLS, which the compiler imports, and std, which
-# minilerta reads. Not the version and the license notices, which two of those modules embed: the
+# which it imports, and the description of Mbed TLS, which the compiler imports; std is the seed's
+# (below). Not the version and the license notices, which two of those modules embed: the
 # tool uses only their paths. The pattern is in double quotes, as make on Windows runs a command
 # with no characters special to the shell without the shell, and its own splitting keeps single
 # quotes as part of the pattern.
 BUILD_TOOL_SOURCES := tools/build.lerta third_party/mbedtls.lerta \
-  $(shell find tools/build compiler std site -name "*.lerta")
+  $(shell find tools/build compiler site -name "*.lerta")
 
 # The goals, which tools/build.lerta builds once the Makefile has built it from the seed: see
 # CONTRIBUTING.md. Each runs it, as it finds what to make again itself.
@@ -78,8 +78,27 @@ build/host_llvm.sed: FORCE
 
 FORCE:
 
-build/seed.ll: seed/minilerta.ll build/host_llvm.sed
-	sed -f build/host_llvm.sed seed/minilerta.ll > $@
+# The seed, an archive of minilerta's IR and the home that it reads, std among them, named by its
+# SHA-256, which seed.sha256 holds: downloaded from the release `seeds`, or copied from
+# SEED_ARCHIVE, checked and unpacked into build/seed, marked by a file named by the hash (see
+# docs/internals/architecture.md#bootstrap).
+SEED := $(shell cat seed.sha256)
+SEED_DIR := build/seed
+SEED_MARK := $(SEED_DIR)/$(SEED)
+SEED_URL := https://github.com/lerta-lang/lerta/releases/download/seeds/minilerta-$(SEED).tar.xz
+SHA256 := $(if $(filter macos,$(HOST_SYSTEM)),shasum -a 256,sha256sum)
+
+# The mark names the seed, so it needs no prerequisite: a new seed is a new mark.
+$(SEED_MARK):
+	@rm -rf $(SEED_DIR) && mkdir -p $(SEED_DIR)
+	$(if $(SEED_ARCHIVE),cp '$(SEED_ARCHIVE)',curl -fsSL --retry 3 -o) $(SEED_DIR)/seed.tar.xz $(if $(SEED_ARCHIVE),,$(SEED_URL))
+	@test "$$($(SHA256) $(SEED_DIR)/seed.tar.xz | cut -d ' ' -f 1)" = $(SEED) || \
+	  { echo 'the seed does not match seed.sha256'; rm -rf $(SEED_DIR); exit 1; }
+	tar -xJf $(SEED_DIR)/seed.tar.xz -C $(SEED_DIR)
+	@rm $(SEED_DIR)/seed.tar.xz && touch $@
+
+build/seed.ll: $(SEED_MARK) build/host_llvm.sed
+	sed -f build/host_llvm.sed $(SEED_DIR)/minilerta.ll > $@
 
 # Links the IR $(1) into $(2) with the debug runtime, as the compiler's own unoptimized build does:
 # clang compiles the IR far faster without optimization than the program loses running unoptimized,
@@ -97,8 +116,8 @@ build/libuv/built: $(LIBUV)
 	  -I../../third_party/libuv/src -w $(addprefix ../../third_party/libuv/,$(LIBUV_SOURCES))
 	touch $@
 
-build/build.ll: build/minilerta$(HOST_EXE) build/host_llvm.sed $(BUILD_TOOL_SOURCES)
-	build/minilerta tools/build.lerta > $@.unfixed || { rm -f $@.unfixed; exit 1; }
+build/build.ll: build/minilerta$(HOST_EXE) build/host_llvm.sed $(SEED_MARK) $(BUILD_TOOL_SOURCES)
+	LERTA_HOME=$(SEED_DIR) build/minilerta tools/build.lerta > $@.unfixed || { rm -f $@.unfixed; exit 1; }
 	sed -f build/host_llvm.sed $@.unfixed > $@
 	rm $@.unfixed
 

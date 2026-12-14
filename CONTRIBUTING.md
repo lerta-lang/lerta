@@ -11,7 +11,7 @@ Before changing the language, read [Changing the language](#changing-the-languag
 | `runtime/` | The C runtime, which the compiler embeds |
 | `include/` | `lerta.h`, the runtime's header, which the generated code, std and the C files linked with a program use (see [`lerta cflags`](docs/reference/compiler.md#cflags)) |
 | `shim/` | The compiler's LLVM, a C++ library that the compiler loads when it builds (see [the compiler's LLVM](docs/internals/architecture.md#the-compilers-llvm)) |
-| `seed/` | The seed, from which `make` builds the compiler (see [the bootstrap](docs/internals/architecture.md#bootstrap)) |
+| `seed.sha256` | The SHA-256 of the seed, a release asset from which `make` builds the compiler (see [the bootstrap](docs/internals/architecture.md#bootstrap)) |
 | `LICENSE-MIT`, `LICENSE-APACHE` | Lerta's licenses (see [License](README.md#license)) |
 | `VERSION` | Lerta's version, on one line, as `0.1.0` or `0.2.0-dev`, which the compiler carries and [`lerta --version`](docs/reference/compiler.md#--version) prints |
 | `third_party/` | libuv, Mbed TLS and the Unicode Character Database, with their licenses, whose notices go with the compiler and the programs it builds (see [License](README.md#license)); and how the runtime builds the first two: for each system, `libuv_<system>.mk`, which make includes, lists libuv's sources with their flags and libraries, and `mbedtls.lerta` Mbed TLS's |
@@ -44,13 +44,13 @@ Before changing the language, read [Changing the language](#changing-the-languag
 [Getting started](README.md#getting-started) says what the build needs on each system.
 
 ```
-make                   # bin/lerta, the compiler, built from the seed
+make                   # bin/lerta, the compiler, built from the seed, which it downloads into build/ (SEED_ARCHIVE=<path> to take it from a file)
 make TARGET=<target>   # bin/lerta-<target>, the compiler for another target
 make test-bootstrap    # checks that the compiler builds itself to the same IR (TARGET builds the stages for it)
-make seed              # rewrites the seed, only when needed (see the bootstrap)
+make seed              # makes a new seed, only when needed, to upload (see the bootstrap)
 make llvm              # the compiler's LLVM, with llvm-prebuilt's archive for the host, downloaded once (LLVM_DIR=<dir> for another LLVM, with the static libraries of clang and lld in it too); on Windows, with llvm-mingw's clang on the PATH, of the same major version of LLVM
 make package TARGET=<target>  # build/release/lerta-<version>-<target>.tar.gz (.zip for Windows), the release of that target, with its compiler's LLVM
-make clean             # so that the next make builds the compiler from the seed again, as after editing a header of libuv
+make clean             # so that the next make builds the compiler from the seed again, downloaded again, as after editing a header of libuv
 ```
 
 `make` rebuilds only when what the compiler is built from changes: the seed, `compiler/`, `std/`, `include/`, `runtime/`, `third_party/libuv`, `third_party/mbedtls`, the license notices, `VERSION`, `tools/build.lerta` or `tools/build/`.

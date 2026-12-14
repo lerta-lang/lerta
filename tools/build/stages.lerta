@@ -1,13 +1,18 @@
 # The compiler's stages, from minilerta, which the Makefile builds from the seed, to the
 # bootstrap's check that the compiler builds itself to the same IR (see
 # docs/internals/architecture.md#bootstrap).
-import copy_file, is_dir, is_file, list_dir, make_dir, read_file, rename from 'std:io'
-import platform from 'std:process'
+import
+  copy_file, is_dir, is_file, list_dir, make_dir, read_file, remove_tree, rename, write_file
+from 'std:io'
+import dir_name from 'std:path'
+import HOME_DIRS, std_files_in from '../../compiler/home_files'
+import description_path, SYSTEMS from '../../compiler/platform_description'
+import env, platform from 'std:process'
 import executable_suffix, target_triple from '../../compiler/clang'
 import files_under, is_stale from './files'
 import make_home from './home'
 import HOST_EXE, inputs from './inputs'
-import BuildError, step, step_piped_to_file, step_to_file from './steps'
+import BuildError, captured, step, step_piped_to_file, step_to_file from './steps'
 
 MAIN := 'compiler/main.lerta'
 MINILERTA_MAIN := 'compiler/minilerta.lerta'
@@ -31,9 +36,19 @@ export BUILD_TOOL := "build/build#{HOST_EXE}"
 is_musl_host := platform == 'linux' and list_dir('/lib').any((name) -> name.starts_with('ld-musl-'))
 HOST_COMPILER_FLAGS: String[] = is_musl_host then ['--dynamic'] else []
 
+# Where the Makefile unpacks the seed, whose home minilerta reads, std among it, so that a change
+# to std needs no new seed until the compiler's source uses it.
+SEED_DIR := 'build/seed'
+
 # What minilerta prints for the source, into the IR file `output`, rewritten for the host's LLVM.
 minilerta_ir := (source: String, output: String) ->
-  await step_piped_to_file(output, [MINILERTA, source], ['sed', '-f', HOST_LLVM_SED])
+  variables := { env..., 'LERTA_HOME': SEED_DIR }
+  await step_piped_to_file(
+    output
+    [MINILERTA, source]
+    ['sed', '-f', HOST_LLVM_SED]
+    variables: variables
+  )
 
 # Links the IR into `output` with the debug runtime, as the compiler's own unoptimized build does:
 # clang compiles the IR far faster without optimization than the program loses running
@@ -60,10 +75,10 @@ link_debug := (ir: String, output: String) ->
   )
 
 # A program that minilerta builds from the source, with the IR in `ir` and the inputs besides
-# minilerta's own that change it.
+# minilerta's own, the seed's home among them, that change it.
 minilerta_program := (source: String, ir: String, output: String, sources: String[]) ->
-  { home, runtime } := await inputs()
-  await minilerta_ir(source, ir) if is_stale(ir, [MINILERTA, HOST_LLVM_SED, sources..., home...])
+  { runtime } := await inputs()
+  await minilerta_ir(source, ir) if is_stale(ir, [MINILERTA, HOST_LLVM_SED, sources...])
   await link_debug(ir, output) if is_stale(output, [ir, runtime..., LIBUV_BUILT])
 
 # Where bin/lerta and bin/test find the compiler's home.
@@ -195,14 +210,44 @@ export test_bootstrap := (bootstrap: Bootstrap, built = false) ->
     throw BuildError("bootstrap: minilerta's entry and dump-llvm print different IR")
   print "bootstrap: stage2, stage3 and minilerta's entry print the same IR"
 
-# Writes the seed from the IR that test_bootstrap has found to be a fixed point, into build/ first,
-# so that a failed dump leaves the seed as it is.
+# Writes the seed from the IR that test_bootstrap has found to be a fixed point: an archive of the
+# IR and the home that minilerta reads, std and libuv's descriptions, with the other directories of
+# a home empty, named by its SHA-256, which seed.sha256 takes. The archive is made in build/, to be
+# uploaded to the release `seeds`, and unpacked into build/seed as the Makefile unpacks it, so that
+# the build goes on with it before then.
 export make_seed := ->
   await test_bootstrap(bootstrap_for(nil))
-  seed_ir := 'build/seed.next.ll'
+  next := 'build/seed.next'
+  await remove_tree(next) if is_dir(next)
+  make_dir "#{next}/#{dir}" for dir in HOME_DIRS
 
   # Without the traces, which take a tenth of its size; a failed assert still tells where it is
   # to a debugger.
   seed_flags := ['--no-trace', '--panic-on-assert']
-  await step_to_file(seed_ir, HOST_COMPILER, 'dump-llvm', MINILERTA_MAIN, seed_flags...)
-  await copy_file(seed_ir, 'seed/minilerta.ll')
+  await step_to_file(
+    "#{next}/minilerta.ll"
+    HOST_COMPILER
+    'dump-llvm'
+    MINILERTA_MAIN
+    seed_flags...
+  )
+  for path in std_files_in('.') + [description_path(system) for system in SYSTEMS]
+    target := "#{next}/#{path}"
+    make_dir dir_name(target) unless is_dir(dir_name(target))
+    await copy_file(path, target)
+  archive := 'build/seed.tar.xz'
+  await step('tar', '-cJf', archive, '-C', next, '.')
+  hashed := await captured(SHA256[0], [SHA256[1..]..., archive], b'')
+  hash := (hashed.text() else '').split(' ')[0]
+  if hash.byte_count() != 64 or not [c for c in hash].all((c) -> c in '0123456789abcdef')
+    throw BuildError("#{SHA256[0]} gave no SHA-256 of #{archive}")
+  named := "build/minilerta-#{hash}.tar.xz"
+  rename archive, named
+  await write_file('seed.sha256', "#{hash}\n")
+  await remove_tree(SEED_DIR) if is_dir(SEED_DIR)
+  rename next, SEED_DIR
+  await write_file("#{SEED_DIR}/#{hash}", '')
+  print "seed: upload it with `gh release upload seeds #{named}`"
+
+# The command that prints a file's SHA-256 first, as the Makefile's SHA256.
+SHA256 := platform == 'macos' then ['shasum', '-a', '256'] else ['sha256sum']
