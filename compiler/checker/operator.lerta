@@ -11,6 +11,7 @@ import expect_condition, expect_optional, expect_type, require_type, type_of fro
 import compares_by_bounds, has_method, member_type_by_name from './member'
 import appends_to_literal, holds_float_literal, is_contextual from './literals'
 import range_part, reject_steps from './loop'
+import range_of from './ranges'
 import where_right_operand from './narrowing'
 import parts_method from './parts'
 import Body from './shared'
@@ -180,20 +181,18 @@ is_float_exponent := (body: Body, exponent: Expression) ->
 # The types whose pow std:builtins gives.
 POWER_KINDS: TypeKind[] = ['Int', 'Float']
 
-# `x in a..=b` compares `x` with the ends in place, making no range. The parts take the type of the
-# first that has its own, or else of the first float literal, as the operands of `<=` do. Only the
-# types that compare by themselves take one, as `x` is compared twice, by the comparisons of values
-# alone, with no call of compare and no object to hold for the second.
+# `x in a..=b` of numbers or Chars compares `x` with the ends in place, making no range. The parts
+# take the type of the first that has its own, or else of the first float literal, as the operands
+# of `<=` do. Only the types that compare by themselves do so, as `x` is compared twice, by the
+# comparisons of values alone, with no call of compare and no object to hold for the second; of
+# another type, the range is a value, whose contains the test calls.
 type_of_range_test := (body: Body, binary: BinaryOperation, range: Range) ->
   reject_steps body, range, "an 'in' test takes no 'by' or 'reversed'"
   parts := [binary.left, range_part(body, range, range.start), range_part(body, range, range.end)]
   own := parts.find((part) -> not takes_context(body, part))
   deciding := own else parts.find(holds_float_literal) else binary.left
   type := type_of(body, deciding)
-  allowed: TypeKind[] = [NUMBER_KINDS..., 'Char']
-  unless is_one_of_kinds(type, allowed)
-    message := "a range after `in` takes #{describe_kinds(allowed)}, got #{format_type(type)}"
-    fail body.program, deciding.position, message
+  return type_of_in_test(body, binary) unless is_one_of_kinds(type, [NUMBER_KINDS..., 'Char'])
   for part in parts
     if part != deciding
       expect_type body, part, type
@@ -206,8 +205,8 @@ type_of_in_test := (body: Body, binary: BinaryOperation) ->
   { left, right, position } := binary
   expected := expected_container(body, binary)
 
-  # The call of contains types the literal again, and takes its type from here.
-  body.retyped_hints[right] = expected if expected and right is ArrayLiteral
+  # The call of contains types the literal or the range again, and takes its type from here.
+  body.retyped_hints[right] = expected if expected and right is ArrayLiteral | Range
   container := type_of(body, right, expected)
 
   contains := member_type_by_name(body, container, Identifier(position, name: 'contains'))
@@ -248,8 +247,14 @@ reject_optional_item := (body: Body, item: Expression, contains: Type) ->
 # context: the array of the type of `x`, which `in` takes only without nil, as the other
 # operand of `==` takes the type of the first. Nil if `x` takes its type from the context too, and
 # is then typed by the parameter of contains; nil for any other test.
-expected_container := (body: Body, binary: BinaryOperation) ->
+expected_container := (body: Body, binary: BinaryOperation): Type? ->
   { left, right } := binary
+
+  # A range, written there, of another type than numbers and Chars is a Range of the type of `x`, so
+  # that its ends may be members of an enum, as the operands of `<=` may.
+  if right is Range
+    return nil if takes_context(body, left)
+    return range_of(body, inner_of(type_of(body, left)))
   return nil if right is not ArrayLiteral or takes_context(body, left)
   return nil unless right.elements.all((item) -> takes_context(body, item))
   item := inner_of(type_of(body, left))
@@ -267,7 +272,7 @@ export char_as_text := (container: Type, part: Type, value: Expression) ->
 
 # Whether the operand takes its type from the context: a literal, or a name that may stand for a
 # member of an enum.
-takes_context := (body: Body, operand: Expression) ->
+export takes_context := (body: Body, operand: Expression) ->
   is_contextual(operand) or may_name_member(body, operand)
 
 type_of_operands := (

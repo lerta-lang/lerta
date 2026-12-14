@@ -358,7 +358,7 @@ From weakest to strongest:
 - `x in a..b` and `x in a..=b` compare `x` with the ends: `c in 0x20..=0x7e`, `c in 'a'..='z'`.
   - `x` is evaluated first, and each of the three once.
   - The three take one type, as the operands of `<=` do.
-  - `x` is a number or a `Char`, so far.
+  - `x` is a number or a `Char`. Of another type, the range is [a value](control-flow.md#ranges-as-values), and the test is its `contains(x)`: `name in 'a'..'n'`.
 
 ### Nesting limit
 

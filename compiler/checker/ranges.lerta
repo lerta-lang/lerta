@@ -1,0 +1,58 @@
+# Ranges as values: `a..b` or `a..=b` written where a value is expected, rather than after `in` or
+# as an index, which make none, is the construction of a Range of std:builtins (see
+# docs/reference/control-flow.md#ranges-as-values).
+import BooleanLiteral, Expression, Identifier, NamedValue, Position, Range from '../ast'
+import type_of from './expression'
+import builtin_type from './imports'
+import holds_float_literal from './literals'
+import range_part, reject_steps from './loop'
+import struct_construction from './object'
+import takes_context from './operator'
+import Body, ProgramWide from './shared'
+import reject_invalid_instance from './type_validity'
+import inner_of_expected, ObjectType, Type from '../types'
+
+RANGE_MODULE := 'std:builtins/range'
+
+export type_of_range := (body: Body, range: Range, expected: Type?): Type ->
+  reject_steps body, range, "only a range that is gone through takes 'by' or 'reversed'"
+  start := range_part(body, range, range.start)
+  end := range_part(body, range, range.end)
+  { position } := range
+  item := expected_item(body.program, expected) else type_of_ends(body, start, end)
+  instance := range_of(body, item)
+  reject_invalid_instance body.program, body.resolver, instance, position
+  inclusive := BooleanLiteral(position, value: range.inclusive)
+  args :=
+    named('start', start, position)
+    named('end', end, position)
+    named('inclusive', inclusive, position)
+  construction := struct_construction(instance, args, nil, position)
+  body.facts.made_constructions[construction] = instance
+  body.facts.replacements[range] = construction
+  type_of(body, construction, instance)
+
+# The Range of std:builtins of the item type.
+export range_of := (body: Body, item: Type) ->
+  generic := builtin_type(body.shared, 'Range')!.type as ObjectType!
+  ObjectType(generic..., args: [item])
+
+named := (name: String, value: Expression, position: Position) ->
+  NamedValue(value, name: Identifier(position, name))
+
+# The type of the items of the Range that the expected type is, or makes optional.
+expected_item := (program: ProgramWide, expected: Type?): Type? ->
+  type := inner_of_expected(expected)
+  return nil unless type is ObjectType
+  info := program.infos[type.symbol]!
+  generic := info.generic else info
+  is_range := generic.declaration.name.name == 'Range' and
+    program.shared[generic.module_index].name == RANGE_MODULE
+  is_range then type.args[0]
+
+# The ends take the type of the first that has its own, or else of the first float literal, as the
+# operands of `<=` do.
+type_of_ends := (body: Body, start: Expression, end: Expression) ->
+  ends := [start, end]
+  own := ends.find((part) -> not takes_context(body, part))
+  type_of(body, own else ends.find(holds_float_literal) else start)

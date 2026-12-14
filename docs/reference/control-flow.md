@@ -195,11 +195,30 @@ for i in 0..3
   - `..=` says that it includes its end;
   - the commonest range, which excludes it, is the shorter.
 - Both ends are `Int`s, evaluated once before the loop. The loop variable is a `const` `Int`.
-- A range can only appear, so far:
-  - after `in`, of a `for`, a comprehension or a test (see [in](syntax.md#in));
-  - as the index of an array or a `Binary` (see [Array](collections.md#array)). Only an index takes one without a start or an end.
+- After `in`, of a `for`, a comprehension or a test (see [in](syntax.md#in)), and as the index of an array or a `Binary` (see [Array](collections.md#array)), a range makes no value. Anywhere else it is [a value](#ranges-as-values).
+- Only an index takes one without a start or an end.
 - Ranges do not chain: `a..b..c` and `a..=b..c` are errors.
 - `a..=` without an end is an error, as including no end means nothing.
+
+### Ranges as values
+
+```lerta
+adults := 18..=64
+print 30 in adults
+print adults
+```
+
+```output
+true
+18..=64
+```
+
+- A range is a value of the builtin struct `Range<T>`, of `start: T`, `end: T` and `inclusive: Bool`, where it is neither after `in` nor an index. It can be stored, passed and gone through any number of times, unlike an [`Iter`](collections.md#iter).
+- `T` is any [`Comparable`](builtins.md#equatable-comparable-and-hashable) type: `'a'..'n'` of Strings, `1.5..2` of Floats. It is the item type of the `Range` expected, as `r: Range<Byte> = 0..=255`, or else the type of the end that has its own, or else of a float literal, as for the operands of `<=`.
+- `r.contains(x)` tells by comparisons whether `x` is in it, so that `x in r` tests it (see [Contains](builtins.md#contains)).
+- Only a `Range<Int>` is [Iterable](builtins.md#iterable), going through the integers as a `for` over the range written does.
+- Two are equal if their ends are, and both or neither include the end. Of [Literal](builtins.md#literal) ends, it is written as it is written in the source: `1..4`, `'a'..='z'`.
+- It takes no step (see below).
 
 ### Steps
 
