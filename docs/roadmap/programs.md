@@ -75,8 +75,6 @@ See [the reference](../reference/std-data.md#stdjson).
 
 ### std:serialize
 
-- **`deserialize` removed.** std:serialize's `deserialize`, which calls the generated code on a deserializer directly, is removed once a seed's minilerta builds the compiler's llit through [`read_value`](../reference/std-data.md#deserializer), as the compiler now does.
-  - Why: until then, the seed's minilerta builds llit as the seed's std:serialize reads it (see [the bootstrap](../internals/architecture.md#bootstrap)).
 - **`defaults` of a struct that is not Serializable.** `defaults<T>()` asks of `T` only that it is a struct. Now it asks that it is Serializable too ([fields and defaults](../reference/std-data.md#fields-and-defaults)), as `field_shapes<T>()` does, which gives the fields as they are written and read: `Options does not satisfy Serializable: $.on_fail is of type () -> void, which is not data`.
   - Why: a default is no matter of how the type is written, and a struct of options that holds a function, as a callback, has defaults to show as any has.
   - To settle with it: what bounds a type parameter given to it, as `Serializable` does now; and whether it stays in std:serialize.
