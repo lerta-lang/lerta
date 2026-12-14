@@ -1,0 +1,147 @@
+# std:serialize's `field_shapes<T>()` and `defaults<T>()` of a class or struct T (see
+# checker/shapes), made for each T as the values that they give.
+import info_of, is_argument, is_own_default from '../checker/object_types'
+import GIVEN from '../checker/partials'
+import ShapeQuery from '../checker/references'
+import ProgramWide from '../checker/shared'
+import '../core/core' as core
+import map_shape, MAP, own_serialization, SET from '../derive/serialization'
+import Position from '../ast'
+import
+  ArrayType, bool_type, EnumType, format_type, int_type, integer_range, is_integer, kind_of,
+  MapType, ObjectType, OptionalType, RecordType, string_type, TupleType, Type, TypeKind, UnionType
+from '../types'
+
+export lower_shape_query := (
+  program: ProgramWide, query: ShapeQuery, type: Type, position: Position
+): core.Expr ->
+  object := query.type as ObjectType!
+  case query.kind
+    when FIELD_SHAPES then field_shapes(program, object, type as ArrayType!, position)
+    when DEFAULTS then defaults(program, object, type as ObjectType!, position)
+
+# The FieldShape of each field of the object, in order.
+field_shapes := (program: ProgramWide, object: ObjectType, type: ArrayType, position: Position) ->
+  field_shape := type.element as ObjectType!
+  shape_type := field_type_of(program, field_shape, 'shape') as ObjectType!
+  shapes := Shapes(program, position, type: shape_type)
+  items: core.Expr[] = [
+    for field in info_of(program, object).fields
+      { name } := field.name
+      field_type := field.type!
+      required := is_argument(field) and not field.has_default and field_type is not OptionalType
+      construct(
+        field_shape
+        [
+          ('name', shapes.text(name))
+          ('shape', shapes.of(field_type))
+          ('required', shapes.bool(required))
+        ]
+        position
+      )
+  ]
+  core.MakeArray(type, items, position)
+
+# The Partial of the object's struct of the fields whose defaults read no field, each with the value
+# of its default.
+defaults := (program: ProgramWide, object: ObjectType, partial: ObjectType, position: Position) ->
+  info := info_of(program, object)
+  var given = 0
+  arguments: (String, core.Expr)[]
+  for field at i in info.fields
+    continue unless is_own_default(field)
+    { name } := field.name
+    field_type := field.type!
+    callee := core.DefaultCallee(name, type: object)
+    value := core.Call(position, callee, arguments: [], type: field_type)
+    held_type := field_type_of(program, partial, name)
+
+    # The Partial holds its field optional.
+    wrapped :=
+      if field_type is OptionalType
+        value
+      else
+        core.Convert(position, value, kind: WRAP, type: held_type, itab: nil)
+    arguments.push (name, wrapped)
+    given |= 1 << i
+  arguments.push (GIVEN, core.Constant(position, text: "#{given}", type: int_type))
+  construct(partial, arguments, position)
+
+field_type_of := (program: ProgramWide, object: ObjectType, name: String) ->
+  info := info_of(program, object)
+  info.fields.find((field) -> field.name.name == name)!.type!
+
+construct := (type: ObjectType, arguments: (String, core.Expr)[], position: Position): core.Expr ->
+  core.Construct(
+    position
+    type
+    arguments: [
+      for (name, value) in arguments
+        core.Argument(name, value, given: nil)
+    ]
+  )
+
+# The Shapes of types, as the generated code writes and reads them (see
+# compiler/derive/serialize.lerta).
+class Shapes
+  args
+    program: ProgramWide
+    type: ObjectType
+    position: Position
+
+  of := (type: Type): core.Expr ->
+    return @of(own.serialized) if own := own_serialization(@program, type)
+    case type
+      when OptionalType then @shape('OPTIONAL', type, [@of(type.inner)])
+      when EnumType
+        @shape('MEMBER', type, [], (0, 0), [member.text for member in type.members])
+      when ArrayType then @shape('ARRAY', type, [@of(type.element)])
+      when MapType
+        case map_shape(type)
+          when SET then @shape('SET', type, [@of(type.key)])
+          when MAP then @shape('MAP', type, [@of(type.key), @of(type.value)])
+          else @shape('ENTRIES', type, [@of(type.key), @of(type.value)])
+      when TupleType then @shape('TUPLE', type, [@of(item) for item in type.items])
+      when UnionType then @shape('UNION', type, [@of(member) for member in type.members])
+      when ObjectType, RecordType then @shape('RECORD', type)
+      else
+        return @integer(type) if is_integer(type) and kind_of(type) != 'UInt64'
+        @shape(SCALAR_KINDS[kind_of(type)]!, type)
+
+  integer := (type: Type) ->
+    { least, most } := integer_range(type)
+    @shape('INTEGER', type, [], (least, most))
+
+  shape := (
+    kind: String
+    type: Type
+    items: core.Expr[] = []
+    range: (Int, Int) = (0, 0)
+    members: String[] = []
+  ) ->
+    (least, most) := range
+    kind_type := field_type_of(@program, @type, 'kind') as EnumType!
+    place := kind_type.members.find_index((member) -> member.text == kind)!
+    arguments: (String, core.Expr)[] =
+      ('kind', core.Constant(position: @position, text: "#{place}", type: kind_type))
+      ('name', @text(format_type(type)))
+      ('least', @int(least))
+      ('most', @int(most))
+      ('members', @array([@text(member) for member in members], string_type))
+      ('items', @array(items, @type))
+    construct(@type, arguments, @position)
+
+  array := (items: core.Expr[], item_type: Type): core.Expr ->
+    core.MakeArray(items, position: @position, type: ArrayType(item_type))
+
+  text := (value: String): core.Expr ->
+    core.Text(position: @position, bytes: value.binary, type: string_type)
+  int := (value: Int): core.Expr ->
+    core.Constant(position: @position, text: "#{value}", type: int_type)
+  bool := (value: Bool): core.Expr ->
+    core.Constant(position: @position, text: "#{value}", type: bool_type)
+
+# The kinds of the scalars other than the integers, by the kinds of their types.
+SCALAR_KINDS: Map<TypeKind, String> =
+  'Bool': 'BOOL', 'UInt64': 'UINT64', 'Float': 'FLOAT', 'Float32': 'FLOAT32', 'String': 'STRING',
+  'Binary': 'BINARY', 'Char': 'CHAR'

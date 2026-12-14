@@ -1,0 +1,47 @@
+# std:serialize's `field_shapes<T>()`, the fields of the class or struct T as the generated code
+# writes and reads them, and `defaults<T>()`, the defaults of those of the struct T, whose values
+# the lowering makes for each T (see compiler/lower/shapes.lerta).
+import Call, Identifier from '../ast'
+import fail from './diagnostics'
+import builtin_type from './imports'
+import record_reference from './name'
+import MAX_FIELDS from './partials'
+import ShapeQuery, ShapeQueryKind from './references'
+import is_serialize_module, reject_unserializable from './serializable'
+import Body from './shared'
+import resolve from './type_names'
+import info_of from './object_types'
+import ArrayType, format_type, ObjectType, Type, TypeParameterType from '../types'
+
+export type_of_shape_query := (body: Body, call: Call, kind: ShapeQueryKind): Type ->
+  { program } := body
+  callee := call.callee as Identifier!
+  if not call.args.is_empty() or not call.named_args.is_empty()
+    fail program, call.position, "#{callee.name} takes no arguments"
+  if call.type_args.length != 1
+    fail program, call.position, "#{callee.name} takes one type argument"
+  written := call.type_args[0]
+  type := resolve(program, body.resolver, written)
+  reject_unserializable body, type, written.position
+  if type is ObjectType
+    is_struct_expected := kind == DEFAULTS
+    if is_struct_expected and not type.is_struct
+      fail program, written.position, "defaults takes a struct, not #{format_type(type)}"
+    if info_of(program, type).own_serialization != nil
+      message := "#{format_type(type)} is written as the value of its serialize, not by its fields"
+      fail program, written.position, message
+    if is_struct_expected and info_of(program, type).fields.length > MAX_FIELDS
+      fail program, written.position, "defaults takes a struct of #{MAX_FIELDS} fields at most"
+  else if type is not TypeParameterType
+    expected := kind == DEFAULTS then 'a struct' else 'a class or struct'
+    fail program, written.position, "#{callee.name} takes #{expected}, not #{format_type(type)}"
+  record_reference body, callee, ShapeQuery(kind, type)
+  case kind
+    when FIELD_SHAPES then ArrayType(serialize_module_type(body, 'FieldShape'))
+    when DEFAULTS then instance_of(builtin_type(body.shared, 'Partial')!.type as ObjectType!, type)
+
+# The class or struct of std:serialize of the name.
+serialize_module_type := (body: Body, name: String) ->
+  body.program.shared.find(is_serialize_module)!.objects[name]!.type
+
+instance_of := (generic: ObjectType, argument: Type) -> ObjectType(generic..., args: [argument])

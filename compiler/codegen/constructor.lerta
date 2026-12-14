@@ -1,6 +1,6 @@
 # Generates the constructors of objects.
 import is_value_type from '../checker/value_layout'
-import FieldInfo, is_argument, ObjectInfo from '../checker/object_types'
+import FieldInfo, is_argument, is_own_default, ObjectInfo from '../checker/object_types'
 import emit_exception_check from './exceptions'
 import Generator from './generator'
 import
@@ -8,8 +8,8 @@ import
 from './heap_object'
 import emit_when from './ir_builder'
 import
-  constructor_symbol, emit_release, emit_release_stored, ir_type, special_method_symbol,
-  suffixed_symbol
+  computed_symbol, constructor_symbol, emit_release, emit_release_stored, ir_type,
+  special_method_symbol
 from './lerta_ir'
 import call_runtime, call_void_runtime from './runtime_calls'
 import emit_computed_value, finish, generate_computed_value, place_of, weak_box_of from './function'
@@ -23,7 +23,8 @@ import FunctionType from '../types'
 # exception on the way releases the fields, which start as nil, and frees the object without
 # running its deinit, or panics if init let it escape. An argument with a default comes with whether
 # it is given. A field's initial value, and a default, is a function of its own (see
-# generate_computed_value). It has the linkage (see Definition).
+# generate_computed_value). It has the linkage (see Definition), as has the function of a default
+# that reads no field, which std:serialize's defaults calls (see is_own_default).
 # A struct that is a value (see value_layout) is built in a slot of its own, which `@` reads as it
 # is so far, and is returned whole.
 export generate_constructor := (g: Generator, linkage: String, info: ObjectInfo) ->
@@ -59,12 +60,13 @@ export generate_constructor := (g: Generator, linkage: String, info: ObjectInfo)
       store_argument()
   for field in info.fields
     value := field.value else continue
-    symbol := suffixed_symbol(constructor_symbol(info.type), "value.#{field.name.name}")
+    symbol := computed_symbol(info.type, field.name.name)
     field_type := field.type!
     generate_computed_value
       g
       symbol
       core_computed_value(ir.program, g.facts, place_of(g), value, field_type, info.type)
+      is_own_default(field) then linkage else 'private '
     compute := ->
       value_type := FunctionType(params: [], result: field_type)
       computed := emit_computed_value(g, symbol, value_type, ["#{type} #{this()}"])

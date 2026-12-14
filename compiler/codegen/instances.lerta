@@ -1,7 +1,7 @@
 # The instances of generic functions, methods, classes and structs (see
 # docs/internals/compiler.md#generics).
 import required_params from '../checker/functions'
-import is_generic_object, ObjectInfo from '../checker/object_types'
+import is_generic_object, is_own_default, ObjectInfo from '../checker/object_types'
 import ProgramWide from '../checker/shared'
 import generate_constructor from './constructor'
 import generate_function from './function'
@@ -11,8 +11,8 @@ import define_object from './heap_object'
 import IRModule from './ir_builder'
 import OnDemand from './ir_linking'
 import
-  constructor_symbol, default_entry_symbol, fields_entry_symbol, instance_symbol, object_ir_type,
-  type_symbol
+  computed_symbol, constructor_symbol, default_entry_symbol, fields_entry_symbol, instance_symbol,
+  object_ir_type, type_symbol
 from './lerta_ir'
 import unpacked_record from '../core/unpacked'
 import format_type, FunctionType from '../types'
@@ -20,7 +20,8 @@ import format_type, FunctionType from '../types'
 LINKAGE := 'linkonce_odr '
 
 # What defines each instance, by the names that it defines: the function and its entries for
-# defaults, or the constructor, the type and the layout of an object.
+# defaults, or the constructor, the type and the layout of an object, and the functions of its
+# defaults that std:serialize's defaults calls.
 export instances_on_demand := (program: ProgramWide, module_code: (Int, IRModule) -> ModuleCode) ->
   on_demand: Map<String, OnDemand>
   for shared in program.shared
@@ -62,5 +63,9 @@ add_object := (
     define_object ir_module, program, info, LINKAGE
     g := function_generator(code, code.shared.extensions, info.facts, format_type(info.type))
     generate_constructor g, LINKAGE, info
-  for name in [key, type_symbol(info.type), object_ir_type(info.type)]
+  defaults := [
+    for field in info.fields when is_own_default(field)
+      computed_symbol(info.type, field.name.name)
+  ]
+  for name in [key, type_symbol(info.type), object_ir_type(info.type), defaults...]
     on_demand[name] = { define, key }

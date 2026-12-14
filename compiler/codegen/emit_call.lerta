@@ -1,7 +1,8 @@
 # Emits calls and constructions in Core (see emit).
 import
-  Argument, BuiltinCallee, Call, SerializationCallee, Construct, EntryCallee, ExternCallee, Expr,
-  FunctionCallee, gives_nan, InstanceCallee, MethodCallee, ParseCallee, ValueCallee
+  Argument, BuiltinCallee, Call, SerializationCallee, Construct, DefaultCallee, EntryCallee,
+  ExternCallee, Expr, FunctionCallee, gives_nan, InstanceCallee, MethodCallee, ParseCallee,
+  ValueCallee
 from '../core/core'
 import deserialize_symbol, serialize_symbol from './derived'
 import emit_parse from './enum'
@@ -20,14 +21,14 @@ import Emitter, emit, is_borrowed, reading_all, taking_all from './emit'
 import Generator from './generator'
 import emit_exception_check from './exceptions'
 import IRBuilder from './ir_builder'
-import constructor_symbol, instance_symbol, ir_type from './lerta_ir'
+import computed_symbol, constructor_symbol, instance_symbol, ir_type from './lerta_ir'
 import emit_as_caller, emit_unwrap, nil_constant from './optional'
 import function_reference_symbol from './references'
 import emit_runtime_call from './runtime_calls'
 import emit_is_nan, emit_nan_check from './float'
 import throw_nan_if from './runtime_errors'
 import is_libm_call from '../core/libm'
-import is_float, is_kind, ObjectType, OptionalType, Type from '../types'
+import FunctionType, is_float, is_kind, ObjectType, OptionalType, Type from '../types'
 
 # A call typed `never` does not come back to the code after it.
 export emit_call := (e: Emitter, call: Call) ->
@@ -63,6 +64,14 @@ emit_callee := (e: Emitter, call: Call): String ->
         emit_exception_check g unless is_libm_call(call)
         result
       )
+
+    # The default's function takes the object, which it does not read.
+    when DefaultCallee
+      symbol := computed_symbol(callee.type, callee.name)
+      this := "#{ir_type(g.code.program, callee.type)} zeroinitializer"
+      result := call_user_function(g.ir, symbol, FunctionType(params: [], result: call.type), this)
+      emit_exception_check g
+      result
 
     # Parsing finds the member or gives nil, and throws nothing.
     when ParseCallee
