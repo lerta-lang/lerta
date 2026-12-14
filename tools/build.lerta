@@ -16,7 +16,7 @@ import check_charts, write_charts from './build/charts'
 import check_samples from './build/samples'
 import BuildError, call, captured, shared_batches, step from './build/steps'
 import make_package from './build/package'
-import make_llvm from './build/llvm'
+import make_host_llvm, make_llvm from './build/llvm'
 import test_target, test_targets from './build/targets'
 
 # The goals, as the Makefile names them, and the commands of the other targets' tests.
@@ -54,12 +54,13 @@ COMMAND_SPEC :=
   test_targets: { help: 'run the tests of the targets that test-targets.llit names' }
   test_target: { help: 'run the tests of the target here' }
 
-# The Makefile gives every goal TARGET as --target, LLVM_DIR as --llvm-dir and TARGETS as
-# arguments; each goal refuses those it does not take.
+# The Makefile gives every goal TARGET as --target, LLVM_DIR as --llvm-dir, NO_LLVM as --no-llvm
+# and TARGETS as arguments; each goal refuses those it does not take.
 struct Goal
   target: String?
   built: Bool
   llvm_dir: String?
+  no_llvm: Bool
   targets: String[] = []
 
 # The harness runs test-bootstrap --built beside checks that run stage2 and bin/lerta, which it
@@ -68,6 +69,7 @@ GOAL_SPEC :=
   target: { help: 'the target, for all, test-bootstrap and llvm; package and test-target need one' }
   built: { help: 'for test-bootstrap: build no stage before stage3, and fail if stage2 is stale' }
   llvm_dir: { help: "for llvm: the LLVM to build it with, rather than llvm-prebuilt's" }
+  no_llvm: { help: "for all, bin/lerta and test: do not build the host's compiler's LLVM" }
   targets: { positional: true, value: 'target', help: 'for test-targets: the targets to test' }
 
 # stage2 is built first, as the leak checks and the bootstrap, a suite of the harness, run it. The
@@ -148,6 +150,9 @@ run_program := (source: String, args: String...) ->
 # target given by mistake cannot change it.
 HOST_ONLY := ['test', 'seed']
 
+# The goals that build the host's compiler, and so its LLVM unless NO_LLVM is given.
+LLVM_GOALS := ['all', 'bin/lerta', 'test']
+
 # The goal's arguments, each only where the goal takes it.
 goal_of := (args: String[], name: String) ->
   goal := parse_args<Goal>(args, GOAL_SPEC, name)
@@ -158,6 +163,10 @@ goal_of := (args: String[], name: String) ->
     throw BuildError(message: "#{name} does not take --built", code: 2)
   if goal.llvm_dir != nil and name != 'llvm'
     throw BuildError(message: "#{name} does not take --llvm-dir", code: 2)
+  if goal.no_llvm and name not in LLVM_GOALS
+    throw BuildError(message: "make #{name} does not take NO_LLVM", code: 2)
+  if goal.no_llvm and goal.target != nil
+    throw BuildError(message: "make #{name} does not take NO_LLVM with TARGET", code: 2)
   if not goal.targets.is_empty() and name != 'test-targets'
     throw BuildError(message: "make #{name} does not take TARGETS", code: 2)
   if goal.target != nil and name == 'test-targets'
@@ -178,12 +187,20 @@ try
 
   # A member is qualified where a function of its name, which runs it, takes the name.
   case command
-    when all then await make_compiler(bootstrap)
-    when 'bin/lerta' then await make_host_compiler()
+    when all
+      await make_compiler(bootstrap)
+
+      # Only the host's compiler loads the host's LLVM.
+      await make_host_llvm() if not goal.no_llvm and goal.target == nil
+    when 'bin/lerta'
+      await make_host_compiler()
+      await make_host_llvm() unless goal.no_llvm
     when 'bin/test' then await make_harness()
     when Command.test_bootstrap then await test_bootstrap(bootstrap, goal.built)
     when seed then await make_seed()
-    when Command.test then await test()
+    when Command.test
+      await make_host_llvm() unless goal.no_llvm
+      await test()
     when Command.check then await check()
     when Command.format then await format()
     when bench then await run_program('bench/run.lerta')

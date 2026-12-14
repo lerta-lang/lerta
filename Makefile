@@ -46,11 +46,12 @@ GOALS := all bin/lerta bin/test test test-bootstrap seed check format bench benc
 
 $(GOALS): build/build$(HOST_EXE)
 	@build/build $@ $(if $(TARGET),--target $(TARGET)) \
-	  $(if $(call given,LLVM_DIR),--llvm-dir $(LLVM_DIR)) $(if $(call given,TARGETS),$(TARGETS))
+	  $(if $(call given,LLVM_DIR),--llvm-dir $(LLVM_DIR)) $(if $(call given,NO_LLVM),--no-llvm) \
+	  $(if $(call given,TARGETS),$(TARGETS))
 
 # Whether the variable is given to make, as `make llvm LLVM_DIR=<dir>`, rather than taken from the
-# environment, where another tool may have it, as CMake has LLVM_DIR; for TARGETS, which every goal
-# but test-targets refuses, so that one in the environment stops none.
+# environment, where another tool may have it, as CMake has LLVM_DIR; for TARGETS and NO_LLVM, which
+# most goals refuse, so that one in the environment stops none.
 given = $(filter command line,$(origin $(1)))
 
 # Goals run one at a time, even under -j, as each run of build/build makes what it needs in build/
@@ -80,10 +81,10 @@ FORCE:
 
 # The seed, an archive of minilerta's IR and the home that it reads, std among them, named by its
 # SHA-256, which seed.sha256 holds: downloaded from the release `seeds`, or copied from
-# SEED_ARCHIVE, checked and unpacked into build/seed, marked by a file named by the hash (see
-# docs/internals/architecture.md#bootstrap).
+# SEED_ARCHIVE, checked and unpacked into downloads/seed, which `make clean` keeps, marked by a file
+# named by the hash (see docs/internals/architecture.md#bootstrap).
 SEED := $(shell cat seed.sha256)
-SEED_DIR := build/seed
+SEED_DIR := downloads/seed
 SEED_MARK := $(SEED_DIR)/$(SEED)
 SEED_URL := https://github.com/lerta-lang/lerta/releases/download/seeds/minilerta-$(SEED).tar.xz
 SHA256 := $(if $(filter macos,$(HOST_SYSTEM)),shasum -a 256,sha256sum)

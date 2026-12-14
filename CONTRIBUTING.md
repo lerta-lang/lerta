@@ -44,13 +44,13 @@ Before changing the language, read [Changing the language](#changing-the-languag
 [Getting started](README.md#getting-started) says what the build needs on each system.
 
 ```
-make                   # bin/lerta, the compiler, built from the seed, which it downloads into build/ (SEED_ARCHIVE=<path> to take it from a file)
+make                   # bin/lerta, the compiler, built from the seed, which it downloads into downloads/ (SEED_ARCHIVE=<path> to take it from a file), and on a host that has one the compiler's LLVM, as make llvm does (NO_LLVM=1 to build through clang)
 make TARGET=<target>   # bin/lerta-<target>, the compiler for another target
 make test-bootstrap    # checks that the compiler builds itself to the same IR (TARGET builds the stages for it)
 make seed              # makes a new seed, only when needed, to upload (see the bootstrap)
-make llvm              # the compiler's LLVM, with llvm-prebuilt's archive for the host, downloaded once (LLVM_DIR=<dir> for another LLVM, with the static libraries of clang and lld in it too); on Windows, with llvm-mingw's clang on the PATH, of the same major version of LLVM
+make llvm              # the compiler's LLVM, with llvm-prebuilt's archive for the host, downloaded once into downloads/ (LLVM_DIR=<dir> for another LLVM, with the static libraries of clang and lld in it too); on Windows, with llvm-mingw's clang on the PATH, of the same major version of LLVM
 make package TARGET=<target>  # build/release/lerta-<version>-<target>.tar.gz (.zip for Windows), the release of that target, with its compiler's LLVM
-make clean             # so that the next make builds the compiler from the seed again, downloaded again, as after editing a header of libuv
+make clean             # so that the next make builds the compiler from the seed again, as after editing a header of libuv; it keeps downloads/, where a new seed replaces the old one but each version of llvm-prebuilt stays until you remove it
 ```
 
 `make` rebuilds only when what the compiler is built from changes: the seed, `compiler/`, `std/`, `include/`, `runtime/`, `third_party/libuv`, `third_party/mbedtls`, the license notices, `VERSION`, `tools/build.lerta` or `tools/build/`.
@@ -79,7 +79,7 @@ make format            # lays out the .lerta files in the style (lerta fmt --fix
   - the tests of values of a directory are a few programs, one for each topic, of some hundreds of lines each, such as those of `tests/array/`, as each program is built once for each way the tests run it; one goes in a program of its own only where it cannot share one: a test that declares a name that the others use, or a test of something that depends on the whole program, such as whether any of its code takes out the items of a type.
 - A test keeps its expected-output files where the output is what it checks: compile errors and warnings, panics, the trace of an uncaught exception, what `print` writes, a `deinit` at exit, an exit code. An operation that throws is a test of values, with `assert_throws`, unless its trace is what the test checks.
 - The compilers that the tests run share the compiler's default [cache](docs/reference/compiler.md#cache), or the one that `LERTA_CACHE_DIR` names, with every other build and worktree. Each entry is keyed by what it is made from, so no build of another compiler or with other flags takes it. The cache only grows: run `bin/lerta clean` to free the space, or set `LERTA_CACHE_DIR` to an empty directory to test with an empty cache.
-- With the compiler's LLVM built (`make llvm`), `make test` builds through it; remove `lib/` to build through clang.
+- On a host that has the compiler's LLVM, `make test` builds it first, and the tests build through it. `NO_LLVM=1` only leaves it unbuilt: to build through clang, remove `lib/lerta/liblerta_llvm.*` too.
 - `make check` checks the style of the tests too. Code that breaks the style on purpose, such as a test of a form that the style rewrites, keeps its form with `# fmt: skip` or `# fmt: off` (see [fmt](docs/reference/compiler.md#fmt)). A file that does not parse starts with `# fmt: off`.
 
 ### Testing other targets

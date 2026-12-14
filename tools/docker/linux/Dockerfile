@@ -8,7 +8,8 @@ RUN apt-get update \
     apt-get install -y --no-install-recommends gcc-multilib; fi \
   && rm -rf /var/lib/apt/lists/*
 # The tests run as a user, not as root, whom the system lets through the permissions that some of
-# them check. The volumes that run.sh makes at build/, bin/ and lib/ take the owner of these.
-RUN useradd --create-home lerta && mkdir -p /lerta/build /lerta/bin /lerta/lib \
-  && chown lerta /lerta/build /lerta/bin /lerta/lib
+# them check. The volumes that run.sh makes at build/, bin/, lib/ and downloads/ take the owner of
+# these.
+RUN useradd --create-home lerta && mkdir -p /lerta/build /lerta/bin /lerta/lib /lerta/downloads \
+  && chown lerta /lerta/build /lerta/bin /lerta/lib /lerta/downloads
 USER lerta

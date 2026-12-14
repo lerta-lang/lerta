@@ -3,8 +3,8 @@
 # for the host in lib/lerta, beside bin/lerta, and for another target that runs on the host, in
 # build/llvm/<target>, as a release holds it, beside bin/lerta, the compiler for that target.
 import
-  copy_file, is_dir, is_file, list_dir, list_tree, make_dir, read_text, real_path, remove_tree,
-  rename, write_file
+  copy_file, is_dir, is_file, list_dir, list_tree, make_dir, read_text, real_path, remove_file,
+  remove_tree, rename, write_file
 from 'std:io'
 import dir_name from 'std:path'
 import env, platform, run from 'std:process'
@@ -54,7 +54,8 @@ OWN_LLVM_TARGETS :=
   'windows-arm64'
 
 # Builds the library for the host, or for `target`, with the LLVM in `llvm_dir`, or the archive of
-# llvm-prebuilt for the target, downloaded once; gives where it is, or nil for a target without one.
+# llvm-prebuilt for the target, downloaded once into downloads/, which `make clean` keeps; gives
+# where it is, or nil for a target without one.
 export make_llvm := (target: String?, llvm_dir: String?) ->
   host := await host_target()
   llvm_target := target else host
@@ -62,14 +63,36 @@ export make_llvm := (target: String?, llvm_dir: String?) ->
   unless llvm_target in OWN_LLVM_TARGETS
     print "#{llvm_target} has no compiler's LLVM"
     return nil
+  await make_library(llvm_target, host, llvm_dir)
+
+# Builds the library for the host if it has one, as the goals that build the host's compiler do,
+# so that its tests and its builds go through it, as a release's do: with the LLVM that `make llvm`
+# was last given, if any, so that they do not replace it with llvm-prebuilt's.
+export make_host_llvm := ->
+  host := await host_target()
+  return unless host in OWN_LLVM_TARGETS
+  given_dir := is_file(GIVEN_LLVM_DIR) then await read_text(GIVEN_LLVM_DIR)
+  await make_library(host, host, given_dir)
+
+# The LLVM that `make llvm LLVM_DIR=<dir>` built the host's library with.
+GIVEN_LLVM_DIR := 'lib/lerta/llvm-dir'
+
+record_given_llvm_dir := (llvm_dir: String?) ->
+  if llvm_dir == nil
+    remove_file GIVEN_LLVM_DIR if is_file(GIVEN_LLVM_DIR)
+  else
+    await write_file(GIVEN_LLVM_DIR, llvm_dir)
+
+make_library := (llvm_target: String, host: String, llvm_dir: String?) ->
   root := llvm_target == host then '.' else "build/llvm/#{llvm_target}"
-  default_llvm_dir := "build/llvm-#{LLVM_PREBUILT}-#{llvm_target}"
+  default_llvm_dir := "downloads/llvm-#{LLVM_PREBUILT}-#{llvm_target}"
   llvm := LLVMLibrary(root, target: llvm_target, llvm_dir: llvm_dir else default_llvm_dir)
 
   # The compiler first, as the download runs a program with the host's, which this builds too.
   await make_compiler_for(llvm, host)
   await download_llvm(llvm) unless llvm_dir
   await link_library(llvm)
+  await record_given_llvm_dir(llvm_dir) if llvm_target == host
   await copy_if_stale("#{llvm.llvm_dir}/LICENSE.TXT", "#{llvm.dir()}/LICENSE-LLVM.txt")
   await copy_mingw(llvm) if platform == 'windows'
   await copy_musl(llvm) if llvm.target.starts_with('linux-musl-')
@@ -105,7 +128,7 @@ download_llvm := (llvm: LLVMLibrary) ->
   name := "llvm-#{LLVM_PREBUILT.split('-')[0]}-#{llvm.target}"
   url :=
     "https://github.com/lerta-lang/llvm-prebuilt/releases/download/#{LLVM_PREBUILT}/#{name}.tar.xz"
-  work := 'build/llvm-download'
+  work := 'downloads/llvm-download'
   await remove_tree(work) if is_dir(work)
   make_dir work
   archive := "#{work}/#{name}.tar.xz"
