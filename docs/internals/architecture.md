@@ -132,10 +132,10 @@ Given a source, minilerta prints its IR, as `dump-llvm` does. Only make and clan
 |---|---|---|
 | `build/minilerta` | clang, from the seed | the debug runtime |
 | `build/build` | clang, from minilerta's IR of `tools/build.lerta` | the debug runtime |
-| `build/stage1` | clang, from minilerta's IR of `compiler/`, only when there is no `bin/lerta` | the debug runtime |
-| `bin/lerta` | the `bin/lerta` before it, or stage1 when there is none | optimized, without the memory checks (see [leak checking](memory.md#leak-checking)) |
+| `build/stage1` | clang, from minilerta's IR of `compiler/`, only when there is no `bin/lerta` or it is older than `seed.sha256` | the debug runtime |
+| `bin/lerta` | the `bin/lerta` before it, or stage1 when there is none or it is older than `seed.sha256` | optimized, without the memory checks (see [leak checking](memory.md#leak-checking)) |
 
-So `make` after a change to the compiler skips minilerta's long build of `compiler/`, and only a build without `bin/lerta`, as after `make clean` or in a fresh checkout, checks that the seed builds the current source. `make clean` is also the way out when a `bin/lerta` cannot build the source or builds it wrongly, such as a broken one or one from another branch.
+So `make` after a change to the compiler skips minilerta's long build of `compiler/`. Only a build without a `bin/lerta` newer than `seed.sha256` checks that the seed builds the current source: after `make clean`, in a fresh checkout, or when a pull, a checkout or `make seed` brings a new seed, as a `bin/lerta` from before it may lack the feature that the seed was refreshed for. `make clean` is also the way out when a `bin/lerta` cannot build the source or builds it wrongly, such as a broken one or one from another branch.
 
 ### The compiler's files
 

@@ -1,7 +1,7 @@
 # The compiler's stages, from minilerta, which the Makefile builds from the seed, to the
 # bootstrap's check that the compiler builds itself to the same IR (see
 # docs/internals/architecture.md#bootstrap).
-import is_dir, is_file, list_dir, make_dir, read_file, remove_tree, rename, write_file from 'std:io'
+import is_dir, list_dir, make_dir, read_file, remove_tree, rename, write_file from 'std:io'
 import platform from 'std:process'
 import std_files_in from '../../compiler/home_files'
 import description_path, SYSTEMS from '../../compiler/platform_description'
@@ -93,13 +93,19 @@ export make_harness := ->
     harness + sources + build_tool
   )
 
+# The file that holds the seed's SHA-256, which a pull, a checkout or make_seed changes for a new
+# seed.
+SEED_HASH_FILE := 'seed.sha256'
+
 # The compiler for the host, built optimized by the one before it, or by stage1 when there is none,
-# as after `make clean`. The compiler's own leaks are found by the stage2 of the bootstrap, which
-# keeps the memory checks (see test/leaks.lerta).
+# as after `make clean`, or when it is older than the seed: a seed is refreshed for a feature that
+# the source is about to use, which a compiler from before it may lack; after make_seed, it checks
+# that the new seed builds the source. The compiler's own leaks are found by the stage2 of the
+# bootstrap, which keeps the memory checks (see test/leaks.lerta).
 export make_host_compiler := ->
   await make_home(HOME)
   { home, sources } := await inputs()
-  if is_file(HOST_COMPILER)
+  if not is_stale(HOST_COMPILER, [SEED_HASH_FILE])
     return unless is_stale(HOST_COMPILER, [sources..., home...])
 
     # Into a file of its own first, so that a failed build leaves the compiler that ran it.
@@ -230,7 +236,7 @@ export make_seed := ->
     throw BuildError("#{SHA256[0]} gave no SHA-256 of #{archive}")
   named := "build/minilerta-#{hash}.tar.xz"
   rename archive, named
-  await write_file('seed.sha256', "#{hash}\n")
+  await write_file(SEED_HASH_FILE, "#{hash}\n")
   await remove_tree(SEED_DIR) if is_dir(SEED_DIR)
   rename next, SEED_DIR
   await write_file("#{SEED_DIR}/#{hash}", '')
