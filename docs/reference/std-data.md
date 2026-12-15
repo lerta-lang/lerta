@@ -14,7 +14,7 @@ JSON, the serialization that it is built on, and the members of enums. The other
 | `UnknownKeys` | Whether reading a record skips a key that is no field, `SKIPPED`, or refuses it, `REFUSED`, as for the body of a `PATCH` read as a [`Partial<T>`](types.md#partial), which a mistyped key would leave of no fields: `decode_json<Partial<User>>(body, unknown_keys: REFUSED)`. |
 | `Kind` | The enum of the kinds of values that a `Deserializer`'s `peek_kind` gives: `BOOL`, `NUMBER`, `TEXT`, `RECORD` and `OTHER` (below). |
 | `WriteFailure`, `ReadFailure` | Why a value cannot be written or read, which a format's `fail` is given (below). |
-| `field_shapes<T>(): FieldShape[]` | The fields of the class or struct `T`, in their order, as they are written and read (below). |
+| `field_shapes<T>(): FieldShape[]` | The fields of the class, struct or anonymous struct `T`, in their order, as they are written and read (below). |
 | `defaults<T>(): Partial<T>` | The fields of the struct `T` that have a default, each with its default's value (below). |
 | `FieldShape`, `Shape`, `ShapeKind` | What `field_shapes` gives (below). |
 
@@ -96,12 +96,12 @@ struct Options
 defaults<Options>()                                      # Partial<Options>(jobs: 4)
 ```
 
-- `field_shapes<T>()` gives each field of the class or struct `T`, as the code that the compiler generates writes and reads it, as a `FieldShape`: its `name`, its `shape`, and `required`, whether a record read must give its key, as one without a default or an optional type must. A field computed at construction is written but not read, so it is never required.
+- `field_shapes<T>()` gives each field of the class, struct or anonymous struct `T`, an anonymous struct's in the order of their names, as the code that the compiler generates writes and reads it, as a `FieldShape`: its `name`, its `shape`, and `required`, whether a record read must give its key, as one without a default or an optional type must. A field computed at construction is written but not read, so it is never required.
 - A `Shape` is a type as it is written and read: its `kind`, a member of `ShapeKind`, and its `name`, as `Int8`, `Color` or `Person`. An `INTEGER`, of any integer type but `UInt64`, has its range, `least` and `most`; a `MEMBER` the names of its enum's `members`, in their order; and its `items` are what an `ARRAY`, a `SET` or an `OPTIONAL` holds, the items of a `TUPLE`, the key and the value of a `MAP` (of `String` keys) or of `ENTRIES` (of other keys), and the members of a `UNION`. The others are `BOOL`, `UINT64`, `FLOAT`, `FLOAT32`, `STRING`, `BINARY`, `CHAR`, `LOCAL_DATETIME`, `UTC_DATETIME` and `RECORD`.
   - A type of its [own conversion](#a-types-own-conversion) is the shape of what it converts to.
   - A class, a struct or an anonymous struct is a `RECORD`, whose `fields()` gives its fields as `field_shapes` does, an anonymous struct's in the order of their names, each required unless optional; another kind gives none. They are made when it is called, so that a type that holds itself has them at each depth, and so a `Shape`, which holds that function, is no data to write: a join's row of a `user: User` and a `team: Team` gives the columns of each, `["#{field.name}.#{column.name}" for column in field.shape.fields()]`.
 - `defaults<T>()` gives a [Partial](types.md#partial) of the fields of the struct `T` that have a default, each with its default's value, computed at the call; a default that reads another field with `@`, which needs the object, is left out. So `{ options..., defaults<Options>()... }` gives each field with a default its default.
-- `T` is a class or struct, or a type parameter that Serializable bounds, of which its type argument is checked: a struct for `defaults`, and neither of its own conversion nor a `LocalSeconds` or a `UTCSeconds`, which are not written by their fields, as `Celsius is written as the value of its serialize, not by its fields` and `UTCSeconds is written as a time, not by its fields`. They take no arguments.
+- `T` is a class, a struct or an anonymous struct, or a type parameter that Serializable bounds, of which its type argument is checked: a struct for `defaults`, and neither of its own conversion nor a `LocalSeconds` or a `UTCSeconds`, which are not written by their fields, as `Celsius is written as the value of its serialize, not by its fields` and `UTCSeconds is written as a time, not by its fields`. They take no arguments.
 - Why: code that works on a type's fields, as [std:args](std.md#stdargs) does to read the command line into a struct and show its defaults, would otherwise find them through a `Deserializer` of its own, which can only stand in a value for each required field and let the type's code run on it.
 
 ## std:enums
