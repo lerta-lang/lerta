@@ -35,6 +35,7 @@ INTRINSICS :=
   'unreachable'
   'dbg'
   'print_trace'
+  'type_name'
   'serialize_value'
   'deserialize_value'
   'parse'
@@ -106,9 +107,11 @@ export type_of_intrinsic_call := (body: Body, call: Call, name: String, expected
     return type_of_shape_query(body, call, FIELD_SHAPES)
   if name == 'defaults'
     return type_of_shape_query(body, call, DEFAULTS)
-  reject_named_arguments body, call, name
+  unless name == 'type_name'
+    reject_named_arguments body, call, name
   code: IntrinsicCode =
     case name
+      when 'type_name' then { statements: [], value: type_name_text(body, call) }
       when 'assert' then { statements: assertion(body, call), value: nil }
       when 'unreachable' then { statements: [], value: unreachable_throw(body, call) }
       when 'print_trace' then { statements: [traced(body, call)], value: nil }
@@ -273,6 +276,15 @@ debugged := (body: Body, call: Call, expected: Type?) ->
   line :=
     concatenation(concatenation(text("#{quoted_call(body, call)} = ", at), shown), text("\n", at))
   IntrinsicCode(statements: [held, stderr_write(body, line)], value: named(name, at))
+
+# `type_name<T>()`: the text of the type, an alias's that of the type it names, which an instance
+# of a generic body checks with its type arguments, so that each instance holds the text of its
+# own.
+type_name_text := (body: Body, call: Call): Expression ->
+  { program } := body
+  if call.type_args.length != 1 or not call.args.is_empty() or not call.named_args.is_empty()
+    fail program, call.position, 'type_name takes one type argument and no arguments'
+  text(format_type(resolve(program, body.resolver, call.type_args[0])), call.position)
 
 # `print_trace(error)`: writes the error's message, and its trace if the runtime keeps it, to stderr
 # (see lerta_print_trace in runtime/lerta.c). The C function takes the interface value, which no
