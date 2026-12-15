@@ -153,6 +153,7 @@ Besides:
 
 - It writes the return type of a function or a method that its package exports without one (see [packages](modules.md#packages)), as the checker infers it: `export area := (side: Float) -> side * side` as `export area := (side: Float): Float -> side * side`.
 - It only reports one that is generic, or whose type names what the module does not name as it is.
+- One whose declaration writes its type, `export area: (Float) -> Float = (side) -> side * side`, needs none, and the types of its literal are left out as those of any literal where a function type is expected (see [Type annotations left out](#type-annotations-left-out)).
 
 ## Named arguments written alone
 

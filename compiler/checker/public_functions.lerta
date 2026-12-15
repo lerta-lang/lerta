@@ -3,13 +3,18 @@
 # its modules export, the methods of the classes and structs that they export, and those of its
 # extends of the types that they export. Std's extends of the builtin types are among them too.
 import Declaration, EnumDeclaration, Expression, Extend, FunctionLiteral, Identifier from '../ast'
-import InterfaceDeclaration, TypeDeclaration from '../ast'
+import InterfaceDeclaration, TypeDeclaration, TypeName from '../ast'
 import fail from './diagnostics'
 import Module from '../loader'
 import method_literal, object_type from './object_types'
 import ProgramWide, Shared from './shared'
 import is_standard_name, STD_PREFIX from '../source'
 import InterfaceType, nominal_symbol, Type from '../types'
+
+# Adds the function, unless its declaration writes its type, as `handle: Handler = (r) -> ...`: the
+# body is checked against that type, so a change of the body cannot change what it gives either.
+export add_public := (program: ProgramWide, literal: FunctionLiteral, declared: TypeName?) ->
+  program.public_functions.add literal unless declared
 
 # Finds those but the methods of extends, once the declarations are complete.
 export find_public_functions := (program: ProgramWide) ->
@@ -50,12 +55,14 @@ add_export := (program: ProgramWide, shared: Shared, key: String, name: String) 
   statement := shared.exported[name]!
   case statement
     when Declaration
-      program.public_functions.add literal if literal := statement.value as FunctionLiteral?
+      literal := statement.value as FunctionLiteral else return
+      add_public program, literal, statement.type
     when TypeDeclaration
       program.public_types[object_type(shared, name)!.symbol] = key
       for member in statement.members
         continue if member.private
-        program.public_functions.add literal if literal := method_literal(member)
+        if literal := method_literal(member)
+          add_public program, literal, member.type
     when EnumDeclaration then program.public_types[shared.enums[name]!.symbol] = key
     when InterfaceDeclaration then program.public_types[shared.interfaces[name]!.type.symbol] = key
     else pass

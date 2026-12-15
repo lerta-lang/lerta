@@ -142,7 +142,7 @@ targets:
   - Packages may name each other, as modules may [import each other](#cycles).
 - **A relative path stays in the package:** it names no file of another package, nor of none, and a module in no package names no file of one.
 - **An [extend](objects.md#scope) of a package** is in effect in another only if it is of a type that its own package declares.
-- **What a package exports writes its return type:** the functions that its modules export, the methods but private ones of the classes and structs that they export, and the methods of its extends of the types that they export. So do those of std, and std's extends of the builtin types.
+- **What a package exports writes its return type,** on its literal or on its declaration, as `handle: Handler = (request) -> ...`: the functions that its modules export, the methods but private ones of the classes and structs that they export, and the methods of its extends of the types that they export. So do those of std, and std's extends of the builtin types.
   - It is decided by the module's own declarations, whether or not another package imports them.
   - Why: an `await` or a `yield` added to a body changes what the function gives, which another package sees only through its signature. [`fmt --fix`](fmt.md#exported-return-types) writes the type.
 - A source given on standard input is in the package of the current directory, and an entry module given through a symbolic link in that of the file.
