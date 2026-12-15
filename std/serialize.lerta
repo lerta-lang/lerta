@@ -165,7 +165,7 @@ export interface Deserializer
 export type WriteFailure = Cycle | SameKeys
 
 ## Why a value cannot be read, which a Deserializer's `fail` words and places.
-export type ReadFailure = Expected | Miscount | MissingKey | Repeated | Refused
+export type ReadFailure = Expected | Miscount | MissingKey | UnknownKey | Repeated | Refused
 
 ## A value of another type, out of the range of its type, or not a member of its enum: `what` is
 ## expected, as `an Int8`. The format says what it found where `found` and `text` are nil: `found`
@@ -193,6 +193,10 @@ export struct Miscount
 export struct MissingKey
   key: String
 
+## A record has a key of no field, which `unknown_keys` of REFUSED refuses.
+export struct UnknownKey
+  key: String
+
 ## An item of a set, or a key of a map of other keys than Strings, came before.
 export struct Repeated
   what: String
@@ -215,6 +219,11 @@ export enum Keys
   AS_WRITTEN
   CAMEL_CASE
 
+## Whether reading a record skips a key of no field, or refuses it.
+export enum UnknownKeys
+  SKIPPED
+  REFUSED
+
 ## The kinds of values that peek_kind gives, which tell the member of a union: of a Bool, a number,
 ## a String, a Binary, a Char or an enum's member, a class or struct, and anything else. The
 ## compiler counts on their order (see compiler/checker/serializable.lerta).
@@ -232,8 +241,10 @@ export serialize := <S: Serializer, T: Serializable>(
   keys: Keys = AS_WRITTEN
 ): void -> serialize_value(Writing<S>(keys, to: serializer), value)
 
-## The value of type T that the deserializer reads, the keys of its fields as `keys` says.
+## The value of type T that the deserializer reads, the keys of its fields as `keys` says, and
+## a key of no field as `unknown_keys` says.
 export read_value := <T: Serializable, D: Deserializer>(
   deserializer: D
   keys: Keys = AS_WRITTEN
-): T -> deserialize_value<T>(Reading<D>(keys, from: deserializer))
+  unknown_keys: UnknownKeys = SKIPPED
+): T -> deserialize_value<T>(Reading<D>(keys, unknown_keys, from: deserializer))

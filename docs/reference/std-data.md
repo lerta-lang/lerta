@@ -9,8 +9,9 @@ JSON, the serialization that it is built on, and the members of enums. The other
 | `Serializable` | The interface of the types that the compiler writes and reads by their parts (below). |
 | `Serializer`, `Deserializer` | The interfaces of what a format writes and reads a value through (below). |
 | `serialize<S: Serializer, T: Serializable>(serializer: S, value: T, keys: Keys = AS_WRITTEN)` | Writes the value through the serializer. |
-| `read_value<T: Serializable, D: Deserializer>(deserializer: D, keys: Keys = AS_WRITTEN): T` | The value of type `T` that the deserializer reads, `T` written, as `read_value<Config>(reader)`. |
+| `read_value<T: Serializable, D: Deserializer>(deserializer: D, keys: Keys = AS_WRITTEN, unknown_keys: UnknownKeys = SKIPPED): T` | The value of type `T` that the deserializer reads, `T` written, as `read_value<Config>(reader)`. |
 | `Keys` | How the keys of the fields of records are written and read: `AS_WRITTEN`, as the fields' names, or `CAMEL_CASE`, as [below](#keys). |
+| `UnknownKeys` | Whether reading a record skips a key that is no field, `SKIPPED`, or refuses it, `REFUSED`, as for the body of a `PATCH` read as a [`Partial<T>`](types.md#partial), which a mistyped key would leave of no fields: `decode_json<Partial<User>>(body, AS_WRITTEN, REFUSED)`. |
 | `Kind` | The enum of the kinds of values that a `Deserializer`'s `peek_kind` gives: `BOOL`, `NUMBER`, `TEXT`, `RECORD` and `OTHER` (below). |
 | `WriteFailure`, `ReadFailure` | Why a value cannot be written or read, which a format's `fail` is given (below). |
 | `field_shapes<T>(): FieldShape[]` | The fields of the class or struct `T`, in their order, as they are written and read (below). |
@@ -71,6 +72,7 @@ class Celsius
   - `Expected(what, found, text)`: a value of another type, out of its type's range, or that names no member of its enum, where `what` is expected, as `an Int8` or `a member of Color`. `found` is the value read, as `300`, and `text` a `String` read, as a `Char` of more than one character, which the format writes as it writes `String`s; where both are nil, the format says what is where it reads, as std:json says `found an array`. For a member not read, of a name that is none or of no name, `names` holds the enum's members' names, in their order, which `described(names)` follows with the names as the format writes them: `a member of Color (RED, GREEN)`.
   - `Miscount(count, more)`: a tuple of `count` items has more, or fewer.
   - `MissingKey(key)`: a record has no key of a field that needs one. After the last key, it is given for each field in turn that has no default, is not optional and was not given, of which the first throws.
+  - `UnknownKey(key)`: a record has a key that is no field, where `unknown_keys` is `REFUSED`.
   - `Repeated(what)`: an item of a set, or a key of a map of other keys, that came before.
   - `Refused(error)`: the error that a type's [own conversion](#a-types-own-conversion) threw for the value read.
 - For each key of a record, the fields are compared in their order until one has it, all of them for a key that none has; the value of a key read twice is that of the last.
@@ -125,7 +127,7 @@ xs := decode_json<Int[]>(text)
 | Name | |
 |---|---|
 | `encode_json<T: Serializable>(value: T, keys: Keys = AS_WRITTEN): String` | The value as JSON, with no whitespace, a value of any [Serializable](#serializable) type. |
-| `decode_json<T: Serializable>(text: String, keys: Keys = AS_WRITTEN): T` | The value of type `T` that the text holds, with whitespace around its parts and nothing but whitespace after it. Throws a `JSONError` for text that is not JSON, does not fit `T` or nests arrays and objects more than 128 deep. |
+| `decode_json<T: Serializable>(text: String, keys: Keys = AS_WRITTEN, unknown_keys: UnknownKeys = SKIPPED): T` | The value of type `T` that the text holds, with whitespace around its parts and nothing but whitespace after it. Throws a `JSONError` for text that is not JSON, does not fit `T` or nests arrays and objects more than 128 deep. |
 | `JSONError` | The error of `decode_json`, and of `encode_json` for a value that holds itself or that camel case cannot write (below), a struct of a `message`. |
 
 ### Types
@@ -151,7 +153,7 @@ xs := decode_json<Int[]>(text)
 
 - **Objects.** `decode_json` reads the fields that the constructor takes, and constructs the object as a call does, running its `init`.
   - A field with a default, or of an optional type, may be left out, and is then its default, or nil.
-  - A key that is no such field, as one of a field given by an initializer alone, is skipped.
+  - A key that is no such field, as one of a field given by an initializer alone, is skipped, or refused as [`unknown_keys`](#stdserialize) says.
   - A key may not be given twice.
 - **Unions.** `decode_json` takes the member that the kind of the JSON value tells: a number, `true` or `false`, a string or an object.
   - So the members must be of different kinds. A union of two number types, as `Int` and `Float`, of two that are strings, as `String` and `Binary`, a `Char` or an enum, or of two classes or structs, does not satisfy `Serializable`.

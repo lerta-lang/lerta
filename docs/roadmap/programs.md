@@ -67,9 +67,6 @@ Later:
 
 - Unions with an array, a map, a tuple or an anonymous struct as a member. An array and a tuple are written as JSON arrays, a map and an anonymous struct as objects, so deserializing tells apart one of each kind, as it does a class from the others.
 - Unions of objects told apart by a field, as `kind`, and a dynamic JSON value type, once a program needs them. Meanwhile, a message whose fields depend on another field is decoded twice: first as a type with only that field, then as the type it names.
-- **Keys that are no fields refused.** A way to have `decode_json` throw for a key that is no field of the object that it reads, which it skips now ([types](../reference/std-data.md#types)).
-  - Why: a [`Partial<T>`](../reference/types.md#partial) read from the body of an HTTP `PATCH` whose key is mistyped, `{"nam": "x"}`, is one of no fields, and nothing reports it, where a `T` read at least misses a key that it needs.
-  - To settle with it: its form, as an argument beside `keys`.
 
 See [the reference](../reference/std-data.md#stdjson).
 

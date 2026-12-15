@@ -4,7 +4,7 @@
 # what no format decides, failing through the format's `fail`.
 import
   Cycle, Deserializer, Expected, Keys, Kind, LocalSeconds, Miscount, MissingKey, Refused, Repeated,
-  SameKeys, Serializer, ShapeKind, UTCSeconds
+  SameKeys, Serializer, ShapeKind, UnknownKey, UnknownKeys, UTCSeconds
 from '../serialize'
 import INFINITY from '../math'
 import scan from '../scanner'
@@ -107,6 +107,7 @@ export class Reading<D: Deserializer>
   args
     from: D
     keys: Keys
+    unknown_keys: UnknownKeys
   private field_keys := FieldKeys(@keys)
 
   read_nil := (): Bool -> @from.read_nil()
@@ -182,7 +183,12 @@ export class Reading<D: Deserializer>
   read_field := (): String? -> @from.read_key()
   is_field := (key: String, name: String): Bool -> key == @field_keys.key(name)
   fail_missing_field := (name: String): never -> @from.fail(MissingKey(@field_keys.key(name)))
-  skip_value := (): void -> @from.skip_value()
+
+  # The value of a key that no field has, which is skipped or refused as unknown_keys says.
+  skip_field := (key: String): void ->
+    @from.fail UnknownKey(key) if @unknown_keys == REFUSED
+    @from.skip_value()
+
   peek_kind := (): Kind -> @from.peek_kind()
   fail_expected := (expected: String): never -> @from.fail(Expected(what: expected))
   fail_value := (error: Error): never -> @from.fail(Refused(error))
