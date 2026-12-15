@@ -15,6 +15,7 @@
 | `print<T: Stringable>(x: T)` | Writes `x.to_string()` and a newline to stdout. |
 | `print_error<T: Stringable>(x: T)` | Likewise, to stderr. |
 | `print_trace(error: Error)` | Writes the message of a caught exception, and its trace, to stderr (below). |
+| `type_name<T>(): String` | The text of the type `T`: `type_name<Int[]>()` is `'Int[]'` (below). |
 | `min<T: Comparable>(a: T, b: T): T` | The lesser argument by [compare](#equatable-comparable-and-hashable), the first of equal ones: `min(3, 1)` is `1`. |
 | `max<T: Comparable>(a: T, b: T): T` | The greater argument, likewise. |
 
@@ -49,6 +50,16 @@ n := dbg(xs.length) + 1
 - It gives `x`, which it evaluates once, typed as it is where the call's value is expected: `small: Int8 = dbg(3)`. A value of type `nil`, `void` or `never` is an error.
 - It writes as `print_error` does, which a name of the program's own does not hide.
 - It can only be called, not used as a value.
+
+### type_name
+
+```lerta
+need := <T>(found: T?): T -> found else throw ValueError("no #{type_name<T>()}")
+```
+
+- It gives the text of the type argument, as `dbg` writes a type: `Box<Int>`, `String?`, `{ a: Int }`. A type is named by its name alone, without its module, and an alias by the type it names: `Int` of `type Id = Int`.
+- In a generic function, class or struct, a type parameter gives the type argument of each instance, which holds its own text, so the program holds the texts of only the types that its calls give.
+- It takes one type argument and no arguments, and can only be called, not used as a value.
 
 ### min and max
 

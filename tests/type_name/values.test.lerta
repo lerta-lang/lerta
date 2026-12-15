@@ -1,0 +1,68 @@
+# The text of a type that type_name gives, an alias's that of the type it names, and in a generic
+# body that of the type argument of each instance.
+import describe, test from 'std:test'
+import Elsewhere from './lib/elsewhere'
+
+struct Session
+  id: String
+
+class Box<T>
+  args
+    value: T
+  name := -> type_name<T>()
+  paired := <U>(): String -> "#{type_name<T>()} #{type_name<U>()}"
+
+struct Pair<A, B>
+  first: A
+  second: B
+  names := -> "#{type_name<A>()} #{type_name<B>()}"
+
+type Id = Int
+
+named := <T>(): String -> type_name<T>()
+
+of_value := <T>(_value: T): String -> type_name<T>()
+
+# Through a function literal, which the instance checks with its type argument too.
+named_later := <T>(): (() -> String) -> -> type_name<T>()
+
+# A type parameter inside the type argument of another instance.
+named_items := <U>(): String -> named<U[]>()
+
+describe 'type_name', ->
+  test 'writes a named type', ->
+    assert type_name<Session>() == 'Session'
+    assert type_name<Box<Int>>() == 'Box<Int>'
+
+  test 'writes a type of another module without its module', ->
+    assert type_name<Elsewhere>() == 'Elsewhere'
+
+  test 'writes the type that an alias names', -> assert type_name<Id[]>() == 'Int[]'
+
+  test 'writes a composed type', ->
+    assert type_name<String?>() == 'String?'
+    assert type_name<Int[]>() == 'Int[]'
+    assert type_name<Map<String, Session?>>() == 'Map<String, Session?>'
+    assert type_name<(Int, String) -> Bool>() == '(Int, String) -> Bool'
+    assert type_name<Int | String>() == 'Int | String'
+    assert type_name<{ a: Int }>() == '{ a: Int }'
+
+  test 'writes the type argument of each instance of a generic function', ->
+    assert named<Session>() == 'Session'
+    assert named<Int[]>() == 'Int[]'
+    assert named_items<String?>() == 'String?[]'
+
+  test 'writes an inferred type argument', -> assert of_value(-> 1) == '() -> Int'
+
+  test 'writes the type argument in a function literal of a generic body', ->
+    assert named_later<Session>()() == 'Session'
+
+  test 'writes the type argument of each instance of a generic class', ->
+    assert Box(1).name() == 'Int'
+    assert Box(Session('a')).name() == 'Session'
+
+  test 'writes the type arguments of each instance of a generic struct', ->
+    assert Pair(first: 1, second: 'a').names() == 'Int String'
+
+  test 'writes the type arguments of a generic method of a generic class', ->
+    assert Box(1).paired<String>() == 'Int String'
