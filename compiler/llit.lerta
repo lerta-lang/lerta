@@ -22,10 +22,11 @@ import TokenStream from './parser/token_stream'
 # `<path>:<line>:<column>: <message>`.
 export struct LlitError: Error
 
-# The value of type T that the text holds, whose errors name the path.
+# The value of type T that the text holds, whose errors name the path. A field that the type has
+# not is a mistake, as in a struct literal of Lerta.
 export decode_llit := <T: Serializable>(text: String, path: String): T ->
   reader := LlitReader(path, value: parse_llit(text, path))
-  deserialize<T>(reader)
+  deserialize<T>(reader, unknown_keys: REFUSED)
 
 # The literals of the text, read as the lines of a block literal are, after its first line. A text
 # of nothing but blank lines and comments holds a record without fields.
@@ -88,9 +89,6 @@ class LlitReader
 
     # The last literal read.
     var taken: Expression?
-
-    # The name of the last field read, which a field that the type has not fails with.
-    var field = ''
 
   read_nil := ->
     return false unless @value is NilLiteral
@@ -203,12 +201,10 @@ class LlitReader
       )
       return @next_named(text.value, key.position, 'key')
     name := level.names[level.at]
-    @field = name.name
     @last = name.position
     @next_named(name.name, name.position, 'field')
 
-  # A field that the type has not is a mistake, as in a struct literal of Lerta.
-  skip_value := (): void -> @fail_last "no field #{@field}"
+  skip_value := (): void -> throw ValueError('llit refuses keys of no fields, through unknown_keys')
 
   peek_kind := (): Kind ->
     value := @value!
@@ -244,8 +240,8 @@ class LlitReader
       when Repeated then @fail_last('the same as one before')
       when Refused then @fail_last(failure.error.message)
 
-      # llit reads with unknown_keys of SKIPPED, and its skip_value refuses a key itself.
-      when UnknownKey then throw ValueError('llit refuses keys of no fields in skip_value')
+      # Given as the key is read, so that the last position read is its field's name.
+      when UnknownKey then @fail_last("no field #{failure.key}")
 
   private
     # The literal to read, which it takes.

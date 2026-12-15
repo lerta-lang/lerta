@@ -80,9 +80,6 @@ See [the reference](../reference/std-data.md#stdjson).
   - `read_float` stays as it is: a format gives the `Float` that it reads, which std:serialize narrows.
 - **No unused parameters between the generated code and std:serialize.** `write_member(member)` and `begin_tuple()` of the classes of `std/internal/coding.lerta` that the generated code calls take what they use. Now `Writing`'s `write_member` takes an `enum_name` too, and its `begin_tuple` and `Reading`'s a `count`, which the `Serializer` and `Deserializer` of 30 and 32 methods were given and nothing reads now.
   - It needs a seed refresh, as the seed's compiler generates the calls with those arguments: done with one that another change needs.
-- **llit by `unknown_keys` of `REFUSED`.** The compiler's [llit](../internals/llit.md) (`compiler/llit.lerta`) reads with `unknown_keys: REFUSED`, and words the `UnknownKey` that it is then given, `no field z`. Now it reads with `SKIPPED`, its `skip_value` throws that message itself, and its `fail` throws a `ValueError` for an `UnknownKey`, which never reaches it.
-  - Why: two things refuse a key of no field, std:serialize and llit, of which one will do.
-  - The message stays where it is, at the field's name, which `read_key` places before std:serialize refuses the key. Its `skip_value` is then the one never called, and the name of the field that it keeps for the message goes.
 
 ### std:io
 
