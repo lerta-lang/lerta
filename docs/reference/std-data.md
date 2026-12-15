@@ -8,10 +8,10 @@ JSON, the serialization that it is built on, and the members of enums. The other
 |---|---|
 | `Serializable` | The interface of the types that the compiler writes and reads by their parts (below). |
 | `Serializer`, `Deserializer` | The interfaces of what a format writes and reads a value through (below). |
-| `serialize<S: Serializer, T: Serializable>(serializer: S, value: T, keys: Keys = AS_WRITTEN)` | Writes the value through the serializer. |
-| `read_value<T: Serializable, D: Deserializer>(deserializer: D, keys: Keys = AS_WRITTEN, unknown_keys: UnknownKeys = SKIPPED): T` | The value of type `T` that the deserializer reads, `T` written, as `read_value<Config>(reader)`. |
+| `serialize<S: Serializer, T: Serializable>(serializer: S, value: T, { keys: Keys = AS_WRITTEN })` | Writes the value through the serializer. |
+| `read_value<T: Serializable, D: Deserializer>(deserializer: D, { keys: Keys = AS_WRITTEN, unknown_keys: UnknownKeys = SKIPPED }): T` | The value of type `T` that the deserializer reads, `T` written, as `read_value<Config>(reader)`. |
 | `Keys` | How the keys of the fields of records are written and read: `AS_WRITTEN`, as the fields' names, or `CAMEL_CASE`, as [below](#keys). |
-| `UnknownKeys` | Whether reading a record skips a key that is no field, `SKIPPED`, or refuses it, `REFUSED`, as for the body of a `PATCH` read as a [`Partial<T>`](types.md#partial), which a mistyped key would leave of no fields: `decode_json<Partial<User>>(body, AS_WRITTEN, REFUSED)`. |
+| `UnknownKeys` | Whether reading a record skips a key that is no field, `SKIPPED`, or refuses it, `REFUSED`, as for the body of a `PATCH` read as a [`Partial<T>`](types.md#partial), which a mistyped key would leave of no fields: `decode_json<Partial<User>>(body, unknown_keys: REFUSED)`. |
 | `Kind` | The enum of the kinds of values that a `Deserializer`'s `peek_kind` gives: `BOOL`, `NUMBER`, `TEXT`, `RECORD` and `OTHER` (below). |
 | `WriteFailure`, `ReadFailure` | Why a value cannot be written or read, which a format's `fail` is given (below). |
 | `field_shapes<T>(): FieldShape[]` | The fields of the class or struct `T`, in their order, as they are written and read (below). |
@@ -126,8 +126,8 @@ xs := decode_json<Int[]>(text)
 
 | Name | |
 |---|---|
-| `encode_json<T: Serializable>(value: T, keys: Keys = AS_WRITTEN): String` | The value as JSON, with no whitespace, a value of any [Serializable](#serializable) type. |
-| `decode_json<T: Serializable>(text: String, keys: Keys = AS_WRITTEN, unknown_keys: UnknownKeys = SKIPPED): T` | The value of type `T` that the text holds, with whitespace around its parts and nothing but whitespace after it. Throws a `JSONError` for text that is not JSON, does not fit `T` or nests arrays and objects more than 128 deep. |
+| `encode_json<T: Serializable>(value: T, { keys: Keys = AS_WRITTEN }): String` | The value as JSON, with no whitespace, a value of any [Serializable](#serializable) type. |
+| `decode_json<T: Serializable>(text: String, { keys: Keys = AS_WRITTEN, unknown_keys: UnknownKeys = SKIPPED }): T` | The value of type `T` that the text holds, with whitespace around its parts and nothing but whitespace after it. Throws a `JSONError` for text that is not JSON, does not fit `T` or nests arrays and objects more than 128 deep. |
 | `JSONError` | The error of `decode_json`, and of `encode_json` for a value that holds itself or that camel case cannot write (below), a struct of a `message`. |
 
 ### Types

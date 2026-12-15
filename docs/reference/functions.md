@@ -322,7 +322,7 @@ Type arguments are inferred from the arguments, matched against the parameters' 
 4. last, function literals, whose parameters may take the types the others give, even where the result's type is still to be inferred from them, as in `xs.map((x) -> x * 2)`.
 
 - A function passed where a function type returning a `Promise` is expected gives the type argument of the `Promise` its result, as it converts to one returning a `Promise` of it (see [fitting a function type](#fitting-a-function-type)): `(n) -> n + 1` passed as a `(Int) -> Promise<T>` gives `T = Int`. One of a `void` result gives none.
-- An argument for a parameter whose type names no type parameter takes that type as in any call, so that a member of an enum may stand alone there (`encode_json(value, CAMEL_CASE)`).
+- An argument for a parameter whose type names no type parameter, a named one too, takes that type as in any call, so that a member of an enum may stand alone there (`encode_json(value, keys: CAMEL_CASE)`).
 - The first type given decides a type argument; the others are checked against it: `pair(1, 'a')` is an error at `'a'`.
 - The exception: `X?` after `X` makes it `X?`, unless the receiver of a generic method gave `X` (`[1].contains(m[k])` with `m[k]` an `Int?` is an error).
 - `nil`, a `throw` and similar values give no type, but a value that never returns, as a `throw` or a call of a function of `never` result, gives `never` to a type argument that nothing else gives and that has no bound (`assert_throws error, -> exit(256)`). A type argument that nothing gives must be written.
