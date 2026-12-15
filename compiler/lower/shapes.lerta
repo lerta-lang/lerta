@@ -9,8 +9,9 @@ import '../core/core' as core
 import map_shape, MAP, own_serialization, SET from '../derive/serialization'
 import Position from '../ast'
 import
-  ArrayType, bool_type, EnumType, format_type, int_type, integer_range, is_integer, kind_of,
-  MapType, ObjectType, OptionalType, RecordType, string_type, TupleType, Type, TypeKind, UnionType
+  ArrayType, bool_type, EnumType, format_type, FunctionType, int_type, integer_range, is_integer,
+  kind_of, MapType, ObjectType, OptionalType, RecordType, string_type, TupleType, Type, TypeKind,
+  UnionType
 from '../types'
 
 export lower_shape_query := (
@@ -21,27 +22,54 @@ export lower_shape_query := (
     when FIELD_SHAPES then field_shapes(program, object, type as ArrayType!, position)
     when DEFAULTS then defaults(program, object, type as ObjectType!, position)
 
-# The FieldShape of each field of the object, in order.
-field_shapes := (program: ProgramWide, object: ObjectType, type: ArrayType, position: Position) ->
+# The FieldShape of each field of the record, in order: none for a type that is not one.
+field_shapes := (program: ProgramWide, record: Type, type: ArrayType, position: Position?) ->
   field_shape := type.element as ObjectType!
-  shape_type := field_type_of(program, field_shape, 'shape') as ObjectType!
-  shapes := Shapes(program, position, type: shape_type)
+  shapes :=
+    Shapes(program, position, type: field_type_of(program, field_shape, 'shape') as ObjectType!)
   items: core.Expr[] = [
-    for field in info_of(program, object).fields
-      { name } := field.name
-      field_type := field.type!
-      required := is_argument(field) and not field.has_default and field_type is not OptionalType
-      construct(
-        field_shape
-        [
-          ('name', shapes.text(name))
-          ('shape', shapes.of(field_type))
-          ('required', shapes.bool(required))
-        ]
-        position
-      )
+    for (name, field_type, required) in record_fields(program, record)
+      arguments: (String, core.Expr)[] =
+        ('name', shapes.text(name))
+        ('shape', shapes.of(field_type))
+        ('required', shapes.bool(required))
+      construct(field_shape, arguments, position)
   ]
   core.MakeArray(type, items, position)
+
+# The fields of a class, a struct or an anonymous struct, each with its type and whether a record
+# read must give it, as one without a default or an optional type must.
+record_fields := (program: ProgramWide, record: Type): (String, Type, Bool)[] ->
+  case record
+    when RecordType
+      [
+        for field in record.fields
+          (field.name, field.type, field.type is not OptionalType)
+      ]
+    when ObjectType
+      return [] if own_serialization(program, record) or datetime_kind(record)
+      [
+        for field in info_of(program, record).fields
+          field_type := field.type!
+          has_key := is_argument(field) and not field.has_default
+          (field.name.name, field_type, has_key and field_type is not OptionalType)
+      ]
+    else []
+
+# The function of a Shape's `fields`, of its type, that gives the FieldShapes of the type's fields
+# (see FieldsOf).
+export fields_function := (program: ProgramWide, record: Type, type: FunctionType) ->
+  shapes := field_shapes(program, record, type.result as ArrayType!, nil)
+  core.Function(
+    type
+    this: nil
+    params: []
+    captures: []
+    itself: nil
+    body: core.Block(statements: [], value: shapes)
+    settles: false
+    yields: false
+  )
 
 # The Partial of the object's struct of the fields whose defaults read no field, each with the value
 # of its default.
@@ -72,7 +100,7 @@ field_type_of := (program: ProgramWide, object: ObjectType, name: String) ->
   info := info_of(program, object)
   info.fields.find((field) -> field.name.name == name)!.type!
 
-construct := (type: ObjectType, arguments: (String, core.Expr)[], position: Position): core.Expr ->
+construct := (type: ObjectType, arguments: (String, core.Expr)[], position: Position?): core.Expr ->
   core.Construct(
     position
     type
@@ -88,7 +116,10 @@ class Shapes
   args
     program: ProgramWide
     type: ObjectType
-    position: Position
+    position: Position?
+
+  # The type of the Shape's `fields`.
+  fields_type := (): Type -> field_type_of(@program, @type, 'fields')
 
   of := (type: Type): core.Expr ->
     return @of(own.serialized) if own := own_serialization(@program, type)
@@ -125,6 +156,8 @@ class Shapes
     members: String[] = []
   ) ->
     (least, most) := range
+    fields :=
+      core.FunctionValue(reference: core.FieldsOf(type), type: @fields_type(), position: @position)
     kind_type := field_type_of(@program, @type, 'kind') as EnumType!
     place := kind_type.members.find_index((member) -> member.text == kind)!
     arguments: (String, core.Expr)[] =
@@ -134,6 +167,7 @@ class Shapes
       ('most', @int(most))
       ('members', @array([@text(member) for member in members], string_type))
       ('items', @array(items, @type))
+      ('fields', fields)
     construct(@type, arguments, @position)
 
   array := (items: core.Expr[], item_type: Type): core.Expr ->

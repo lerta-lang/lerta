@@ -1,6 +1,6 @@
 # field_shapes gives the fields of a class or struct as the generated code writes and reads them,
 # and defaults the values of those of a struct's defaults that read no other field.
-import defaults, field_shapes, Serializable, Shape from 'std:serialize'
+import defaults, field_shapes, FieldShape, Serializable, Shape from 'std:serialize'
 import Pair, Remote from './lib/shaped'
 import assert_throws, describe, test from 'std:test'
 
@@ -45,7 +45,7 @@ struct Defaults
   required: String
   optional: String?
   count := 3
-  tags: String[] = ['a']
+  tags := ['a']
   color: Color = GREEN
   label := "#{@required}!"
 
@@ -59,9 +59,12 @@ struct Small
   y := 2
 
 struct Failing
-  count: Int = fail()
+  count := fail()
 
 fail := (): Int -> throw ValueError('no default')
+
+struct Boxed
+  box: Box<String>
 
 struct Box<T>
   value: T
@@ -91,6 +94,28 @@ describe 'field_shapes', ->
           'flag', 'small', 'big', 'ratio', 'name', 'data', 'letter', 'color', 'names', 'ids',
           'pair', 'counts', 'by_spot', 'team', 'either', 'spot', 'temperature'
         ]
+
+  test 'gives the fields of a record, when they are asked for, as field_shapes does', ->
+    spot := field_shapes<Kinds>().find((field) -> field.name == 'spot')!.shape
+    assert [(field.name, field.shape.kind) for field in spot.fields()] == [('x', INTEGER)]
+    at := field_shapes<Bare>()[1].shape
+    assert [(field.name, field.required) for field in at.fields()] == [('x', true)]
+    assert field_shapes<Kinds>()[0].shape.fields().is_empty()
+    temperature := field_shapes<Kinds>().find((field) -> field.name == 'temperature')!.shape
+    assert temperature.fields().is_empty()
+
+  test 'gives the fields of a record of an instance, of their types there', ->
+    boxed := field_shapes<Boxed>()[0].shape
+    kinds := [
+      for field in boxed.fields()
+        (field.name, field.shape.kind, field.required)
+    ]
+    assert kinds == [('value', STRING, true), ('count', INTEGER, false)]
+
+  test 'gives the fields of a type that holds itself at each depth', ->
+    next := field_shapes<Node>()[1].shape.items[0]
+    fields: FieldShape[] = next.fields()[1].shape.items[0].fields()
+    assert [field.name for field in fields] == ['name', 'next', 'size']
 
   test 'gives the scalars by their kinds', ->
     assert shape_of<Kinds>('flag') == 'BOOL Bool'
