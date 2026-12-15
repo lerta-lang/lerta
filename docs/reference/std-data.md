@@ -9,7 +9,7 @@ JSON, the serialization that it is built on, and the members of enums. The other
 | `Serializable` | The interface of the types that the compiler writes and reads by their parts (below). |
 | `Serializer`, `Deserializer` | The interfaces of what a format writes and reads a value through (below). |
 | `serialize<S: Serializer, T: Serializable>(serializer: S, value: T, { keys: Keys = AS_WRITTEN })` | Writes the value through the serializer. |
-| `read_value<T: Serializable, D: Deserializer>(deserializer: D, { keys: Keys = AS_WRITTEN, unknown_keys: UnknownKeys = SKIPPED }): T` | The value of type `T` that the deserializer reads, `T` written, as `read_value<Config>(reader)`. |
+| `deserialize<T: Serializable, D: Deserializer>(deserializer: D, { keys: Keys = AS_WRITTEN, unknown_keys: UnknownKeys = SKIPPED }): T` | The value of type `T` that the deserializer reads, `T` written, as `deserialize<Config>(reader)`. |
 | `Keys` | How the keys of the fields of records are written and read: `AS_WRITTEN`, as the fields' names, or `CAMEL_CASE`, as [below](#keys). |
 | `UnknownKeys` | Whether reading a record skips a key that is no field, `SKIPPED`, or refuses it, `REFUSED`, as for the body of a `PATCH` read as a [`Partial<T>`](types.md#partial), which a mistyped key would leave of no fields: `decode_json<Partial<User>>(body, unknown_keys: REFUSED)`. |
 | `Kind` | The enum of the kinds of values that a `Deserializer`'s `peek_kind` gives: `BOOL`, `NUMBER`, `TEXT`, `RECORD` and `OTHER` (below). |
@@ -22,7 +22,7 @@ JSON, the serialization that it is built on, and the members of enums. The other
 
 ### Serializable
 
-- It only bounds type parameters, as `<T: Serializable>` of a function that passes its type on to `serialize` and `read_value`, or to std:json's `encode_json` and `decode_json`.
+- It only bounds type parameters, as `<T: Serializable>` of a function that passes its type on to `serialize` and `deserialize`, or to std:json's `encode_json` and `decode_json`.
   - Why: a type of values would not tell which type to convert by.
 - It has no members: the types that satisfy it are those of data, which the compiler tells by their parts, and it generates the code that converts each, so no type declares anything for it. It is the only interface without members, which std:serialize declares `intrinsic interface Serializable`.
 - A type with a part that is not data does not satisfy it: a function, a `Promise`, an `Iter`, an interface or a `weak` field.

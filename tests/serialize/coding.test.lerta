@@ -1,7 +1,7 @@
 # The generated code reads and writes each type through the methods of the deserializer or
 # serializer that it is given, and each format through its own, though another format reads and
 # writes the same type in the program.
-import Expected, field_shapes, read_value, Serializable, Serializer, serialize from 'std:serialize'
+import deserialize, Expected, field_shapes, Serializable, Serializer, serialize from 'std:serialize'
 import decode_json, encode_json from 'std:json'
 import ForwardReader, ForwardWriter from './lib/forward'
 import Script from './lib/script'
@@ -48,7 +48,7 @@ encoded := <T: Serializable>(value: T) ->
 # What is read, as Trace writes it, but for the `,` before each item; or the message of the error.
 decoded := <T: Serializable>(words: String) ->
   try
-    value := read_value<T>(Script(words: words.split(' ')))
+    value := deserialize<T>(Script(words: words.split(' ')))
     trace := Trace()
     serialize trace, value
     [call for call in trace.calls when call != ','].join(' ')
@@ -111,7 +111,7 @@ describe 'Expected', ->
     assert Expected('an Int').described([]) == 'an Int'
     assert Expected('a member of E').described(['A', 'B']) == 'a member of E (A, B)'
 
-describe 'read_value', ->
+describe 'deserialize', ->
   test 'reads collections, tuples and maps', ->
     assert decoded<Int[]>('[ int:1 int:2 ]') == '[ int:1 int:2 ]'
     assert
@@ -191,9 +191,9 @@ describe 'read_value', ->
 
   test 'skips a key of no field, or refuses it as unknown_keys says', ->
     words := '{ field:x int:1 field:z int:2 }'.split(' ')
-    assert read_value<{ x: Int }>(Script(words)).x == 1
+    assert deserialize<{ x: Int }>(Script(words)).x == 1
     assert_throws ValueError('no field z'), ->
-      read_value<{ x: Int }>(Script(words), unknown_keys: REFUSED)
+      deserialize<{ x: Int }>(Script(words), unknown_keys: REFUSED)
 
 # The type's function, and those of the types it holds.
 describe 'two formats of one type', ->
@@ -202,7 +202,7 @@ describe 'two formats of one type', ->
     assert [line.from.x, line.from.y, line.to.x, line.to.y] == [1, 2, 3, 4]
     words :=
       '{ field:from { field:x int:5 field:y int:6 } field:to { field:x int:7 field:y int:8 } }'
-    read := read_value<Line>(Script(words.split(' ')))
+    read := deserialize<Line>(Script(words.split(' ')))
     assert [read.from.x, read.from.y, read.to.x, read.to.y] == [5, 6, 7, 8]
     written := Line(from: { x: 1, y: 2 }, to: { x: 3, y: 4 })
     assert encode_json(written) == '{"from":{"x":1,"y":2},"to":{"x":3,"y":4}}'
@@ -225,7 +225,7 @@ forwarded := <C: Serializer, T: Serializable>(to: C, value: T) ->
 # What ForwardReader reads of the words, or the message of the error.
 read_forwarded := <T: Serializable>(words: String) ->
   try
-    value := read_value<T>(ForwardReader<Script>(Script(words.split(' '))))
+    value := deserialize<T>(ForwardReader<Script>(Script(words.split(' '))))
     trace := Trace()
     serialize trace, value
     [call for call in trace.calls when call != ','].join(' ')
@@ -238,7 +238,7 @@ describe 'formats of generic classes', ->
     serialize ForwardWriter<Trace>(trace), Point(x: 1, label: nil, color: GREEN)
     assert trace.text() == '{ field:x int:1 field:label nil field:color member:GREEN }'
     words := '[ int:1 string:a ]'.split(' ')
-    values := read_value<(Int | String)[]>(ForwardReader<Script>(Script(words)))
+    values := deserialize<(Int | String)[]>(ForwardReader<Script>(Script(words)))
     assert values == [1, 'a']
 
   test 'write and read collections, tuples and maps, in a generic function too', ->
@@ -262,7 +262,7 @@ describe 'what std:serialize checks for every format', ->
     serialize trace, { text_document: 1 }, keys: CAMEL_CASE
     assert trace.text() == '{ field:textDocument int:1 }'
     words := '{ field:textDocument int:1 }'.split(' ')
-    read := read_value<{ text_document: Int }>(Script(words), keys: CAMEL_CASE)
+    read := deserialize<{ text_document: Int }>(Script(words), keys: CAMEL_CASE)
     assert read.text_document == 1
     assert_throws ValueError('two fields of the key abC'), ->
       serialize Trace(), { ab_c: 1, abC: 2 }, keys: CAMEL_CASE
