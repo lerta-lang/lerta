@@ -1,10 +1,20 @@
 # What a server answers itself, closing the connection after it: what it cannot hand to the
 # handler, a handler that throws, and a request beyond its limits; and whether a connection goes on
 # after a response that the handler gives.
-import Reader from 'std:io'
+import Buffer, Reader from 'std:io'
 import connect_tcp from 'std:net'
-import Headers, Request, Response, serve, Server from 'std:http'
+import fetch, Headers, Request, Response, serve, Server from 'std:http'
+import argv, executable, exit, run from 'std:process'
 import describe, test from 'std:test'
+
+# Run again by the test of what a handler throws, whose errors it reads: the statuses of a request
+# that the handler throws for, and of one that it gives a status that is no final one for.
+if argv == ['throw']
+  server := serve(failing)
+  for path in ['/throw', '/switch']
+    print (await fetch("http://127.0.0.1:#{server.port}#{path}")).status
+  await server.close()
+  exit 0
 
 INTERNAL := 'HTTP/1.1 500 Internal Server Error'
 
@@ -157,6 +167,16 @@ describe 'a server', ->
       # With the index, so that a failure names it.
       assert "#{i}: #{await status_of(server, request)}" == "#{i}: #{expected}"
     await server.close()
+
+  test 'writes what a handler throws to stderr, with its trace', ->
+    (statuses, errors) := (Buffer(), Buffer())
+    await run(executable(), 'throw', stdout: statuses, stderr: errors)
+    assert statuses.text() == "500\n500\n"
+    lines := errors.text()!.split("\n")
+    assert lines[0] == 'failed'
+    assert lines[1].starts_with('  at failing (')
+    assert lines[2].starts_with('  at respond (')
+    assert lines[3..] == ['']
 
 describe 'a server with limits', ->
   # A request line or a field longer than it takes, too many fields, and a body longer than it

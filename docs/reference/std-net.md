@@ -136,7 +136,7 @@ These responses, and the 500 below, have an empty body.
 
 #### Errors of the handler
 
-- A handler that throws is answered 500, as one does that reads a body that ends before its `Content-Length`.
+- A handler that throws is answered 500, as one does that reads a body that ends before its `Content-Length`. What it throws is written to stderr with its trace, as [`print_trace`](builtins.md#print_trace) writes it.
 - So is a `Response` of a status outside 200 to 599, of a `Reader` as its body, or of fields that `Headers` would not take, put in `fields` directly.
 - The connection is closed then.
 
