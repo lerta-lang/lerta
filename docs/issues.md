@@ -44,3 +44,7 @@ The same call as a statement's argument, `print total({ ... })`, is reported by 
 ## A `deserialize` that is a static value is not taken
 
 A class or struct whose `deserialize` is a [static value](reference/objects.md#static-values) holding a function, `static deserialize := from_text`, rather than a static function, is reported as having none: `Celsius has serialize without a static deserialize`. `own_serialization` in `compiler/checker/serializable.lerta` looks only among the static functions. To fix: take a static value of the function type too, calling it through its value, or say in the message that `deserialize` must be a static function.
+
+## An error in an instance of a generic class names no call that made it
+
+`check` in `compiler/checker/generics.lerta` reports an error in the body of an instance with the instance alone, `(in Box<String>.n)`, at its place in the generic's source, and an instance that another instance makes, as a class `Box<S>` constructed in a generic method `select<S>` of `Q<T>`, names only the innermost: `Q<Int>().select((i) -> 'a')`, whose `S = String` reaches `field_shapes<S>()` in `Box<S>.n`, is reported as `field_shapes takes a class, a struct or an anonymous struct, not String (in Box<String>.n)`, naming neither `select<String>` nor the call of the program's own source. A direct call, `f<String>()`, names its instance, but not the call either. To fix: record, with each instance, the call or the instance that first made it, and write that chain after the error, down to a call in the program's own module.
