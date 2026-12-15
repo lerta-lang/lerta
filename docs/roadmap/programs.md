@@ -75,6 +75,22 @@ See [the reference](../reference/std-data.md#stdjson).
 - **`defaults` of a struct that is not Serializable.** `defaults<T>()` asks of `T` only that it is a struct. Now it asks that it is Serializable too ([fields and defaults](../reference/std-data.md#fields-and-defaults)), as `field_shapes<T>()` does, which gives the fields as they are written and read: `Options does not satisfy Serializable: $.on_fail is of type () -> void, which is not data`.
   - Why: a default is no matter of how the type is written, and a struct of options that holds a function, as a callback, has defaults to show as any has.
   - To settle with it: what bounds a type parameter given to it, as `Serializable` does now; and whether it stays in std:serialize.
+- **A `Repeated` of no fields.** A `Repeated` tells only that an item of a set, or a key of a map of other keys, came before, and each format words it, as it words every other [`ReadFailure`](../reference/std-data.md#deserializer). Now it holds a `what`, which std:serialize always gives as `the same as one before`: std:json and llit write it as their message, and std:args, which words its own, leaves it unread.
+  - Why: a failure's words are its format's, and this one alone brings them from std:serialize.
+  - The messages stay as they are, each format holding its own.
+- **`write_float` given its `ShapeKind`.** `write_float(value, kind)` is given `FLOAT` or `FLOAT32`, as `write_string` is given its kind, and a `Float32` as the `Float` of exactly its value; std:json and std:args write the shortest decimal text of a `FLOAT32` themselves, by one function of `std/internal/`. Now a [`Serializer`](../reference/std-data.md#serializer) is given a `Float32` as the `Float` of its decimal text, which std:serialize makes by writing it and reading it back.
+  - Why: the decimal text is a matter of the formats that write text. A format that writes bytes cannot tell that the `Float` it is given, as the `0.1` of a `Float32`, fits four bytes, as it is not that `Float32`'s value; and std:json converts each three times, to text, to a `Float` and to text.
+  - `read_float` stays as it is: a format gives the `Float` that it reads, which std:serialize narrows.
+- **No unused parameters between the generated code and std:serialize.** `write_member(member)` and `begin_tuple()` of the classes of `std/internal/coding.lerta` that the generated code calls take what they use. Now `Writing`'s `write_member` takes an `enum_name` too, and its `begin_tuple` and `Reading`'s a `count`, which the `Serializer` and `Deserializer` of 30 and 32 methods were given and nothing reads now.
+  - It needs a seed refresh, as the seed's compiler generates the calls with those arguments: done with one that another change needs.
+- **llit by `unknown_keys` of `REFUSED`.** The compiler's [llit](../internals/llit.md) (`compiler/llit.lerta`) reads with `unknown_keys: REFUSED`, and words the `UnknownKey` that it is then given, `no field z`. Now it reads with `SKIPPED`, its `skip_value` throws that message itself, and its `fail` throws a `ValueError` for an `UnknownKey`, which never reaches it.
+  - Why: two things refuse a key of no field, std:serialize and llit, of which one will do.
+  - The message stays where it is, at the field's name, which `read_key` places before std:serialize refuses the key. Its `skip_value` is then the one never called, and the name of the field that it keeps for the message goes.
+
+### std:crypto
+
+- **`pbkdf2` with its `iterations` and `length` named.** `pbkdf2(hash, password, salt, { iterations: Int, length: Int })`, called as `pbkdf2(SHA256, password, salt, iterations: 4096, length: 32)`. Now they are the last two of its five parameters ([std:crypto](../reference/std.md#stdcrypto)).
+  - Why: two `Int`s side by side are swapped with no error, and `32, 4096` derives a key of 4096 bytes in 32 rounds, which is weak and looks no different.
 
 ### std:io
 

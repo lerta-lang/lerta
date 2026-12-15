@@ -27,7 +27,7 @@ In priority order:
 ## Non-goals
 
 - Macros and compile-time evaluation written by the user. The compiler has built-in special cases instead, such as code generation for serialization to JSON.
-- Runtime reflection, beyond type IDs and downcasts.
+- Runtime reflection, beyond type IDs and downcasts: nothing tells the fields of a value whose type the code does not name. What the compiler tells of a type that the code names, as `field_shapes<T>()` of [std:serialize](reference/std-data.md#fields-and-defaults), it generates for that type.
 - A thread API.
 - ABI stability for dynamic libraries.
 - `any`, inheritance, delegation (automatic forwarding), getters, `import *`, `export default`, `undefined`, `null`.
