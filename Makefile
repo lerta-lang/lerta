@@ -21,8 +21,9 @@ include $(DESCRIPTION)
 # Of libuv, the description and the sources that it lists; not its headers, which an update of
 # libuv changes with its sources (see make clean in CONTRIBUTING.md).
 LIBUV := $(DESCRIPTION) $(addprefix third_party/libuv/,$(LIBUV_SOURCES))
-# The host's: of platform_*.c, its own, as compiler/platform_description.lerta chooses it. Not
-# crypto.c and tls.c, as tools/build/inputs.lerta says for its runtime_c.
+# The runtime's C files that build/runtime compiles for the programs that minilerta builds: of
+# platform_*.c, the host's own, as compiler/platform_description.lerta chooses it. Not crypto.c and
+# tls.c, as none of the programs uses std:crypto or TLS, and no Mbed TLS is built for them.
 RUNTIME_C := \
   $(filter-out runtime/platform_%.c runtime/crypto.c runtime/tls.c,$(wildcard runtime/*.c)) \
   runtime/platform_$(if $(HOST_WINDOWS),windows,posix).c
@@ -105,12 +106,19 @@ build/seed.ll: $(SEED_MARK) build/host_llvm.sed
 # Links the IR $(1) into $(2) with the debug runtime, as the compiler's own unoptimized build does:
 # clang compiles the IR far faster without optimization than the program loses running unoptimized,
 # and each such program runs little.
-link_debug = clang -Wno-override-module $(1) -D LERTA_DEBUG -Ithird_party/libuv/include \
-  $(RUNTIME_C) build/libuv/*.o \
+link_debug = clang -Wno-override-module $(1) build/runtime/*.o build/libuv/*.o \
   $(addprefix -l,m $(LIBUV_LIBRARIES)) -o $(2)
 
-build/minilerta$(HOST_EXE): build/seed.ll $(RUNTIME) build/libuv/built
+build/minilerta$(HOST_EXE): build/seed.ll build/runtime/built build/libuv/built
 	$(call link_debug,build/seed.ll,$@)
+
+# On the directory too, whose time a file added, removed or renamed changes, so that no object of a
+# file gone stays to be linked.
+build/runtime/built: $(RUNTIME) runtime
+	@rm -rf build/runtime && mkdir -p build/runtime
+	cd build/runtime && clang -c -D LERTA_DEBUG -I../../third_party/libuv/include \
+	  $(addprefix ../../,$(RUNTIME_C))
+	touch $@
 
 build/libuv/built: $(LIBUV)
 	@rm -rf build/libuv && mkdir -p build/libuv
@@ -123,7 +131,7 @@ build/build.ll: build/minilerta$(HOST_EXE) build/host_llvm.sed $(BUILD_TOOL_SOUR
 	sed -f build/host_llvm.sed $@.unfixed > $@
 	rm $@.unfixed
 
-build/build$(HOST_EXE): build/build.ll $(RUNTIME) build/libuv/built
+build/build$(HOST_EXE): build/build.ll build/runtime/built build/libuv/built
 	$(call link_debug,$<,$@)
 
 clean:

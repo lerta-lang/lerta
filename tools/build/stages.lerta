@@ -19,7 +19,10 @@ MINILERTA := "build/minilerta#{HOST_EXE}"
 # nothing to rewrite.
 HOST_LLVM_SED := 'build/host_llvm.sed'
 
-LIBUV_BUILT := 'build/libuv/built'
+# Where the Makefile compiles the objects that link_debug links, each with the mark that it touches
+# after.
+OBJECT_DIRS := ['build/runtime', 'build/libuv']
+export OBJECTS_BUILT := ["#{dir}/built" for dir in OBJECT_DIRS]
 STAGE1 := "build/stage1#{HOST_EXE}"
 export HOST_COMPILER := "bin/lerta#{HOST_EXE}"
 export HARNESS_PROGRAM := "bin/test#{HOST_EXE}"
@@ -44,34 +47,23 @@ minilerta_ir := (source: String, output: String) ->
 # clang compiles the IR far faster without optimization than the program loses running
 # unoptimized, and each such program runs little.
 link_debug := (ir: String, output: String) ->
-  { host_build, runtime_c } := await inputs()
+  { host_build } := await inputs()
 
-  # The Makefile empties build/libuv first, so that it holds the objects of the description alone.
-  libuv_objects :=
-    ["build/libuv/#{name}" for name in list_dir('build/libuv') when name.ends_with('.o')]
+  # The Makefile empties each directory first, so that it holds the objects of its sources alone.
+  objects: String[]
+  for dir in OBJECT_DIRS
+    for name in list_dir(dir).sorted()
+      objects.push "#{dir}/#{name}" if name.ends_with('.o')
   libraries := ["-l#{library}" for library in ['m', host_build.libraries...]]
-  await step(
-    'clang'
-    '-Wno-override-module'
-    ir
-    '-D'
-    'LERTA_DEBUG'
-    '-Ithird_party/libuv/include'
-    runtime_c...
-    libuv_objects.sorted()...
-    libraries...
-    '-o'
-    output
-  )
+  await step('clang', '-Wno-override-module', ir, objects..., libraries..., '-o', output)
 
 # A program that minilerta builds from the source, with the IR in `ir` and the inputs besides
 # minilerta's own that change it: of its home, the files that it reads, std and libuv's
 # descriptions (see compiler/home.lerta).
 minilerta_program := (source: String, ir: String, output: String, sources: String[]) ->
-  { runtime } := await inputs()
   read := std_files_in('.') + [description_path(system) for system in SYSTEMS]
   await minilerta_ir(source, ir) if is_stale(ir, [MINILERTA, HOST_LLVM_SED, sources..., read...])
-  await link_debug(ir, output) if is_stale(output, [ir, runtime..., LIBUV_BUILT])
+  await link_debug(ir, output) if is_stale(output, [ir, OBJECTS_BUILT...])
 
 # Where bin/lerta and bin/test find the compiler's home.
 HOME := 'lib/lerta'

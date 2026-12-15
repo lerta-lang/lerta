@@ -1,14 +1,14 @@
 # What the build reads, as the host's system takes it.
-import list_dir, read_text from 'std:io'
+import read_text from 'std:io'
 import platform from 'std:process'
 import CompileError from '../../compiler/errors'
 import NOTICES from '../../compiler/license'
-import HEADER_PATH, home_files_in from '../../compiler/home_files'
+import home_files_in from '../../compiler/home_files'
 import VERSION_PATH from '../../compiler/version'
 import
-  described_build, description_path, PlatformBuild, runtime_c_names, SYSTEMS
+  described_build, description_path, PlatformBuild, SYSTEMS
 from '../../compiler/platform_description'
-import files_under, sorted_once from './files'
+import files_under from './files'
 import BuildError from './steps'
 
 # What a program built for the host ends with.
@@ -21,12 +21,6 @@ MBEDTLS_PATH := 'third_party/mbedtls.lerta'
 struct Inputs
   # what the host builds libuv with (see compiler/platform_description.lerta);
   host_build: PlatformBuild
-
-  # the runtime's files, and the C files that the host compiles of them for the programs that
-  # minilerta builds: not crypto.c and tls.c, as none of them uses std:crypto or TLS, and the
-  # Makefile builds no Mbed TLS for them;
-  runtime: String[]
-  runtime_c: String[]
 
   # the files of the compiler's home, which it reads as it runs (see compiler/home.lerta): std's
   # sources and tables at any depth, the runtime's, and libuv's and Mbed TLS's: their headers, the
@@ -52,19 +46,9 @@ var read_inputs: Promise<Inputs>?
 find_inputs := ->
   builds := [await read_build(system) for system in SYSTEMS]
   host_build := builds.find((build) -> build.system == platform.to_string())!
-  runtime_sources := files_in('runtime', ['.c', '.h'])
-  runtime_names := [path.without_prefix('runtime/')! for path in runtime_sources]
-  runtime := [HEADER_PATH] + runtime_sources
-  runtime_c := [
-    "runtime/#{name}"
-    for name in runtime_c_names(runtime_names, host_build.system)
-    when name not in ['crypto.c', 'tls.c']
-  ]
   imported_texts := [VERSION_PATH] + [path for (path, _) in NOTICES]
   Inputs(
     host_build
-    runtime
-    runtime_c
     home: await home_files_in('.')
     sources: [files_under('compiler', ['.lerta'])..., MBEDTLS_PATH, imported_texts...]
     harness: files_under('test', ['.lerta']) + files_under('site', ['.lerta'])
@@ -84,6 +68,3 @@ described_or_thrown := <T>(describe: () -> T) ->
     describe()
   catch error: CompileError
     throw BuildError(error.message)
-
-files_in := (dir: String, suffixes: String[]) ->
-  sorted_once(["#{dir}/#{name}" for name in list_dir(dir) when suffixes.any(name.ends_with)])
