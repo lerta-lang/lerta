@@ -14,10 +14,15 @@ import
 from './generics'
 import reject_unsatisfied from './satisfaction'
 import Body, InstanceLink, ProgramWide from './shared'
-import infer_type_arguments, receiver_type_arguments, TypeBinding from './type_argument_inference'
-import infer, is_pattern, substitute, type_parameter_names from './type_patterns'
+import
+  infer_type_arguments, Inference, receiver_type_arguments, TypeBinding
+from './type_argument_inference'
+import infer, is_pattern, overlaps, substitute, type_parameter_names from './type_patterns'
 import reject_invalid_type from './type_validity'
-import inner_of, InterfaceType, RecordType, Type, type_key from '../types'
+import
+  format_types, FunctionType, inner_of, InterfaceType, is_one_of_kinds, RecordType, Type, type_key,
+  UnionType
+from '../types'
 
 # The result of a call of a generic function.
 export type_of_generic_call := (body: Body, call: Call, generic: GenericRef, expected: Type?) ->
@@ -81,6 +86,7 @@ type_of_instance_call := (
   body.facts.arguments[call] = passed if packed or gathered
   inferred := checks_late then passed else args
   inference := infer_type_arguments(body, call, inferred, generic, expected, receiver)
+  reject_unfitting_argument body, generic, inference
   type_arguments := type_arguments_of(body, call, generic, inference.bindings)
   reject_invalid_signature body, generic, type_arguments, call.position
   instance := instantiate_here(body, ref, type_arguments, call.position)
@@ -167,6 +173,27 @@ receiver_bindings := (program: ProgramWide, ref: GenericRef, type: Type) ->
   bind := (name: String, bound: Type) -> type_bindings[name] = bound
   infer receiver.type, type, bind
   type_bindings
+
+# An argument whose type cannot be its parameter's, whatever the type arguments that nothing gave,
+# is reported as such, rather than as a type argument not inferred, which it is the cause of.
+reject_unfitting_argument := (body: Body, generic: GenericFunction, inference: Inference) ->
+  known := Map([(name, binding.type) for (name, binding) in inference.bindings])
+  missing := [param.name.name for param in generic.type_params when param.name.name not in known]
+  return if missing.is_empty()
+  for each in inference.inferred
+    declared := generic.params[each.index]
+    continue unless type_parameter_names(declared).any((name) -> name in missing)
+    continue if is_one_of_kinds(each.type, ['nil', 'never'])
+    param := substitute(declared, known)
+    continue if overlaps(param, each.type) or may_convert(each.type, param)
+    { first, second } := format_types(param, each.type)
+    fail body.program, each.arg.position, "expected #{first}, got #{second}"
+
+# Whether a value of the type may convert to an instance of the parameter, which overlaps does not
+# tell: a record to a struct or a Partial, a function to one whose result its own fits, as one of
+# never, or one of a Promise of it, and a value to a union of its type.
+may_convert := (type: Type, param: Type) ->
+  type is RecordType | FunctionType or inner_of(param) is UnionType
 
 # The type arguments in order, which must all be known and satisfy their bounds.
 type_arguments_of := (
