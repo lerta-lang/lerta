@@ -113,6 +113,25 @@ count_from := <T>(xs: T[], i: Int): Int ->
   else
     1 + count_from(xs, i + 1)
 
+struct Person
+  name: String
+  age: Int
+
+# Functions of a type argument that they alone give, as variadic arguments and items of an array.
+read_all := <T, V>(items: T[], readers: ((T) -> V)...) ->
+  readers.map((read) -> read(items[0])).to_array()
+
+# Functions before the items that give their parameters' type.
+read_each := <T, V>(readers: ((T) -> V)[], items: T[]) ->
+  readers.map((read) -> read(items[0])).to_array()
+
+nested_count := <T, V>(items: T[], readers: ((T) -> V)[][]) -> readers.length
+
+optional_count := <T, V>(items: T[], readers: ((T) -> V)[]?) -> readers?.length
+
+# Values of a type argument that the items give themselves.
+count_items := <V>(items: V[]) -> items.length
+
 describe 'the type arguments of a call', ->
   # X? after X makes it X?.
   test 'are bound by the arguments with types of their own first', ->
@@ -145,6 +164,17 @@ describe 'the type arguments of a call', ->
   test 'are inferred for a function literal from the other arguments', ->
     assert apply((x) -> x + 1, 2) == 3
     assert apply_first((x) -> x + 1, 2) == 3
+
+  test 'are inferred for the items of an array from what its parameter tells', ->
+    ann: Person = { name: 'ann', age: 3 }
+    assert read_all([ann], (p) -> p.age, (p) -> p.age + 1) == [3, 4]
+    assert read_all([ann], Person.name, (p) -> p.name) == ['ann', 'ann']
+    assert read_each([(p) -> p.age, Person.age], [ann]) == [3, 3]
+    assert nested_count([ann], [[(p) -> p.age], [Person.age, (p) -> p.age]]) == 2
+    assert optional_count([ann], [(p) -> p.name, Person.name]) == 2
+    assert count_items([1, 2.5]) == 2 and count_items([[1], []]) == 2
+    more: ((Person) -> String)[] = [Person.name]
+    assert read_all([ann], more..., (p) -> p.name) == ['ann', 'ann']
 
   # As the function converts to one that returns a Promise of its value.
   test "are inferred from a function's value where a Promise of it is expected", ->

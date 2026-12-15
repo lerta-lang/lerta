@@ -16,7 +16,9 @@ import CollectionMaker from './references'
 import iterable_item_of from './satisfaction'
 import Body, ProgramWide from './shared'
 import field_type, info_of, part_types from './object_types'
+import takes_expected_type from './type_argument_inference'
 import names_type_or_import, resolve from './type_names'
+import is_pattern from './type_patterns'
 import
   ArrayType, byte_type, format_type, inner_of_expected, int_type, InterfaceType, is_kind,
   is_one_of_kinds, is_set, iterable_item, IterType, MapType, RecordType, ObjectType, optional_type,
@@ -64,19 +66,23 @@ export check_map_value := (program: ProgramWide, value: Type, at: Position) ->
   check_value_type(program, value, at, 'a map')
 
 # The element type comes from the expected type if there is one, so that `[[], [1]]` can be
-# typed; otherwise as docs/reference/collections.md#array states.
+# typed; otherwise as docs/reference/collections.md#array states. An expected element type that
+# names type parameters still to infer, as a generic call's parameter does, is only a hint to the
+# anchor, if it takes one, as a function literal does.
 export type_of_array := (body: Body, array: ArrayLiteral, expected: Type?) ->
   array_type := inner_of_expected(expected)
-  if array_type is ArrayType
+  if array_type is ArrayType and not is_pattern(array_type.element)
     for item in array.elements
       expect_element body, item, array_type.element
     return array_type
+  pattern := array_type is ArrayType then array_type.element
   elements := array.elements
   empty := ->
     message := 'the type of an empty array must be written, as in `var xs: Int[] = []`'
     fail body.program, array.position, message
   anchor := anchor_of(elements) else empty()
-  anchor_type := type_of(body, anchor)
+  hint := pattern and takes_expected_type(body, anchor) then pattern
+  anchor_type := type_of(body, anchor, hint)
   element_type := is_spread(anchor) then (anchor_type as ArrayType!).element else anchor_type
   element := check_value_type(body.program, element_type, anchor.position, 'an array')
   for item in elements

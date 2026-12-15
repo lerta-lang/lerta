@@ -69,7 +69,7 @@ export infer_type_arguments := (
     # An argument cannot widen the type arguments the receiver gives, as `T` of `Int[]` to `Int?`,
     # which the receiver does not hold.
     inferrer.fixed.add name for name in inferrer.bindings.keys()
-  is_function := (i: Int) -> takes_function_type(body, args[i])
+  is_function := (i: Int) -> waits_for_functions(body, args[i])
   is_literal := (i: Int) -> needs_context(body, args[i]) and not is_function(i)
   for arg at i in args
     inferrer.check_argument i unless needs_context(body, arg)
@@ -135,8 +135,7 @@ class Inferrer
         keep_constructions body, [arg] unless declared_alone
         return
 
-      # A function literal's parameters may take the types that are known already.
-      expected := takes_function_type(body, arg) then param
+      expected := takes_expected_type(body, arg) then param
       type := type_of(body, arg, expected)
 
       if is_kind(type, 'void')
@@ -194,6 +193,21 @@ export needs_context := (body: Body, arg: Expression) ->
     else
       is_literal := binary_literal_bytes(arg) != nil
       is_literal or may_name_member(body, arg) or is_function_reference(body, arg)
+
+# Whether the argument takes what the parameter tells of its type, though the parameter names type
+# parameters still to infer:
+# - a function literal or reference, the types of its parameters that are known already;
+# - an array literal, what it tells of its items' type (see type_of_array).
+export takes_expected_type := (body: Body, arg: Expression) ->
+  takes_function_type(body, arg) or arg is ArrayLiteral
+
+# Whether the argument is checked among the functions, once the other arguments have given what
+# they know: a function literal or reference, or an array literal of one, as its items' parameters
+# take those types too.
+waits_for_functions := (body: Body, arg: Expression): Bool ->
+  if arg is ArrayLiteral
+    return arg.elements.any((item) -> waits_for_functions(body, item))
+  takes_function_type(body, arg)
 
 # A function literal and a function reference take the parameters' types that are known already.
 export takes_function_type := (body: Body, arg: Expression) ->
