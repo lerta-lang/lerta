@@ -15,13 +15,6 @@ The planned syntax, control flow, types and operators. Interfaces and generics a
   - Why: so that the [style](../reference/style.md) can always put it there.
 - **A reference of [doc comments](../reference/syntax.md#doc-comments),** which a tool makes.
 - **Destructuring of arrays,** with a spread for the rest: `[init..., last] := xs` for what `all_but_last` and `pop` give, `[first, rest...] := xs`. To decide: what too few items do (a throw, or a binding only in the condition of an `if` or a `while`), and whether the rest is a copy.
-- **A field by its name alone.** Where a function of one parameter of a class or struct type `T` is expected, or a [`Field<T, V>`](objects.md#classes-and-structs), a name that is not defined there and is a field of `T` is the field named by its type ([functions as values](../reference/functions.md#functions-as-values)): `people.map(name)` is `people.map(Person.name)`.
-  - Where the function is expected, `{ id, name }` of such names is the function that gives an anonymous struct of those fields: `people.map({ id, name })` is `people.map((person) -> { id: person.id, name: person.name })`.
-  - `T` is known before the argument is checked, as from the receiver, from an argument before it or from written type arguments. It may be an instance of a generic type, which a field named by its type cannot name so far.
-  - In a member of a class or struct, where nothing tells `T`, as for an argument of a generic function that the argument alone gives its type arguments, `T` is that class or struct: `static indexes := [unique(email)]` in `Person` is `[unique(Person.email)]`.
-  - A name defined there is itself, as anywhere, so a local `name` is passed, mostly an error of its type; `Person.name` then names the field.
-  - Why: the expected type tells the type already, as it tells the enum of a [member](../reference/types.md#enums) written alone, so that `Person.` repeats what the call says.
-  - To settle with it: whether a method's name alone is the method named by its type too, `s.all(is_digit)`, where a top-level function of the name is more likely.
 
 ## Control flow
 
