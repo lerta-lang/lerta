@@ -130,6 +130,51 @@ boxed_value := <T: Literal>(value: T) -> Partial<Box<T>>(value)
 # The Box with the value that the Partial gives, if it gives one.
 changed_box := <T: Literal>(box: Box<T>, changes: Partial<Box<T>>): Box<T> -> { box..., changes... }
 
+# The texts of the Partials of structs whose initializers make them.
+left_text := (changes: Partial<Left>): String -> "#{changes}"
+
+right_text := (changes: Partial<Right>): String -> "#{changes}"
+
+# Two structs each of a field given by an initializer alone that makes a Partial of the other.
+struct Left
+  id: Int
+  right := right_text({ id: 1 })
+
+struct Right
+  id: Int
+  left := left_text({ id: 2 })
+
+# A struct whose initializer makes a Partial of it, before a field given by an initializer alone.
+struct SelfMade
+  id: Int
+  given := self_text({ id: 1 }) + self_text({})
+  later := 3
+
+self_text := (changes: Partial<SelfMade>): String -> "#{changes}"
+
+# A Partial of the struct that gives no field typed by an initializer.
+without_later := (): Partial<SelfMade> -> { id: 2 }
+
+# A generic struct whose initializer makes a Partial of it.
+struct SelfPair<T: Literal>
+  first: T
+  given := pair_text<T>({ first: @first })
+  later := 3
+
+pair_text := <T: Literal>(changes: Partial<SelfPair<T>>): String -> "#{changes}"
+
+describe 'a Partial of a struct whose initializers are being checked', ->
+  test 'is made in an initializer of its struct, before a field typed by an initializer', ->
+    assert SelfMade(1).given == 'Partial<SelfMade>(id: 1)Partial<SelfMade>()'
+    later: Partial<SelfMade> = { later: 4 }
+    assert later == { later: 4 } and without_later() == { id: 2 }
+    assert SelfPair('a').given == "Partial<SelfPair<String>>(first: 'a')"
+
+  test 'is made in an initializer of another struct, whose initializer makes one of it', ->
+    changes: Partial<Left> = { right: 'r' }
+    assert changes == { right: 'r' }
+    assert Left(1).right == 'Partial<Right>(id: 1)' and Right(1).left == 'Partial<Left>(id: 2)'
+
 describe 'Partial', ->
   test 'is made of the fields written, in any order, nil for an optional one', ->
     changes: Partial<Person> = { team: nil, age: 3 }

@@ -26,7 +26,7 @@ import is_partial, partial_fields from './partials'
 import has_standing, is_pattern, placeholders, substitute, type_depth from './type_patterns'
 import
   ArrayType, format_type, FunctionType, inner_of, InterfaceType, is_set, MapType, ObjectType,
-  OptionalType, RecordType, TupleType, Type, UnionType
+  optional_type, OptionalType, RecordType, TupleType, Type, UnionType
 from '../types'
 
 export class FieldInfo
@@ -77,6 +77,10 @@ export class ObjectInfo
   comparison_instances: Map<String, Instance> = Map()
 
   var fields: FieldInfo[] = []
+
+  # The Partials of it made while its initializers are checked, whose fields that an initializer
+  # alone gives are typed once it is checked (see partial_fields).
+  partials_to_type: ObjectInfo[] = []
 
   # The interface that the declaration says it satisfies, with the type arguments of an instance.
   var satisfies: InterfaceType?
@@ -403,7 +407,7 @@ export object_type := (shared: Shared, name: String) ->
 
 # The class or struct of the type: an instance of a generic one for its type arguments, made on
 # demand, once the generic one's members are known.
-export info_of := (program: ProgramWide, type: ObjectType) ->
+export info_of := (program: ProgramWide, type: ObjectType): ObjectInfo ->
   declared := program.infos[type.symbol]!
 
   # A pattern, as the receiver of `extend<T> Stack<T>`, stands for any instance.
@@ -413,6 +417,8 @@ export info_of := (program: ProgramWide, type: ObjectType) ->
   if type.args.any(has_standing)
     # The definition is the first view.
     definition_of declared
+    return found if found := declared.standing.find(is_same)
+    check_partial_owner program, declared, type
     return found if found := declared.standing.find(is_same)
     view := make_instance(declared, type, Map())
     declared.standing.push view
@@ -440,6 +446,8 @@ definition_of := (generic: ObjectInfo) ->
   view
 
 add_instance := (program: ProgramWide, generic: ObjectInfo, type: ObjectType) ->
+  check_partial_owner program, generic, type
+  return found if found := generic.instances.find((instance) -> instance.type == type)
   info := make_instance(generic, type, Map())
   generic.instances.push info
   give_partial_fields program, info
@@ -450,7 +458,19 @@ add_instance := (program: ProgramWide, generic: ObjectInfo, type: ObjectType) ->
 give_partial_fields := (program: ProgramWide, info: ObjectInfo) ->
   generic := info.generic!
   return unless is_partial(program, generic)
-  info.fields = partial_fields(program, info.type.args[0], generic.declaration.name.position)
+  of := info.type.args[0]
+  owner := of is ObjectType and of.is_struct then info_of(program, of)
+  is_checking := owner?.state == CHECKING
+  info.fields = partial_fields(program, of, generic.declaration.name.position, is_checking)
+  owner!.partials_to_type.push(info) if is_checking
+
+# Checks the struct of a Partial before the Partial is made, whose fields are of the types that its
+# initializers give, as their check may make the same Partial, which is then the one made.
+check_partial_owner := (program: ProgramWide, generic: ObjectInfo, type: ObjectType) ->
+  return unless is_partial(program, generic)
+  of := type.args[0]
+  if of is ObjectType and of.is_struct
+    check_info program, info_of(program, of)
 
 make_instance := (generic: ObjectInfo, type: ObjectType, bounds: Map<String, InterfaceType[]>) ->
   { declaration, module_index, methods, generics, has_init, has_deinit, private_names } := generic
@@ -484,6 +504,12 @@ export field_type := (
   program: ProgramWide, info: ObjectInfo, field: FieldInfo, at: Position
 ): Type ->
   return type if type := field.type
+  if is_partial(program, info)
+    of := info.type.args[0] as ObjectType!
+    of_info := info_of(program, of)
+    own := of_info.field_named(field.name.name)!
+    field.type = optional_type(field_type(program, of_info, own, at))
+    return field.type!
   if generic := info.generic
     definition := generic.standing.first()
     if definition and info in generic.standing and info != definition
@@ -580,12 +606,21 @@ check_info := (program: ProgramWide, info: ObjectInfo): void ->
   checked := check_part(program, check)
   info.state = checked then CHECKED else FAILED
   return unless checked
+  type_partials program, info
   generic := info.generic else return
   at := info.declaration.name.position
   instance_of := (name: String) ->
     instantiate(program, generic.generics[name]!, info.type.args, [], at)
   info.init = instance_of('init') if info.has_init
   info.deinit = instance_of('deinit') if info.has_deinit
+
+# The fields of the Partials of the checked struct that its initializers gave no type yet. Each is
+# the optional of a field's type that the struct's own check found valid, so none is checked again.
+type_partials := (program: ProgramWide, info: ObjectInfo) ->
+  for partial in info.partials_to_type
+    for field in partial.fields
+      field_type program, partial, field, field.name.position
+  info.partials_to_type.clear()
 
 # An instance whose members make ever larger ones, as `A<T>` does with a field of `A<T[]>`, which
 # its type alone may not tell, is stopped at the depth or the number that ends a generic

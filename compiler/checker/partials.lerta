@@ -46,14 +46,23 @@ export partial_of := (program: ProgramWide, type: Type): ObjectType? ->
   is_partial(program, program.infos[type.symbol]!) then of
 
 # The fields of an instance of Partial, of its type argument's fields, made optional, and GIVEN.
-export partial_fields := (program: ProgramWide, of: Type, at: Position): FieldInfo[] ->
+export partial_fields := (
+  program: ProgramWide, of: Type, at: Position, is_checking: Bool
+): FieldInfo[] ->
   return [] if of is not ObjectType or not of.is_struct
   info := info_of(program, of)
-  field_of := (name: Identifier, type: Type) ->
+  field_of := (name: Identifier, type: Type?) ->
     FieldInfo(name, type, mutable: false, value: nil, has_default: false, weak: false)
+
+  # Of a struct whose initializers are being checked, a field given by an initializer alone is
+  # typed where it is needed, or once they are (see field_type), as the initializer may need this
+  # Partial, as one that makes it does.
+  type_of_field := (field: FieldInfo) ->
+    return nil if is_checking and field.type == nil
+    optional_type(field_type(program, info, field, at))
   fields := [
     for field in info.fields
-      field_of(field.name, optional_type(field_type(program, info, field, at)))
+      field_of(field.name, type_of_field(field))
   ]
   fields.push field_of(Identifier(name: GIVEN, position: at), int_type)
   fields
