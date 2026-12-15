@@ -73,7 +73,7 @@ class Celsius
   - `Miscount(count, more)`: a tuple of `count` items has more, or fewer.
   - `MissingKey(key)`: a record has no key of a field that needs one. After the last key, it is given for each field in turn that has no default, is not optional and was not given, of which the first throws.
   - `UnknownKey(key)`: a record has a key that is no field, where `unknown_keys` is `REFUSED`.
-  - `Repeated(what)`: an item of a set, or a key of a map of other keys, that came before.
+  - `Repeated`: an item of a set, or a key of a map of other keys, that came before.
   - `Refused(error)`: the error that a type's [own conversion](#a-types-own-conversion) threw for the value read.
 - For each key of a record, the fields are compared in their order until one has it, all of them for a key that none has; the value of a key read twice is that of the last.
 
