@@ -209,8 +209,12 @@ type_of_in_test := (body: Body, binary: BinaryOperation) ->
   body.retyped_hints[right] = expected if expected and right is ArrayLiteral | Range
   container := type_of(body, right, expected)
 
-  contains := member_type_by_name(body, container, Identifier(position, name: 'contains'))
-  unless contains
+  name := Identifier(position, name: 'contains')
+
+  # A generic contains, as one of an extend of an interface, has a type only for a call, which the
+  # call below gives.
+  contains := member_type_by_name(body, container, name)
+  if not contains and not has_method(body, container, name)
     message := "#{format_type(container)} has no contains, by which `in` applies"
     fail body.program, right.position, message
   reject_optional_item body, left, contains
@@ -234,7 +238,7 @@ type_of_in_test := (body: Body, binary: BinaryOperation) ->
 # such, rather than as an argument of the wrong type. An item that may take its type from the
 # parameter, as one from the context or an array literal does, is left to the call, which types it;
 # so is one of a contains that is not a function, which the call reports.
-reject_optional_item := (body: Body, item: Expression, contains: Type) ->
+reject_optional_item := (body: Body, item: Expression, contains: Type?) ->
   return unless contains is FunctionType
   return if contains.params.first() is OptionalType
   return if takes_context(body, item) or item is ArrayLiteral
