@@ -11,8 +11,8 @@ HOST_WINDOWS := $(filter windows,$(HOST_SYSTEM))
 # What a program built for the host ends with; that shell runs it without.
 HOST_EXE := $(if $(HOST_WINDOWS),.exe)
 # Where the compilers that the build runs find the compiler's home, std's sources among them (see
-# compiler/home.lerta): the repository, laid out as the home is, as stage1 and the bootstrap's
-# stages run before bin/lerta's lib/lerta is made, or away from it; minilerta's is the seed's.
+# compiler/home.lerta): the repository, laid out as the home is, as minilerta, stage1 and the
+# bootstrap's stages run before bin/lerta's lib/lerta is made, or away from it.
 export LERTA_HOME := $(CURDIR)
 # What the host builds libuv with (see compiler/platform_description.lerta).
 DESCRIPTION := third_party/libuv_$(HOST_SYSTEM).mk
@@ -28,13 +28,14 @@ RUNTIME_C := \
   runtime/platform_$(if $(HOST_WINDOWS),windows,posix).c
 RUNTIME := $(wildcard runtime/*.c runtime/*.h) include/lerta.h
 # What tools/build.lerta is built from: itself, the compiler's modules and the site's, some of
-# which it imports, and the description of Mbed TLS, which the compiler imports; std is the seed's
-# (below). Not the version and the license notices, which two of those modules embed: the
-# tool uses only their paths. The pattern is in double quotes, as make on Windows runs a command
-# with no characters special to the shell without the shell, and its own splitting keeps single
-# quotes as part of the pattern.
-BUILD_TOOL_SOURCES := tools/build.lerta third_party/mbedtls.lerta \
-  $(shell find tools/build compiler site -name "*.lerta")
+# which it imports, the description of Mbed TLS, which the compiler imports, and what minilerta
+# reads: std's sources and tables, and libuv's descriptions. Not the version and the license
+# notices, which two of those modules embed: the tool uses only their paths. The patterns are in
+# double quotes, as make on Windows runs a command with no characters special to the shell without
+# the shell, and its own splitting keeps single quotes as part of the pattern.
+BUILD_TOOL_SOURCES := tools/build.lerta third_party/mbedtls.lerta $(wildcard third_party/libuv_*.mk) \
+  $(shell find tools/build compiler site -name "*.lerta") \
+  $(shell find std -name "*.lerta" -o -name "*.bin")
 
 # The goals, which tools/build.lerta builds once the Makefile has built it from the seed: see
 # CONTRIBUTING.md. Each runs it, as it finds what to make again itself.
@@ -79,10 +80,10 @@ build/host_llvm.sed: FORCE
 
 FORCE:
 
-# The seed, an archive of minilerta's IR and the home that it reads, std among them, named by its
-# SHA-256, which seed.sha256 holds: downloaded from the release `seeds`, or copied from
-# SEED_ARCHIVE, checked and unpacked into downloads/seed, which `make clean` keeps, marked by a file
-# named by the hash (see docs/internals/architecture.md#bootstrap).
+# The seed, an archive of minilerta's IR, named by its SHA-256, which seed.sha256 holds: downloaded
+# from the release `seeds`, or copied from SEED_ARCHIVE, checked and unpacked into downloads/seed,
+# which `make clean` keeps, marked by a file named by the hash (see
+# docs/internals/architecture.md#bootstrap).
 SEED := $(shell cat seed.sha256)
 SEED_DIR := downloads/seed
 SEED_MARK := $(SEED_DIR)/$(SEED)
@@ -117,8 +118,8 @@ build/libuv/built: $(LIBUV)
 	  -I../../third_party/libuv/src -w $(addprefix ../../third_party/libuv/,$(LIBUV_SOURCES))
 	touch $@
 
-build/build.ll: build/minilerta$(HOST_EXE) build/host_llvm.sed $(SEED_MARK) $(BUILD_TOOL_SOURCES)
-	LERTA_HOME=$(SEED_DIR) build/minilerta tools/build.lerta > $@.unfixed || { rm -f $@.unfixed; exit 1; }
+build/build.ll: build/minilerta$(HOST_EXE) build/host_llvm.sed $(BUILD_TOOL_SOURCES)
+	build/minilerta tools/build.lerta > $@.unfixed || { rm -f $@.unfixed; exit 1; }
 	sed -f build/host_llvm.sed $@.unfixed > $@
 	rm $@.unfixed
 

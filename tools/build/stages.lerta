@@ -1,13 +1,10 @@
 # The compiler's stages, from minilerta, which the Makefile builds from the seed, to the
 # bootstrap's check that the compiler builds itself to the same IR (see
 # docs/internals/architecture.md#bootstrap).
-import
-  copy_file, is_dir, is_file, list_dir, make_dir, read_file, remove_tree, rename, write_file
-from 'std:io'
-import dir_name from 'std:path'
-import HOME_DIRS, std_files_in from '../../compiler/home_files'
+import is_dir, is_file, list_dir, make_dir, read_file, remove_tree, rename, write_file from 'std:io'
+import platform from 'std:process'
+import std_files_in from '../../compiler/home_files'
 import description_path, SYSTEMS from '../../compiler/platform_description'
-import env, platform from 'std:process'
 import executable_suffix, target_triple from '../../compiler/clang'
 import files_under, is_stale from './files'
 import make_home from './home'
@@ -36,19 +33,12 @@ export BUILD_TOOL := "build/build#{HOST_EXE}"
 is_musl_host := platform == 'linux' and list_dir('/lib').any((name) -> name.starts_with('ld-musl-'))
 HOST_COMPILER_FLAGS: String[] = is_musl_host then ['--dynamic'] else []
 
-# Where the Makefile unpacks the seed, whose home minilerta reads, std among it, so that a change
-# to std needs no new seed until the compiler's source uses it.
+# Where the Makefile unpacks the seed, which make_seed replaces with the new one.
 SEED_DIR := 'downloads/seed'
 
 # What minilerta prints for the source, into the IR file `output`, rewritten for the host's LLVM.
 minilerta_ir := (source: String, output: String) ->
-  variables := { env..., 'LERTA_HOME': SEED_DIR }
-  await step_piped_to_file(
-    output
-    [MINILERTA, source]
-    ['sed', '-f', HOST_LLVM_SED]
-    variables: variables
-  )
+  await step_piped_to_file(output, [MINILERTA, source], ['sed', '-f', HOST_LLVM_SED])
 
 # Links the IR into `output` with the debug runtime, as the compiler's own unoptimized build does:
 # clang compiles the IR far faster without optimization than the program loses running
@@ -75,10 +65,12 @@ link_debug := (ir: String, output: String) ->
   )
 
 # A program that minilerta builds from the source, with the IR in `ir` and the inputs besides
-# minilerta's own, the seed's home among them, that change it.
+# minilerta's own that change it: of its home, the files that it reads, std and libuv's
+# descriptions (see compiler/home.lerta).
 minilerta_program := (source: String, ir: String, output: String, sources: String[]) ->
   { runtime } := await inputs()
-  await minilerta_ir(source, ir) if is_stale(ir, [MINILERTA, HOST_LLVM_SED, sources...])
+  read := std_files_in('.') + [description_path(system) for system in SYSTEMS]
+  await minilerta_ir(source, ir) if is_stale(ir, [MINILERTA, HOST_LLVM_SED, sources..., read...])
   await link_debug(ir, output) if is_stale(output, [ir, runtime..., LIBUV_BUILT])
 
 # Where bin/lerta and bin/test find the compiler's home.
@@ -211,15 +203,14 @@ export test_bootstrap := (bootstrap: Bootstrap, built = false) ->
   print "bootstrap: stage2, stage3 and minilerta's entry print the same IR"
 
 # Writes the seed from the IR that test_bootstrap has found to be a fixed point: an archive of the
-# IR and the home that minilerta reads, std and libuv's descriptions, with the other directories of
-# a home empty, named by its SHA-256, which seed.sha256 takes. The archive is made in build/, to be
+# IR, named by its SHA-256, which seed.sha256 takes. The archive is made in build/, to be
 # uploaded to the release `seeds`, and unpacked into downloads/seed as the Makefile unpacks it, so
 # that the build goes on with it before then.
 export make_seed := ->
   await test_bootstrap(bootstrap_for(nil))
   next := 'downloads/seed.next'
   await remove_tree(next) if is_dir(next)
-  make_dir "#{next}/#{dir}" for dir in HOME_DIRS
+  make_dir next
 
   # Without the traces, which take a tenth of its size; a failed assert still tells where it is
   # to a debugger.
@@ -231,10 +222,6 @@ export make_seed := ->
     MINILERTA_MAIN
     seed_flags...
   )
-  for path in std_files_in('.') + [description_path(system) for system in SYSTEMS]
-    target := "#{next}/#{path}"
-    make_dir dir_name(target) unless is_dir(dir_name(target))
-    await copy_file(path, target)
   archive := 'build/seed.tar.xz'
   await step('tar', '-cJf', archive, '-C', next, '.')
   hashed := await captured(SHA256[0], [SHA256[1..]..., archive], b'')

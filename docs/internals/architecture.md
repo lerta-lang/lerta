@@ -117,9 +117,9 @@ Compiling the runtime once takes 3.7 s more on the Mac. The benchmarks run as fa
 - The compiler was first written in TypeScript (stage0), which built its rewrite in Lerta; it has been built by itself since, and stage0 is gone.
 - So building it takes a Lerta compiler: **the seed**, the LLVM IR of `compiler/minilerta.lerta`, the compiler with no more than it needs to bootstrap, as `dump-llvm` prints it.
 - The IR names no target (clang is given it), so the one seed builds on every platform.
-- The seed is an archive, `minilerta-<sha256>.tar.xz`, of the IR, `minilerta.ll`, and the home that minilerta reads: std, libuv's descriptions, and the other directories of a home, empty. The repository holds only its SHA-256, in `seed.sha256`; the archive is an asset of the release `seeds` of lerta-lang/lerta, which the Makefile downloads with curl, checks and unpacks into `downloads/seed`, once for each seed: `make clean` keeps `downloads/`. `make SEED_ARCHIVE=<path>` takes the archive from a file instead, as without a network.
+- The seed is an archive, `minilerta-<sha256>.tar.xz`, of the IR, `minilerta.ll`. The repository holds only its SHA-256, in `seed.sha256`; the archive is an asset of the release `seeds` of lerta-lang/lerta, which the Makefile downloads with curl, checks and unpacks into `downloads/seed`, once for each seed: `make clean` keeps `downloads/`. `make SEED_ARCHIVE=<path>` takes the archive from a file instead, as without a network.
   - Why an asset: the IR is some 30 MB, which each refresh stored again in the repository's history, where the seeds took most of its size; the archive is under 2 MB.
-  - Why the home with it: minilerta reads the std it was made with (`LERTA_HOME=downloads/seed`), so that a change to std, as one that declares an intrinsic that the seed lacks, needs no refresh until the compiler's source uses it.
+  - Why not std with it: minilerta reads the working tree's std, which the compiler's source is written against. A seed's std would build the compiler's source against an older std first, so a change to std's API that the compiler's source follows, as a parameter made named, could be written in no way that both take.
 
 ### Stages
 
@@ -140,7 +140,7 @@ So `make` after a change to the compiler skips minilerta's long build of `compil
 ### The compiler's files
 
 - The compiler reads, besides a program's files, its own: std's sources and tables, its `.lerta` and `.bin` files at any depth, the runtime's header `include/lerta.h`, in a directory of its own for the C files linked with a program, `runtime/*.c`, `runtime/*.h`, the sources of libuv and Mbed TLS and libuv's descriptions, `third_party/libuv_*.mk`, laid out as in the repository (`compiler/home.lerta`). One list says which (`compiler/home_files.lerta`), from which `make` copies them and a build hashes the runtime's sources, so that the same files name the same runtime in any home.
-- They are in `lib/lerta` beside the directory of its executable, its home: a release holds them there, and `make` copies them there from the working tree, each that changed, and removes those of files removed or renamed (`tools/build/home.lerta`). `$LERTA_HOME`, if set and not empty, names another home, a relative one from the current directory, though not another compiler's LLVM, which is beside the executable still: the Makefile sets it to the repository, as stage1 and the bootstrap's stages run before `lib/lerta` is made, or away from it, and the tests to `lib/lerta`, for the compilers that they run from elsewhere; minilerta runs with the seed's home, `downloads/seed` (see [the bootstrap](#bootstrap)).
+- They are in `lib/lerta` beside the directory of its executable, its home: a release holds them there, and `make` copies them there from the working tree, each that changed, and removes those of files removed or renamed (`tools/build/home.lerta`). `$LERTA_HOME`, if set and not empty, names another home, a relative one from the current directory, though not another compiler's LLVM, which is beside the executable still: the Makefile sets it to the repository, as minilerta, stage1 and the bootstrap's stages run before `lib/lerta` is made, or away from it, and the tests to `lib/lerta`, for the compilers that they run from elsewhere.
 - It reads std's files and libuv's descriptions as it starts, as checking and building read them without awaiting; a home without one of its directories, `std`, `include`, `runtime` or `third_party`, is reported where a command needs it, as `the compiler's files are not in <home>`. `build` compiles the runtime, libuv and Mbed TLS from the home into [the cache](../reference/compiler.md#cache).
 - So a change to std or the runtime reaches `bin/lerta` once `make` has copied it.
 - The license notices and `VERSION` are not in it: `compiler/license.lerta` and `compiler/version.lerta` embed them, by [the imports that embed files](../reference/modules.md#embedded-files), for [`license`](../reference/compiler.md#license) and [`--version`](../reference/compiler.md#--version).
@@ -157,13 +157,13 @@ So `make` after a change to the compiler skips minilerta's long build of `compil
 ### Refreshing the seed
 
 - The seed is refreshed only when the compiler's source is about to use a language feature that the seed compiler lacks.
-- A change to std needs no refresh, as minilerta reads the seed's std, until the compiler's source, `tools/build.lerta` or the test harness, which minilerta builds, uses it. The programs that minilerta builds link the working tree's runtime, though, so the runtime keeps the C functions that the seed's std declares, as they are, until the next refresh: a change to one of them is made in two steps, with a refresh between, as a language feature is.
+- A change to std or the runtime that the seed compiler can build needs no refresh, a file added, removed or renamed included: minilerta reads std's files in the working tree, and the runtime is linked from it.
 - The seed need not write the same IR as `bin/lerta`, only build the source.
 
 The steps for a new feature:
 
 1. Implement the feature in a form that the current seed compiler can build, without using it in `compiler/`.
-2. Run `make seed`. It runs `make test-bootstrap` and makes, as the new seed, the archive of the IR that `bin/lerta`, which has the feature, generates for `compiler/minilerta.lerta`, and of std, in `build/`; writes its SHA-256 into `seed.sha256`; and unpacks it into `downloads/seed`, so that the build goes on with it. Upload the archive to the release `seeds`, as it prints, `gh release upload seeds build/minilerta-<sha256>.tar.xz`, then commit `seed.sha256`.
+2. Run `make seed`. It runs `make test-bootstrap` and makes, as the new seed, the archive of the IR that `bin/lerta`, which has the feature, generates for `compiler/minilerta.lerta`, in `build/`; writes its SHA-256 into `seed.sha256`; and unpacks it into `downloads/seed`, so that the build goes on with it. Upload the archive to the release `seeds`, as it prints, `gh release upload seeds build/minilerta-<sha256>.tar.xz`, then commit `seed.sha256`.
 3. The compiler's source may then use the feature.
 
 ### LLVM versions

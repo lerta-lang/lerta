@@ -2,7 +2,7 @@
 # ends the build if it fails.
 import 'std:async'
 import Buffer, create, Pipe, remove_tree, rename, write_file, Writer from 'std:io'
-import env, Exit, run from 'std:process'
+import Exit, run from 'std:process'
 
 # What ends the build: a step that failed, with code 1, or a usage error, with code 2, as make's.
 export struct BuildError: Error
@@ -58,29 +58,18 @@ export step_to_file := (output: String, command: String, args: String...) ->
 # Prints the pipeline, then runs the producer with its output piped into the filter, and writes
 # what the filter prints to `output` as it comes, as the producer's output may be too large to hold.
 # The output is made only once both succeed, for the reason that step_to_file gives. As with
-# pipefail, a producer that the filter leaves unread fails the step too. The producer runs with the
-# environment variables given, the build's by default.
-export step_piped_to_file := (
-  output: String
-  producer: String[]
-  filter: String[]
-  { variables: Map<String, String> = env }
-) ->
+# pipefail, a producer that the filter leaves unread fails the step too.
+export step_piped_to_file := (output: String, producer: String[], filter: String[]) ->
   producer_line := command_line(producer[0], producer[1..])
   print "#{producer_line} | #{command_line(filter[0], filter[1..])} > #{output}"
-  await piped_to_file(output, producer, filter, variables: variables)
+  await piped_to_file(output, producer, filter)
 
 # What step_piped_to_file runs, without its line.
-export piped_to_file := (
-  output: String
-  producer: String[]
-  filter: String[]
-  { variables: Map<String, String> = env }
-) ->
+export piped_to_file := (output: String, producer: String[], filter: String[]) ->
   unfinished := "#{output}.unfinished"
   filtered := create(unfinished)
   try
-    await run_piped(filtered, producer, filter, variables)
+    await run_piped(filtered, producer, filter)
   catch error
     await abandon(filtered, unfinished)
     throw error
@@ -103,12 +92,10 @@ quietly := (cleanup: Promise) ->
 
 # The filter's failure is told first: a producer that writes on once the filter has failed fails
 # too, killed by SIGPIPE, which would hide why.
-run_piped := (
-  filtered: Writer, producer: String[], filter: String[], variables: Map<String, String>
-) ->
+run_piped := (filtered: Writer, producer: String[], filter: String[]) ->
   pipe := Pipe()
   filtering := run(filter[0], filter[1..]..., stdin: pipe, stdout: filtered)
-  producing := run(producer[0], producer[1..]..., stdout: pipe, env: variables)
+  producing := run(producer[0], producer[1..]..., stdout: pipe)
   exits := await [filtering, producing].awaited()
   check_exit filter[0], exits[0]
   check_exit producer[0], exits[1]
