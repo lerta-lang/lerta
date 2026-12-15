@@ -87,11 +87,6 @@ See [the reference](../reference/std-data.md#stdjson).
   - Why: two things refuse a key of no field, std:serialize and llit, of which one will do.
   - The message stays where it is, at the field's name, which `read_key` places before std:serialize refuses the key. Its `skip_value` is then the one never called, and the name of the field that it keeps for the message goes.
 
-### std:crypto
-
-- **`pbkdf2` with its `iterations` and `length` named.** `pbkdf2(hash, password, salt, { iterations: Int, length: Int })`, called as `pbkdf2(SHA256, password, salt, iterations: 4096, length: 32)`. Now they are the last two of its five parameters ([std:crypto](../reference/std.md#stdcrypto)).
-  - Why: two `Int`s side by side are swapped with no error, and `32, 4096` derives a key of 4096 bytes in 32 rounds, which is weak and looks no different.
-
 ### std:io
 
 See [the reference](../reference/std-io.md#stdio).
