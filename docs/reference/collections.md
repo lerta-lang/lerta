@@ -74,6 +74,27 @@ print xs[0] + xs.length
 - Of an array of optional items, `first`, `last` and `get` give nil for a nil item as for none (see [optional type arguments](functions.md#optional-type-arguments)): `is_empty` and `length` tell them apart.
 - An array also has the lazy methods `map`, `filter`, `take` and `take_while`, and the other methods of an Iterable (see [Iter](#iter)).
 
+### Frozen arrays
+
+```lerta
+DIRECTIONS: Frozen<Int[]> = [1, -1, 8, -8]
+
+for d in DIRECTIONS
+  print d * DIRECTIONS.length
+```
+
+- `Frozen<T[]>` is an array whose length and items never change once it is made.
+- An array literal, a comprehension, `Array(n, value)` or a [spread](#array-literals) makes one where one is expected, also as an optional or a union's array; a slice of one is one.
+- It is read by `fs[i]`, `fs[a..b]`, `fs.length` and `for`. `==` compares it with another frozen array, or a literal where one is expected, by their items; it is a map key and a set item, as an array is.
+- It has no methods so far: neither those that change an array, as `push`, nor yet those that read one, as `contains`, nor those of an Iterable.
+- Nothing changes it: `fs[i] = x` is an error, `a Frozen<Int[]> cannot be changed`.
+- It is no `T[]`, and a `T[]` is no `Frozen<T[]>`: an error where one is expected for the other.
+  - Why: a `T[]` taken as frozen would still change through its other names, and a frozen array taken as a `T[]` could be changed through it.
+- `Array(n, value)` may fill an array with one, as it does not change, unless its items are values that change.
+- A union holds no frozen array beside an array, as the two are told apart by no type in their header.
+- A top-level `const` of a literal of integers or Bools that are each constant, as `DIRECTIONS` above, is a constant of the program: it is made by no code and read in place, so a loop over it reads constant items (see [top-level values](../internals/compiler.md#top-level-values)).
+- Why a type of its own: the items of a table that never changes are constants that the compiler can read in place, and a value that never changes can be shared without a copy.
+
 ## Map
 
 ```lerta

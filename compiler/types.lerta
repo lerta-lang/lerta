@@ -40,8 +40,10 @@ export enum TypeKind
   TYPE_PARAMETER
   FUNCTION
 
+# An array, or a frozen one, `Frozen<T[]>`, whose length and items never change once made.
 export struct ArrayType
   element: Type
+  frozen := false
 
 # A map, or a set: a map whose value type is void, which holds no values (see set_of).
 export struct MapType
@@ -294,7 +296,9 @@ write_type := (type: Type, qualified: Bool, names: Map<Type, String>): String ->
   format := (inner: Type) -> write_type(inner, qualified, names)
   case type
     when SimpleType then type.kind.to_string()
-    when ArrayType then "#{operand_text(type.element, format, type.element in names)}[]"
+    when ArrayType
+      array := "#{operand_text(type.element, format, type.element in names)}[]"
+      type.frozen then "Frozen<#{array}>" else array
     when IterType then "Iter<#{format(type.item)}>"
     when PromiseType then promise_text(type, format)
     when MapType then map_text(type, format)
@@ -370,7 +374,9 @@ export type_key := (type: Type): String ->
     when RecordType
       "{#{["#{field.name}: #{type_key(field.type)}" for field in type.fields].join(', ')}}"
     when TupleType then "(#{[type_key(item) for item in type.items].join(', ')})"
-    when ArrayType then "Array<#{type_key(type.element)}>"
+    when ArrayType
+      array := "Array<#{type_key(type.element)}>"
+      type.frozen then "Frozen<#{array}>" else array
     when IterType then "Iter<#{type_key(type.item)}>"
     when PromiseType then promise_text(type, type_key)
     when MapType then "Map<#{type_key(type.key)}, #{type_key(type.value)}>"
@@ -511,3 +517,13 @@ export inner_of := (type: Type) -> type is OptionalType then type.inner else typ
 
 # The type expected without nil, or nil when none is expected.
 export inner_of_expected := (expected: Type?) -> expected then inner_of(expected)
+
+# The array type that an array literal, a comprehension or `Array()` makes where the type is
+# expected: the type itself, or the inner type of an optional one, or the one array of a union
+# that holds no interface, which an array of other items may satisfy, as `['a']` a `Sized` of
+# `Int[] | Sized`.
+export expected_array := (expected: Type?) ->
+  inner := inner_of_expected(expected)
+  return inner if inner is ArrayType
+  return nil if inner is not UnionType or inner.members.any((member) -> member is InterfaceType)
+  inner.members.find((member) -> member is ArrayType) as ArrayType?

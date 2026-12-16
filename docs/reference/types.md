@@ -4,7 +4,7 @@
 |---|---|
 | Numbers | `Int`, `Byte`, the [sized integers](#sized-integers) such as `Int32`, `Float`, `Float32` |
 | Text and bytes | `Char`, `String`, `Binary`, `Regex` |
-| Other builtin types | `Bool`; [`Partial<T>`](#partial); the [collections](collections.md) `T[]`, `Map<K, V>`, `Set<T>`, `Iter<T>`, `Promise<T>` and `Promise` |
+| Other builtin types | `Bool`; [`Partial<T>`](#partial); the [collections](collections.md) `T[]`, [`Frozen<T[]>`](collections.md#frozen-arrays), `Map<K, V>`, `Set<T>`, `Iter<T>`, `Promise<T>` and `Promise` |
 | Composed | `T?`, unions `A \| B`, function types, anonymous structs such as `{ x: Int }`, tuples such as `(Int, String)` |
 | Named | classes, structs, enums, interfaces and `type` aliases |
 | In generic code | `Self` in an [interface](objects.md#interfaces) or an extend of one; the type parameters of a generic function, class, struct or extend, inside it |

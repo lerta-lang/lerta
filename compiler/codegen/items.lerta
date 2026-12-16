@@ -8,9 +8,10 @@ import is_value_type from '../checker/value_layout'
 import item_tag from './alias_tags'
 import IRBuilder from './ir_builder'
 import emit_box, emit_stack_box, emit_unbox from './boxes'
+import runtime_type from './heap_object'
 import
-  emit_release, emit_release_value, emit_retain_value, ir_type, is_nil_by_null, ownership,
-  reference_paths, value_layout_of
+  emit_release, emit_release_value, emit_retain_value, ir_type, is_nil_by_null, LERTA_IMMORTAL,
+  ownership, reference_paths, suffixed_symbol, value_layout_of
 from './lerta_ir'
 import narrowed_from_word, scalar_of, widened_to_word from './scalar'
 import inner_of, is_kind, OptionalType, Type from '../types'
@@ -124,6 +125,44 @@ item_ir_type := (program: ProgramWide, type: Type) ->
       else
         ir_type(program, type)
     else 'i64'
+
+# Whether a frozen array of items of the type may be a constant (see shared_array_constant): they
+# are integers or Bools, whose operands are those of their IR types.
+export holds_constant_items := (element: Type) ->
+  scalar := scalar_of(element) else return false
+  not scalar.is_float
+
+# The frozen array of the items, the operands of constants of a type that holds_constant_items
+# accepts, as a constant of its own, immortal as a String literal is, for a top-level const (see
+# constant_of): what reads it reads a constant length and constant items, which LLVM folds. Each IR
+# module that reads it defines it once for the const's slot.
+export shared_array_constant := (ir: IRBuilder, slot: String, element: Type, items: String[]) ->
+  symbol := suffixed_symbol(slot, 'array')
+  items_symbol := suffixed_symbol(slot, 'items')
+  array_type := runtime_type(ir, 'lerta_array_type')
+  item_type := item_ir_type(ir.program, element)
+  kind := emit_item_kind(ir, element)
+  is_bool := is_kind(element, 'Bool')
+  operand := (item: String) ->
+    if is_bool
+      item == 'true' then '1' else '0'
+    else
+      item
+  count := items.length
+  listed := ["#{item_type} #{operand(item)}" for item in items].join(', ')
+  items_value := count == 0 then 'zeroinitializer' else "[#{listed}]"
+  header := "i64 #{LERTA_IMMORTAL}, ptr #{array_type}"
+  fields := "#{header}, i64 #{count}, i64 #{count}, ptr #{items_symbol}, i32 #{kind}"
+  ir.module.define_once "array #{slot}", (module) ->
+    module.define_global
+      items_symbol
+      "linkonce_odr constant [#{count} x #{item_type}] #{items_value}"
+    module.define_global symbol, "linkonce_odr constant #{ARRAY_LAYOUT} { #{fields} }"
+  symbol
+
+# The LLVM type of a LertaArray (see include/lerta.h): the header, the length, the capacity, the
+# items and their kind.
+ARRAY_LAYOUT := '{ i64, ptr, i64, i64, ptr, i32 }'
 
 # The room that an item of the type takes, as the runtime's lerta_item_size gives it: an optional
 # value or an interface value takes a whole LertaItem, whatever its IR type takes.

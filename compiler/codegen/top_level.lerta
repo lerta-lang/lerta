@@ -1,10 +1,14 @@
 # Top-level values in the generated code (see docs/internals/compiler.md#modules).
-import binary_literal_bytes, BooleanLiteral, Declaration, FloatLiteral, IntegerLiteral from '../ast'
+import
+  ArrayLiteral, binary_literal_bytes, BooleanLiteral, Declaration, Expression, FloatLiteral,
+  IntegerLiteral
+from '../ast'
 import Shared from '../checker/shared'
 import top_level_value from '../checker/top_level_values'
 import Module from '../loader'
 import top_level_tag from './alias_tags'
 import Generator, TopLevelGlobal from './generator'
+import holds_constant_items, shared_array_constant from './items'
 import throw_if from './runtime_errors'
 import IRBuilder, IRModule from './ir_builder'
 import
@@ -12,7 +16,7 @@ import
   top_level_symbol
 from './lerta_ir'
 import scalar_literal from './scalar'
-import format_type, is_kind, Type from '../types'
+import ArrayType, format_type, is_kind, Type from '../types'
 
 export define_top_level_globals := (ir_module: IRModule, module: Module, shared: Shared) ->
   globals: Map<String, TopLevelGlobal>
@@ -48,11 +52,33 @@ constant_of := (
   if is_kind(type, 'Binary')
     if bytes := binary_literal_bytes(value)
       return (ir) -> shared_binary_constant(ir, slot, bytes)
+  if items := constant_items(value, type, shared)
+    element := (type as ArrayType!).element
+    return (ir) -> shared_array_constant(ir, slot, element, [item(ir) for item in items])
   if value is BooleanLiteral | FloatLiteral | IntegerLiteral
     operand := scalar_literal(value, type)
     (_) -> operand
   else
     nil
+
+# The operands of the items of a frozen array literal whose items are each a constant of a type that
+# holds_constant_items accepts, for constant_of; nil for any other value.
+constant_items := (value: Expression, type: Type, shared: Shared): ((IRBuilder) -> String)[]? ->
+  array := type as ArrayType else return nil
+  literal := value as ArrayLiteral else return nil
+  return nil if not array.frozen or not holds_constant_items(array.element)
+  operands: ((IRBuilder) -> String)[]
+  for item in literal.elements
+    operand := item_constant(item, array.element, shared) else return nil
+    operands.push operand
+  operands
+
+item_constant := (item: Expression, element: Type, shared: Shared): ((IRBuilder) -> String)? ->
+  if constant := shared.facts.constants[item]
+    return (ir) -> constant_operand(ir, constant)
+  return nil unless item is BooleanLiteral | IntegerLiteral
+  operand := scalar_literal(item, element)
+  (_) -> operand
 
 export emit_mark_initialized := (ir: IRBuilder, global: TopLevelGlobal) ->
   ir.store 'i1', 'true', global.flag, top_level_tag(ir)

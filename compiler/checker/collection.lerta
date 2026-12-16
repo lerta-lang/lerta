@@ -20,9 +20,9 @@ import takes_expected_type from './type_argument_inference'
 import names_type_or_import, resolve from './type_names'
 import is_pattern from './type_patterns'
 import
-  ArrayType, byte_type, format_type, inner_of_expected, int_type, InterfaceType, is_kind,
-  is_one_of_kinds, is_set, iterable_item, IterType, MapType, RecordType, ObjectType, optional_type,
-  OptionalType, set_of, TupleType, Type, type_key
+  ArrayType, byte_type, expected_array, format_type, inner_of_expected, int_type, InterfaceType,
+  is_kind, is_one_of_kinds, is_set, iterable_item, IterType, MapType, RecordType, ObjectType,
+  optional_type, OptionalType, set_of, TupleType, Type, type_key
 from '../types'
 
 # The type of the values of a container, such as 'an Iter', which `at` gives: any type with
@@ -70,12 +70,12 @@ export check_map_value := (program: ProgramWide, value: Type, at: Position) ->
 # names type parameters still to infer, as a generic call's parameter does, is only a hint to the
 # anchor, if it takes one, as a function literal does.
 export type_of_array := (body: Body, array: ArrayLiteral, expected: Type?) ->
-  array_type := inner_of_expected(expected)
-  if array_type is ArrayType and not is_pattern(array_type.element)
+  array_type := expected_array(expected)
+  if array_type and not is_pattern(array_type.element)
     for item in array.elements
       expect_element body, item, array_type.element
     return array_type
-  pattern := array_type is ArrayType then array_type.element
+  pattern := array_type?.element
   elements := array.elements
   empty := ->
     message := 'the type of an empty array must be written, as in `var xs: Int[] = []`'
@@ -89,7 +89,7 @@ export type_of_array := (body: Body, array: ArrayLiteral, expected: Type?) ->
     if item != anchor
       expect_element body, item, element
   keep_constructions body, elements
-  ArrayType(element)
+  ArrayType({ element, frozen: array_type?.frozen == true })
 
 # The item whose type the others take: one that decides its own type rather than taking it from
 # the context, or else one that holds a float literal (see float_first), or else the first; a throw,
@@ -285,9 +285,9 @@ export type_of_filled_array := (body: Body, call: Call, expected: Type?) ->
     fail program, call.position, 'Array() takes a length and a value, as in Array(n, false)'
   expect_type body, call.args[0], int_type
   value := call.args[1]
-  expected_array := inner_of_expected(expected) as ArrayType?
-  element := expected_array then expected_array.element else type_of(body, value)
-  if expected_array
+  array_expected := expected_array(expected)
+  element := array_expected then array_expected.element else type_of(body, value)
+  if array_expected
     expect_type body, value, element
   check_value_type program, element, value.position, 'an array'
   if value is not NilLiteral and holds_changing(program, element, value.position, Set())
@@ -295,16 +295,17 @@ export type_of_filled_array := (body: Body, call: Call, expected: Type?) ->
     message :=
       "#{shared}, which may hold a value that changes; make each with [<value> for _ in 0..n]"
     fail program, value.position, message
-  ArrayType(element)
+  ArrayType({ element, frozen: array_expected?.frozen == true })
 
 # Whether a value of the type may be, or hold, one that changes and that every holder shares, as a
-# class object, an array, a map or an Iter is; `seen` has the types already looked into, as a
-# struct may hold itself.
+# class object, an array, a map or an Iter is, but not a frozen array of items that do not; `seen`
+# has the types already looked into, as a struct may hold itself.
 holds_changing := (program: ProgramWide, type: Type, at: Position, seen: Set<String>): Bool ->
   return false unless seen.add(type_key(type))
   holds := (part: Type) -> holds_changing(program, part, at, seen)
   case type
-    when ArrayType, MapType, IterType, InterfaceType then true
+    when ArrayType then not type.frozen or holds(type.element)
+    when MapType, IterType, InterfaceType then true
     # A struct's fields are typed one at a time, up to the first that holds one, as one checked
     # later may not be typed yet where an initializer fills an array with the struct.
     when ObjectType

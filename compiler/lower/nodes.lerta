@@ -6,7 +6,8 @@ import ProgramWide from '../checker/shared'
 import '../core/core' as core
 import Lowering from './lower'
 import
-  bool_type, EnumType, FunctionType, is_kind, is_one_of_kinds, NUMBER_KINDS, Type, void_type
+  ArrayType, bool_type, EnumType, FunctionType, is_kind, is_one_of_kinds, NUMBER_KINDS, Type,
+  void_type
 from '../types'
 
 # A variable of the name, its declaration with the value, which may be nil, and whether its value is
@@ -52,10 +53,12 @@ export negation := (operand: core.Expr) -> core.Unary({ operand, type: bool_type
 
 # The call of the builtin method of the name, as `push` or a set's `add`, on the result, with the
 # value. The value is evaluated before the result is read, as an element may skip its item by
-# `continue`, which would leave the read of the result held.
+# `continue`, which would leave the read of the result held. A frozen array is pushed to as it is
+# made, before anything reads it.
 export added := (l: Lowering, result: core.Var, name: String, value: core.Expr): core.Statement ->
   (element, declaration) := held('(element)', value, nil)
-  method := builtin_method(l.program, result.type, name)!
+  being_made := result.type is ArrayType then ArrayType(result.type.element) else result.type
+  method := builtin_method(l.program, being_made, name)!
   callee := core.BuiltinCallee({ name, source: method, type: method.type })
   call := core.Call({ callee, type: void_type, arguments: [read(result), read(element)] })
   block := core.Block(statements: [declaration, core.Discard(call)], value: nil)
