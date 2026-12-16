@@ -136,6 +136,9 @@ extend<T> T[]
   ## Orders the items in place by their keys, as `sorted_by` orders a copy.
   sort_by := <K: Comparable>(key: (T) -> K): void -> @sort((a, b) -> key(a).compare(key(b)))
 
+  ## A frozen copy of the items, which no change of the array changes.
+  freeze := (): Frozen<T[]> -> [item for item in @]
+
 # The methods that find items by their `==`.
 extend<T: Equatable> T[]
   # A loop rather than `@any`, whose result LLVM computes after the loop, at an extra move per item.
@@ -158,6 +161,58 @@ extend<T: Equatable> T[]
       @[i] = @[i + 1]
     @pop()
     true
+
+# The methods of an array that read it, for a frozen one; those that give a new array give a frozen
+# one. They are written again, as no bound of a type parameter takes both an array and a frozen
+# one: no interface gives the items of either by index.
+extend<T: Literal> Frozen<T[]>
+  to_string := (): String -> "[#{[item.to_literal() for item in @].join(', ')}]"
+
+  to_literal := (): String -> @to_string()
+
+extend<T> Frozen<T[]>
+  iter := (): Iter<T> -> (x for x in @)
+  add := (other: Frozen<T[]>): Frozen<T[]> -> [@..., other...]
+  is_empty := (): Bool -> @length == 0
+  first := (): T? -> @get(0)
+  last := (): T? -> @get(@length - 1)
+  get := (index: Int): T? ->
+    if index in 0..@length
+      @[index]
+    else
+      nil
+
+  # Copies the items twice, to sort and to freeze, as no array becomes a frozen one without a copy.
+  sorted := (compare: (T, T) -> Ordering = (a, b) -> a.compare(b)): Frozen<T[]> ->
+    copy := @to_array()
+    copy.sort compare
+    copy.freeze()
+
+  reversed := (): Frozen<T[]> ->
+    [
+      for i in 0..@length
+        @[@length - 1 - i]
+    ]
+
+  all_but_last := (): Frozen<T[]> ->
+    if @is_empty()
+      []
+    else
+      @[..(@length - 1)]
+
+  sorted_by := <K: Comparable>(key: (T) -> K): Frozen<T[]> ->
+    @sorted((a, b) -> key(a).compare(key(b)))
+
+extend<T: Equatable> Frozen<T[]>
+  contains := (item: T): Bool ->
+    for each in @
+      return true if each == item
+    false
+
+  index_of := (item: T): Int? ->
+    for each at i in @
+      return i if each == item
+    nil
 
 extend<T> Iter<T>
   ## Itself, so that an Iter is Iterable.

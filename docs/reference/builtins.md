@@ -305,6 +305,21 @@ The signatures of the methods of the builtin types, by type. What each does is i
 - Of a `String[]` or a `Char[]`: `join(separator = ''): String`, the parts one after another, with the separator between each two
 - Of a `Binary[]`: `join(separator: Binary = b''): Binary`
 - Of a `Byte[]`: `to_binary(): Binary`
+- `freeze(): Frozen<T[]>`, a frozen copy of the items
+
+### Frozen arrays
+
+[Frozen arrays](collections.md#frozen-arrays). `fs.length: Int` is a property. The methods of an array that read it; those that give a new array give a frozen one:
+
+- `iter(): Iter<T>`
+- `is_empty(): Bool`
+- `first(): T?`, `last(): T?`, `get(index: Int): T?`
+- `sorted(compare: (T, T) -> Ordering = (a, b) -> a.compare(b)): Frozen<T[]>`
+- `sorted_by<K: Comparable>(key: (T) -> K): Frozen<T[]>`
+- `add(other: Frozen<T[]>): Frozen<T[]>`, `reversed(): Frozen<T[]>`, `all_but_last(): Frozen<T[]>`
+- Of [Equatable](#equatable-comparable-and-hashable) items: `contains(item: T): Bool`, `index_of(item: T): Int?`
+- Of [Literal](#literal) items: `to_string(): String`, `to_literal(): String`
+- Of a `Frozen<String[]>` or a `Frozen<Char[]>`: `join(separator = ''): String`; of a `Frozen<Binary[]>`: `join(separator: Binary = b''): Binary`; of a `Frozen<Byte[]>`: `to_binary(): Binary`
 
 ### Map
 

@@ -69,6 +69,7 @@ print xs[0] + xs.length
 | `xs.sort(compare)`, `xs.sort_by(key)` | Order the array itself as `sorted` and `sorted_by` order a copy, making no array but one copy of its items to merge into: `names.sort()`. A `compare` that throws leaves the items in some order, each once. |
 | `parts.join(separator)` | A `String[]` or a `Char[]` joined into one `String`, or a `Binary[]` into one `Binary`; the separator may be left out (see [builtins](builtins.md#arrays)). |
 | `xs.iter()` | An [`Iter`](#iter) of the items. |
+| `xs.freeze()` | A [frozen](#frozen-arrays) copy of the items. |
 
 - `contains`, `index_of` and `remove` take items that `==` compares; other items are an error.
 - Of an array of optional items, `first`, `last` and `get` give nil for a nil item as for none (see [optional type arguments](functions.md#optional-type-arguments)): `is_empty` and `length` tell them apart.
@@ -83,10 +84,11 @@ for d in DIRECTIONS
   print d * DIRECTIONS.length
 ```
 
-- `Frozen<T[]>` is an array whose length and items never change once it is made.
+- `Frozen<T[]>` is an array whose length and items never change once it is made. An item that is an object, as an array, is the same object always, though the object itself may change: `Frozen<Int[][]>` holds arrays that change.
 - An array literal, a comprehension, `Array(n, value)` or a [spread](#array-literals) makes one where one is expected, also as an optional or a union's array; a slice of one is one.
 - It is read by `fs[i]`, `fs[a..b]`, `fs.length` and `for`. `==` compares it with another frozen array, or a literal where one is expected, by their items; it is a map key and a set item, as an array is.
-- It has no methods so far: neither those that change an array, as `push`, nor yet those that read one, as `contains`, nor those of an Iterable.
+- It has the methods of an array that read it, as `contains`, `first` and `sorted`, and is an Iterable; those that give a new array give a frozen one. It has none that changes an array, as `push` (see [builtins](builtins.md#frozen-arrays)).
+- `xs.freeze()` gives a frozen copy of an array's items, which no later change of the array changes; `fs.to_array()` gives an array of a frozen one's.
 - Nothing changes it: `fs[i] = x` is an error, `a Frozen<Int[]> cannot be changed`.
 - It is no `T[]`, and a `T[]` is no `Frozen<T[]>`: an error where one is expected for the other.
   - Why: a `T[]` taken as frozen would still change through its other names, and a frozen array taken as a `T[]` could be changed through it.

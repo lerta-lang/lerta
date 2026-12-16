@@ -1,0 +1,106 @@
+# The methods of frozen arrays, which read them, and an array's freeze.
+import assert_throws, describe, test from 'std:test'
+
+ITEMS: Frozen<Int[]> = [3, 1, 2]
+
+describe 'freeze', ->
+  test 'gives a frozen copy that no change of the array changes', ->
+    items := [3, 1, 2]
+    frozen := items.freeze()
+    items.push 4
+    items[0] = 9
+    assert frozen == [3, 1, 2]
+
+  test 'freezes the array, not the arrays that are its items', ->
+    inner := [1]
+    rows := [inner].freeze()
+    inner.push 2
+    assert rows[0] == [1, 2]
+
+  test 'of an empty array gives an empty frozen one', ->
+    items: Int[]
+    assert items.freeze().is_empty()
+
+describe 'to_array', ->
+  test 'gives an array of the items, which changes apart from the frozen one', ->
+    items := ITEMS.to_array()
+    items.push 4
+    assert items == [3, 1, 2, 4]
+    assert ITEMS == [3, 1, 2]
+
+describe 'a frozen array', ->
+  test 'is written and read back as a literal', ->
+    assert ITEMS.to_string() == '[3, 1, 2]'
+    assert ITEMS.to_literal() == '[3, 1, 2]'
+    assert "#{ITEMS}" == '[3, 1, 2]'
+
+  test 'reads its items by the methods of an array', ->
+    none: Frozen<Int[]> = []
+    assert not ITEMS.is_empty()
+    assert none.is_empty()
+    assert ITEMS.first() == 3
+    assert ITEMS.last() == 2
+    assert ITEMS.get(1) == 1
+    assert ITEMS.get(3) == nil
+    assert ITEMS.get(-1) == nil
+    assert none.first() == nil
+    assert 2 in ITEMS
+    assert 5 not in ITEMS
+    assert ITEMS.index_of(2) == 2
+    assert ITEMS.index_of(5) == nil
+
+  test 'gives new frozen arrays', ->
+    assert ITEMS.sorted() == [1, 2, 3]
+    assert ITEMS.sorted((a, b) -> b.compare(a)) == [3, 2, 1]
+    assert ITEMS.sorted_by((x) -> -x) == [3, 2, 1]
+    assert ITEMS.reversed() == [2, 1, 3]
+    assert ITEMS.all_but_last() == [3, 1]
+    assert ITEMS.add([4]) == [3, 1, 2, 4]
+    assert ITEMS + [5] == [3, 1, 2, 5]
+
+  test 'is left as it was by those that give new ones', ->
+    sorted := ITEMS.sorted()
+    reversed := ITEMS.reversed()
+    assert sorted == [1, 2, 3]
+    assert reversed == [2, 1, 3]
+    assert ITEMS == [3, 1, 2]
+
+  test 'of no items gives none', ->
+    none: Frozen<Int[]> = []
+    assert none.last() == nil
+    assert none.get(0) == nil
+    assert none.reversed().is_empty()
+    assert none.all_but_last().is_empty()
+    assert none.sorted().is_empty()
+    assert none.add(none).is_empty()
+
+  test 'of optional items gives nil for a nil item', ->
+    items: Frozen<Int?[]> = [nil, 1]
+    assert items.first() == nil
+    assert items.last() == 1
+    assert nil in items
+    assert items.index_of(nil) == 0
+    assert items.index_of(1) == 1
+
+  test 'sorts stably, and is left as it was by a compare that throws', ->
+    names: Frozen<String[]> = ['bb', 'a', 'cc', 'd']
+    assert names.sorted_by((name) -> name.count()) == ['a', 'd', 'bb', 'cc']
+    assert_throws ValueError('no'), -> ITEMS.sorted((a, b) -> throw ValueError('no'))
+    assert ITEMS == [3, 1, 2]
+
+  test 'of texts, Chars, Binarys and Bytes joins them', ->
+    words: Frozen<String[]> = ['a', 'b']
+    chars: Frozen<Char[]> = ['x', 'y']
+    parts: Frozen<Binary[]> = [b'a', b'b']
+    bytes: Frozen<Byte[]> = [104, 105]
+    assert words.join(', ') == 'a, b'
+    assert chars.join() == 'xy'
+    assert parts.join(b'-') == b'a-b'
+    assert bytes.to_binary() == b'hi'
+
+  test 'is an Iterable', ->
+    assert ITEMS.map((x) -> x * 2).to_array() == [6, 2, 4]
+    assert ITEMS.filter((x) -> x > 1).to_array() == [3, 2]
+    assert ITEMS.sum() == 6
+    assert ITEMS.max() == 3
+    assert ITEMS.iter().to_array() == [3, 1, 2]
