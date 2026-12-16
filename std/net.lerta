@@ -11,6 +11,7 @@ import
   client_config, close_tls, end_tls, finish_handshake, read_tls, server_config, TLSConfig,
   start_tls, TLSSession, write_tls
 from './internal/tls'
+import ipv4_bytes, ipv6_bytes from './internal/ip'
 import bytes_of from './internal/utf8'
 
 extern lerta_tcp_new: () -> Int
@@ -29,6 +30,111 @@ extern lerta_udp_sender_port: (Int) -> Int
 extern lerta_udp_send: (Int, Binary, String, Int) -> Promise
 
 new_handle := -> Handle(lerta_tcp_new())
+
+## An IP address: the 4 bytes of an IPv4 one, or the 16 of an IPv6 one; a ValueError for others,
+## and for the 16 of an IPv4-mapped one, `::ffff:192.0.2.1`, which is held as the IPv4 one.
+export struct IPAddress
+  bytes: Binary
+
+  init := ->
+    length := @bytes.length
+    throw ValueError("an IP address of #{length} bytes") unless length in [4, 16]
+    if is_ipv4_mapped([byte for byte in @bytes])
+      throw ValueError("an IPv4-mapped address, to be held as IPv4: #{@bytes.to_hex()}")
+
+  ## The address of the text, as `Peer` gives a host: IPv4 as `192.0.2.1`, IPv6 as `2001:db8::1`,
+  ## without brackets nor a zone, and an IPv4-mapped IPv6 one, `::ffff:192.0.2.1`, as the IPv4 one;
+  ## or nil.
+  static parse := (text: String): IPAddress? ->
+    return IPAddress(bytes.to_binary()) if bytes := ipv4_bytes(text)
+    bytes := ipv6_bytes(text) else return nil
+    return IPAddress(bytes[12..].to_binary()) if is_ipv4_mapped(bytes)
+    IPAddress(bytes.to_binary())
+
+  ## The address as RFC 5952 writes it: IPv6 in lower case, without leading zeros, the longest run
+  ## of two zero groups or more, the first of those as long, as `::`.
+  to_string := (): String ->
+    bytes := [byte for byte in @bytes]
+    if bytes.length == 4
+      return ["#{byte.to_int()}" for byte in bytes].join('.')
+    groups := [
+      for i in (0..8).map((g) -> g * 2)
+        bytes[i].to_int() * 256 + bytes[i + 1].to_int()
+    ]
+    written := (from: Int, to: Int) -> [hex_of(group) for group in groups[from..to]].join(':')
+    (start, length) := longest_zeros(groups) else return written(0, 8)
+    "#{written(0, start)}::#{written(start + length, 8)}"
+
+## A range of IP addresses, as CIDR writes it: those whose first `prefix` bits are those of
+## `address`; a ValueError for a prefix beyond the bits of the address.
+export struct IPNetwork
+  address: IPAddress
+  prefix: Int
+
+  init := ->
+    bits := @address.bytes.length * 8
+    throw ValueError("a prefix of #{@prefix} of #{bits} bits") unless @prefix in 0..=bits
+
+  ## The network of `address/prefix`, as `10.0.0.0/8` or `2001:db8::/32`, the address read as
+  ## IPAddress.parse reads it, an IPv4-mapped one of a prefix that counts the 96 bits before the
+  ## IPv4, nil under 96; or of an address alone, all its bits; or nil. Bits after the prefix may
+  ## be set, as `10.1.2.3/8`, the same network.
+  static parse := (text: String): IPNetwork? ->
+    (address_text, prefix_text) := text.split_once('/') else (text, '')
+    address := IPAddress.parse(address_text) else return nil
+    bits := address.bytes.length * 8
+    return { address, prefix: bits } unless '/' in text
+    return nil unless /^(0|[1-9]\d{0,2})$/.test(prefix_text)
+    written := prefix_text.parse_int()!
+    mapped := address.bytes.length == 4 and ipv6_bytes(address_text) != nil
+    prefix := mapped then written - 96 else written
+    return nil unless prefix in 0..=bits
+    { address, prefix }
+
+  ## Whether the address is in the range: never one of the other version.
+  contains := (address: IPAddress): Bool ->
+    mine := @address.bytes
+    theirs := address.bytes
+    return false unless mine.length == theirs.length
+    whole := @prefix / 8
+    for i in 0..whole
+      return false unless mine.get(i)! == theirs.get(i)!
+    rest := @prefix % 8
+    return true if rest == 0
+    mask := 255.to_byte()! << (8 - rest).to_byte()!
+    mine.get(whole)! & mask == theirs.get(whole)! & mask
+
+  to_string := (): String -> "#{@address}/#{@prefix}"
+
+# Whether the bytes are the 16 of an IPv4-mapped IPv6 address, ::ffff:a.b.c.d.
+is_ipv4_mapped := (bytes: Byte[]) ->
+  return false unless bytes.length == 16
+  bytes[..10].all((byte) -> byte == 0) and bytes[10] == 255 and bytes[11] == 255
+
+# A group of an IPv6 address in hex, lower case, without leading zeros.
+hex_of := (group: Int) ->
+  digits := [
+    for shift in [12, 8, 4, 0]
+      group >> shift & 15
+  ]
+  first := digits.find_index((digit) -> digit != 0) else 3
+  [HEX_DIGITS[digit] for digit in digits[first..]].join()
+
+HEX_DIGITS := ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+
+# The start and the length of the first longest run of zero groups, of two or more, or nil.
+longest_zeros := (groups: Int[]) ->
+  var best_start = 0
+  var best_length = 0
+  var start = 0
+  while start < groups.length
+    var stop = start
+    stop += 1 while stop < groups.length and groups[stop] == 0
+    if stop - start > best_length
+      best_start = start
+      best_length = stop - start
+    start = stop == start then start + 1 else stop
+  best_length >= 2 then (best_start, best_length)
 
 ## Where the other end of a connection is: its numeric host, an IPv6 one without brackets, and its
 ## port.

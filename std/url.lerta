@@ -4,6 +4,7 @@
 # taken.
 
 import is_ascii_control from './internal/chars'
+import ipv6_bytes from './internal/ip'
 
 ## A URL, its parts as they are written, escapes and all: `scheme` in lower case; `user`, the part
 ## of the authority before its `@`; `host`, without the brackets of an IPv6 address, nil without
@@ -164,7 +165,7 @@ authority_parts := (authority: String) ->
 
   # A host in brackets is an IPv6 address, and one without them a name.
   in_brackets := host_and_port.starts_with('[')
-  return nil unless in_brackets then is_ipv6(host) else host.all(is_host_char)
+  return nil unless in_brackets then ipv6_bytes(host) != nil else host.all(is_host_char)
   port := port_of(port_text) else return nil
   (user, host, port.value)
 
@@ -190,28 +191,6 @@ split_host := (text: String) ->
     port_text := after.without_prefix(':') else return nil
     return (address, port_text)
   text.split_once(':') else (text, '')
-
-# RFC 3986's IPv6address: eight groups of one to four hex digits apart by `:`, the last two of which
-# may be an IPv4 address, with `::` once at most for one group of zeros or more.
-is_ipv6 := (host: String) ->
-  halves := host.split('::')
-  return false if halves.length > 2
-  groups := [
-    for half in halves
-      continue if half.is_empty()
-      group for group in half.split(':')
-  ]
-  last := groups.last() else return halves.length == 2
-  ipv4 := '.' in last and host.ends_with(last)
-  return false if ipv4 and not is_ipv4(last)
-  hex_groups := ipv4 then groups.all_but_last() else groups
-  return false unless hex_groups.all((group) -> /^[0-9A-Fa-f]{1,4}$/.test(group))
-  count := groups.length + (ipv4 then 1 else 0)
-  halves.length == 2 then count <= 7 else count == 8
-
-is_ipv4 := (address: String) ->
-  parts := address.split('.')
-  parts.length == 4 and parts.all((part) -> /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/.test(part))
 
 is_visible := (c: Char) -> c.to_int() > 0x20 and c.to_int() < 0x7F
 

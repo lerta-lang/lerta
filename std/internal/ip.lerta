@@ -1,0 +1,51 @@
+# The bytes of IP addresses as they are written, which std:net and std:url read.
+
+## The 4 bytes of an IPv4 address, four decimal numbers up to 255 apart by `.`, without leading
+## zeros, which some read as octal; or nil.
+export ipv4_bytes := (text: String): Byte[]? ->
+  parts := text.split('.')
+  return nil unless parts.length == 4
+  bytes: Byte[]
+  for part in parts
+    return nil unless /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/.test(part)
+    bytes.push part.parse_int()!.to_byte()!
+  bytes
+
+## The 16 bytes of an IPv6 address, as RFC 3986's IPv6address writes it: eight groups of one to four
+## hex digits apart by `:`, the last two of which may be an IPv4 address, with `::` once at most for
+## one group of zeros or more; or nil.
+export ipv6_bytes := (text: String): Byte[]? ->
+  halves := text.split('::')
+
+  # An IPv4 address only ends the address.
+  return nil if halves.length > 2 or (halves.length == 2 and '.' in halves[0])
+  sides: Byte[][]
+  for half in halves
+    side := groups_of(half) else return nil
+    sides.push side
+  count := sides[0].length + (sides.get(1)?.length else 0)
+  return nil if halves.length == 1 and count != 16
+  return nil if halves.length == 2 and count > 14
+  zeros: Byte[] = [0.to_byte()! for _ in 0..(16 - count)]
+  if halves.length == 1
+    sides[0]
+  else
+    sides[0] + zeros + sides[1]
+
+# The bytes of the groups of one side of a `::`, the last maybe an IPv4 address, or nil.
+groups_of := (side: String): Byte[]? ->
+  return [] if side.is_empty()
+  groups := side.split(':')
+  last := groups.last()!
+  ipv4 := '.' in last then ipv4_bytes(last)
+  return nil if '.' in last and ipv4 == nil
+  hex_groups := ipv4 != nil then groups.all_but_last() else groups
+  bytes: Byte[]
+  for group in hex_groups
+    return nil unless /^[0-9A-Fa-f]{1,4}$/.test(group)
+    var value = 0
+    for digit in group.binary
+      value = value * 16 + digit.hex_value()!
+    bytes.push (value >> 8).to_byte()!
+    bytes.push (value & 255).to_byte()!
+  bytes + (ipv4 else [])

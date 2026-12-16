@@ -296,6 +296,22 @@ TCP and UDP over IPv4 and IPv6, and TLS over TCP, on the [event loop](functions.
 - **Accepting.** The connections that come wait in the system's queue until an `accept` takes them: a listener that has never accepted takes none, so that one given to another program (see `socket` of [run](std-io.md#the-options-of-run)) leaves them all to the programs that accept. Once it has accepted, it may take one that comes while no accept waits, which the next `accept` gives.
 - **Serving.** A server serves each connection in a function of its own that it does not await, `spawn serve(await listener.accept())`. That function must catch what it throws, since a rejected promise that nothing awaits ends the program (see [functions that await](functions.md#functions-that-await)).
 
+### IP addresses
+
+| Name | |
+|---|---|
+| `IPAddress` | A struct of `bytes: Binary`, the 4 of an IPv4 address or the 16 of an IPv6 one; another length throws a `ValueError`, and so do the 16 of an IPv4-mapped address, which is held as IPv4 alone, so that one address has one value. |
+| `IPAddress.parse(text: String): IPAddress?` | The address of the text, as a `Peer`'s host writes it, or nil. |
+| `IPNetwork` | A struct of `address: IPAddress` and `prefix: Int`: the addresses whose first `prefix` bits are those of `address`. A prefix outside 0 to the bits of the address throws a `ValueError`. |
+| `IPNetwork.parse(text: String): IPNetwork?` | The network of `<address>/<prefix>`, as CIDR writes it, `10.0.0.0/8` or `2001:db8::/32`, or of an address alone, of all its bits; or nil. |
+| `network.contains(address: IPAddress): Bool` | Whether the address is in the network. |
+
+- **parse** takes IPv4 as four decimal numbers up to 255 apart by `.`, without leading zeros, which some read as octal; and IPv6 as RFC 3986 writes it, without brackets nor a zone, as `%eth0`, an IPv4 address at its end written as IPv4 alone is.
+  - An IPv4-mapped IPv6 address, `::ffff:192.0.2.1`, is taken as the IPv4 address, as a `Peer` writes it, so that a network of IPv4 contains it. Of a network, its prefix counts the 96 bits before the IPv4 address, which are left out: `::ffff:10.0.0.0/104` is `10.0.0.0/8`, and one under 96, as `::ffff:0:0/80`, which would take addresses that are not IPv4-mapped, gives nil.
+- **to_string** writes IPv4 as `192.0.2.1`, and IPv6 as RFC 5952 does: in lower case, without leading zeros, the first longest run of two zero groups or more as `::`. A network is written `<address>/<prefix>`.
+- **contains** compares the first `prefix` bits, so the bits of `address` after them do not count: `10.1.2.3/8` is the network of `10.0.0.0/8`, as nginx and others take it. A network of one version contains no address of the other.
+  - Why a struct of the address and the prefix, and not a mask too: one constructed with its fields could hold a mask that differs from its prefix; comparing the bits costs no more.
+
 ### TLS
 
 ```lerta
