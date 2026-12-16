@@ -35,7 +35,8 @@
 - A Binary's length and bytes are read in place. Its index, negative or at or beyond its length, throws by the generated code's own check: two signed comparisons, so that LLVM drops the second where a loop's condition has made it, as `i < bytes.length` does. One unsigned comparison could not be dropped without knowing that the index is not negative.
 - `lerta_raise` calls a function that the compiler generates in `std:builtins`, which constructs the error of the kind's type and sets it as the pending exception. The error types are structs of the module that declares the `Error` of `std:builtins`. The program registers that function first thing. Unless `--eager-nan-checks` is given, a NaN check of the generated code calls `lerta_raise_nan` instead, which also notes the error, so that an uncaught one ends the program with a hint at that flag.
   - A program that is `std:builtins` or a module it imports, without those types, registers none; the runtime then stops the program at once.
-- The generated code's own checks, such as for overflow, throw the same way where they fail.
+- The generated code's own checks, such as for overflow, throw the same way where they fail, by one call, `lerta_raise_at` or `lerta_raise_nan_at`, which also starts the trace at the site that it is given, or at none for null, without traces.
+  - Why one call: LLVM counts the calls of a function in deciding whether to inline it, and a call more for each check of a small function kept it out of line. A `shift` with three checks, as in an Othello program, was then called at each use, which made the program 1.5 times slower than with the checks one call each.
 
 ## Exception traces
 
@@ -45,7 +46,7 @@
   - A function that the exception leaves adds one entry, at the check of the call that threw; so does an `await`, whose check is that of the promise's result.
   - A runtime error is thrown by the C function that the code calls, so the call's check is its site.
 - **One trace.** The runtime keeps one trace, of the pending exception (`runtime/lerta.c`): its **owner** (the exception's data) and the sites pushed.
-  - A `throw` and a runtime error start a new trace (`lerta_trace_start`).
+  - A `throw` and a runtime error start a new trace (`lerta_trace_start`, through `lerta_raise_at` for a check of the generated code).
   - But a `throw` of a catch's name, which codegen tells by its local (`SlotLocal.caught`), pushes, as a call's check does (`lerta_trace_push`): it goes on with the trace if it is still the exception's own, and else starts one.
   - Catching an exception does nothing to the trace; an exception thrown and caught in the catch replaces it.
   - A freed object owns no trace (`lerta_trace_forget`, as it is freed), so that an exception made at its place does not take its trace.

@@ -100,13 +100,18 @@ export emit_traced_unwind := (g: Generator, add: String) ->
   emit_trace_entry g, add
   emit_unwind g
 
-# Adds the site of the code, its function and its position in the source, to the trace (see
-# lerta_trace_push), unless the program is built without traces or the code is outside every
-# statement. The site is a constant, so that the code of each is one argument.
+# Adds the site of the code to the trace (see lerta_trace_push), where it has one (see trace_site).
 emit_trace_entry := (g: Generator, add: String) ->
+  site := trace_site(g) else return
+  call_void_runtime g.ir, add, "ptr #{site}"
+
+# The constant of the site of the code, its function and its position in the source, so that the
+# code that adds it to the trace passes one argument; nil if the program is built without traces or
+# the code is outside every statement.
+export trace_site := (g: Generator) ->
   code := g.code
-  return unless code.traces
-  position := g.position else return
+  return nil unless code.traces
+  position := g.position else return nil
   frame := g.frames.last()
   display_path := frame then frame.display_path else code.module.display_path
   file := module_location(code.program.entry_path, display_path)
@@ -117,14 +122,13 @@ emit_trace_entry := (g: Generator, add: String) ->
     "i32 #{position.line}"
     "i32 #{position.column}"
   definition := "private unnamed_addr constant { ptr, ptr, i32, i32 } { #{fields.join(', ')} }"
-  site := g.ir.module.global('lerta.site', definition)
-  call_void_runtime g.ir, add, "ptr #{site}"
+  g.ir.module.global('lerta.site', definition)
 
 # Releases what the code holds up to the innermost `try`, and goes to its catches; outside every
 # `try`, releases what the function holds and returns a value that the caller never reads.
 # One in the body of another function that no `try` of it takes goes on from where the body is (see
 # emit_inlined).
-emit_unwind := (g: Generator) ->
+export emit_unwind := (g: Generator) ->
   ir := g.ir
   if frame := g.frames.last()
     if g.handlers.length == frame.handler_depth

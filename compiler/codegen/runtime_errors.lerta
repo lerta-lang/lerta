@@ -1,6 +1,6 @@
 # The runtime's errors (see docs/internals/execution.md#exceptions).
 import Itab from '../checker/interface_values'
-import emit_traced_unwind, exception_global, TRACE_START from './exceptions'
+import emit_unwind, exception_global, trace_site from './exceptions'
 import emit_interface_value from './interface'
 import Generator from './generator'
 import emit_seldom_branch from './ir_builder'
@@ -59,12 +59,12 @@ type_name := (itab: Itab) -> (itab.type as ObjectType!).name
 
 # Throws the error where the condition holds, and unwinds from there.
 export throw_if := (g: Generator, condition: String, error: CheckedError) ->
-  emit_raise_if g, condition, error, '@lerta_raise'
+  emit_raise_if g, condition, error, '@lerta_raise_at'
 
 # Throws `not a number` where the condition holds. Without `--eager-nan-checks`, the NaN may come
 # from an operation before the check, which an uncaught one hints at (see lerta_raise_nan).
 export throw_nan_if := (g: Generator, condition: String) ->
-  raise := g.code.eager_nan_checks then '@lerta_raise' else '@lerta_raise_nan'
+  raise := g.code.eager_nan_checks then '@lerta_raise_at' else '@lerta_raise_nan_at'
   emit_raise_if g, condition, NOT_A_NUMBER, raise
 
 emit_raise_if := (g: Generator, condition: String, error: CheckedError, raise: String) ->
@@ -77,12 +77,15 @@ emit_raise_if := (g: Generator, condition: String, error: CheckedError, raise: S
   ir.start_block continue_label
 
 # Throws the error, and unwinds from there.
-export throw_error := (g: Generator, error: CheckedError) -> emit_raise(g, error, '@lerta_raise')
+export throw_error := (g: Generator, error: CheckedError) -> emit_raise(g, error, '@lerta_raise_at')
 
+# Throws by one call of the runtime, which starts the trace too, so that a check adds the code of
+# one call to its function, which LLVM counts in deciding whether to inline it.
 emit_raise := (g: Generator, error: CheckedError, raise: String) ->
   ir := g.ir
   message := string_constant(ir, error.message)
   errors := ir.program.runtime_errors
   kind := errors.find_index((itab) -> type_name(itab) == error.type_name)!
-  call_void_runtime ir, "void #{raise}(i32, ptr)", "i32 #{kind}, ptr #{message}"
-  emit_traced_unwind g, TRACE_START
+  site := trace_site(g) else 'null'
+  call_void_runtime ir, "void #{raise}(i32, ptr, ptr)", "i32 #{kind}, ptr #{message}, ptr #{site}"
+  emit_unwind g
