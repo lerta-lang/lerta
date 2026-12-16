@@ -18,6 +18,7 @@ extern lerta_tcp_listen: (Int, String, Int) -> Int
 extern lerta_tcp_accept: (Int, Int) -> Promise
 extern lerta_tcp_inherit: (Int) -> Promise<Int>
 extern lerta_tcp_connect: (Int, String, Int) -> Promise
+extern lerta_tcp_peer_address: (Int) -> String?
 extern lerta_udp_new: () -> Int
 extern lerta_udp_close: (Int) -> void
 extern lerta_udp_free: (Int) -> void
@@ -29,11 +30,19 @@ extern lerta_udp_send: (Int, Binary, String, Int) -> Promise
 
 new_handle := -> Handle(lerta_tcp_new())
 
-## A TCP connection, or a TLS one over TCP: its `reader` reads what the other end sends.
+## Where the other end of a connection is: its numeric host, an IPv6 one without brackets, and its
+## port.
+export struct Peer
+  host: String
+  port: Int
+
+## A TCP connection, or a TLS one over TCP: its `reader` reads what the other end sends, and `peer`
+## is where that end is, nil if it had gone before the connection was taken.
 export struct Socket
   handle: Handle
   reader: Reader
   tls: TLSSession?
+  peer: Peer?
 
   ## Sends the data.
   write := (data: String | Binary): Promise ->
@@ -58,9 +67,19 @@ export struct Socket
 # A socket of the stream, through TLS with the configuration if there is one: a client's of the
 # host that it connects to, a server's of ''.
 socket_of := (handle: Handle, tls: TLSConfig? = nil, host = ''): Socket ->
-  config := tls else return { handle, reader: reader_of(handle) }
+  peer := peer_of(handle)
+  config := tls else return { handle, reader: reader_of(handle), peer }
   session := start_tls(config, handle, host)
-  { handle, reader: Reader(-> read_tls(session)), tls: session }
+  { handle, reader: Reader(-> read_tls(session)), tls: session, peer }
+
+# Where the other end of the connection is, as the runtime read it once it was connected, nil if it
+# could not: of the address that it writes, `host:port`, an IPv6 host in brackets.
+peer_of := (handle: Handle): Peer? ->
+  address := lerta_tcp_peer_address(pointer_of(handle)) else return nil
+  parts := address.split(':')
+  port := parts.last()!.parse_int()!
+  written := parts.all_but_last().join(':')
+  { host: written.without_prefix('[')?.without_suffix(']') else written, port }
 
 ## A TCP socket that listens at `port`, as `listen_tcp` and `listen_tls` give one.
 export struct Listener

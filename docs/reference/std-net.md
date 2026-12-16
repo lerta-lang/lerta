@@ -20,7 +20,7 @@ print (await response.text())!
 
 | Name | |
 |---|---|
-| `Request` | A struct of `method: String`, `url: String`, `headers: Headers` and `body: Body`, and the methods `text(): Promise<String?>` and `binary(): Promise<Binary>`, which read the body to its end; `text` gives nil if it is not valid UTF-8. |
+| `Request` | A struct of `method: String`, `url: String`, `headers: Headers`, `body: Body` and `remote_host: String?`, and the methods `text(): Promise<String?>` and `binary(): Promise<Binary>`, which read the body to its end; `text` gives nil if it is not valid UTF-8. |
 | `Response` | A struct of `body: Body = ''`, `status = 200` and `headers = Headers()`, and `text()` and `binary()`, as those of `Request`. |
 | `Body` | `String \| Binary \| Reader`, the `Reader` of [std:io](std-io.md#stdio). |
 | `Headers` | A class of `fields: (String, String)[]`, each name in lower case with its value, and the methods below. |
@@ -29,6 +29,8 @@ print (await response.text())!
   - Its `url` is the target in absolute form as it is, or else `http://`, or `https://` for a server over TLS, with the `Host` field and the target.
   - In place of a `Host` that an HTTP/1.0 request leaves out, it takes the host that `serve` was given and the port, an IPv6 address in brackets: `http://0.0.0.0:8080/` for a server that listens at every address.
   - Its `body` is a `Reader` in a request that the server gives the handler.
+  - Its `remote_host`, in a request that the server gives the handler, is the numeric host of the client, as `peer` of its [Socket](#stdnet) gives it, or nil if the peer had gone. In a request that a program makes, it is nil unless the program gives one.
+  - Behind a proxy, `remote_host` is the proxy's. What the client's is, as `X-Forwarded-For` tells, is the program's to read, as only it knows which proxies to trust.
 - **Response.** Its `body` is a `Reader` in a response that `fetch` gives.
 - **Body.**
   - A body that comes is a `Reader`, read as it comes.
@@ -268,9 +270,10 @@ TCP and UDP over IPv4 and IPv6, and TLS over TCP, on the [event loop](functions.
 | `connect_tcp(host: String, port: Int): Promise<Socket>` | Resolves the host and connects to each of its addresses in turn until one connects. Rejected with `cannot connect to <host>:<port>` if none does, including for a host that holds a NUL byte. A cancel gives up the connect. |
 | `Listener` | A struct of `port: Int`, the port it listens at, and the methods `accept(): Promise<Socket>` and `close()`. |
 | `inherit_socket(): Promise<(Listener \| Socket)?>` | Takes the TCP socket that the program that ran this one gave it, as `socket` of [run](std-io.md#the-options-of-run): a `Listener`, with its port, or a connected `Socket`. Nil if it gave none, and for each call after the first. Rejected with an `IOError`, `cannot take the socket that the program was given`, if it cannot be taken. |
-| `Socket` | A struct of `reader: Reader`, of [std:io](std-io.md#stdio), and the methods `write(data: String \| Binary): Promise`, `end(): Promise` and `close()`. |
+| `Socket` | A struct of `reader: Reader`, of [std:io](std-io.md#stdio), `peer: Peer?`, and the methods `write(data: String \| Binary): Promise`, `end(): Promise` and `close()`. |
 | `bind_udp(host: String, port = 0): UDPSocket` | Binds, at once, at the first address that the host resolves to, and at a free port if `port` is 0. Throws `cannot bind at <host>:<port>` on failure, including for a host that holds a NUL byte. |
 | `UDPSocket` | A struct of `port: Int`, the port it is bound at, and the methods `send(data: String \| Binary, host: String, port: Int): Promise`, `receive(): Promise<Datagram>` and `close()` (see [UDP](#udp)). |
+| `Peer` | A struct of `host: String`, a numeric address without brackets, and `port: Int`: where the other end of a connection is. |
 | `Datagram` | A struct of `data: Binary`, and `host: String` and `port: Int`, where it came from, `host` a numeric address without brackets. |
 
 - **accept** gives the next connection. It is rejected with `cannot accept at <host>:<port>` on failure.
@@ -280,6 +283,7 @@ TCP and UDP over IPv4 and IPv6, and TLS over TCP, on the [event loop](functions.
   - `write` is resolved once the data has been handed to the system, so that a writer faster than the network waits.
   - `end()` closes the writing side, read by the peer as its end once what was written has gone.
   - `close()` closes both.
+  - Its `peer` is read once it is connected, of a socket that `accept` gives and one that connects alike, and nil for a peer that had gone (below). A peer of IPv4 is written as IPv4, as `127.0.0.1`, also to a listener at an address of IPv6, as `::`, which the system gives it as `::ffff:127.0.0.1`.
   - A failure of a read or a write is rejected with `cannot read from <address>` or `cannot write to <address>`, the address that of the peer.
   - A write to a peer that has gone fails so, rather than ending the program by SIGPIPE.
 - A port outside 0 to 65535 throws a `ValueError`.

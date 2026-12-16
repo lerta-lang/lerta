@@ -416,6 +416,9 @@ LertaPromise *lerta_tcp_inherit(int64_t pointer);
 // Whether the handle has been closed.
 bool lerta_handle_is_closed(int64_t pointer);
 LertaPromise *lerta_tcp_connect(int64_t pointer, const LertaString *host, int64_t port);
+// The address of a connected socket's peer, `host:port` of its numeric host, an IPv6 one in
+// brackets, read once as it was connected; NULL if it could not be, as of a peer that had gone.
+LertaString *lerta_tcp_peer_address(int64_t pointer);
 // A chunk of what has come, as a Binary, or NULL at the end. One read is pending at most.
 LertaPromise *lerta_handle_read(int64_t pointer);
 // Resolved once the bytes have been handed to the system.

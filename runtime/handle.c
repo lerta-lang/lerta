@@ -31,6 +31,9 @@ typedef struct Handle {
   // What the failures name: a socket's `host:port`, where it listens, what it connects to or its
   // peer, or a pipe's name.
   LertaString *address;
+  // The address of a connected socket's peer, of its numeric host, read once as it was connected,
+  // or NULL if it could not be.
+  LertaString *peer;
   // The promise of the read, the accept or the connect that is pending, which it holds, and how a
   // close fails it, as another task awaits it.
   LertaPromise *pending;
@@ -192,6 +195,8 @@ void lerta_handle_free(int64_t pointer) {
   lerta_handle_close(pointer);
   // At once, as a Handle released at the end of the program, after the loop, would leave it.
   set_address(handle, NULL);
+  if (handle->peer != NULL) lerta_release(handle->peer);
+  handle->peer = NULL;
   handle->freed = true;
   free_handle_if_done(handle);
 }
@@ -201,13 +206,46 @@ static void stop_waiting(Handle *listener) {
   uv_unref((uv_handle_t *)listener->stream);
 }
 
-// The address of the socket's peer, or NULL if it cannot be read.
+// The address as IPv4 if it is an IPv4 address mapped into IPv6, as a socket that listens at `::`
+// gives the peers of IPv4, so that a peer has one address whatever the listener's family.
+static void unmap_ipv4(struct sockaddr_storage *address) {
+  if (address->ss_family != AF_INET6) return;
+  struct sockaddr_in6 mapped = *(struct sockaddr_in6 *)address;
+  static const uint8_t prefix[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+  if (memcmp(mapped.sin6_addr.s6_addr, prefix, sizeof(prefix)) != 0) return;
+  struct sockaddr_in ipv4 = {0};
+  ipv4.sin_family = AF_INET;
+  ipv4.sin_port = mapped.sin6_port;
+  memcpy(&ipv4.sin_addr, mapped.sin6_addr.s6_addr + 12, 4);
+  memset(address, 0, sizeof(*address));
+  memcpy(address, &ipv4, sizeof(ipv4));
+}
+
+// The address of the socket's peer, or NULL if it cannot be read, as of a peer that has gone.
 static LertaString *peer_address(Handle *socket) {
   struct sockaddr_storage peer;
   int length = sizeof(peer);
   if (uv_tcp_getpeername(tcp_of(socket), (struct sockaddr *)&peer, &length) != 0) return NULL;
+  unmap_ipv4(&peer);
   char host[INET6_ADDRSTRLEN];
   return lerta_host_of(&peer, host) ? lerta_address_text(host, lerta_port_of(&peer)) : NULL;
+}
+
+// Reads the peer of the socket, connected now, which keeps it for std:net. One taken from a
+// listener or another program also names its failures by it, or by `gone_peer` if it could not be
+// read, as of a peer that has reset it before it was taken; one that connects names them by what
+// it connected to.
+static void take_peer(Handle *socket, bool names_failures) {
+  socket->peer = peer_address(socket);
+  if (!names_failures) return;
+  if (socket->peer != NULL) lerta_retain(socket->peer);
+  set_address(socket, socket->peer != NULL ? socket->peer : (LertaString *)&gone_peer);
+}
+
+LertaString *lerta_tcp_peer_address(int64_t pointer) {
+  LertaString *peer = handle_of(pointer)->peer;
+  if (peer != NULL) lerta_retain(peer);
+  return peer;
 }
 
 // The connection goes into the socket, which takes the peer's address. One whose address cannot be
@@ -221,8 +259,7 @@ static void take_connection(Handle *listener, LertaPromise *promise) {
     lerta_promise_reject_io(promise, LERTA_STR(cannot_accept), listener->address);
     return;
   }
-  LertaString *address = peer_address(socket);
-  set_address(socket, address != NULL ? address : (LertaString *)&gone_peer);
+  take_peer(socket, true);
   lerta_promise_resolve(promise);
 }
 
@@ -295,8 +332,7 @@ static int64_t take_socket(uv_stream_t *channel, Handle *socket, bool listening)
       uv_accept(channel, socket->stream) != 0)
     return -2;
   if (!listening) {
-    LertaString *address = peer_address(socket);
-    set_address(socket, address != NULL ? address : (LertaString *)&gone_peer);
+    take_peer(socket, true);
     return -1;
   }
   struct sockaddr_storage address;
@@ -433,6 +469,7 @@ static void end_connect_attempt(uv_connect_t *request, int status) {
     free_addresses(socket);
     free_handle_if_done(socket);
   } else if (status == 0) {
+    take_peer(socket, false);
     end_connect(socket, true);
   } else {
     reopen_tcp(socket);

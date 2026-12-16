@@ -164,6 +164,24 @@ describe 'a server', ->
     assert texts == ["'(not UTF-8)'", "''", "'hi'"]
     await server.close()
 
+  test 'hands the host of the client to the handler', ->
+    for (host, written) in [('127.0.0.1', '127.0.0.1'), ('::1', '[::1]')]
+      server := serve((request) -> { body: request.remote_host else 'none' }, host: host)
+      response := await fetch("http://#{written}:#{server.port}/")
+      assert (await response.text())! == host
+      await server.close()
+
+  test 'hands the host of a client of IPv4 as IPv4, at an address of IPv6 too', ->
+    server := serve((request) -> { body: request.remote_host else 'none' }, host: '::')
+    response := await fetch("http://127.0.0.1:#{server.port}/")
+    assert (await response.text())! == '127.0.0.1'
+    await server.close()
+
+  test 'leaves the host of the client to a request that a program makes', ->
+    assert Request(method: 'GET', url: '/', headers: Headers(), body: '').remote_host == nil
+    given := Request(method: 'GET', url: '/', headers: Headers(), body: '', remote_host: '::1')
+    assert given.remote_host == '::1'
+
 describe 'a response', ->
   # Though its content-length is that of the body.
   test 'to HEAD has no body', ->
