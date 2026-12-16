@@ -5,7 +5,7 @@
 
   | Page | Modules |
   |---|---|
-  | This one | [`'std:args'`](#stdargs), [`'std:async'`](#stdasync), [`'std:crypto'`](#stdcrypto), [`'std:math'`](#stdmath), [`'std:random'`](#stdrandom), [`'std:scanner'`](#stdscanner), [`'std:test'`](#stdtest), [`'std:time'`](#stdtime) |
+  | This one | [`'std:args'`](#stdargs), [`'std:async'`](#stdasync), [`'std:crypto'`](#stdcrypto), [`'std:html'`](#stdhtml), [`'std:math'`](#stdmath), [`'std:random'`](#stdrandom), [`'std:scanner'`](#stdscanner), [`'std:test'`](#stdtest), [`'std:time'`](#stdtime) |
   | [Data](std-data.md) | [`'std:serialize'`](std-data.md#stdserialize), [`'std:enums'`](std-data.md#stdenums), [`'std:json'`](std-data.md#stdjson) |
   | [Input and output](std-io.md) | [`'std:io'`](std-io.md#stdio), [`'std:path'`](std-io.md#stdpath), [`'std:process'`](std-io.md#stdprocess) |
   | [The network](std-net.md) | [`'std:http'`](std-net.md#stdhttp), [`'std:net'`](std-net.md#stdnet), [`'std:url'`](std-net.md#stdurl) |
@@ -156,6 +156,20 @@ assert sha1(b'abc').length == 20
 | `key.encrypt_oaep(data: Binary, hash: HashAlgorithm): Binary` | The data encrypted by RSA-OAEP with the hash and an empty label, as long as the key, and different each time. Data longer than the key's length less twice the hash's and 2 throws a `ValueError`, `data too long for RSA-OAEP with the key`. |
 | `RSAPrivateKey.parse(pem: String): RSAPrivateKey` | An RSA private key in PEM that is not encrypted, of PKCS #8 (`BEGIN PRIVATE KEY`) or PKCS #1 (`BEGIN RSA PRIVATE KEY`), of whole bytes up to 4096 bits, as Mbed TLS takes them; a `ValueError`, `not an RSA private key in PEM, of whole bytes up to 4096 bits`, for any other text. |
 | `key.decrypt_oaep(data: Binary, hash: HashAlgorithm): Binary` | The data decrypted by RSA-OAEP with the hash; a `ValueError`, `cannot decrypt the data with the key by RSA-OAEP`, if it is not data that the key's public key encrypted with that hash. |
+
+## std:html
+
+```lerta
+import escape_html from 'std:html'
+
+print "<a href=\"#{escape_html(url)}\">#{escape_html(title)}</a>"
+```
+
+| Name | |
+|---|---|
+| `escape_html(text: String): String` | The text as HTML writes it, in an element or in the value of an attribute in either quotes: `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`. |
+
+- It keeps the text from being read as markup, not what the markup does with it: a URL of `javascript:` in `href`, and text in `<script>` or `<style>`, whose content is not read for references, are the program's to refuse.
 
 ## std:math
 
