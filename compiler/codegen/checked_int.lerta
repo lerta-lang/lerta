@@ -93,6 +93,20 @@ export emit_wrapping := (
   ir: IRBuilder, instruction: String, left: String, right: String, type: Type
 ) -> ir.assign("#{instruction} #{ir_type(ir.program, type)} #{left}, #{right}")
 
+# `x.wrapping_shl(n)` and `wrapping_shr`: the shift without the check, by `n` modulo the type's
+# bits, which LLVM would leave poison from the bits up.
+export emit_wrapping_shift := (
+  ir: IRBuilder, operator: String, left: String, right: String, type: Type
+) ->
+  width := ir_type(ir.program, type)
+  amount := ir.assign("and #{width} #{right}, #{integer_bits(type) - 1}")
+  instruction :=
+    case
+      when operator == '<<' then 'shl'
+      when is_signed(type) then 'ashr'
+      else 'lshr'
+  ir.assign("#{instruction} #{width} #{left}, #{amount}")
+
 # `x.count_ones()` and the like, by LLVM's intrinsic, as an Int. ctlz and cttz give the type's bits
 # for 0, as their flag that 0 is poison is false.
 export emit_bit_count := (ir: IRBuilder, operation: String, value: String, type: Type) ->

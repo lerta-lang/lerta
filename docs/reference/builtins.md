@@ -203,6 +203,7 @@ The signatures of the methods of the builtin types, by type. What each does is i
 - `compare(other: N): Ordering`
 - `add`, `sub`, `mul`, `div`, `rem`, `bit_and`, `bit_or`, `bit_xor`, `shl`, `shr`: `(other: N): N`; `neg(): N` of the signed ones; `bit_not(): N`
 - `wrapping_add(other: N): N`, `wrapping_sub(other: N): N`, `wrapping_mul(other: N): N`
+- `wrapping_shl(amount: N): N`, `wrapping_shr(amount: N): N`
 - `count_ones(): Int`, `leading_zeros(): Int`, `trailing_zeros(): Int`
 - `to_string(): String`, `to_literal(): String`
 - `to_float(): Float`
