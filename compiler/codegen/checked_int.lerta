@@ -93,6 +93,19 @@ export emit_wrapping := (
   ir: IRBuilder, instruction: String, left: String, right: String, type: Type
 ) -> ir.assign("#{instruction} #{ir_type(ir.program, type)} #{left}, #{right}")
 
+# `x.count_ones()` and the like, by LLVM's intrinsic, as an Int. ctlz and cttz give the type's bits
+# for 0, as their flag that 0 is poison is false.
+export emit_bit_count := (ir: IRBuilder, operation: String, value: String, type: Type) ->
+  width := ir_type(ir.program, type)
+  name := "llvm.#{operation}.#{width}"
+  is_ctpop := operation == 'ctpop'
+  parameters := is_ctpop then width else "#{width}, i1"
+  ir.module.declare name, "declare #{width} @#{name}(#{parameters})"
+  args := is_ctpop then "#{width} #{value}" else "#{width} #{value}, i1 false"
+  count := ir.assign("call #{width} @#{name}(#{args})")
+  return count if width == 'i64'
+  ir.assign("zext #{width} #{count} to i64")
+
 export emit_integer_to_float := (ir: IRBuilder, value: String, type: Type) ->
   ir.assign(
     "#{is_signed(type) then 'sitofp' else 'uitofp'} #{ir_type(ir.program, type)} #{value} to double"

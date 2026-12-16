@@ -38,6 +38,7 @@
 ### Methods
 
 - `x.wrapping_add(y)`, `wrapping_sub`, `wrapping_mul`: the same operations without the check, wrapping around modulo 2 to the 64, for hashes and checksums.
+- `n.count_ones()`, `n.leading_zeros()`, `n.trailing_zeros()`: as an `Int`, the number of bits that are 1, and of the 0 bits above the highest 1 and below the lowest, of the 64 bits that `to_bits` gives: `-1.count_ones()` is `64`, `1.leading_zeros()` is `63`, `8.trailing_zeros()` is `3`. Of 0, `leading_zeros` and `trailing_zeros` are `64`, so that a loop over the bits of a set of bits needs no test for 0 before them.
 - `n.to_hex(width = 0)`: lower-case hexadecimal, with zeros before it to make `width` digits. `255.to_hex()` is `'ff'`, `10.to_hex(4)` is `'000a'`; `.to_upper()` gives upper case. A negative `n` throws a `ValueError`, as it has no one such text; `n.to_bits().to_hex()` gives its bits, as a `UInt64` has `to_hex` too.
 - `n.to_bits()`: the same 64 bits as a `UInt64`, `n` itself if not negative: `-1.to_bits()` is the greatest `UInt64`.
 - Conversions: see [sized integers](#integer-conversions) and [Float](#float).
@@ -66,6 +67,7 @@
 
 - A shift throws `shift out of range` when `n` is 8 or more.
 - `wrapping_add`, `wrapping_sub` and `wrapping_mul` wrap around modulo 256: `250.wrapping_add(10)` is `4`.
+- `count_ones`, `leading_zeros` and `trailing_zeros` count in its 8 bits: `1.leading_zeros()` of a `Byte` is `7`.
 
 ### Conversions
 
@@ -126,6 +128,7 @@ A signed type takes the rules of [`Int`](#int), an unsigned one those of [`Byte`
 - Comparisons follow the sign. Prefix `-` is for the signed types.
 - `&` `|` `^` `<<` `>>` work by the type's bits. A shift throws `shift out of range` from the number of bits up. `<<` of a signed type checks as that of `Int` does.
 - `wrapping_add`, `wrapping_sub` and `wrapping_mul` wrap around modulo 2 to the bits.
+- `count_ones`, `leading_zeros` and `trailing_zeros` count in the type's bits, a signed one's as two's complement, and give an `Int`.
 
 ### Literals
 
