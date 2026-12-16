@@ -39,17 +39,20 @@ void lerta_raise_nan(LertaErrorKind kind, const LertaString *message) {
 }
 
 // Out of line, as a program calls them from every check and seldom runs them.
-__attribute__((noinline, cold)) void lerta_raise_at(LertaErrorKind kind, const LertaString *message,
-                                                    const LertaTraceSite *site) {
+__attribute__((noinline, cold)) const void *lerta_raise_at(LertaErrorKind kind,
+                                                           const LertaString *message,
+                                                           const LertaTraceSite *site) {
   lerta_raise(kind, message);
   if (site != NULL) lerta_trace_start(site);
+  return lerta_exception.data;
 }
 
-__attribute__((noinline, cold)) void lerta_raise_nan_at(LertaErrorKind kind,
-                                                        const LertaString *message,
-                                                        const LertaTraceSite *site) {
+__attribute__((noinline, cold)) const void *lerta_raise_nan_at(LertaErrorKind kind,
+                                                              const LertaString *message,
+                                                              const LertaTraceSite *site) {
   lerta_raise_nan(kind, message);
   if (site != NULL) lerta_trace_start(site);
+  return lerta_exception.data;
 }
 
 bool lerta_is_late_nan(const void *exception) { return exception == late_nan; }

@@ -549,10 +549,12 @@ void lerta_raise(LertaErrorKind kind, const LertaString *message);
 // uncaught one ends the program with a hint at --eager-nan-checks.
 void lerta_raise_nan(LertaErrorKind kind, const LertaString *message);
 // lerta_raise and lerta_raise_nan for a check of the generated code, which then start the trace at
-// the site, unless it is NULL, as in a program built without traces.
-void lerta_raise_at(LertaErrorKind kind, const LertaString *message, const LertaTraceSite *site);
-void lerta_raise_nan_at(LertaErrorKind kind, const LertaString *message,
-                        const LertaTraceSite *site);
+// the site, unless it is NULL, as in a program built without traces. Each returns
+// lerta_exception.data, never NULL, which the generated code stores there again.
+const void *lerta_raise_at(LertaErrorKind kind, const LertaString *message,
+                           const LertaTraceSite *site);
+const void *lerta_raise_nan_at(LertaErrorKind kind, const LertaString *message,
+                               const LertaTraceSite *site);
 void lerta_register_raise(void (*raise)(int32_t kind, const LertaString *message));
 
 // `panic` of std:builtins.

@@ -37,6 +37,7 @@
   - A program that is `std:builtins` or a module it imports, without those types, registers none; the runtime then stops the program at once.
 - The generated code's own checks, such as for overflow, throw the same way where they fail, by one call, `lerta_raise_at` or `lerta_raise_nan_at`, which also starts the trace at the site that it is given, or at none for null, without traces.
   - Why one call: LLVM counts the calls of a function in deciding whether to inline it, and a call more for each check of a small function kept it out of line. A `shift` with three checks, as in an Othello program, was then called at each use, which made the program 1.5 times slower than with the checks one call each.
+  - Each returns the data of the exception, which the generated code stores again in the pending exception, so that LLVM knows it is there on that path (`emit_raise` in `compiler/codegen/runtime_errors.lerta`). Where a function that throws on a rare path is inlined, its paths that throw no longer meet the others at the caller's check of the pending exception with a value that LLVM cannot know, and the check stays on those paths alone, as on the others no exception is pending (see None at the start). In a loop of the same Othello program, which shifts by a distance it reads, that took the check after each shift out and made the program 1.4 times faster.
 
 ## Exception traces
 

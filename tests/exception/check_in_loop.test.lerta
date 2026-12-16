@@ -1,0 +1,45 @@
+# A check of the generated code that throws from a small function, which an optimized build inlines
+# into a loop: the loop goes on while the check holds, and the exception leaves it where it fails.
+import assert_throws, describe, test from 'std:test'
+
+shifted := (x: UInt64, d: Int) -> d > 0 then x << d.to_bits() else x >> (-d).to_bits()
+
+# Shifts 1 by each distance in turn.
+shift_all := (distances: Int[]) ->
+  var x: UInt64 = 1
+  for d in distances
+    x = shifted(x, d)
+  x
+
+SHIFT := ArithmeticError('shift out of range')
+OVERFLOW := ArithmeticError('integer overflow')
+NOT_A_NUMBER := ArithmeticError('not a number')
+
+ratio := (a: Float, b: Float) -> a / b < 1.0
+
+# Counts the pairs whose ratio is below 1.
+count_below := (pairs: Float[]) ->
+  var count = 0
+  for i in 0..(pairs.length / 2)
+    count += 1 if ratio(pairs[2 * i], pairs[2 * i + 1])
+  count
+
+describe 'a check in an inlined function', ->
+  test 'lets the loop go on where it holds', -> assert shift_all([1, 2, -1, 8]) == 0x400
+
+  test 'throws out of the loop where it fails', -> assert_throws(SHIFT, -> shift_all([1, 64, 2]))
+
+  test 'throws where an overflow fails it', -> assert_throws(OVERFLOW, -> shift_all([1, INT_MIN]))
+
+  test 'is caught, and the loop runs again after', ->
+    var caught = 0
+    for distances in [[1, 70], [3], [-65]]
+      try
+        shift_all distances
+      catch ArithmeticError
+        caught += 1
+    assert caught == 2
+
+  test 'that a NaN fails throws out of the loop', ->
+    assert count_below([1.0, 2.0, 3.0, 2.0]) == 1
+    assert_throws NOT_A_NUMBER, -> count_below([1.0, 2.0, 0.0, 0.0])
