@@ -1,8 +1,8 @@
 # Runtime caches are isolated, complete, reused, and selected from the documented environment.
 import LTO_CACHE, lto_link_flags from '../../compiler/clang'
 import join, normalize from 'std:path'
-import rule_dependencies from '../../compiler/linked_cache'
-import texts_hash from '../../compiler/runtime_cache'
+import cached_objects, rule_dependencies from '../../compiler/linked_cache'
+import CachedRuntime, texts_hash from '../../compiler/runtime_cache'
 import Check, posix_check from '../lib/report'
 import compare_text, expect_status, reason_unless from '../lib/expect'
 import
@@ -582,6 +582,48 @@ rule_dependencies_check := ->
     )
   )
 
+# A linked file's object, compiled or found in the cache, is linked from the build's own directory,
+# so that a build that keeps other contents of the file, and removes the cache's, leaves the link
+# its object.
+found_object_check := ->
+  Check(name: "a linked C file's object is linked from the build's own copy", run: ->
+    dir := new_cli_dir('linked-copy')
+    cache := new_cli_dir('linked-copy-cache')
+    source := "#{dir}/glue.c"
+    await write_file(source, 'int glue(void) { return 1; }')
+    runtime := CachedRuntime({
+      dir: cache
+      objects: []
+      flags: []
+      function_attributes: ''
+      libraries: []
+      coro_end_signature: ''
+      triple: ''
+    })
+
+    # Writes each object, which clang names last, without clang, and counts them.
+    var compiled_count = 0
+    compile := (jobs: String[][]) ->
+      await write_file(job.last()!, b'object') for job in jobs
+      compiled_count += jobs.length
+      true
+    link := (prefix: String) -> cached_objects([source], runtime, [[]], compile, dir, prefix)
+    compiled := (await link('first-'))!
+    kept := [
+      for name in list_dir(cache) when name.ends_with('.o')
+        join(cache, name)
+    ]
+    linked := (await link('second-'))!
+    await remove_tree(path) for path in kept
+    [
+      reason_unless(kept.length == 1, "expected one object in the cache, found: #{kept}")...
+      reason_unless(compiled_count == 1, "compiled #{compiled_count} objects, not one")...
+      reason_unless(compiled[0].starts_with("#{dir}/first-"), "linked #{compiled[0]}")...
+      reason_unless(linked[0].starts_with("#{dir}/second-"), "linked #{linked[0]}")...
+      reason_unless(is_file(linked[0]), 'the copy went with the object in the cache')...
+    ]
+  )
+
 # `lerta clean` removes what builds keep in the cache, by their names, and leaves anything else
 # there; without a cache directory, it removes nothing and makes none.
 clean_check := ->
@@ -839,6 +881,7 @@ export checks :=
   lto_link_flags_check()
   texts_hash_check()
   rule_dependencies_check()
+  found_object_check()
   clean_check()
   own_modules_check()
   cached_runtime_check([], 'debug', many_modules)

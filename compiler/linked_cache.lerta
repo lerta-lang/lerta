@@ -2,7 +2,9 @@
 # runtime's directory of the cache, so that a build compiles a file again only once it or a header
 # that it includes changes (see docs/reference/compiler.md#cache). The headers of the system are not
 # counted, as they are not for the runtime.
-import is_file, list_dir, read_file, real_path, remove_tree, stat, write_file from 'std:io'
+import
+  copy_file, is_file, list_dir, read_file, real_path, remove_tree, stat, write_file
+from 'std:io'
 import base_name, dir_name, join, normalize from 'std:path'
 import contents_hash, keep_module_object, texts_hash, CachedRuntime from './runtime_cache'
 
@@ -17,8 +19,9 @@ is_compiled := (file: String) -> ['.c', '.m', '.ll'].any((suffix) -> file.ends_w
 # The files to link in place of `files`, whose paths are absolute: each that is compiled, as its
 # object in the cache, compiled with its `flags` in `temp_dir` first if the cache has none of its
 # contents, by `compile`, which is given the arguments of clang for each and prints the messages;
-# nil if it fails for any. Objects compiled meanwhile take names that start with `prefix` in
-# `temp_dir`.
+# nil if it fails for any. Each is the build's own, a copy of one found in the cache or one compiled
+# there, as another build may remove those of the cache (see remove_other_objects); they take names
+# that start with `prefix` in `temp_dir`.
 export cached_objects := (
   files: String[], runtime: CachedRuntime, flags: String[][],
   compile: (String[][]) -> Promise<Bool>, temp_dir: String, prefix: String
@@ -30,10 +33,11 @@ export cached_objects := (
       else
         nil
   ]
+  temp_of := (i: Int) -> join(temp_dir, "#{prefix}linked#{i}")
   found: String?[] = [
-    for slot in slots
+    for slot at i in slots
       if slot
-        await cached_object(slot)
+        await taken_object(slot, temp_of(i))
       else
         nil
   ]
@@ -41,7 +45,6 @@ export cached_objects := (
     for slot at i in slots when slot != nil and found[i] == nil
       i
   ]
-  temp_of := (i: Int) -> join(temp_dir, "#{prefix}linked#{i}")
   jobs := [
     for i in missing
       compile_job(slots[i]!, temp_of(i))
@@ -55,7 +58,8 @@ export cached_objects := (
   started := stat(start)!.modified_time
   return nil unless await compile(jobs)
   for i in missing
-    found[i] = await keep_compiled(slots[i]!, temp_of(i), temp_dir, started)
+    await keep_compiled(slots[i]!, temp_of(i), temp_dir, started)
+    found[i] = "#{temp_of(i)}.o"
   linked()
 
 # Where the cache keeps what it has of one file compiled with some flags: the headers that it
@@ -87,6 +91,17 @@ cached_object := (slot: Slot) ->
   object := object_path(slot, key)
   is_file(object) then object
 
+# The slot's object in the cache, copied to `<temp>.o` to link, as a build that keeps other contents
+# of the file removes it (see remove_other_objects); nil if the cache has none, or no longer.
+taken_object := (slot: Slot, temp: String) ->
+  object := await cached_object(slot) else return nil
+  copy := "#{temp}.o"
+  try
+    await copy_file(object, copy)
+  catch _: IOError
+    return nil
+  copy
+
 # The hash of the contents of the files, the source first and then its headers; nil if one is gone.
 contents_key := (files: String[]) ->
   contents := [
@@ -108,10 +123,10 @@ compile_job := (slot: Slot, temp: String) ->
   # clang warns that a .ll without a target triple is given one.
   ['-Wno-override-module', '-c', source, flags..., dependency_flags..., '-o', "#{temp}.o"]
 
-# Keeps the object that compile_job wrote at `temp`, by the contents that it was compiled from, with
-# the list of the headers, and removes the slot's objects of other contents; the kept object's path.
-# One whose files changed after `started`, while they may have been read, is linked from `temp`
-# alone, as the contents that it was compiled from are not known.
+# Keeps a copy of the object that compile_job wrote at `temp`, which the build links, by the
+# contents that it was compiled from, with the list of the headers, and removes the slot's objects
+# of other contents. Not one whose files changed after `started`, while they may have been read, as
+# the contents that it was compiled from are not known.
 keep_compiled := (slot: Slot, temp: String, temp_dir: String, started: Float) ->
   rule := "#{temp}.d"
   headers: String[] = is_file(rule) then rule_dependencies((await read_file(rule)).text()!) else []
@@ -119,18 +134,17 @@ keep_compiled := (slot: Slot, temp: String, temp_dir: String, started: Float) ->
   is_unchanged := (file: String) -> stat(file)?.modified_time else started < started
 
   # Read before the times are, so that a change after it shows as one after `started`.
-  key := await contents_key(files) else return "#{temp}.o"
-  return "#{temp}.o" unless files.all(is_unchanged)
+  key := await contents_key(files) else return
+  return unless files.all(is_unchanged)
   object := object_path(slot, key)
   await keep_module_object("#{temp}.o", object, temp_dir)
   list := "#{temp}.deps"
   await write_file(list, files.join("\n"))
   await keep_module_object(list, deps_path(slot), temp_dir)
   await remove_other_objects(slot, object)
-  object
 
-# Removes the slot's objects but `kept`, as a build of other contents of the file left them; one
-# that a build links meanwhile, as on Windows, stays.
+# Removes the slot's objects but `kept`, as a build of other contents of the file left them; a build
+# links only copies of its own. One that a build copies meanwhile, as on Windows, stays.
 remove_other_objects := (slot: Slot, kept: String) ->
   dir := dir_name(slot.path)
   start := "#{base_name(slot.path)}-"
