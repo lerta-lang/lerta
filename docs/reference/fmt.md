@@ -157,7 +157,7 @@ Besides:
 
 ## Named arguments written in records
 
-- It writes the named arguments of a construction of a class or a struct, or of a call of named parameters, one of which is a variable of its name, `Point(y: 2, x: x)`, in a record, where each such is the name alone, `Point({ y: 2, x })`; so too those of a construction that writes such a name alone, `Point(x, y: 2)`.
+- It writes the named arguments of a construction of a class or a struct, or of a call of named parameters, one of which is a variable of its name, `Point(y: 2, x: x)`, in a record, where each such is the name alone, `Point({ y: 2, x })`.
 - Not those of a construction of its one argument by its name, `Box(value: value)`, which it writes as the value alone, `Box(value)` (see [Values written alone](#values-written-alone)); nor of one with a spread, nor of one that it writes as a record itself (see [Structs constructed with `{}`](#structs-constructed-with-)).
 - Around the arguments on the line of the parentheses, or on lines of their own between them, `Point({` and `})`; of a call without parentheses, those on the line of its callee, or in a block below it, `Point({` and `})` then. It only reports the others.
 

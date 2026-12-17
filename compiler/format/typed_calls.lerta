@@ -1,7 +1,7 @@
 # The rewrites of calls that need the types of the checking (see typed.lerta).
 import
-  Call, Expression, FunctionLiteral, Identifier, is_spread, Member, NamedValue, Position,
-  RecordLiteral, StringLiteral
+  Call, Expression, FunctionLiteral, Identifier, Member, NamedValue, Position, RecordLiteral,
+  StringLiteral
 from '../ast'
 import CollectionMaker from '../checker/references'
 import NodeFacts from '../checker/shared'
@@ -70,15 +70,15 @@ export after_callee := (tokens: Tokens, call: Call) ->
   last := tokens.at(name.position) else return nil
   last + 1
 
-# `S({ x, y: 1 })` for `S(x: x, y: 1)` or `S(x, y: 1)`, and `f(1, { b })` for `f(1, b: b)` of
-# named parameters (see Shorthand): the named arguments in a record, where one is a variable of its
-# name, each such written alone. Only reported where the braces would not go around the arguments
-# alone (see record_braces).
+# `S({ x, y: 1 })` for `S(x: x, y: 1)`, and `f(1, { b })` for `f(1, b: b)` of named parameters (see
+# Shorthand): the named arguments in a record, where one is a variable of its name, each such
+# written alone. Only reported where the braces would not go around the arguments alone (see
+# record_braces).
 export record_arguments := (tokens: Tokens, call: Call, facts: NodeFacts): Edit? ->
-  names := shorthand_names(call, facts) else return nil
+  return nil unless takes_record(call, facts)
   shorthands := [named for named in call.named_args when is_shorthand(named)]
-  return nil if names.is_empty() and shorthands.is_empty()
-  first := names.first()?.position else call.named_args[0].name.position
+  return nil if shorthands.is_empty()
+  first := call.named_args[0].name.position
   braces := record_braces(tokens, call, first) else return tokens.report(SHORTHAND_ARGUMENTS, first)
   alone_changes: Change[]
   for named in shorthands
@@ -90,17 +90,15 @@ export record_arguments := (tokens: Tokens, call: Call, facts: NodeFacts): Edit?
 is_shorthand := (named: NamedValue) ->
   named.value is Identifier and named.value.name == named.name.name
 
-# The names written alone as arguments of a construction, `S(x)`, which are those of its arguments;
-# nil for a call whose named arguments no record may give: a construction with a spread, or that
-# the checker writes otherwise, as of a value alone, and a call of no named parameters; and for one
-# of its value alone (see value_alone), or that is written as a record itself (see recorded).
-shorthand_names := (call: Call, facts: NodeFacts): Identifier[]? ->
-  return nil if call in facts.recordable
-  return call in facts.named_parameter_calls then [] unless call in facts.object_constructions
+# Whether a record may give the call's named arguments: not those of a construction with a spread,
+# or that the checker writes otherwise, as of a value alone, nor of one written as its value alone
+# (see value_alone) or as a record itself (see recorded), nor of a call of no named parameters.
+takes_record := (call: Call, facts: NodeFacts) ->
+  return false if call in facts.recordable
+  return call in facts.named_parameter_calls unless call in facts.object_constructions
   checked := checked_call(call, facts)
   is_expanded := checked.args.length != call.args.length
-  return nil if is_expanded or checked in facts.alone_constructions or call.args.any(is_spread)
-  [arg as Identifier! for arg in call.args]
+  not is_expanded and checked not in facts.alone_constructions and call.args.is_empty()
 
 # The call that the checker typed for the one written: the same call of a qualified name, as
 # `process.Exit(code)`, and that of its named arguments for one of a record or a value alone.
