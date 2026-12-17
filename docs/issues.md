@@ -68,3 +68,7 @@ A method of an object passed where a function type is expected, `take(router.han
 ## A named parameter of an optional type cannot default to a value other than nil
 
 A named parameter left out is given nil, and one with a default takes it where it is nil (see [named parameters](reference/functions.md#named-parameters)), so a call cannot tell a nil given from one left out: `{ frame_options: String? = 'DENY' }` is an error, `a named parameter of an optional type defaults to nil`. An option that is on by default and turned off by nil cannot be written; webapp's `security_headers` takes `''` to leave a field out instead. To fix: carry, for such a parameter, whether it was given, apart from its value, through calls of function values and interfaces too, and decide whether the type of the function shows it, as now two functions whose defaults differ are of one type.
+
+## A second `_` in a scope is taken for a definition of a name already defined
+
+`_ := f()` twice in one scope, or once in a loop whose variable is `_`, is an error, `'_' is already defined in this scope`, though [the style](reference/style.md) names an unused variable `_`. To fix: define no name for `_`, so that each `_` is a value left unused.
