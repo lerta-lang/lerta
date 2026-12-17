@@ -315,6 +315,28 @@ int64_t lerta_os_available(int64_t file);
 void *lerta_os_map_region(int64_t size);
 void lerta_os_unmap_region(void *region, int64_t size);
 void lerta_os_discard_region(void *region, int64_t size);
+// Memory that programs share (shared.c): `size` bytes, zeroed, mapped, the system's file of them in
+// `file`, a descriptor or a HANDLE, and in `name` what a program run opens it by; or NULL. On
+// POSIX, the name is the number of its fourth stream, which a program run inherits it as, as libuv
+// closes there the files that it is not given as streams; on Windows, where libuv gives a program
+// run no file that is not a stream, the name of the mapping, which none but the programs told it
+// can guess. lerta_os_open_shared maps what the name gives and writes the file and the bytes
+// mapped, at least those made, as Windows maps whole pages; lerta_os_drop_opened_shared undoes it,
+// and leaves open on POSIX the file that the program was given, which may be its own.
+// lerta_os_keep_shared keeps the file from the programs this one runs, as it is when made.
+enum { LERTA_SHARED_NAME_SIZE = 64 };
+void *lerta_os_new_shared(int64_t size, int64_t *file, char *name);
+void *lerta_os_open_shared(const char *name, int64_t *file, int64_t *size);
+void lerta_os_drop_opened_shared(void *memory, int64_t size, int64_t file);
+void lerta_os_keep_shared(int64_t file);
+void lerta_os_close_shared(void *memory, int64_t size, int64_t file);
+// Whether a program run inherits shared memory as its fourth stream, as on POSIX.
+#ifdef _WIN32
+#define LERTA_SHARED_AS_STREAM false
+#else
+#define LERTA_SHARED_AS_STREAM true
+#endif
+#define LERTA_SHARED_STREAM 3
 // The bytes of the file, which the caller frees, and their count in `length`, or NULL on failure,
 // with LERTA_OUT_OF_MEMORY in `length` if memory ran out; `length` is left as it is if the file
 // cannot be opened, so the caller sets it first. It allocates with malloc and does not panic, so a

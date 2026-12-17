@@ -4,9 +4,10 @@ import Pipe, Reader, Writer from 'std:io'
 import ceil from 'std:math'
 import Listener, Socket from 'std:net'
 import
-  available, close_handle, Handle, INHERITED, SHARED_SOCKET, is_closed_handle, pointer_of,
-  reader_of, read_waits, write_handle
+  available, close_handle, Handle, INHERITED, SHARED_MEMORY, SHARED_SOCKET, is_closed_handle,
+  pointer_of, reader_of, read_waits, write_handle
 from './internal/handle'
+import memory_file, memory_name, SharedMemory from './internal/shared_memory'
 import env as environment from './internal/environment'
 import add_exit_function, run_exit_functions_now from './internal/exit_functions'
 import platform from './internal/platform'
@@ -16,7 +17,7 @@ extern lerta_pipe_new: (String) -> Int
 
 # The command and its arguments, and the milliseconds that a stop waits before it kills; 0 if the
 # program cannot start.
-extern lerta_program_run: (String[], String?, Binary[]?, Int[], Int, Int, Bool) -> Int
+extern lerta_program_run: (String[], String?, Binary[]?, Int[], Int, Int, Bool, Int) -> Int
 
 extern lerta_program_wait: (Int) -> Promise<Int>
 extern lerta_program_stop: (Int) -> void
@@ -67,7 +68,8 @@ export at_exit := (f: () -> Promise): void -> add_exit_function f
 ## standard input, where its standard output and error go, a Writer that they are copied to as they
 ## come or an Output, its directory, its environment variables, else those of `env`, how long a
 ## cancel waits for it to end before it is killed, and what it shares with this program: a
-## TCP socket, which `inherit_socket` of std:net takes there.
+## TCP socket, which `inherit_socket` of std:net takes there, or memory, which `inherit_memory`
+## of std:shared takes.
 export run := (command: String, args: String..., {
   stdin: Binary | Reader | Pipe?
   stdout: Output | Writer | Pipe?
@@ -75,7 +77,7 @@ export run := (command: String, args: String..., {
   cwd: String?
   env: Map<String, String> = environment
   kill_after = 5.0
-  share: Listener | Socket?
+  share: Listener | Socket | SharedMemory?
 }): Promise<Exit> ->
   throw ValueError('stdout cannot be Output.STDOUT') if is_output(stdout, STDOUT)
   throw ValueError('kill a program after a negative time') if kill_after < 0
@@ -86,12 +88,15 @@ export run := (command: String, args: String..., {
   texts := [command, args..., cwd else '', env.values()...]
   throw IOError("cannot run: #{command}") if texts.any(holds_nul)
 
-  is_tls := share is Listener then share.tls != nil else share?.tls != nil
+  socket := share is SharedMemory then nil else share
+  memory := share is SharedMemory then share
+  is_tls := socket is Listener then socket.tls != nil else socket?.tls != nil
   throw ValueError('a TLS socket cannot be given to a program') if is_tls
-  if share and is_closed_handle(share.handle)
+  if socket and is_closed_handle(socket.handle)
     throw IOError("cannot give a closed socket to #{command}")
 
-  program_env := env_with(env, share then SHARED_SOCKET)
+  shared := memory then "#{SHARED_MEMORY}#{memory_name(memory)}" else SHARED_SOCKET
+  program_env := env_with(env, share then shared)
   input := input_of(stdin, command)
   output := output_of(stdout, 'standard output', command)
   errors := output_of(stderr, 'standard error', command)
@@ -109,8 +114,9 @@ export run := (command: String, args: String..., {
     program_env
     streams
     kill_milliseconds
-    share then pointer_of(share.handle) else 0
-    share is Listener
+    socket then pointer_of(socket.handle) else 0
+    socket is Listener
+    memory then memory_file(memory) else -1
   throw IOError("cannot run: #{command}") if pointer == 0
   program := Program(pointer)
   give stdin, true

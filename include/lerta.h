@@ -332,10 +332,11 @@ void lerta_exit(int64_t code);
 // file, which it inherits and the caller closes. `args` starts with the command. No text holds a
 // NUL byte, which std:process refuses first. 0 if the program cannot start. A `socket`, an open TCP
 // handle or 0 for none, is sent to it over a pipe of its fourth stream, after a byte that tells
-// whether it is `listening`, `L`, or connected, `S` (see lerta_tcp_inherit).
+// whether it is `listening`, `L`, or connected, `S` (see lerta_tcp_inherit). A `memory`, the file
+// of shared memory or -1 for none, is its fourth stream on POSIX (see lerta_shared_name).
 int64_t lerta_program_run(const LertaArray *args, const LertaString *cwd, const LertaArray *env,
                           const LertaArray *streams, int64_t kill_after, int64_t socket,
-                          bool listening);
+                          bool listening, int64_t memory);
 // A promise of its exit code, or minus the signal that ended it, settled once it ends; one wait at
 // most. A cancel stops the program and rejects the promise once it ends.
 LertaPromise *lerta_program_wait(int64_t pointer);
@@ -392,6 +393,18 @@ LertaString *lerta_current_dir(void);
 bool lerta_make_one_dir(const LertaString *path);
 bool lerta_remove_file(const LertaString *path);
 bool lerta_rename_path(const LertaString *from, const LertaString *to);
+
+// Memory that programs share (shared.c), for std:shared, which lerta_shared_free unmaps: of `size`
+// bytes, zeroed, or 0 if the system cannot make it; or what the program that ran this one shared
+// with it by its name, which the variable that tells it so holds (see lerta_program_run), or 0 if
+// that names no shared memory. Its name is what a program run opens it by; its file, what a program
+// run inherits on POSIX.
+int64_t lerta_shared_new(int64_t size);
+int64_t lerta_shared_inherit(const LertaString *name);
+int64_t lerta_shared_size(int64_t pointer);
+int64_t lerta_shared_file(int64_t pointer);
+LertaString *lerta_shared_name(int64_t pointer);
+void lerta_shared_free(int64_t pointer);
 
 // Handles (handle.c), each of a libuv stream, for std:net: one from lerta_tcp_new is a socket or a
 // listener, which lerta_handle_free frees, closing it if lerta_handle_close has not. A failure

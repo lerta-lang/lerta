@@ -7,7 +7,7 @@
   |---|---|
   | This one | [`'std:args'`](#stdargs), [`'std:async'`](#stdasync), [`'std:crypto'`](#stdcrypto), [`'std:html'`](#stdhtml), [`'std:math'`](#stdmath), [`'std:random'`](#stdrandom), [`'std:scanner'`](#stdscanner), [`'std:test'`](#stdtest), [`'std:time'`](#stdtime) |
   | [Data](std-data.md) | [`'std:serialize'`](std-data.md#stdserialize), [`'std:enums'`](std-data.md#stdenums), [`'std:json'`](std-data.md#stdjson) |
-  | [Input and output](std-io.md) | [`'std:io'`](std-io.md#stdio), [`'std:path'`](std-io.md#stdpath), [`'std:process'`](std-io.md#stdprocess) |
+  | [Input and output](std-io.md) | [`'std:io'`](std-io.md#stdio), [`'std:path'`](std-io.md#stdpath), [`'std:process'`](std-io.md#stdprocess), [`'std:shared'`](std-io.md#stdshared) |
   | [The network](std-net.md) | [`'std:http'`](std-net.md#stdhttp), [`'std:net'`](std-net.md#stdnet), [`'std:url'`](std-net.md#stdurl) |
 
 - A standard module may import the files of `std/`'s directories, as `std/internal/`, by relative paths, as a file imports another: `import JSONWriter from './internal/json_writer'`.

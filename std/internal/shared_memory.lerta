@@ -1,0 +1,42 @@
+# Memory that programs share, which std:shared gives and `run` of std:process shares (see
+# runtime/shared.c).
+
+extern lerta_shared_new: (Int) -> Int
+extern lerta_shared_inherit: (String) -> Int
+extern lerta_shared_size: (Int) -> Int
+extern lerta_shared_file: (Int) -> Int
+extern lerta_shared_name: (Int) -> String
+extern lerta_shared_free: (Int) -> void
+
+# The runtime's memory, unmapped once nothing holds it. Only std can get one, so a SharedMemory is
+# given one only as it was made with its size.
+export class Mapping
+  args
+    private pointer: Int
+  deinit := (): void -> lerta_shared_free @pointer
+
+## Memory of `size` bytes, zeroed, that the programs this one runs can share with it, as `run`'s
+## `share` of std:process; `inherit_memory` takes it there.
+export class SharedMemory
+  args
+    size: Int
+    private made: Mapping?
+  private mapping := @made else new_mapping(@size)
+
+new_mapping := (size: Int) ->
+  throw ValueError("shared memory of a negative size: #{size}") if size < 0
+  pointer := lerta_shared_new(size)
+  throw IOError("cannot make shared memory of #{size} bytes") if pointer == 0
+  Mapping(pointer)
+
+# The memory that the program that ran this one shared with it by the name, nil if it names none.
+export inherited_memory := (name: String): SharedMemory? ->
+  pointer := lerta_shared_inherit(name)
+  return nil if pointer == 0
+  SharedMemory(size: lerta_shared_size(pointer), made: Mapping(pointer))
+
+# The system's file of the memory, as only std reads it, which a program run inherits on POSIX; and
+# the name that a program run opens it by.
+export memory_file := (memory: SharedMemory): Int -> lerta_shared_file(memory.mapping.pointer)
+
+export memory_name := (memory: SharedMemory): String -> lerta_shared_name(memory.mapping.pointer)

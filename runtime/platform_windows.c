@@ -1,4 +1,5 @@
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -409,6 +410,54 @@ void lerta_os_unmap_region(void *region, int64_t size) {
 
 void lerta_os_discard_region(void *region, int64_t size) {
   VirtualAlloc(region, (SIZE_T)size, MEM_RESET, PAGE_READWRITE);
+}
+
+void *lerta_os_new_shared(int64_t size, int64_t *file, char *name) {
+  uint64_t random[2];
+  if (!lerta_os_random(random, sizeof random)) return NULL;
+  snprintf(name, LERTA_SHARED_NAME_SIZE, "Local\\lerta-%016llx%016llx",
+           (unsigned long long)random[0], (unsigned long long)random[1]);
+  HANDLE mapping = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
+                                      (DWORD)((uint64_t)size >> 32), (DWORD)size, name);
+  if (mapping == NULL) return NULL;
+  // A name taken already gives that mapping, which is no new one.
+  void *memory = GetLastError() == ERROR_ALREADY_EXISTS
+                   ? NULL
+                   : MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, (SIZE_T)size);
+  if (memory == NULL) {
+    CloseHandle(mapping);
+    return NULL;
+  }
+  *file = (int64_t)(intptr_t)mapping;
+  return memory;
+}
+
+void *lerta_os_open_shared(const char *name, int64_t *file, int64_t *size) {
+  HANDLE mapping = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, name);
+  if (mapping == NULL) return NULL;
+  void *memory = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+  MEMORY_BASIC_INFORMATION region;
+  if (memory == NULL || VirtualQuery(memory, &region, sizeof region) == 0) {
+    if (memory != NULL) UnmapViewOfFile(memory);
+    CloseHandle(mapping);
+    return NULL;
+  }
+  *file = (int64_t)(intptr_t)mapping;
+  *size = (int64_t)region.RegionSize;
+  return memory;
+}
+
+void lerta_os_drop_opened_shared(void *memory, int64_t size, int64_t file) {
+  lerta_os_close_shared(memory, size, file);
+}
+
+// Never inherited: libuv gives a program run its streams alone.
+void lerta_os_keep_shared(int64_t file) { (void)file; }
+
+void lerta_os_close_shared(void *memory, int64_t size, int64_t file) {
+  (void)size;
+  UnmapViewOfFile(memory);
+  CloseHandle((HANDLE)(intptr_t)file);
 }
 
 bool lerta_os_remove_tree(const char *path) { return lerta_remove_tree_by_paths(path); }

@@ -3,6 +3,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -457,6 +458,70 @@ static bool names_dir_or_link(int dir, const char *name) {
   struct stat found;
   return fstatat(dir, name, &found, AT_SYMLINK_NOFOLLOW) == 0 &&
          (S_ISDIR(found.st_mode) || S_ISLNK(found.st_mode));
+}
+
+static int new_shared_file(void) {
+#ifdef __linux__
+  return memfd_create("lerta", MFD_CLOEXEC);
+#else
+  // macOS has no anonymous file that it maps shared: a named one, unlinked once made.
+  for (int attempt = 0; attempt < 16; attempt++) {
+    uint64_t number;
+    if (!lerta_os_random(&number, sizeof number)) return -1;
+    char name[32];
+    snprintf(name, sizeof name, "/lerta-%016llx", (unsigned long long)number);
+    int file = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (file >= 0) {
+      shm_unlink(name);
+      fcntl(file, F_SETFD, FD_CLOEXEC);
+      return file;
+    }
+    if (errno != EEXIST) return -1;
+  }
+  return -1;
+#endif
+}
+
+static void *map_shared(int file, int64_t size) {
+  void *memory = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+  return memory == MAP_FAILED ? NULL : memory;
+}
+
+void *lerta_os_new_shared(int64_t size, int64_t *file, char *name) {
+  int made = new_shared_file();
+  if (made < 0) return NULL;
+  void *memory = ftruncate(made, (off_t)size) == 0 ? map_shared(made, size) : NULL;
+  if (memory == NULL) {
+    close(made);
+    return NULL;
+  }
+  *file = made;
+  snprintf(name, LERTA_SHARED_NAME_SIZE, "%d", LERTA_SHARED_STREAM);
+  return memory;
+}
+
+void *lerta_os_open_shared(const char *name, int64_t *file, int64_t *size) {
+  char *end;
+  errno = 0;
+  long number = strtol(name, &end, 10);
+  if (*name < '0' || *name > '9' || *end != '\0' || errno != 0 || number > INT_MAX) return NULL;
+  struct stat status;
+  if (fstat((int)number, &status) != 0 || status.st_size <= 0) return NULL;
+  *file = number;
+  *size = (int64_t)status.st_size;
+  return map_shared((int)number, *size);
+}
+
+void lerta_os_drop_opened_shared(void *memory, int64_t size, int64_t file) {
+  (void)file;
+  munmap(memory, (size_t)size);
+}
+
+void lerta_os_keep_shared(int64_t file) { fcntl((int)file, F_SETFD, FD_CLOEXEC); }
+
+void lerta_os_close_shared(void *memory, int64_t size, int64_t file) {
+  munmap(memory, (size_t)size);
+  close((int)file);
 }
 
 // The links on the way to the path are followed, as its last part alone is the tree, removed in

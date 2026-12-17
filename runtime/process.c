@@ -185,7 +185,7 @@ static void send_socket(uv_pipe_t *channel, uv_stream_t *socket, bool listening)
 // quotes the arguments. The ends of the pipes that the program inherits are closed here once it
 // has started, or failed to.
 static bool spawn(Program *program, char *file, char **args, char **env, const char *cwd,
-                  const int64_t handles[3], int64_t socket, bool listening) {
+                  const int64_t handles[3], int64_t socket, bool listening, int64_t memory) {
   uv_file children[3] = {-1, -1, -1};
   bool made[3] = {false, false, false};
   bool opened = true;
@@ -208,6 +208,10 @@ static bool spawn(Program *program, char *file, char **args, char **env, const c
   }
   // As `2>&1`: the errors go to what the output goes to, the same file, so in the order written.
   if (handles[2] == AS_STDOUT_STREAM) stdio[2] = stdio[1];
+  bool memory_as_stream = memory != -1 && LERTA_SHARED_AS_STREAM;
+  if (memory_as_stream) {
+    stdio[3] = (uv_stdio_container_t){.flags = UV_INHERIT_FD, .data.fd = (int)memory};
+  }
   uv_process_options_t options = {
     .exit_cb = exit_program,
     .file = file,
@@ -215,7 +219,7 @@ static bool spawn(Program *program, char *file, char **args, char **env, const c
     .env = env,
     .cwd = cwd,
     .flags = UV_PROCESS_WINDOWS_FILE_PATH_EXACT_NAME,
-    .stdio_count = channel != NULL ? 4 : 3,
+    .stdio_count = channel != NULL || memory_as_stream ? 4 : 3,
     .stdio = stdio,
   };
   program->process.data = program;
@@ -241,7 +245,7 @@ static bool spawn(Program *program, char *file, char **args, char **env, const c
 
 int64_t lerta_program_run(const LertaArray *args, const LertaString *cwd, const LertaArray *env,
                           const LertaArray *streams, int64_t kill_after, int64_t socket,
-                          bool listening) {
+                          bool listening, int64_t memory) {
   char **c_args = lerta_c_strings(args);
   char *file = lerta_os_program_file(c_args[0]);
   char **c_env = env == NULL ? NULL : lerta_c_strings(env);
@@ -254,7 +258,7 @@ int64_t lerta_program_run(const LertaArray *args, const LertaString *cwd, const 
   const int64_t handles[3] = {
     lerta_word_item(streams, 0), lerta_word_item(streams, 1), lerta_word_item(streams, 2)};
   bool spawned =
-    file != NULL && spawn(program, file, c_args, c_env, c_cwd, handles, socket, listening);
+    file != NULL && spawn(program, file, c_args, c_env, c_cwd, handles, socket, listening, memory);
   lerta_free_c_strings(c_args);
   free(file);
   if (c_env != NULL) lerta_free_c_strings(c_env);

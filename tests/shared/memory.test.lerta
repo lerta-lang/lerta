@@ -1,0 +1,44 @@
+# Memory that a program makes and shares with the programs it runs.
+import Buffer from 'std:io'
+import listen_tcp from 'std:net'
+import run from 'std:process'
+import inherit_memory, SharedMemory from 'std:shared'
+import assert_throws, describe, test from 'std:test'
+
+# The program of tests/bin/take_memory.lerta prints what it took.
+describe 'shared memory', ->
+  test 'has the size it is made with', ->
+    assert SharedMemory(100).size == 100
+    assert SharedMemory(0).size == 0
+
+  test 'is refused a negative size', ->
+    assert_throws ValueError('shared memory of a negative size: -1'), -> SharedMemory(-1)
+
+  test 'is given to a program that run shares it with, at its size', ->
+    printed := Buffer()
+    await run('take_memory', share: SharedMemory(4096), stdout: printed)
+    assert printed.text() == "4096 bytes\ntaken once\n"
+
+  test 'is given to each program that it is shared with', ->
+    memory := SharedMemory(10)
+    for _ in 0..2
+      printed := Buffer()
+      await run('take_memory', share: memory, stdout: printed)
+      assert printed.text() == "10 bytes\ntaken once\n"
+
+  test 'is taken by none given none, nor by the programs it runs', ->
+    printed := Buffer()
+    await run('take_memory', 'run', share: SharedMemory(1), stdout: printed)
+    assert printed.text() == "1 bytes\ntaken once\nnone\ntaken once\n"
+
+  test 'is given on by a program that took it', ->
+    printed := Buffer()
+    await run('take_memory', 'share', share: SharedMemory(8), stdout: printed)
+    assert printed.text() == "8 bytes\ntaken once\n8 bytes\ntaken once\n"
+
+  test 'is taken by none given a socket', ->
+    printed := Buffer()
+    await run('take_memory', share: listen_tcp('127.0.0.1'), stdout: printed)
+    assert printed.text() == "none\ntaken once\n"
+
+  test 'is taken by none in a program that nothing ran with it', -> assert inherit_memory() == nil

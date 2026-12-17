@@ -302,7 +302,7 @@ They are named parameters, and each may be left out.
 | `cwd: String?` | The directory the program runs in; else this program's. |
 | `env: Map<String, String> = env` | The program's environment variables, all of them; else those of `env`. To change a few, write `{ env..., 'NAME': 'value' }`, or copy `env` and remove names from the copy. |
 | `kill_after = 5.0` | The seconds that a cancel waits for the program to end before it kills it. |
-| `share: Listener \| Socket?` | What the program shares with this one, which keeps it too: a TCP socket of [std:net](std-net.md#stdnet), as `inherit_socket` of std:net takes it, through a pipe of its own. Not one of TLS, whose session it cannot be given. |
+| `share: Listener \| Socket \| SharedMemory?` | What the program shares with this one, which keeps it too: a TCP socket of [std:net](std-net.md#stdnet), as `inherit_socket` of std:net takes it, through a pipe of its own, not one of TLS, whose session it cannot be given; or memory of [std:shared](#stdshared), as `inherit_memory` takes it. |
 
 - **A shared stdin.** While a read of `stdin` of std:io waits for input, as one that was cancelled still does until input comes, the read and the program each take a part of what comes.
 - **Input.** A program that ends without reading all of its input is no failure, and a write to it that fails ends the input so, whatever the failure.
@@ -320,7 +320,7 @@ They are named parameters, and each may be left out.
   - A program that `run` runs given no socket takes none, even when this one was given one.
   - The socket comes through the program's fourth stream, which a program that does not take it holds open until it ends, as do the programs that it runs. A variable of the environment tells a program that it is given one, so a program given none takes none, but one given that variable by other means may read its fourth stream.
 - On Windows, the names of variables are compared without case: of two names in `env` that differ in case alone, the program is given the one added last. As `env` holds the names that it reads upper-cased, a copy of it loses one by its upper-case name.
-- `LERTA_INHERITED`, the variable that tells a program what it is given, `socket` for a socket, is given with `share` alone, whatever `env` holds.
+- `LERTA_INHERITED`, the variable that tells a program what it is given, `socket` for a socket and, for memory, `memory:` and what it opens it by, is given with `share` alone, whatever `env` holds.
 - **Invalid options** throw a `ValueError`: `stdout: STDOUT` (`stdout cannot be Output.STDOUT`), a name in `env` that is empty or holds `=` other than first (as Windows's own `=C:` does) or a NUL byte, a negative `kill_after`, and a `share` of a TLS socket (`a TLS socket cannot be given to a program`). A closed socket in `share` rejects the `Promise` with an `IOError`, `cannot give a closed socket to <command>`.
 
 ### Exit
@@ -328,6 +328,24 @@ They are named parameters, and each may be left out.
 - `code: Int`: the exit code, which a signal makes 128 plus its number, as shells do.
 - `signal: Int?`: that signal, on POSIX systems.
 - On Windows, the code of a program that an exception or `TerminateProcess` ended is a non-negative 32-bit value, such as 3221225477 (0xC0000005) for an access violation.
+
+## std:shared
+
+```lerta
+import SharedMemory from 'std:shared'
+import run from 'std:process'
+
+memory := SharedMemory(1 << 20)
+await run('worker', share: memory)
+```
+
+| Name | Description |
+|---|---|
+| `SharedMemory` | A class of `size: Int`: memory of `size` bytes, zeroed, which this program shares with the programs it gives it to, as `share` of [run](#the-options-of-run). `SharedMemory(size)` throws a `ValueError`, `shared memory of a negative size: <size>`, and an `IOError`, `cannot make shared memory of <size> bytes`, if the system cannot make it. The memory is unmapped once nothing holds it, in each program; it is gone once no program holds it. |
+| `inherit_memory(): SharedMemory?` | Takes the memory that the program that ran this one gave it, at its size. Nil if it gave none, as `LERTA_INHERITED` does not start with `memory:` then, if it cannot be mapped, and for each call after the first. |
+
+- On POSIX it has no name: a program reaches it only through its fourth stream, which `share` gives it. A program given it that does not take it holds it until it ends, as do the programs that it runs, as with a socket shared; one that takes it keeps it from the programs that it runs, unless it shares it with them.
+- On Windows, where a program run inherits no file but its streams, it has a random name, which `share` tells the program. A program takes it only while another holds it, so a program that gives it holds it until the other has taken it.
 
 ## std:path
 
