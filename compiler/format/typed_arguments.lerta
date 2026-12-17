@@ -1,0 +1,215 @@
+# The rewrites of how constructions and calls of named parameters give their arguments, which need
+# the types of the checking (see typed.lerta).
+import Call, Identifier, Member, NamedValue, Position, RecordLiteral from '../ast'
+import NodeFacts from '../checker/shared'
+import copied_source from './expressions'
+import EXPECTED_TYPES, SPREADS, SHORTHAND_ARGUMENTS, VALUES_ALONE from './rules'
+import Change, Edit from './edits'
+import Tokens from './tokens'
+
+import statement_last from './expression_tokens'
+
+# `{ x: 1 }` for `S(x: 1)` where S is expected (see Expected types). A construction without
+# parentheses is only reported (see record_changes).
+export recorded := (tokens: Tokens, call: Call, facts: NodeFacts) ->
+  return nil unless call in facts.recordable
+  changes := record_changes(tokens, call) else return tokens.report(EXPECTED_TYPES, call.position)
+  tokens.edit_at(EXPECTED_TYPES, call.position, changes)
+
+# The arguments of the construction as they are written, between braces for the parentheses, or
+# for the callee and after the arguments of one without them; nil for one of type arguments.
+export record_changes := (tokens: Tokens, call: Call) ->
+  callee := tokens.at(call.callee.position) else return nil
+  open := after_callee(tokens, call) else return nil
+  return nil if tokens.is_kind(open, '<')
+  unless tokens.is_kind(open, '(')
+    return unparenthesized_record(tokens, callee, open)
+  close := tokens.matching(open) else return nil
+
+  # A space inside each brace that has the arguments on its line.
+  opening :=
+    if tokens.code[open + 1].line == tokens.code[open].line
+      '{ '
+    else
+      '{'
+  closing :=
+    if tokens.code[close - 1].end_line == tokens.code[close].line
+      ' }'
+    else
+      '}'
+  [
+    Change(from: tokens.start(callee), to: tokens.end(open), text: opening)
+    tokens.replaced(close, closing)
+  ]
+
+# `{ x: 1 }` for `S x: 1`, and for `S` with the arguments in a block below it, the `}` on a line of
+# its own then. The arguments of a call without parentheses run to the end of its line, or of the
+# block below it.
+unparenthesized_record := (tokens: Tokens, callee: Int, first_argument: Int) ->
+  indentation := tokens.line_indentation(tokens.code[callee].line) else return nil
+  last := statement_last(tokens, callee, indentation)
+  return nil if last < first_argument
+  on_one_line := tokens.code[last].end_line == tokens.code[callee].line
+  closing := on_one_line then ' }' else "\n#{' '.repeat(indentation)}}"
+  [
+    tokens.replaced(callee, '{')
+    Change(from: tokens.end(last), to: tokens.end(last), text: closing)
+  ]
+
+# The token after the callee of the construction, its last name, as `Point` of `geo.Point`.
+export after_callee := (tokens: Tokens, call: Call) ->
+  { callee } := call
+  name := callee is Member then callee.name else callee
+  last := tokens.at(name.position) else return nil
+  last + 1
+
+# `S({ x, y: 1 })` for `S(x: x, y: 1)`, and `f(1, { b })` for `f(1, b: b)` of named parameters (see
+# Shorthand): the named arguments in a record, where one is a variable of its name, each such
+# written alone. Only reported where the braces would not go around the arguments alone (see
+# record_braces).
+export record_arguments := (tokens: Tokens, call: Call, facts: NodeFacts): Edit? ->
+  return nil unless takes_record(call, facts)
+  shorthands := [named for named in call.named_args when is_shorthand(named)]
+  return nil if shorthands.is_empty()
+  first := call.named_args[0].name.position
+  braces := record_braces(tokens, call, first) else return tokens.report(SHORTHAND_ARGUMENTS, first)
+  alone_changes: Change[]
+  for named in shorthands
+    change := alone(tokens, named) else return tokens.report(SHORTHAND_ARGUMENTS, first)
+    alone_changes.push change
+  changes := (braces + alone_changes).sorted_by((a) -> a.from)
+  tokens.edit_at(SHORTHAND_ARGUMENTS, first, changes)
+
+is_shorthand := (named: NamedValue) ->
+  named.value is Identifier and named.value.name == named.name.name
+
+# Whether a record may give the call's named arguments: not those of a construction with a spread,
+# or that the checker writes otherwise, as of a value alone, nor of one written as its value alone
+# (see value_alone) or as a record itself (see recorded), nor of a call of no named parameters.
+takes_record := (call: Call, facts: NodeFacts) ->
+  return false if call in facts.recordable
+  return call in facts.named_parameter_calls unless call in facts.object_constructions
+  checked := checked_call(call, facts)
+  is_expanded := checked.args.length != call.args.length
+  not is_expanded and checked not in facts.alone_constructions and call.args.is_empty()
+
+# The call that the checker typed for the one written: the same call of a qualified name, as
+# `process.Exit(code)`, and that of its named arguments for one of a record or a value alone.
+checked_call := (call: Call, facts: NodeFacts): Call ->
+  var checked = call
+  checked = replaced while replaced := facts.replacements[checked] as Call?
+  checked
+
+# The braces around the named arguments, from the first, of a call (see record_braces_within) or of
+# one without parentheses (see unparenthesized_braces); nil for a call of type arguments, or of a
+# callee other than a name or a member, whose end after_callee does not find.
+record_braces := (tokens: Tokens, call: Call, first: Position): Change[]? ->
+  return nil unless call.callee is Identifier | Member
+  open := after_callee(tokens, call) else return nil
+  return nil if tokens.is_kind(open, '<')
+  first_at := tokens.at(first) else return nil
+  unless tokens.is_kind(open, '(')
+    return unparenthesized_braces(tokens, open, first_at)
+  close := tokens.matching(open) else return nil
+  record_braces_within(tokens, open, first_at, close)
+
+# The braces of the named arguments inside the parentheses: `S({ x: 1 })` around those on one line;
+# `S({` and `})` around those on lines of their own after the `(`; `S(x, { y: ->` and `})` where
+# they start on its line and the `)` is on a line of its own; and a block of a record, its lines
+# indented deeper, around those that start lines after others.
+record_braces_within := (tokens: Tokens, open: Int, first_at: Int, close: Int): Change[]? ->
+  last := close - 1
+  first_line := tokens.code[first_at].line
+  if first_line == tokens.code[last].end_line
+    return [inserted(tokens.start(first_at), '{ '), inserted(tokens.end(last), ' }')]
+  close_alone := starts_line(tokens, close)
+  return nil unless close_alone
+  if first_at == open + 1 and first_line != tokens.code[open].line
+    return [inserted(tokens.end(open), '{'), inserted(tokens.start(close), '}')]
+  if first_line == tokens.code[open].line
+    return [inserted(tokens.start(first_at), '{ '), inserted(tokens.start(close), '}')]
+  return nil unless starts_line(tokens, first_at)
+  indentation := ' '.repeat(tokens.code[first_at].column - 1)
+  closing := inserted({ line: tokens.code[close].line, column: 1 }, "#{indentation}}\n")
+  [indented_record(tokens, first_at, tokens.code[close].line - 1)..., closing]
+
+# Whether the token is the first of its line.
+starts_line := (tokens: Tokens, at: Int) ->
+  tokens.code[at].column - 1 == tokens.line_indentation(tokens.code[at].line)
+
+# A `{` on a line of its own before the arguments from `first_at`, which start their line, and
+# those lines through `last_line` indented deeper, but those inside a token that spans lines.
+indented_record := (tokens: Tokens, first_at: Int, last_line: Int): Change[] ->
+  first_line := tokens.code[first_at].line
+  indentation := ' '.repeat(tokens.code[first_at].column - 1)
+  spanned: Set<Int>
+  for token in tokens.code[first_at..]
+    break if token.line > last_line
+    spanned.add line for line in (token.line + 1)..=token.end_line
+  start_of := (line: Int) -> Position({ line, column: 1 })
+  is_code := (line: Int) -> tokens.line_indentation(line) != nil and line not in spanned
+  deeper := [
+    for line in (first_line + 1)..=last_line when is_code(line)
+      inserted(start_of(line), '  ')
+  ]
+  [inserted(start_of(first_line), "#{indentation}{\n  "), deeper...]
+
+# The braces of a call without parentheses, whose arguments run to the end of its statement:
+# `f 1, { b }` for those on the line of its callee, `S({` and `})` around those in a block below
+# it, which a record cannot follow without them, and a block of a record, its lines indented
+# deeper, around those that start lines after others in the block.
+unparenthesized_braces := (tokens: Tokens, open: Int, first_at: Int) ->
+  callee_line := tokens.code[open - 1].line
+  indentation := tokens.line_indentation(callee_line) else return nil
+  last := statement_last(tokens, open - 1, indentation)
+  if tokens.code[first_at].line == callee_line
+    return nil if tokens.code[last].end_line != callee_line
+    return [inserted(tokens.start(first_at), '{ '), inserted(tokens.end(last), ' }')]
+  if first_at == open
+    closing := "\n#{' '.repeat(indentation)}})"
+    return [inserted(tokens.end(open - 1), '({'), inserted(tokens.end(last), closing)]
+  return nil unless starts_line(tokens, first_at)
+  closing := "\n#{' '.repeat(tokens.code[first_at].column - 1)}}"
+  [
+    indented_record(tokens, first_at, tokens.code[last].end_line)...
+    inserted(tokens.end(last), closing)
+  ]
+
+inserted := (at: Position, text: String) -> Change({ text, from: at, to: at })
+
+# The name alone for the named argument, where both are single tokens.
+alone := (tokens: Tokens, named: NamedValue) ->
+  name_at := tokens.at(named.name.position) else return nil
+  value_at := tokens.at(named.value.position) else return nil
+  return nil if value_at != name_at + 2 or not tokens.is_kind(value_at, IDENTIFIER)
+  Change(from: tokens.start(name_at), to: tokens.end(value_at), text: named.name.name)
+
+# `T(v)` for `T(name: v)`, a construction of only the one argument that it must give (see Values
+# alone). Not a record, `{ name: v }`, which constructs a struct too; nor where `v` is a record,
+# which alone would give the arguments; nor a copy of the field of another value.
+export value_alone := (tokens: Tokens, call: Call, facts: NodeFacts) ->
+  # A copy of the field of another value is a spread (see Spreads).
+  return nil if call not in facts.alone_constructions or is_copy(call, facts)
+  named := call.named_args.first() else return nil
+
+  # A record alone would give its fields as the arguments.
+  return nil if named.value is RecordLiteral
+  name_at := tokens.at(named.name.position) else return nil
+  value_at := tokens.at(named.value.position) else return nil
+  return nil if not tokens.is_kind(name_at - 1, '(') or not tokens.is_kind(name_at + 1, ':')
+  change := Change(from: tokens.start(name_at), to: tokens.start(value_at), text: '')
+  tokens.edit_at(VALUES_ALONE, named.name.position, [change])
+
+# A spread of the value whose fields a construction copies, where it gives every argument, of the
+# type constructed (see Spreads), only reported.
+export spread := (tokens: Tokens, call: Call, facts: NodeFacts) ->
+  of_record := call.args.length == 1 and call.args[0] is RecordLiteral
+  construction := of_record then checked_call(call, facts) else call
+  is_copy(construction, facts) then tokens.report(SPREADS, call.position)
+
+# Whether the construction gives every argument from the fields of a value of its type.
+is_copy := (call: Call, facts: NodeFacts) ->
+  source := copied_source(call) else return false
+  return false unless call in facts.full_constructions
+  source_type := facts.types[source] else return false
+  source_type == facts.types[call]
