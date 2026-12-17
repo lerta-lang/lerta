@@ -14,7 +14,7 @@ import base_name, join, relative from 'std:path'
 import Selection from './selection'
 import
   format_version, is_newer, is_package_url, parse_version, parse_versioned, Version,
-  VersionedPackage
+  VersionedPackage, without_scheme
 from './versions'
 
 # The package of the current directory: its root, and the versions selected from it, its tree
@@ -31,10 +31,12 @@ project_here := (): Promise<Project> ->
     await package_of(packages, cwd) else throw CompileError("no #{MANIFEST_NAME} here or above")
   { packages, root: package.root, selection: await selection_of(packages) }
 
-# Adds the dependency, `<URL>[@<version>]`, by the alias, or by the last part of its URL.
+# Adds the dependency, `<URL>[@<version>]`, by the alias, or by the last part of its URL. The URL
+# may be given with `https://`, as a browser shows it, which the manifest writes without.
 export add_command := (written: String, alias: String?) ->
-  (url, version_text) := written.split_once('@') else (written, '')
-  if not is_package_url(url) or (version_text.is_empty() and written.ends_with('@'))
+  bare := without_scheme(written)
+  (url, version_text) := bare.split_once('@') else (bare, '')
+  if not is_package_url(url) or (version_text.is_empty() and bare.ends_with('@'))
     throw CompileError("'#{written}' is not <URL>[@<version>]")
   if given := alias
     throw CompileError("'#{given}' is not a name") unless is_alias(given)
@@ -109,14 +111,15 @@ alias_of := (url: String) ->
 parts_of := (manifest: Manifest) -> [manifest] + [part for (_, part) in manifest.targets]
 
 # Raises the versions of the dependencies and the requires of the manifest, or of those named, by
-# their aliases or URLs, to the greatest of their majors.
-export update_command := (names: String[]) ->
+# their aliases or URLs, which may be given with `https://`, to the greatest of their majors.
+export update_command := (given: String[]) ->
+  names := [without_scheme(name) for name in given]
   before := await project_here()
   manifest := await read_manifest(before.packages, before.root)
   entries := entries_of(manifest)
-  for name in names
+  for (written, name) in given.zip(names)
     unless entries.any((entry) -> entry.name == name)
-      throw CompileError("#{MANIFEST_NAME} names no package by version as '#{name}'")
+      throw CompileError("#{MANIFEST_NAME} names no package by version as '#{written}'")
   path := join(before.root, MANIFEST_NAME)
   original := (await read_text(path))!
   var text = original

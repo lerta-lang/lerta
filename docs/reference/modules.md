@@ -174,6 +174,7 @@ targets:
 | `package.llit: 'Geo-metry' is not a name` | An alias of the manifest. |
 | `package.llit: 'lib/text' is neither a path that starts with ./ or ../ nor <URL>@<version>` | A dependency written neither way. |
 | `package.llit: '../shared' in requires is not <URL>@<version>` | An item of `requires`. |
+| `...: write it without https://`, after either error above | A URL written with its scheme, `'https://github.com/foo/router@2.1.0'`. |
 | `package.llit: '../text' is a path, by which a fetched package names no package` | A dependency by path of a fetched package. |
 | `cannot fetch 'github.com/foo/router@2.1.0': <what git tells>` | git cannot fetch the tag, as one not published. |
 | `package.llit: 'github.com/foo/router@2.1.0' has no package.llit` | The tree fetched is no package. |

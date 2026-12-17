@@ -15,7 +15,7 @@ import SYSTEMS, target_name, target_system from './platform_description'
 import packages_cache from './runtime_cache'
 import has_source, is_file_module, module_location, read_source from './source'
 import select, Selection from './selection'
-import is_newer, package_key, parse_versioned, VersionedPackage from './versions'
+import is_newer, package_key, parse_versioned, SCHEME, VersionedPackage from './versions'
 
 export MANIFEST_NAME := 'package.llit'
 
@@ -208,7 +208,8 @@ export read_manifest := (packages: Packages, root: String) ->
       check not is_alias(alias) then "'#{alias}' is not a name"
       check is_fetched(root) and is_file_module(named) then fetched_path(named)
     for named in part.requires
-      check not parse_versioned(named) then "'#{named}' in requires is not <URL>@<version>"
+      not_versioned := "'#{named}' in requires is not <URL>@<version>#{scheme_hint(named)}"
+      check not parse_versioned(named) then not_versioned
   packages.manifests[root] = manifest
   manifest
 
@@ -258,12 +259,19 @@ reach := (packages: Packages, root: String, reached: Map<String, Package>): Prom
   for (_, dependency) in package.dependencies
     await reach(packages, dependency, reached)
 
+# A URL that a manifest writes with SCHEME, which `lerta add` takes, is told to be written without
+# it, where that is all it lacks.
+scheme_hint := (named: String) ->
+  bare := named.without_prefix(SCHEME) else return ''
+  parse_versioned(bare) then ": write it without #{SCHEME}" else ''
+
 # What is wrong with a dependency of the manifest of the root, or nil. A fetched package names
 # others by version only, as a path from its tree would name what is not fetched with it.
 dependency_fault := (root: String, named: String) ->
   return nil if parse_versioned(named)
   unless is_file_module(named)
-    return "'#{named}' is neither a path that starts with ./ or ../ nor <URL>@<version>"
+    neither := 'is neither a path that starts with ./ or ../ nor <URL>@<version>'
+    return "'#{named}' #{neither}#{scheme_hint(named)}"
   directory := join(root, named)
   unless has_source(join(directory, MANIFEST_NAME))
     return "'#{named}' is not a package: it has no #{MANIFEST_NAME}"

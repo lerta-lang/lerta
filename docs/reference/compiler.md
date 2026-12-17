@@ -449,6 +449,7 @@ lerta add <URL>[@<version>] [<alias>]
 ```
 
 - Adds a dependency on the package of the URL to the [manifest](modules.md#packages) of the package of the current directory, by the alias, or by the last part of the URL in lower case, with `_` for `-` and `.`, and fetches it as a build does, writing [`package.lock`](modules.md#versions).
+- The URL may be given with `https://`, as a browser shows it, which it writes without.
 - Without a version, it writes the newest tag of the repository; of a package that the program takes already, through another, the newest of the greatest major that it takes, so that the program holds one major of it, with a note of a newer major.
 - It writes the dependency as the last line of the manifest's `dependencies:`, or in a new block of it at the end, and leaves the rest as written. A block written in brackets is refused, as no line can be added to it.
 - It prints the versions that change, as `github.com/foo/router 2.1.0 -> 2.3.0`, those added, `github.com/foo/router 2.1.0`, and those no longer taken, `github.com/foo/router 2.1.0 removed`, and a note that names the packages reached that link C files or flags, which the compiler does not check.
@@ -471,6 +472,7 @@ lerta update [<alias or URL>...]
 ```
 
 - Raises each dependency by version of the manifest of the package of the current directory, and each package that it [requires](modules.md#packages), or those named, by their aliases or, of those required, their URLs, to the newest tag of its major, and selects and fetches as a build does. The packages that they depend on are left at the versions that their manifests ask for: one is raised by requiring it.
+- A URL may be given with `https://`, as with `add`.
 - It prints what changes as `add` does, or `nothing to update`.
 - `package.llit names no package by version as '<name>'` is an error, and so is `package.llit writes '<name>' otherwise: update it by hand` for an entry not written as below.
 - An entry is found as `'<alias>': '<URL>@<version>'`, and an item of `requires` as `'<URL>@<version>'`, in single or double quotes; one written otherwise is refused, to be raised by hand.
