@@ -180,7 +180,7 @@ parse_type_body := (tokens: TokenStream) ->
   while tokens.peek().kind != DEDENT
     if at_args_block(tokens)
       tokens.fail tokens.peek().position(), "'args' must be the first line of the type's body"
-    read_member_line tokens, members
+    read_member_line tokens, members, false
     tokens.expect_line_end()
   tokens.next()
   TypeBody({ members, args_position })
@@ -201,7 +201,7 @@ export parse_interface := (tokens: TokenStream) ->
     name
     type_params
     position
-    members: has_members then parse_members(tokens) else []
+    members: has_members then parse_members(tokens, true) else []
   })
 
 MAX_ENUM_MEMBERS := 1 << ENUM_BITS
@@ -236,23 +236,24 @@ export parse_extend := (tokens: TokenStream) ->
   type := parse_type_name(tokens)
   Extend({ type_params, type, position, members: parse_members(tokens) })
 
-parse_members := (tokens: TokenStream) ->
+# The members of a type, of an interface if `of_interface`, whose members alone may be optional.
+parse_members := (tokens: TokenStream, of_interface = false) ->
   members: MemberDeclaration[]
   tokens.expect NEWLINE, 'end of line'
   tokens.expect INDENT, 'indented members'
   while tokens.peek().kind != DEDENT
-    read_member_line tokens, members
+    read_member_line tokens, members, of_interface
     tokens.expect_line_end()
   tokens.next()
   members
 
 # A member, or `private` and an indented block of members, each private.
-read_member_line := (tokens: TokenStream, members: MemberDeclaration[]) ->
+read_member_line := (tokens: TokenStream, members: MemberDeclaration[], of_interface: Bool) ->
   unless at_private_block(tokens)
-    members.push parse_member(tokens)
+    members.push parse_member(tokens, of_interface)
     return
   block := tokens.next().position()
-  for member in tokens.parse_lines('indented members', -> parse_member(tokens))
+  for member in tokens.parse_lines('indented members', -> parse_member(tokens, of_interface))
     if member.private
       tokens.fail member.position, "a member in a 'private' block is private already"
     members.push { member..., private: true, private_block: block }
@@ -280,8 +281,8 @@ parse_member_modifier := (tokens: TokenStream) ->
 
 # `[modifier] name: Type[ = value]`, `modifier name = value` or `name := value`, as a local is
 # declared, the modifier `var`, `weak` or `weak var`. A weak field's type may be `Type!`, as a
-# cast's is.
-parse_member := (tokens: TokenStream) ->
+# cast's is. A member of an interface may be `name?: Type`.
+parse_member := (tokens: TokenStream, of_interface = false) ->
   token := tokens.peek()
   private := at_private(tokens) and tokens.accept_word('private')
   is_static := at_static(tokens) and tokens.accept_word('static')
@@ -289,6 +290,11 @@ parse_member := (tokens: TokenStream) ->
     tokens.fail tokens.peek().position(), "write 'private static', in that order"
   modifier := parse_member_modifier(tokens)
   name := parse_identifier(tokens)
+  mark := tokens.peek()
+  optional := mark.kind == '?' and not mark.spaced
+  if optional
+    tokens.fail mark.position(), 'only a member of an interface may be optional' unless of_interface
+    tokens.next()
   type := parse_type_annotation(tokens)
   bang := tokens.peek()
   throws := type != nil and bang.kind == '!' and not bang.spaced
@@ -309,7 +315,7 @@ parse_member := (tokens: TokenStream) ->
   tokens.expect '=', expected if has_value and not is_const
   value := has_value then parse_value(tokens)
   position := token.position()
-  MemberDeclaration({ name, modifier, type, value, throws, private, is_static, position })
+  MemberDeclaration({ name, modifier, type, value, throws, private, is_static, position, optional })
 
 # `private` marks a member when a name, `var` or `weak` follows it, as a field may be named
 # `private` too.

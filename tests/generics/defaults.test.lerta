@@ -1,0 +1,85 @@
+# The defaults of type parameters: the type argument of one that a call leaves to infer and that
+# nothing gives, before function literals take their parameters' types, and of one that a written
+# type leaves out after those it writes.
+import describe, test from 'std:test'
+import pick from './lib/defaulted'
+
+struct Box<T, U = String>
+  first: T
+  second: U
+
+interface Pair<A, B = Int>
+  left: A
+  right: B
+
+class Stack<T = Int>
+  items: T[] = []
+  static empty_of := <U = String>(): U[] -> []
+
+struct Table<T = Map<String, Int>>
+  rows: T
+
+empty := <T = Int>(): T[] -> []
+
+# The type of the default is that of the declaring module, whichever module calls.
+labeled := <T, L = String>(value: T, label: L? = nil): (T, L?) -> (value, label)
+
+applied := <T, R = Bool>(value: T, f: (T) -> R): R -> f(value)
+
+right_of := <P: Pair<String, B>, B = Bool>(pair: P): B -> pair.right
+
+describe 'a default of a generic function', ->
+  test 'gives the type argument that nothing else does', ->
+    xs := empty()
+    xs.push 1
+    assert xs == [1]
+
+  test 'gives way to a type argument written', ->
+    strings := empty<String>()
+    strings.push 'a'
+    assert strings == ['a']
+
+  test 'gives way to one inferred from an argument', ->
+    assert labeled(1, 2) == (1, 2)
+    assert labeled(1) == (1, nil)
+
+  test 'is given before function literals take their types', -> assert applied(1, (n) -> n > 0)
+
+  test 'gives way to the type expected', ->
+    strings: String[] = empty()
+    assert strings == []
+
+  test 'is a type of the declaring module, from another module', -> assert pick().is_empty()
+
+  test 'gives way to one that a bound gives', -> assert right_of({ left: 'a', right: 3 }) == 3
+
+describe 'a default of a generic type', ->
+  test 'gives the type arguments left out after those written', ->
+    box: Box<Int> = { first: 1, second: 'a' }
+    assert box.second == 'a'
+    pair: Pair<String> = { left: 'a', right: 1 }
+    assert pair.right == 1
+
+  test 'gives all the type arguments of a type written without any', ->
+    stack: Stack = Stack()
+    stack.items.push 2
+    assert stack.items == [2]
+
+  test 'may end in nested type arguments', ->
+    table: Table = { rows: { 'a': 1 } }
+    assert table.rows['a'] == 1
+
+  test 'gives way to those written', ->
+    box: Box<Int, Bool> = { first: 1, second: true }
+    assert box.second
+
+  test 'gives those of a static member called without any', ->
+    strings := Stack.empty_of()
+    strings.push 'a'
+    assert strings == ['a']
+
+  test 'gives the type argument of a construction that nothing else does', ->
+    stack := Stack()
+    stack.items.push 1
+    assert stack.items == [1]
+    assert Box(first: 1, second: 2).second == 2

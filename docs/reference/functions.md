@@ -333,6 +333,25 @@ Type arguments are inferred from the arguments, matched against the parameters' 
 - The types that the type arguments make in the parameters and the result must be valid where the call is. `Set<T>` with `T = Int?`, a set that cannot hold its items, or `Map<K, V>` with a key type that a [map](collections.md#map) cannot have, is an error at the call.
 - A type parameter cannot stand for a union member so far.
 
+### Defaults
+
+```lerta
+empty := <T = Int>(): T[] -> []
+applied := <T, R = Bool>(value: T, f: (T) -> R): R -> f(value)
+
+xs := empty()                    # an Int[]
+strings := empty<String>()       # a String[]
+print applied(1, (n) -> n > 0)   # R is Bool
+```
+
+- `<T = Type>` gives a type parameter a default: its type argument where a call writes none and nothing else gives one. A bound comes before it: `<T: Stringable = Int>`.
+- It is taken after the arguments, the expected type, the literals and the bounds have given theirs, and before function literals take their parameters' types (see [type arguments](#type-arguments)), so that they may name it. A function literal's result therefore does not give it: `applied(1, (n) -> n * 2)` is an error, as its `R` is `Bool`.
+- Type parameters with defaults come after those without, as written type arguments are the first ones: `U has no default, after T of one`.
+- It is a type of the declaring module, wherever the function is called, and names no type parameter so far: `a default names no type parameter, so far`, of a method's type's either.
+- A default of a generic type that leads back to the type, as `class Node<T = Node>` would without end, is an error: `the defaults of 'Node' lead back to it`.
+- It must satisfy the bounds, which are checked at the call, as any type argument's are.
+- [Generic classes, structs](objects.md#generic-classes-and-structs) and [interfaces](objects.md#generic-interfaces) take defaults too; the type parameters of an [extend](objects.md#generic-extends) take none, as the extended type gives them.
+
 ### Optional type arguments
 
 ```lerta

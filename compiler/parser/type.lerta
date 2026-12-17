@@ -202,7 +202,7 @@ export parse_type_annotation := (tokens: TokenStream) ->
 export parse_result_annotation := (tokens: TokenStream) ->
   tokens.accept(':') then parse_type_name(tokens, true)
 
-# `<T, U: Stringable, X: Iterable<T>>`, if it follows.
+# `<T, U: Stringable, X: Iterable<T>, V = String>`, if it follows.
 export parse_type_parameters := (tokens: TokenStream): TypeParameter[] ->
   return [] unless tokens.accept('<')
   type_params := tokens.parse_separated(',', -> parse_type_parameter(tokens))
@@ -211,10 +211,12 @@ export parse_type_parameters := (tokens: TokenStream): TypeParameter[] ->
 
 parse_type_parameter := (tokens: TokenStream): TypeParameter ->
   name := parse_identifier(tokens)
-  return { name, bounds: [] } unless tokens.accept(':')
-  bounds := [parse_named_type(tokens)]
-  bounds.push parse_named_type(tokens) while tokens.accept('&')
-  { name, bounds }
+  bounds: NamedType[]
+  if tokens.accept(':')
+    bounds.push parse_named_type(tokens)
+    bounds.push parse_named_type(tokens) while tokens.accept('&')
+  default := tokens.accept('=') then parse_type_name(tokens)
+  { name, bounds, default }
 
 # The type of `x is T`: a member, or a union of members written in place, `x is A | B`.
 export parse_tested_type := (tokens: TokenStream) -> union_of(parse_union_members(tokens))

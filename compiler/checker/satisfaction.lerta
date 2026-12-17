@@ -10,8 +10,8 @@ import common_field_problem from './fields'
 import function_type_of, generic_function, method_key from './functions'
 import instantiate from './generics'
 import
-  bound_static, interface_members, interface_of, InterfaceMember, members_for, SELF, statics_for,
-  std_interface
+  bound_static, interface_defaults, interface_members, interface_of, InterfaceMember, members_for,
+  SELF, statics_for, std_interface
 from './interfaces'
 import
   compares_by_bounds, find_member, member_type_by_name, record_member, union_method_problem
@@ -127,7 +127,7 @@ satisfying_member := (
       name.position
       "#{format_type(type)} does not satisfy #{bound_name}: its #{member.name} is private"
   found := find_member(body, type, name, call)
-  reason := unsatisfied_reason(body, type, member, name, found?.type) else return found!
+  reason := unsatisfied_reason(body, type, member, name, found?.type) else return found
   fail(
     body.program
     name.position
@@ -147,7 +147,7 @@ has_private := (body: Body, type: Type, name: String): Bool ->
 unsatisfied_reason := (
   body: Body, type: Type, member: InterfaceMember, name: Identifier, found: Type?
 ): String? ->
-  return nil if found == member.type
+  return nil if found == member.type or (found == nil and member.optional)
   expected := format_type(member.type)
   case
     when found then "its #{member.name} is of type #{format_type(found)}, not #{expected}"
@@ -178,10 +178,18 @@ export infer_through_members := (
   info := interface_of(body.program, pattern)
   bindings := Map(info.type_params.zip(pattern.args))
   bindings[SELF] = type
+  defaults := interface_defaults(body.program, info)
   for member in interface_members(body.program, info)
     name := Identifier(position: at, name: member.name)
-    found := member_type_by_name(body, type, name) else continue
-    infer substitute(member.type, bindings), found, bind
+    pattern_type := substitute(member.type, bindings)
+    if found := member_type_by_name(body, type, name)
+      infer pattern_type, found, bind
+    else if member.optional
+      # A type without it gives the type parameters of its type their defaults, as `params?: P` of
+      # `Input<P = {}>` gives P `{}`, unless one has none.
+      defaulted := substitute(member.type, defaults)
+      if type_parameter_names(defaulted).is_empty()
+        infer pattern_type, defaulted, bind
 
 # `"#{x}"` calls `x.to_string()` (see Interpolation), which it records as typed here, so that x
 # is typed once. x must be Stringable, or a Binary in a Binary literal, which takes it as it is.
@@ -194,7 +202,7 @@ export check_interpolated := (body: Body, part: Call, into_binary: Bool) ->
   bound := std_interface(body.shared, 'Stringable', member.object.position).type
   to_string := members_for(body.program, bound, type)[0]
   name := Identifier(position: member.object.position, name: member.name.name)
-  found := satisfying_member(body, type, bound, to_string, name, part)
+  found := satisfying_member(body, type, bound, to_string, name, part)!
   record_member body, member, found.target
   set_type body, member, found.type
   set_type(body, part, string_type)

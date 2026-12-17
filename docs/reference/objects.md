@@ -187,6 +187,7 @@ A weak reference holds an object of a class without keeping it alive, so that ob
 ### Generic classes and structs
 
 - `class Stack<T>` and `struct Pair<A, B>` declare type parameters. Their types are written with as many type arguments: `Stack<Int>`.
+- A type parameter may have a [default](functions.md#defaults), as a generic function's may: `struct Box<T, U = String>`. A type written leaves out the last type arguments that have defaults, `Box<Int>` for `Box<Int, String>`, and a construction takes the default of one that it does not infer. Too few or too many is an error: `'Box' takes 1 to 2 type argument(s), got 3`.
 - **Instances.** Each set of type arguments makes an instance. Its fields have the types the arguments give, and its methods are [generic methods](#generic-methods) with those arguments.
 - Instances of different type arguments are different types: a `Stack<Square>` is not a `Stack<Shape>`.
 - **Construction** takes the type arguments written, `Stack<Int>()`, or else infers them from the expected type and the arguments, as for a generic function (see [generic functions](functions.md#generic-functions)): `Pair(first: 1, second: 'a')` is a `Pair<Int, String>`.
@@ -336,6 +337,7 @@ print [1, 2].second()
   - `extend<T> T[][]`: arrays of arrays
   - `extend Int[]`: `Int[]` only
 - In the methods, the type parameters stand for the receiver's type arguments.
+- A type parameter takes no default, as the extended type gives it: `an extend's type parameter takes no default`.
 - A type parameter may have a bound, which the receiver's type arguments must satisfy where a method of the extend is used: with `extend<T: Comparable> T[]`, `[true].least()` is an error, `Bool does not satisfy Comparable`.
 - Two extends of a type cannot give a method of the same name for different bounds.
 - **Overlapping extends** cannot give a method of the same name, except when they are of one module and one of the types has no type parameters. That type takes its own extend's method before the generic one:
@@ -393,6 +395,32 @@ print shape.area() for shape in shapes
 - A function member is called, as a method is, not read as a value.
 - **`Self`** in the members stands for the type that satisfies the interface: `equals: (Self) -> Bool` is satisfied by a `Point` with `equals: (Point) -> Bool`. An interface whose members name `Self` can only bound type parameters; it cannot be a type of values, since its values could not tell which type `Self` is.
 
+### Optional members
+
+```lerta
+import field_shapes, Serializable from 'std:serialize'
+
+interface Input<P = {}, B = {}>
+  params?: P
+  body?: B
+
+kinds := <I: Input<P, B>, P: Serializable, B: Serializable>() ->
+  (field_shapes<P>().length, field_shapes<B>().length)
+
+print kinds<{ params: { id: Int } }>()
+```
+
+```output
+(1, 0)
+```
+
+- `name?: Type` declares a member that a type may lack and still satisfy the interface. A type that has it satisfies it as any member, by exactly its type.
+- Where the type arguments of a bound are inferred from a type's members (see [bounds](functions.md#bounds)), a type without the member gives the type parameters of its type the interface's [defaults](functions.md#defaults): `params?: P` of `Input<P = {}>` gives `P` `{}`, so that `I` above gives `B` the type `{}`. One without a default is given nothing so.
+- Limits so far:
+  - Such an interface only bounds type parameters: `'Input' can only bound a type parameter: it has an optional member, so far`.
+  - A generic body does not read the member, which its type argument may lack: `T's params may be missing, so it is not read, so far`.
+  - A static member, and a member of a class or a struct, is not optional.
+
 ### Static interface members
 
 ```lerta
@@ -438,7 +466,7 @@ Count(n: 3)
 
 ### Generic interfaces
 
-- `interface Source<T>` declares type parameters, which take no bound. Its type is written with as many type arguments: `Source<Int>`.
+- `interface Source<T>` declares type parameters, which take no bound. Its type is written with as many type arguments: `Source<Int>`, but those that it leaves out of [defaults](functions.md#defaults), as a class's.
 - A type satisfies it with the type arguments in the members' types.
 - The types that the type arguments make in the members must be valid, as for a [generic class](#valid-instances): `Source<Int?>`, whose `items: () -> Map<Int, T>` would give a `Map<Int, Int?>`, is an error where it is first written.
 - A member's type may not hold larger instances that lead back to it, as for a class (see [growing instances](#growing-instances)).

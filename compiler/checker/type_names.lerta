@@ -10,6 +10,7 @@ import
   builtin_type, ExportRef, has_import, import_qualified_type, imported_type, imports_value
 from './imports'
 import imported_interface, named_interface, value_interface_type from './interfaces'
+import info_of from './object_types'
 import has_declared_type, ProgramWide, record_type_name, Shared from './shared'
 import reject_invalid_instance from './type_validity'
 import
@@ -318,17 +319,44 @@ resolve_core_type := (
 export instantiate_object := (
   program: ProgramWide, resolver: Resolver, generic: ObjectType, type_name: NamedType
 ) ->
+  info := info_of(program, generic)
+  defaults := [param.default for param in info.declaration.type_params]
+  declaring := module_resolver(info.module_index)
+  args := with_defaults(program, resolver, declaring, generic.name, defaults, type_name)
+  type := ObjectType(generic..., args: args)
+  reject_invalid_instance program, resolver, type, type_name.position
+  type
+
+## The type arguments of the written generic type `name`, of a default or none for each type
+## parameter: those written, then the defaults of the type parameters after them, which the
+## declaring module's resolver resolves, as a default names no type parameter.
+export with_defaults := (
+  program: ProgramWide, resolver: Resolver, declaring: Resolver, name: String,
+  defaults: (TypeName?)[], type_name: NamedType
+) ->
   { args, position } := type_name
-  count := generic.args.length
-  if args.length != count
-    fail program, position, "'#{generic.name}' takes #{count} type argument(s), got #{args.length}"
-  resolved := [
+  required := [default for default in defaults when default == nil].length
+  unless args.length in required..=defaults.length
+    count := required == defaults.length then "#{required}" else "#{required} to #{defaults.length}"
+    fail program, position, "'#{name}' takes #{count} type argument(s), got #{args.length}"
+  written := [
     for arg in args
       resolve(program, resolver, arg)
   ]
-  type := ObjectType(generic..., args: resolved)
-  reject_invalid_instance program, resolver, type, position
-  type
+  left_out := defaults[args.length..]
+  return written if left_out.is_empty()
+  key := "#{declaring.module_index}.#{name}"
+  if key in program.defaulting
+    fail program, position, "the defaults of '#{name}' lead back to it"
+  program.defaulting.add key
+  try
+    resolved := [
+      for default in left_out
+        resolve(program, declaring, default!)
+    ]
+    [written..., resolved...]
+  finally
+    program.defaulting.remove key
 
 # A type parameter's type argument is checked where it is given (see generic_call).
 resolve_key := (

@@ -7,7 +7,7 @@
 import InterfaceDeclaration, MemberDeclaration, NamedType, Position, TypeName from '../ast'
 import is_standard_name, module_location from '../source'
 import fail, fail_already_defined, fail_already_member from './diagnostics'
-import reject_bad_type_parameters from './generics'
+import reject_bad_defaults, reject_bad_type_parameters from './generics'
 import
   builtin_export, has_import, import_qualified_type, imported_export, InterfaceExport
 from './imports'
@@ -15,7 +15,8 @@ import is_atomic_bound from './atomics'
 import is_serializable_bound, is_serializable_declaration from './serializable'
 import declared_symbol, has_declared_type, ProgramWide, record_type_name, Shared from './shared'
 import
-  has_type, module_resolver, named_in, resolve, Resolver, resolver_shared, with_type_parameters
+  has_type, module_resolver, named_in, resolve, Resolver, resolver_shared, with_defaults,
+  with_type_parameters
 from './type_names'
 import placeholders, substitute from './type_patterns'
 import reject_invalid_instance from './type_validity'
@@ -24,6 +25,9 @@ import bool_type, FunctionType, InterfaceType, Type, TypeParameterType from '../
 export struct InterfaceMember
   name: String
   type: Type
+
+  # Written `name?: Type`: a type that has no member of the name satisfies it too.
+  optional := false
 
 export SELF := 'Self'
 
@@ -139,11 +143,14 @@ reject_invalid_members := (shared: Shared, declaration: InterfaceDeclaration) ->
       fail program, member.position, 'an interface member cannot be private'
     if member.value != nil
       fail program, member.position, 'an interface member has a type and no value'
+    if member.optional and member.is_static
+      fail program, member.position, 'a static member of an interface cannot be optional'
 
 # As a generic function's (see reject_bad_type_parameters), besides Self, and without bounds.
 reject_invalid_type_parameters := (program: ProgramWide, info: InterfaceInfo) ->
   type_params := info.declaration!.type_params
   reject_bad_type_parameters program, module_resolver(info.module_index!), type_params
+  reject_bad_defaults program, module_resolver(info.module_index!), type_params
   for param in type_params
     { name } := param.name
     fail_already_defined program, param.name if name == SELF
@@ -171,6 +178,20 @@ export named_interface := (program: ProgramWide, resolver: Resolver, name: Strin
   exported := builtin_export(shared, name)
   exported is InterfaceExport then exported.info
 
+# The defaults of the interface's type parameters by their names, of those that have one.
+export interface_defaults := (program: ProgramWide, info: InterfaceInfo) ->
+  defaults: Map<String, Type>
+  declaration := info.declaration else return defaults
+  resolver := module_resolver(info.module_index!)
+  for param in declaration.type_params
+    default := param.default else continue
+    defaults[param.name.name] = resolve(program, resolver, default)
+  defaults
+
+has_optional_member := (info: InterfaceInfo) ->
+  declaration := info.declaration else return false
+  declaration.members.any(MemberDeclaration.optional)
+
 export interface_of := (program: ProgramWide, type: InterfaceType) ->
   return iter_source if type.symbol == iter_source.type.symbol
   program.interfaces[type.symbol]!
@@ -181,6 +202,8 @@ export value_interface_type := (
   reason :=
     case
       when info.names_self then "its members name #{SELF}, which its values could not tell"
+      # Its values would need a place for each member, which a value of a type without it lacks.
+      when has_optional_member(info) then 'it has an optional member, so far'
       # A value is encoded and decoded by the type that the code gives it where it is called.
       when is_serializable_bound(program, info.type)
         'the compiler converts a value by its type'
@@ -209,17 +232,16 @@ export bound_interface := (program: ProgramWide, resolver: Resolver, bound: Name
 instantiate := (
   program: ProgramWide, resolver: Resolver, info: InterfaceInfo, type_name: NamedType
 ) ->
-  { args, position } := type_name
-  count := info.type_params.length
-  if args.length != count
-    fail program, position, "'#{info.name}' takes #{count} type argument(s), got #{args.length}"
-  generic := info.type
-  resolved := [
-    for arg in args
-      resolve(program, resolver, arg)
-  ]
-  type := InterfaceType(generic..., args: resolved)
-  reject_invalid_instance program, resolver, type, position
+  # A builtin interface, of no declaration, has no defaults, nor a module to resolve them.
+  defaults: (TypeName?)[] =
+    if declaration := info.declaration
+      [param.default for param in declaration.type_params]
+    else
+      [nil for _ in info.type_params]
+  declaring := info.module_index then module_resolver(info.module_index) else resolver
+  args := with_defaults(program, resolver, declaring, info.name, defaults, type_name)
+  type := InterfaceType(info.type..., args: args)
+  reject_invalid_instance program, resolver, type, type_name.position
   type
 
 # Checks the type parameters and resolves the members of every interface of the module, so that
@@ -240,7 +262,8 @@ export interface_members := (program: ProgramWide, info: InterfaceInfo) ->
   own[SELF] = TypeParameterType(SELF)
   resolver := with_type_parameters(module_resolver(info.module_index!), own)
   resolved := (member: MemberDeclaration) ->
-    InterfaceMember(name: member.name.name, type: resolve(program, resolver, member.type!))
+    type := resolve(program, resolver, member.type!)
+    InterfaceMember({ type, name: member.name.name, optional: member.optional })
   members := [resolved(member) for member in declaration.members when not member.is_static]
   info.statics = [resolved(member) for member in declaration.members when member.is_static]
   info.members = members

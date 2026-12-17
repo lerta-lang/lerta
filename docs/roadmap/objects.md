@@ -27,8 +27,7 @@ The planned design of classes and structs, interfaces, generics and equality.
 What is implemented, interfaces as bounds and as types of values, is in [the reference](../reference/objects.md#interfaces). Planned:
 
 - Values of `Int`, `Float`, `Bool`, `Byte` and enums in interface values, which are not references: the itab then tells whether the data is one.
-- **Members that a type may leave out.** `name?: Type` declares a member, static or not, that a type satisfies the interface without. Read through the interface, it is a `Type?`: `nil` of a type without it.
-  - A type that has it has it of `Type`, as any member's.
+- **Members that a type may leave out,** beyond what is implemented (see [optional members](../reference/objects.md#optional-members)): a static one, which `static name?: Type` declares; and one read through the interface, as a `Type?`, `nil` of a type without it, by a generic body and an interface value, which then holds such an interface too.
   - Why: what only some of the types declare, as the indexes of a table or a function to call when a value is closed, is otherwise a member that each of the others declares empty.
   - To settle with it: a member whose name is mistyped is one left out, which nothing reports. A warning of a static member that nothing reads, as of an [unused name](../reference/errors.md#unused-names), would.
 

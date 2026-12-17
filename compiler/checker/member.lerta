@@ -142,10 +142,19 @@ bound_method := (body: Body, type: TypeParameterType, name: String): MethodSourc
 
 # The member of the name that one of the bounds of the type parameter gives it, which they agree on
 # (see reject_conflicting_bounds).
+# An optional member is not one, as the type argument may have none (see fail_missing).
 bound_member := (body: Body, type: TypeParameterType, name: String) ->
   for bound in body.resolver.bounds[type.name] else []
-    return found if found := interface_member(body.program, bound, name, type)
+    found := interface_member(body.program, bound, name, type) else continue
+    return found unless found.member.optional
   nil
+
+# Whether a bound of the type parameter has an optional member of the name.
+has_optional_bound_member := (body: Body, type: TypeParameterType, name: String) ->
+  bounds := body.resolver.bounds[type.name] else return false
+  holds := (bound: InterfaceType) ->
+    interface_member(body.program, bound, name, type)?.member.optional
+  bounds.any((bound) -> holds(bound) == true)
 
 # The method of the name that every member of the union has, of one type, or nil.
 union_method := (body: Body, union: UnionType, name: Identifier): UnionMethod? ->
@@ -367,6 +376,10 @@ static_is_function := (body: Body, type: Type, name: String): Bool? ->
 # Fails with the message of a member that the object, of the type, has not, saying why when the
 # object is a weak local that would have it if it were not nil, as a test of it does not narrow it.
 fail_missing := (body: Body, member: Member, type: Type, message: String) ->
+  missing := member.name
+  if type is TypeParameterType and has_optional_bound_member(body, type, missing.name)
+    message := "#{type.name}'s #{missing.name} may be missing, so it is not read, so far"
+    fail body.program, missing.position, message
   object := member.object
   var reason = ''
   if object is Identifier and lookup(body, object.name)?.original().weak == true

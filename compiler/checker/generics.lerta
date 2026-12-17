@@ -8,7 +8,9 @@ import ExtensionMethod, Extensions, with_methods from './extensions'
 import annotated_type, FunctionEntry, parameter_types from './functions'
 import bound_interface, InterfaceMember, members_for, statics_for from './interfaces'
 import NodeFacts, ProgramWide, Shared from './shared'
-import has_type, module_resolver, resolve_result, Resolver, with_type_parameters from './type_names'
+import
+  has_type, module_resolver, named_in, resolve, resolve_result, Resolver, with_type_parameters
+from './type_names'
 import
   has_standing, map_parts, placeholders, substitute, substitute_standing, type_depth
 from './type_patterns'
@@ -114,6 +116,7 @@ export make_generic_function := (
   type_params.append literal.type_params
   resolver := module_resolver(shared.index)
   reject_bad_type_parameters program, resolver, type_params
+  reject_bad_defaults program, resolver, literal.type_params, type_params
   generic_resolver := with_type_parameters(resolver, placeholders(type_params))
   bounds := bounds_of(program, generic_resolver, type_params)
   reject_conflicting_bounds program, type_params, bounds
@@ -200,6 +203,31 @@ export reject_bad_type_parameters := (
     { name } := param.name
     fail_already_defined program, param.name if name in seen or has_type(program, resolver, name)
     seen.add name
+
+# Type arguments are written from the first, so those whose type parameters have defaults come
+# after those that must be written, as the others are left out after them. A default names no type
+# parameter, so far, so the module's resolver resolves it, here to check it where it is declared.
+export reject_bad_defaults := (
+  program: ProgramWide
+  resolver: Resolver
+  type_params: TypeParameter[]
+
+  # Those that the defaults may not name: these and those of the type, of a method or a static one.
+  in_scope: TypeParameter[] = type_params
+) ->
+  var first_default: TypeParameter?
+  for param in type_params
+    if param.default == nil
+      if first := first_default
+        message := "#{param.name.name} has no default, after #{first.name.name} of one"
+        fail program, param.name.position, message
+      continue
+    default := param.default
+    first_default = param if first_default == nil
+    for other in in_scope
+      for named in named_in(default, other.name.name)
+        fail program, named.position, 'a default names no type parameter, so far'
+    resolve program, resolver, default
 
 export generic_of := (program: ProgramWide, ref: GenericRef) ->
   program.shared[ref.module_index].generics[ref.index]

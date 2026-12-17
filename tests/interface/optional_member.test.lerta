@@ -1,0 +1,64 @@
+# Optional members of interfaces: a type without the member satisfies the interface too, and gives
+# the type parameters of the member's type the interface's defaults, as a bound infers them.
+import decode_json from 'std:json'
+import field_shapes, Serializable from 'std:serialize'
+import describe, test from 'std:test'
+
+interface Input<P = {}, Q = {}, B = {}>
+  params?: P
+  query?: Q
+  body?: B
+
+interface Named
+  name?: String
+  size: Int
+
+interface Sized
+  size: Int
+
+interface Has
+  size?: Int
+
+# The names of the fields of each part that the input has, or none.
+parts := <I: Input<P, Q, B>, P: Serializable, Q: Serializable, B: Serializable>(): String[][] ->
+  [names<P>(), names<Q>(), names<B>()]
+
+names := <T: Serializable>() -> [field.name for field in field_shapes<T>()]
+
+size_of := <T: Named>(value: T): Int -> value.size
+
+# A member optional in one bound and not in the other is read by the other.
+size_by := <T: Has & Sized>(value: T): Int -> value.size
+
+# The bound's type argument written, not inferred, takes no default.
+has_params := <I: Input<{ id: Int }>>(): Bool -> true
+
+# The handler takes the parts as the input's type gives them, of the defaults for those it lacks.
+handled := <I: Input<P, Q, B>, P: Serializable, Q: Serializable, B: Serializable, R>(
+  handler: ({ params: P, query: Q, body: B }) -> R
+): ((Int) -> R) -> (n) -> handler({ params: made<P>(n), query: made<Q>(n), body: made<B>(n) })
+
+# A record of its id alone, or of no fields.
+made := <T: Serializable>(n: Int): T ->
+  decode_json<T>(field_shapes<T>().is_empty() then '{}' else "{\"id\":#{n}}")
+
+describe 'an optional member', ->
+  test 'is satisfied by a type with it, which gives its type', ->
+    assert parts<{ params: { id: Int }, body: { title: String } }>() == [['id'], [], ['title']]
+
+  test 'is satisfied by a type without it, which gives the default', ->
+    assert parts<{ query: { q: String } }>() == [[], ['q'], []]
+    assert parts<{}>() == [[], [], []]
+
+  test 'is satisfied by a type of other members alone', ->
+    assert size_of({ size: 2 }) == 2
+    assert size_of({ size: 3, name: 'a' }) == 3
+
+  test 'is read through a bound that does not make it optional', ->
+    assert size_by({ size: 4 }) == 4
+
+  test 'is satisfied without it, for a type argument written', -> assert has_params<{}>()
+
+  test 'gives a function literal the types of the parts', ->
+    handle := handled<{ params: { id: Int } }>(({ params }) -> params.id + 1)
+    assert handle(1) == 2

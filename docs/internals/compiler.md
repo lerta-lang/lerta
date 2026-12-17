@@ -46,6 +46,8 @@
   - It is the same type as the plain one, of the same values, and equal to it, but `optional_type` of it nests rather than flattens.
   - Its callers see `caller_type`: the instance's type with the type arguments as they gave them, in which the result made optional of one is the type argument; codegen flattens the result so (`emit_as_caller`).
 
+- **Defaults.** A call takes the defaults of the type parameters that nothing gave after the bounds, before the function literals (`bind_defaults` in `compiler/checker/type_argument_inference.lerta`); a written type, those of the type arguments left out (`with_defaults` in `compiler/checker/type_names.lerta`). Both resolve a default in the declaring module, which checks it where it is declared (`reject_bad_defaults`). An optional member that a type lacks gives the bound's type parameters in its type the interface's defaults (`infer_through_members` in `compiler/checker/satisfaction.lerta`).
+
 ### Checking a definition
 
 - A generic function's body is checked once at its definition (`check_definition` in `compiler/checker/generics.lerta`): before its first instance, or, for one that no call instantiates, after the instances of every module.
