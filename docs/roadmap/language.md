@@ -18,6 +18,11 @@ The planned syntax, control flow, types and operators. Interfaces and generics a
 
 ## Control flow
 
+### Unrolled loops
+
+- **A loop that the compiler unrolls,** as C's `#pragma unroll` asks clang, over a range of constant bounds: its body is repeated, each time with the index a constant.
+  - Why: LLVM unrolls an inner loop of constant trips, not one that holds another loop. A loop over the 8 directions of an Othello board, each read from a `Frozen` table and walked by a `while`, stays a loop, its shifts read from the table: a perft took 6.0 s, against 4.1 s for the directions written out by hand, as in C, where the same loop took 5.8 s against 4.1 s.
+  - Open: how it is written, as a word before `for` or a form of the range.
 
 ### Ranges
 
