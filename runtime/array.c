@@ -149,6 +149,10 @@ LertaArray *lerta_array_filled(LertaItemKind item_kind, int64_t length, const vo
 
 int64_t lerta_array_length(const LertaArray *array) { return array->length; }
 
+// The items, for a loop that has checked its indexes before it runs (see
+// compiler/core/checked_ranges.lerta).
+uint8_t *lerta_array_items(const LertaArray *array) { return array->items; }
+
 LERTA_STATIC_STRING(slice_out_of_range, "slice out of range");
 
 LertaArray *lerta_array_slice(const LertaArray *array, int64_t start, int64_t end) {

@@ -3,7 +3,7 @@ import emit_sequence_get from './iter'
 import Concat, Expr, FilledArray, Item, MakeArray, MakeMap, MakeValues, Slice from '../core/core'
 import
   emit_array_filled, emit_array_new, emit_array_slice, emit_assume_length, emit_checked_items,
-  emit_get_from, emit_is_out_of_range, emit_length, emit_push
+  emit_get_from, emit_is_out_of_range, emit_length, emit_push, emit_unchecked_get
 from './array'
 import emit_put_default, past_end from './collection'
 import Emitter, emit, reading_all, taking_all from './emit'
@@ -88,6 +88,11 @@ export emit_make_values := (e: Emitter, make: MakeValues) ->
 # throws, and a key not in a map gives nil.
 export emit_item := (e: Emitter, item: Item) ->
   object_type := item.object.type
+  if e.trusts_item(item)
+    element := item.type
+    return reading_all(e, [item.object, item.index], (operands) ->
+      emit_unchecked_get(e.g.ir, operands[0], operands[1], element, not item.borrowed)
+    )
   if item.in_range
     return reading_all(e, [item.object, item.index], (operands) ->
       emit_sequence_get(e.g.ir, operands[0], operands[1], object_type, not item.borrowed)

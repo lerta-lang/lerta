@@ -20,6 +20,7 @@ import emit_captures, emit_closure_node from './emit_closure'
 import emit_assign from './emit_assign'
 import emit_throw_node, emit_try_node from './emit_try'
 import emit_lazy from './emit_lazy'
+import checked_range, CheckedRange from '../core/checked_ranges'
 import rewritten_loop from '../core/loops'
 import emit_function_closure from './closure'
 import emit_cell, emit_cell_pointer from './heap_object'
@@ -74,6 +75,20 @@ export class Emitter
     g: Generator
   locals: Map<Var, CodegenLocal> = Map()
   var count = 0
+
+  # The loops checked once that are being generated, and those of them whose trusting copy is being
+  # generated (see compiler/core/checked_ranges.lerta).
+  checking: CheckedRange[] = []
+  trusting: CheckedRange[] = []
+
+  # How many copies of such loops as written are being generated.
+  var as_written = 0
+
+  trusts_item := (item: Item) ->
+    @trusting.any((each) -> each.items.any((trusted) -> trusted == item))
+
+  trusts_index := (sum: Operate) ->
+    @trusting.any((each) -> each.indexes.any((trusted) -> trusted == sum))
 
 # The body of the function, whose parameters, borrowed, are SSA values, held in slots by a
 # coroutine; `@` is `%this`.
@@ -145,7 +160,32 @@ emit_statement_node := (e: Emitter, statement: Statement): void ->
       { value } := statement
       emit_release_value g.ir, emit(e, value), value.type
     when While then emit_while(e, statement)
-    when For then emit_statement(e, rewritten_loop(g.code.program, statement))
+    when For then emit_for(e, statement)
+
+# A loop whose indexes can be checked once runs as written only where one is out of range (see
+# compiler/core/checked_ranges.lerta).
+emit_for := (e: Emitter, loop: For) ->
+  program := e.g.code.program
+  if checked := e.checking.find((each) -> each.fast == loop)
+    e.trusting.push checked
+    emit_statement e, rewritten_loop(program, loop)
+    e.trusting.remove_at e.trusting.length - 1
+    return
+  if e.checking.any((each) -> each.slow == loop)
+    e.as_written += 1
+    emit_statement e, rewritten_loop(program, loop)
+    e.as_written -= 1
+    return
+
+  # The loops in one as written run only until an index is out of range, and are not copied, so
+  # that a nest of loops is generated once more, not twice more, for each.
+  if e.as_written == 0
+    if checked := checked_range(loop, (item) -> e.trusts_item(item))
+      e.checking.push checked
+      emit_statement e, checked.statement
+      e.checking.remove_at e.checking.length - 1
+      return
+  emit_statement e, rewritten_loop(program, loop)
 
 # Generates `body` at the position, if any, after which the place is where it was.
 at := (e: Emitter, position: Position?, body: () -> String) ->
@@ -380,7 +420,7 @@ emit_operate := (e: Emitter, operate: Operate) ->
   right_operand := holding(g, left_operand, left.type, -> emit(e, right))
   if operator == '+' and is_one_of_kinds(left.type, ['String', 'Binary'])
     return emit_extend(g.ir, left_operand, right_operand, right.type)
-  if operate.cannot_overflow
+  if operate.cannot_overflow or e.trusts_index(operate)
     return apply_integer_operator(g, operator, left_operand, right_operand, left.type, true)
   apply_binary(g, operator, left_operand, right_operand, left.type)
 

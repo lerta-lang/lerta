@@ -2,7 +2,10 @@
 # maps.
 import Assign, Field, Item, Read from '../core/core'
 import field_tag from './alias_tags'
-import emit_checked_items, emit_get_from, emit_is_out_of_range, emit_set_in from './array'
+import
+  emit_checked_items, emit_get_from, emit_is_out_of_range, emit_items, emit_set_in,
+  emit_unchecked_get_from, emit_unchecked_set_in
+from './array'
 import combine, field_place, is_weak_field from './assignment'
 import Emitter, emit, local_of, reading_all, weakened from './emit'
 import emit_exception_check_if, holding, while_holding from './exceptions'
@@ -86,8 +89,20 @@ assign_item := (e: Emitter, statement: Assign, array: String, index: String, ele
   { operator } := statement
   value_type := statement.value.type
   value := emit(e, statement.value)
+  if e.trusts_item(statement.target as Item!)
+    items := emit_items(ir, array)
+    old :=
+      if operator == '='
+        ''
+      else
+        emit_unchecked_get_from(ir, items, index, element)
+    result := combine(g, operator, old, value, element, value_type)
+    emit_unchecked_set_in ir, items, index, result, element
+    emit_release_value ir, result, element
+    return
   items := emit_checked_items(ir, array, index)
-  while_holding g, value, value_type, -> emit_exception_check_if(g, emit_is_out_of_range(ir, items))
+  while_holding g, value, value_type, ->
+    emit_exception_check_if g, emit_is_out_of_range(ir, items)
   old :=
     if operator == '='
       ''

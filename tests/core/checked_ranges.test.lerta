@@ -1,0 +1,219 @@
+# Counted loops whose items at the counter plus or minus a value are checked once before the loop
+# (see compiler/core/checked_ranges.lerta): each gives what checking every round gives, and an index
+# out of range throws in the round where it is reached, after the rounds before it.
+import assert_throws, describe, test from 'std:test'
+
+# Each item plus the one `offset` after it, into `sums`, which a round writes before it reads.
+shifted := (items: Int[], sums: Int[], offset: Int, count: Int) ->
+  for i in 0..count
+    sums[i] = 0
+    sums[i] += items[i] + items[i + offset]
+
+before := (items: Int[], offset: Int, from: Int, count: Int) ->
+  var total = 0
+  for i in from..count
+    total += items[i - offset]
+  total
+
+through := (items: Int[], last: Int) ->
+  var total = 0
+  total += items[i] for i in 0..=last
+  total
+
+# Rows of `width` items, added to `sums` as a layer of a network adds its weights.
+add_rows := (sums: Float[], weights: Float[], width: Int, rows: Int[]) ->
+  for row in rows
+    start := row * width
+    for unit in 0..width
+      sums[unit] += weights[start + unit]
+
+# A nest of loops, each reading the items at its counter and at the counters outside it.
+nested := (items: Int[]) ->
+  var total = 0
+  for i in 0..items.length
+    for j in 0..i
+      for k in 0..j
+        total += items[i] * items[j] + items[k]
+  total
+
+# An offset that the body changes, which is checked each round.
+moving := (items: Int[], count: Int) ->
+  var offset = 0
+  var total = 0
+  for i in 0..count
+    total += items[i + offset]
+    offset += 1
+  total
+
+# A const of the body, which the loop and its copy each declare.
+doubled := (items: Int[], doubles: Int[]) ->
+  for i in 0..items.length
+    twice := items[i] * 2
+    doubles[i] = twice
+
+# Two arrays, of which only one may be too short.
+paired := (left: Int[], right: Int[], count: Int) ->
+  var total = 0
+  for i in 0..count
+    total += left[i] * right[i]
+  total
+
+# A body that calls a method, which may change an array's length.
+pushed := (items: Int[], count: Int) -> items.push items[i] for i in 0..count
+
+# The counter on the right of the sum, until a negative item, which ends the loop.
+until_negative := (items: Int[], offset: Int, count: Int) ->
+  var total = 0
+  for i in 0..count
+    item := items[offset + i]
+    break if item < 0
+    total += item
+  total
+
+# Items read only where the counter is below `limit`.
+below := (items: Int[], limit: Int, count: Int) ->
+  var total = 0
+  for i in 0..count
+    total += items[i] if i < limit
+  total
+
+# An offset that a loop inside the body changes.
+skipping := (items: Int[], count: Int) ->
+  var offset = 0
+  var total = 0
+  for i in 0..count
+    total += items[i + offset]
+    offset += 1 while offset < 1
+  total
+
+# Strings read and written at the counter, each in place.
+suffixed := (words: String[]) ->
+  for i in 0..words.length
+    words[i] = words[i] + '!'
+    words[i] += '?'
+
+# Items scaled in place.
+scaled := (items: Int[], factor: Int) -> items[i] *= factor for i in 0..items.length
+
+# An array that the body replaces, which is checked each round.
+swapped := (items: Int[], shorter: Int[], count: Int) ->
+  var current = items
+  var total = 0
+  for i in 0..count
+    total += current[i]
+    current = shorter
+  total
+
+# The counter subtracted from the offset, which is checked each round.
+backwards := (items: Int[], offset: Int, count: Int) ->
+  var total = 0
+  for i in 0..count
+    total += items[offset - i]
+  total
+
+# The sum of an outer counter and an inner one, which is checked each round.
+diagonal := (items: Int[], count: Int) ->
+  var total = 0
+  for i in 0..count
+    for j in 0..count
+      total += items[i + j]
+  total
+
+# One array under two names, each written at the counter.
+aliased := (left: Int[], right: Int[]) ->
+  for i in 0..left.length
+    left[i] += 1
+    right[i] *= 2
+
+describe 'a loop checked once', ->
+  test 'reads and writes the items in range', ->
+    items := [1, 2, 3, 4, 5]
+    sums := [0, 0, 0, 0]
+    shifted items, sums, 1, 4
+    assert sums == [3, 5, 7, 9]
+    assert before(items, 2, 2, 5) == 6
+    assert through(items, 4) == 15
+
+  test 'throws where an index is out of range, after the rounds before it', ->
+    items := [1, 2, 3, 4, 5]
+    sums := [9, 9, 9, 9, 9]
+    assert_throws IndexError('index out of range'), -> shifted(items, sums, 2, 4)
+    assert sums == [4, 6, 8, 0, 9]
+    assert_throws IndexError('index out of range'), -> before(items, 1, 0, 5)
+    assert_throws IndexError('index out of range'), -> through(items, 5)
+
+  test 'runs no round of an empty range, whatever its indexes', ->
+    sums := [9]
+    shifted [], sums, 7, 0
+    assert sums == [9]
+    assert before([], 3, 4, 2) == 0
+
+  test 'throws an overflow of the index as checking each round does', ->
+    largest := 9223372036854775807
+    assert_throws ArithmeticError('integer overflow'), -> before([1], -largest, 1, 2)
+
+  test 'gives what checking each round gives in a nest of loops', ->
+    assert nested([1, 2, 3, 4]) == 43
+
+  test 'checks each round an offset that the body changes', ->
+    assert moving([1, 2, 3, 4, 5], 3) == 9
+    assert_throws IndexError('index out of range'), -> moving([1, 2, 3, 4, 5], 4)
+
+  test 'declares the consts of its body', ->
+    doubles := [0, 0, 0]
+    doubled [1, 2, 3], doubles
+    assert doubles == [2, 4, 6]
+
+  test 'throws where one of two arrays is too short', ->
+    assert paired([1, 2, 3], [4, 5, 6], 3) == 32
+    assert_throws IndexError('index out of range'), -> paired([1, 2, 3], [4, 5], 3)
+
+  test 'goes on through a body that calls a method', ->
+    items := [1, 2]
+    pushed items, 3
+    assert items == [1, 2, 1, 2, 1]
+
+  test 'counts to the largest Int, whose last index overflows', ->
+    largest := 9223372036854775807
+    assert_throws IndexError('index out of range'), -> through([1], largest)
+    assert_throws IndexError('index out of range'), -> before([1], -1, largest - 1, largest)
+
+  test 'adds rows of weights', ->
+    sums := [0.0, 0.0]
+    add_rows sums, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 2, [0, 2]
+    assert sums == [6.0, 8.0]
+
+  test 'leaves before an index out of range', ->
+    assert until_negative([5, 1, 2, -1], 1, 9) == 3
+    assert below([1, 2], 2, 9) == 3
+
+  test 'checks each round an offset that a loop inside changes', ->
+    assert skipping([1, 2, 3], 2) == 4
+    assert_throws IndexError('index out of range'), -> skipping([1, 2, 3], 3)
+
+  test 'reads and writes Strings in place', ->
+    words := ['a', 'b']
+    suffixed words
+    assert words == ['a!?', 'b!?']
+
+  test 'scales items in place', ->
+    items := [1, 2, 3]
+    scaled items, 3
+    assert items == [3, 6, 9]
+
+  test 'checks each round an array that the body replaces', ->
+    assert swapped([1, 2, 3], [4], 1) == 1
+    assert_throws IndexError('index out of range'), -> swapped([1, 2, 3], [4], 2)
+
+  test 'checks each round the counter subtracted from a value', ->
+    assert backwards([1, 2, 3], 2, 3) == 6
+    assert_throws IndexError('index out of range'), -> backwards([1, 2, 3], 2, 4)
+
+  test 'checks each round the sum of two counters', ->
+    assert diagonal([1, 2, 3], 2) == 8
+    assert_throws IndexError('index out of range'), -> diagonal([1, 2, 3], 3)
+
+  test 'writes one array under two names', ->
+    items := [1, 2]
+    aliased items, items
+    assert items == [4, 6]

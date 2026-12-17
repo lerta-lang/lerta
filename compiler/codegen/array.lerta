@@ -63,11 +63,7 @@ export emit_get_from := (
   element: Type
   owned = true
 ) ->
-  read := ->
-    item := load_indexed_item(ir, emit_item_address(ir, items, index, element), element)
-    if owned
-      emit_retain_value ir, item, element
-    item
+  read := -> emit_unchecked_get_from(ir, items, index, element, owned)
   emit_branch(ir, ir_type(ir.program, element), emit_is_in_range(ir, items), read, 'poison')
 
 # The item at an index in range, which stays owned by the array.
@@ -75,11 +71,42 @@ export emit_borrowed_item := (ir: IRBuilder, array: String, index: String, eleme
   items := emit_checked_items(ir, array, index)
   load_indexed_item(ir, emit_item_address(ir, items, index, element), element)
 
+# The item at an index known to be in range, which is not checked: owned, or else borrowed.
+export emit_unchecked_get := (
+  ir: IRBuilder
+  array: String
+  index: String
+  element: Type
+  owned = true
+) -> emit_unchecked_get_from(ir, emit_items(ir, array), index, element, owned)
+
+# The item at the index of the items that emit_items gives.
+export emit_unchecked_get_from := (
+  ir: IRBuilder
+  items: String
+  index: String
+  element: Type
+  owned = true
+) ->
+  item := load_indexed_item(ir, emit_item_address(ir, items, index, element), element)
+  if owned
+    emit_retain_value ir, item, element
+  item
+
+# Sets the item at the index of the items that emit_items gives, as emit_set_in does.
+export emit_unchecked_set_in := (
+  ir: IRBuilder, items: String, index: String, value: String, element: Type
+) -> emit_replace_item(ir, emit_item_address(ir, items, index, element), value, element)
+
+# The items of the array, which are read and written in place, unchecked.
+export emit_items := (ir: IRBuilder, array: String) ->
+  call_runtime(ir, 'ptr @lerta_array_items(ptr)', "ptr #{array}")
+
 # Sets the item in items that emit_checked_items gives, unless it gives none. The array retains the
 # item, which stays owned by the caller; the new item is retained before the old one is released,
 # in case they are the same object.
 export emit_set_in := (ir: IRBuilder, items: String, index: String, value: String, element: Type) ->
-  write := -> emit_replace_item(ir, emit_item_address(ir, items, index, element), value, element)
+  write := -> emit_unchecked_set_in(ir, items, index, value, element)
   emit_when ir, emit_is_in_range(ir, items), write
 
 # The items of the array, which are read and written in place, or null, after the runtime has

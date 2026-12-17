@@ -29,6 +29,10 @@
 - **Ranges.** A counted range compares its counter with its end in the condition; an inclusive one leaves at the end before counting on, so that an end of the largest Int is counted to. A range by a step, or reversed, steps by an addition that is nil where it overflows (`llvm.sadd.with.overflow`), which leaves the loop, and from which LLVM works out how many rounds it makes. A reversed range starts from its last item going forward, worked out from the remainders of its bounds by the step, as their difference may not fit in an Int.
 - **Arrays and Binaries.** The length is read in the condition of each round, as the body may change it; an item at an index below it is read unchecked (`Item.in_range`).
 - **Iters.** The loop calls `next` alone (`ITER_STEP`), which leaves the item held, and takes it as the round starts (`ITER_TAKE`).
+- **Indexes checked once.** A counted range whose body calls nothing, so that no array's length changes, and that reads or writes an array, which it does not assign, at the counter, or the counter plus or minus an Int that it does not change, checks those indexes before it runs (`compiler/core/checked_ranges.lerta`).
+  - It runs a copy of itself that checks neither them nor the overflow of their sums where each is in range at the first and the last round, and the loop as written otherwise, so that an index out of range throws in the round where it is reached, after those before it. A bound that overflows takes the loop as written too.
+  - The copy is the same nodes, generated a second time trusting those items and sums (`Emitter.trusting`), which read the items through `lerta_array_items`, so that LLVM vectorizes a loop such as `sums[i] += weights[row + i]`. Every such loop is generated twice, hot or cold, at the cost of its size.
+  - Only such a body qualifies: a call might change an array's length, as `push` does, or a variable that the index reads. A body that reads a property, such as `items.length`, does not qualify yet.
 
 ### Devirtualizing the chain
 

@@ -1,0 +1,225 @@
+# A counted loop whose items of arrays at the counter, plus or minus a value that the loop does not
+# change, are checked once before it rather than each round: where every index that it may take is
+# in range, a copy of the loop that checks none of them runs, and the loop as written otherwise, so
+# that one out of range throws where it did. The copy is the same nodes, which emit generates a
+# second time trusting those items (see emit_for in compiler/codegen/emit.lerta). Only a body that
+# calls nothing qualifies, as nothing else changes the length of an array.
+import
+  Assign, Block, Constant, Discard, Do, Expr, For, If, Item, Jump, Let, Nil, Operate, Present,
+  RangeSource, Read, Statement, Unary, Unwrap, Var, While
+from './core'
+import block, choose, compare, int_value, length_of, or_nil, read from './loops'
+import ArrayType, bool_type, int_type, void_type from '../types'
+
+# The loop checked once: `statement` runs `fast` where the items are in range and `slow` otherwise;
+# `fast` trusts `items`, and `indexes`, the sums of the counter and a value, which cannot overflow.
+# Both copies share the body's nodes, so emitting a node must keep no state of its own per node.
+export class CheckedRange
+  args
+    statement: Statement
+    fast: For
+    slow: For
+    items: Item[]
+    indexes: Operate[]
+
+# The loop checked once, if it is a counted range whose body calls nothing and reads an array at
+# the counter plus or minus a value that it does not change, at an item not `trusted` already.
+export checked_range := (loop: For, trusted: (Item) -> Bool) ->
+  source := loop.source as RangeSource else return nil
+  return nil if source.step or source.reversed
+  scan := Scan(loop.variable)
+  return nil unless scan.block(loop.body)
+  untrusted := scan.items.filter((item) -> not trusted(item))
+  accesses := [access for item in untrusted for access in present_access(scan, item)]
+  return nil if accesses.is_empty()
+  start := Var(name: '(start)', type: int_type)
+  end := Var(name: '(end)', type: int_type)
+  ranged := (body: Block) ->
+    range := RangeSource
+      start: read(start)
+      end: read(end)
+      step: nil
+      inclusive: source.inclusive
+      reversed: false
+    For(loop..., body: body, source: range)
+  fast := ranged(loop.body)
+  slow := ranged(loop.body)
+  guard := in_range(accesses, start, end, source.inclusive)
+  choice :=
+    If(condition: guard, then_block: block([fast]), else_block: block([slow]), type: void_type)
+  statements: Statement[] =
+    Let(variable: start, value: source.start)
+    Let(variable: end, value: source.end)
+    Discard(choice)
+  CheckedRange({
+    fast
+    slow
+    statement: Discard(Do(block: block(statements), type: void_type))
+    items: [access.item for access in accesses]
+    indexes: [index for access in accesses for index in present_sum(access.index)]
+  })
+
+# An item of an array, which the loop does not assign, at the counter plus `offset`, or minus it
+# where `subtracts`, or the counter alone where it is nil.
+struct Access
+  item: Item
+  array: Var
+  offset: Expr?
+  subtracts: Bool
+  index: Operate?
+
+present_access := (scan: Scan, item: Item): Access[] ->
+  array := (item.object as Read?)?.variable else return []
+  return [] unless item.object.type is ArrayType
+  return [] unless scan.is_unchanged(array)
+  index := item.index
+  if (index as Read?)?.variable == scan.counter
+    return [{ item, array, offset: nil, subtracts: false, index: nil }]
+  sum := index as Operate else return []
+  return [] unless sum.type == int_type
+  return [] unless sum.operator in ['+', '-']
+  counter_left := (sum.left as Read?)?.variable == scan.counter
+  counter_right := (sum.right as Read?)?.variable == scan.counter
+  if counter_left and scan.is_invariant(sum.right)
+    return [{ item, array, offset: sum.right, subtracts: sum.operator == '-', index: sum }]
+  if counter_right and sum.operator == '+' and scan.is_invariant(sum.left)
+    return [{ item, array, offset: sum.left, subtracts: false, index: sum }]
+  []
+
+present_sum := (sum: Operate?): Operate[] -> sum then [sum] else []
+
+# Whether the range is not empty and every index that the accesses take in it is in their arrays,
+# each bound worked out as nil where it overflows, which leaves the loop as written.
+in_range := (accesses: Access[], start: Var, end: Var, inclusive: Bool): Expr ->
+  last := Var(name: '(last)', type: int_type)
+  last_value: Expr =
+    if inclusive
+      read(end)
+    else
+      or_nil(SUB_OR_NIL, 'sub_or_nil', read(end), int_value(1))
+  var holds: Expr = Constant(text: 'true', type: bool_type)
+  for access in accesses
+    holds = both(holds, access_in_range(access, start, last))
+  not_empty := compare(inclusive then '<=' else '<', read(start), read(end))
+  statements: Statement[] = [Let(variable: last, value: unwrapped_or(last_value, read(end)))]
+  both(not_empty, Do(block: block(statements, holds), type: bool_type))
+
+# Whether the index of the access at the first and at the last item of the range is in its array.
+access_in_range := (access: Access, start: Var, last: Var): Expr ->
+  low := index_at(access, start)
+  high := index_at(access, last)
+  low_value := Var(name: '(low)', type: low.type)
+  high_value := Var(name: '(high)', type: high.type)
+  low_ok := both
+    is_present(low_value)
+    compare('>=', Unwrap(value: read(low_value), type: int_type), int_value(0))
+  high_ok := both
+    is_present(high_value)
+    compare('<', Unwrap(value: read(high_value), type: int_type), length_of(access.array))
+  statements: Statement[] =
+    Let(variable: low_value, value: low)
+    Let(variable: high_value, value: high)
+  Do(block: block(statements, both(low_ok, high_ok)), type: bool_type)
+
+# The access's index at the counter's value, or nil where it overflows.
+index_at := (access: Access, counter: Var): Expr ->
+  offset := access.offset else return or_nil(ADD_OR_NIL, 'add_or_nil', read(counter), int_value(0))
+  if access.subtracts
+    or_nil(SUB_OR_NIL, 'sub_or_nil', read(counter), copied(offset))
+  else
+    or_nil(ADD_OR_NIL, 'add_or_nil', read(counter), copied(offset))
+
+is_present := (variable: Var) -> Present(value: read(variable), type: bool_type)
+
+both := (left: Expr, right: Expr) ->
+  If(
+    condition: left
+    then_block: block([], right)
+    else_block: block([], false_value())
+    type: bool_type
+  )
+
+false_value := -> Constant(text: 'false', type: bool_type)
+
+unwrapped_or := (value: Expr, fallback: Expr) ->
+  return value if value.type == int_type
+  held := Var(name: '(held)', type: value.type)
+  statements: Statement[] = [Let({ value, variable: held })]
+  chosen := choose(is_present(held), Unwrap(value: read(held), type: int_type), fallback)
+  Do(block: block(statements, chosen), type: int_type)
+
+# A new node of the invariant offset, a constant or a variable's value.
+copied := (offset: Expr): Expr ->
+  case offset
+    when Read then read(offset.variable)
+    when Constant then Constant(text: offset.text, type: offset.type)
+    else offset
+
+# What the body is made of: whether it calls nothing, the variables that it declares or assigns,
+# and the items that it reads or writes.
+class Scan
+  args
+    counter: Var
+  items: Item[] = []
+  changed: Var[] = []
+
+  # A variable's value that the body does not change, declared before the loop.
+  is_unchanged := (variable: Var) ->
+    variable != @counter and not @changed.any((each) -> each == variable)
+
+  is_invariant := (offset: Expr) ->
+    case offset
+      when Constant then offset.type == int_type
+      when Read then offset.type == int_type and @is_unchanged(offset.variable)
+      else false
+
+  block := (body: Block): Bool ->
+    return false unless body.statements.all((statement) -> @statement(statement))
+    value := body.value else return true
+    @expression(value)
+
+  statement := (statement: Statement): Bool ->
+    case statement
+      when Let
+        @changed.push statement.variable
+        @expression(statement.value)
+      when Assign
+        target := statement.target
+        case target
+          when Read then @changed.push(target.variable)
+          when Item
+            return false unless @expression(target.object)
+            return false unless @expression(target.index)
+            @items.push target
+          else return false
+        @expression(statement.value)
+      when Discard then @expression(statement.value)
+      when While
+        steps := (statement.step?.statements else []).all((each) -> @statement(each))
+        @expression(statement.condition) and @block(statement.body) and steps
+      when For
+        source := statement.source as RangeSource else return false
+        @changed.push statement.variable
+        @changed.push index if index := statement.index
+        steps := source.step == nil
+        @expression(source.start) and @expression(source.end) and steps and @block(statement.body)
+      else false
+
+  expression := (expression: Expr): Bool ->
+    case expression
+      when Constant, Nil, Read then true
+      when Operate then @expression(expression.left) and @expression(expression.right)
+      when Unary then @expression(expression.operand)
+      when Item
+        return false if expression.default
+        return false unless @expression(expression.object)
+        return false unless @expression(expression.index)
+        @items.push expression
+        true
+      when If
+        @expression(expression.condition) and
+          @block(expression.then_block) and
+          @block(expression.else_block)
+      when Do then @block(expression.block)
+      when Jump then true
+      else false

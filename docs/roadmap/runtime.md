@@ -15,11 +15,11 @@ Each read or write of an array's item checks its index against the length (`lert
 
 ### Checks in loops
 
-A loop whose bounds already keep the index in range may check it again each time.
+A loop whose bounds already keep the index in range may check it again each time. A counted range whose body calls nothing checks the indexes of the counter plus or minus a value once (see [internals](../internals/iteration.md#loops)); others still check each round.
 
 - **In the benchmarks.** None: each of them runs as many instructions with the checks as with every check removed by hand, within 0.4%. `bench/sieve` lost its difference once its inner loop became `for j in (i * i)..n by i`, whose overflow-checked steps show LLVM that `j` stays in `0..n`, and the compiler tells LLVM that the length is `n` right after `Array(n, v)` (see [internals](../internals/execution.md)).
 - **In the compiler.** Its own `dump-llvm`, built with `-O` and without the memory checks, ran 0.9% fewer instructions with every check of an array's index removed, and 3.0% fewer with those of a `Binary`'s index removed too, in about the same time.
-- **Needed.** The compiler must know that the array's length does not change while the loop runs and that the index stays in range, as a `for`'s range shows, and a `while`'s condition does with a variable that only grows from a value in range.
+- **Needed.** The compiler must know that the array's length does not change while the loop runs and that the index stays in range, as a `for`'s range shows, and a `while`'s condition does with a variable that only grows from a value in range. Beyond what is checked once now: a body that calls functions that change no array, a body that reads a property such as `items.length`, a range by a step or reversed, and a `while`.
 - **Signed checks.** Checking a `Binary`'s index as two signed comparisons, rather than one unsigned, took 0.85% of those instructions off, as LLVM then drops the comparison with the length that a loop's condition has made. The same for an array's left the compiler as it was and made `bench/sieve` 8% slower, so an array's stays unsigned.
 
 ### Items of top-level arrays
