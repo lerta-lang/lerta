@@ -24,7 +24,7 @@ export lower_call := (l: Lowering, call: Call, type: Type): core.Expr ->
   if code := l.facts.intrinsic_calls[call]
     statements := lower_statements(l, code.statements)
     value := code.value then lower_expression(l, code.value)
-    return core.Do(type, block: core.Block(statements, value), position: call.position)
+    return core.Do({ type, block: core.Block({ statements, value }), position: call.position })
   callee := call.callee
   if callee is Identifier
     reference := l.facts.references[callee]
@@ -41,7 +41,7 @@ export lower_call := (l: Lowering, call: Call, type: Type): core.Expr ->
     for argument in arguments_of(l.facts, call)
       lower_expression(l, argument)
   ]
-  core.Call(type, callee: target, arguments: values + lowered, position: call.position)
+  core.Call({ type, callee: target, arguments: values + lowered, position: call.position })
 
 # What the call calls, and the values that it passes before the arguments: a method's object, or a
 # function value.
@@ -54,7 +54,7 @@ callee_of := (l: Lowering, call: Call): (core.Expr[], core.Callee) ->
     reference := l.facts.references[callee]
     case reference
       when FunctionReference
-        return ([], core.FunctionCallee(reference, type: type_of(l, callee)))
+        return ([], core.FunctionCallee({ reference, type: type_of(l, callee) }))
       when ExternReference
         return ([], core.ExternCallee(symbol: reference.symbol, type: type_of(l, callee)))
       when LocalFunction
@@ -81,16 +81,16 @@ export method_callee := (l: Lowering, call: Call, member: Member, method: Method
   type := type_of(l, member)
   name := member.name.name
   if source is BuiltinMethod
-    return core.BuiltinCallee(source, name, type)
+    return core.BuiltinCallee({ source, name, type })
   instance := l.facts.instances[call]?.instance
-  core.MethodCallee(source, type, name, instance)
+  core.MethodCallee({ source, type, name, instance })
 
 lower_construction := (l: Lowering, call: Call, type: ObjectType) ->
   arguments := [
     for argument in construction_arguments(call)
       core.Argument(name: argument.name.name, value: lower_expression(l, argument.value))
   ]
-  core.Construct(type, arguments, position: call.position)
+  core.Construct({ type, arguments, position: call.position })
 
 # A member that is read: a member of an enum, a member of an interface value, a field, narrowed
 # where it is read, or a property of a builtin type; never a method, as the checker rejects one that
@@ -100,10 +100,10 @@ export lower_member := (l: Lowering, member: Member, type: Type): core.Expr ->
   target := l.facts.members[member]
   position := member.position
   case target
-    when EnumValue then core.Constant(type, position, text: "#{target.index}")
+    when EnumValue then core.Constant({ type, position, text: "#{target.index}" })
     when InterfaceProperty
       object := lower_expression(l, member.object)
-      core.InterfaceRead(type, position, object, index: target.index)
+      core.InterfaceRead({ type, position, object, index: target.index })
     else
       object := lower_expression(l, member.object)
       member_read(l.program, (target as Property!).kind, object, member.name.name, type, position)
@@ -116,10 +116,10 @@ lower_enum_query := (l: Lowering, call: Call, query: EnumQuery, type: Type): cor
   case query.kind
     when PARSE
       text := lower_expression(l, arguments_of(l.facts, call)[0])
-      core.Call(type, position, callee: core.ParseCallee(enum_type), arguments: [text])
+      core.Call({ type, position, callee: core.ParseCallee(enum_type), arguments: [text] })
     when MEMBERS
       members: core.Expr[] = [
         for index in 0..enum_type.members.length
-          core.Constant(position, type: enum_type, text: "#{index}")
+          core.Constant({ position, type: enum_type, text: "#{index}" })
       ]
-      core.MakeArray(type, position, items: members)
+      core.MakeArray({ type, position, items: members })

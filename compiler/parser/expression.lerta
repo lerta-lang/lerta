@@ -109,7 +109,7 @@ parse_member_line := (tokens: TokenStream, object: Expression): Expression ->
   return parse_nil_safe(tokens, object) if tokens.peek().kind == '?'
   tokens.next()
   position := object.position
-  parse_postfix(tokens, Member(position, object, name: parse_identifier(tokens)))
+  parse_postfix(tokens, Member({ position, object, name: parse_identifier(tokens) }))
 
 # `f`, `f x` or `f(x)`, followed by an indented block of the arguments after those on the line.
 export parse_block_arguments := (tokens: TokenStream, callee: Expression) ->
@@ -143,7 +143,7 @@ export at_block_arguments := (tokens: TokenStream, expression: Expression) ->
 
 export call_of := (callee: Expression, arguments: Arguments, type_args: TypeName[]) ->
   { args, named_args } := arguments
-  Call(callee, args, named_args, type_args, position: callee.position)
+  Call({ callee, args, named_args, type_args, position: callee.position })
 
 parse_conditional := (tokens: TokenStream): Expression ->
   condition := parse_or(tokens)
@@ -153,7 +153,7 @@ parse_conditional := (tokens: TokenStream): Expression ->
   position := condition.position
   without_else := not tokens.accept('else')
   else_value: Expression = without_else then NilLiteral(position) else parse_expression(tokens)
-  Conditional(condition, then_value, else_value, position, without_else)
+  Conditional({ condition, then_value, else_value, position, without_else })
 
 export parse_or := (tokens: TokenStream): Expression ->
   parse_left_associative(tokens, ['or'], -> parse_and(tokens))
@@ -169,7 +169,7 @@ parse_left_associative := (
   while tokens.peek_continuation() in operators
     tokens.deepen()
     operator := tokens.next().kind.to_string()
-    left = BinaryOperation(operator, left, right: parse_operand(), position: left.position)
+    left = BinaryOperation({ operator, left, right: parse_operand(), position: left.position })
   tokens.nesting = nesting
   left
 
@@ -210,7 +210,7 @@ parse_is := (tokens: TokenStream, value: Expression): Expression ->
   tokens.next()
   negated := tokens.peek().kind == 'not'
   tokens.next() if negated
-  test := IsTest(value, type: parse_tested_type(tokens), position: value.position)
+  test := IsTest({ value, type: parse_tested_type(tokens), position: value.position })
   if negated
     UnaryOperation(operator: 'not', operand: test, position: value.position)
   else
@@ -244,7 +244,7 @@ parse_cast := (tokens: TokenStream, value: Expression): Expression ->
     tokens.fail as_token.position(), "write #{forms}"
   tokens.next()
   type.optional = not throws
-  cast := Cast(value, type, throws, position: value.position)
+  cast := Cast({ value, type, throws, position: value.position })
   return cast unless falls_back
   Coalesce(value: cast, fallback: parse_cast_fallback(tokens), position: value.position)
 
@@ -256,7 +256,7 @@ parse_cast_fallback := (tokens: TokenStream) ->
 
 parse_binary_comparison := (tokens: TokenStream, left: Expression): Expression ->
   operator := tokens.next().kind.to_string()
-  BinaryOperation(operator, left, right: parse_coalesce(tokens), position: left.position)
+  BinaryOperation({ operator, left, right: parse_coalesce(tokens), position: left.position })
 
 # `a else b else c` is `a else (b else c)`.
 parse_coalesce := (tokens: TokenStream): Expression ->
@@ -264,7 +264,7 @@ parse_coalesce := (tokens: TokenStream): Expression ->
   return value unless tokens.at_fallback()
   tokens.next()
   fallback := tokens.nested(-> parse_coalesce(tokens))
-  Coalesce(value, fallback, position: value.position)
+  Coalesce({ value, fallback, position: value.position })
 
 parse_range := (tokens: TokenStream): Expression ->
   return parse_range_without_start(tokens) if tokens.peek().kind in RANGE_OPERATORS
@@ -279,14 +279,14 @@ parse_range := (tokens: TokenStream): Expression ->
   # `a..`, which has no end: whether it includes it would mean nothing, and `a...` is a spread.
   if at_range_end(tokens)
     tokens.fail_here "a range with '..=' takes an end" if operator == '..='
-    return Range(start, inclusive: false, end: nil, position: start.position)
+    return Range({ start, inclusive: false, end: nil, position: start.position })
 
   inclusive := operator == '..='
   end := parse_arithmetic(tokens, 0)
   reject_chained_range tokens
   step := tokens.accept_word('by') then parse_arithmetic(tokens, 0)
   reversed := tokens.accept_word('reversed')
-  Range(start, end, inclusive, step, reversed, position: start.position)
+  Range({ start, end, inclusive, step, reversed, position: start.position })
 
 # `..b` or `..=b`.
 parse_range_without_start := (tokens: TokenStream) ->
@@ -294,7 +294,7 @@ parse_range_without_start := (tokens: TokenStream) ->
   operator := tokens.next()
   end := parse_arithmetic(tokens, 0)
   reject_chained_range tokens
-  Range(end, start: nil, inclusive: operator.kind == '..=', position: operator.position())
+  Range({ end, start: nil, inclusive: operator.kind == '..=', position: operator.position() })
 
 reject_chained_range := (tokens: TokenStream) ->
   tokens.fail_here 'ranges cannot be chained' if tokens.peek_continuation() in RANGE_OPERATORS
@@ -330,7 +330,7 @@ parse_arithmetic := (tokens: TokenStream, level: Int): Expression ->
     operator := operator_at(tokens, operators, takes_shifts then '') else break
     tokens.deepen()
     right := parse_arithmetic(tokens, level + 1)
-    left = BinaryOperation(operator, left, right, position: left.position)
+    left = BinaryOperation({ operator, left, right, position: left.position })
   tokens.nesting = nesting
   left
 
@@ -387,11 +387,12 @@ parse_unary := (tokens: TokenStream): Expression ->
     position := token.position()
     marks := tokens.innermost_function()
     marks.await_at = position if marks and marks.await_at == nil
-    return Await(position, operand: tokens.nested(-> parse_unary(tokens)))
+    return Await({ position, operand: tokens.nested(-> parse_unary(tokens)) })
   position := token.position()
   if token.kind == '~'
     tokens.next()
-    return UnaryOperation(position, operator: '~', operand: tokens.nested(-> parse_unary(tokens)))
+    return
+      UnaryOperation({ position, operator: '~', operand: tokens.nested(-> parse_unary(tokens)) })
   if token.kind != '-'
     return parse_postfix(tokens, parse_primary(tokens))
   tokens.next()
@@ -404,9 +405,9 @@ parse_unary := (tokens: TokenStream): Expression ->
     return parse_postfix(tokens, integer_literal("-#{literal.text}", position))
   if literal.kind == FLOAT and not literal.spaced
     tokens.next()
-    return parse_postfix(tokens, FloatLiteral(position, text: "-#{literal.text}"))
+    return parse_postfix(tokens, FloatLiteral({ position, text: "-#{literal.text}" }))
 
-  UnaryOperation(position, operator: '-', operand: tokens.nested(-> parse_unary(tokens)))
+  UnaryOperation({ position, operator: '-', operand: tokens.nested(-> parse_unary(tokens)) })
 
 export parse_identifier := (tokens: TokenStream) ->
   token := tokens.peek()
@@ -437,8 +438,8 @@ parse_nil_safe := (tokens: TokenStream, object: Expression) ->
   position := tokens.next().position()
   name := nil_safe_object(position)
   rest := parse_postfix(tokens, copy_identifier(name))
-  condition := Binding(name, position, value: object)
-  nil_safe := If(condition, position, then_body: [rest], else_body: [NilLiteral(position)])
+  condition := Binding({ name, position, value: object })
+  nil_safe := If({ condition, position, then_body: [rest], else_body: [NilLiteral(position)] })
   nil_safe.nil_safe = true
   nil_safe
 
@@ -456,16 +457,16 @@ extend_by_postfix := (tokens: TokenStream, expression: Expression): Expression? 
     object_args := parse_type_arguments(tokens)
     tokens.next()
     name := parse_identifier(tokens)
-    return Member(object_args, name, object: expression, position: expression.position)
+    return Member({ object_args, name, object: expression, position: expression.position })
   token := tokens.peek()
   return nil if token.spaced or token.kind not in POSTFIX_OPERATORS
   tokens.next()
   position := expression.position
   case token.kind
-    when '!' then Unwrap(position, operand: expression)
+    when '!' then Unwrap({ position, operand: expression })
     when '(' then call_of(expression, parse_parenthesized_arguments(tokens), [])
     when '[' then parse_index(tokens, expression, position)
-    else Member(position, object: expression, name: parse_identifier(tokens))
+    else Member({ position, object: expression, name: parse_identifier(tokens) })
 
 # The number of tokens of the callee of a call without parentheses at the next token: a name or
 # `@name`, followed by any number of `.name`, all without spaces; 0 if there is none. The tokens
@@ -512,7 +513,7 @@ export parse_command_call := (tokens: TokenStream) ->
   nesting := tokens.nesting
   while tokens.accept('.')
     tokens.deepen()
-    callee = Member(position, object: callee, name: parse_identifier(tokens))
+    callee = Member({ position, object: callee, name: parse_identifier(tokens) })
   tokens.nesting = nesting
   type_args: TypeName[] = tokens.peek().kind == '<' then parse_type_arguments(tokens) else []
   arguments :=
@@ -534,7 +535,7 @@ parse_index := (tokens: TokenStream, object: Expression, position: Position) ->
 
     default_value := parse_index_default(tokens)
     tokens.expect_close ']'
-    Index(position, object, index, default_value)
+    Index({ position, object, index, default_value })
   tokens.inside(parse_contents)
 
 parse_index_default := (tokens: TokenStream): Expression? ->
@@ -560,7 +561,7 @@ export parse_loop_header := (tokens: TokenStream) ->
   iterable := parse_expression(tokens)
   tokens.continue_line_before 'when'
   guard := tokens.accept_word('when') then parse_expression(tokens)
-  LoopHeader(variable, index, iterable, guard, parts)
+  LoopHeader({ variable, index, iterable, guard, parts })
 
 # `(a, b)`, the names that a tuple is taken apart into.
 parse_tuple_names := (tokens: TokenStream) ->
@@ -572,7 +573,7 @@ parse_tuple_names := (tokens: TokenStream) ->
 # The name of what holds a tuple while it is taken apart: it cannot be written (`.` is not allowed
 # in names), and it starts with `_` as it may not be read, when every part is `_`.
 tuple_holder := (position: Position) ->
-  Identifier(position, name: "_tuple.#{position.line}.#{position.column}")
+  Identifier({ position, name: "_tuple.#{position.line}.#{position.column}" })
 
 # The declarations of the names from the items of the tuple that `holder` names; `_` discards its
 # item.
@@ -580,8 +581,8 @@ take_apart := (holder: Identifier, names: Identifier[], mutable: Bool, of_loop: 
   count := names.length
   declaration := (name: Identifier, index: Int): Statement ->
     { position } := name
-    value := TupleItem(index, count, position, tuple: copy_identifier(holder))
-    Declaration(mutable, name, value, position, of_loop)
+    value := TupleItem({ index, count, position, tuple: copy_identifier(holder) })
+    Declaration({ mutable, name, value, position, of_loop })
   [
     for name at i in names when name.name != '_'
       declaration(name, i)
@@ -618,7 +619,7 @@ export take_apart_held := (destructuring: Destructuring, holder: Identifier, mut
   field_of := (name: Identifier) ->
     Member(object: copy_identifier(holder), name: copy_identifier(name), position: name.position)
   declare := (name: Identifier): Statement ->
-    Declaration(mutable, name, value: field_of(name), position: name.position)
+    Declaration({ mutable, name, value: field_of(name), position: name.position })
   [declare(name) for name in names]
 
 # The declarations of the parts of a loop's item (see LoopHeader).
@@ -654,7 +655,7 @@ parse_argument := (tokens: TokenStream) ->
   return Argument(parse_element(tokens)) unless at_named_argument(tokens)
   name := parse_identifier(tokens)
   tokens.next()
-  Argument(name, value: parse_value(tokens))
+  Argument({ name, value: parse_value(tokens) })
 
 # Named arguments come last.
 to_arguments := (tokens: TokenStream, items: Argument[]) ->
@@ -667,4 +668,4 @@ to_arguments := (tokens: TokenStream, items: Argument[]) ->
       tokens.fail item.value.position, POSITIONAL_AFTER_NAMED
     else
       args.push item.value
-  Arguments(args, named_args)
+  Arguments({ args, named_args })

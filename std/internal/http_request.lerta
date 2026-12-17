@@ -69,10 +69,10 @@ export read_rest_of_request := (
   { max_body, body_timeout } := options
   chunks: ChunkedBody | SizedBody =
     if chunked
-      ChunkedBody(reader, name: 'body', room: max_body)
+      ChunkedBody({ reader, name: 'body', room: max_body })
     else
-      SizedBody(reader, name: 'body', left: length)
-  body := BodyChunks(chunks, deadline, seconds: body_timeout)
+      SizedBody({ reader, name: 'body', left: length })
+  body := BodyChunks({ chunks, deadline, seconds: body_timeout })
 
   # HTTP/1.0 has no 100 Continue.
   expects := ascii_lower(headers.get('expect') else '') == '100-continue'
@@ -80,7 +80,7 @@ export read_rest_of_request := (
 
   url := url_of(scheme, host, target) else throw bad_request()
   remote_host := connection.socket.peer?.host
-  request := Request(method, url, headers, remote_host, body: Reader(-> await body.next()))
+  request := Request({ method, url, headers, remote_host, body: Reader(-> await body.next()) })
   { request, body, keep_alive: keeps_alive(version, headers), chunked: version == 'HTTP/1.1' }
 
 # A request the server answers itself, with `status`, rather than handing it to the handler.
@@ -120,7 +120,7 @@ read_headers := (reader: Reader, options: ServerOptions) ->
 # takes a CR more, which the line then leaves out. Only CR LF ends a line, as RFC 9112 has it, so
 # that a proxy before the server reads the same fields.
 read_limited_line := (reader: Reader, max: Int, status: Int) ->
-  too_long := -> RequestError(status, message: 'line too long')
+  too_long := -> RequestError({ status, message: 'line too long' })
   line :=
     try
       await reader.read_line(min(max, INT_MAX - 1) + 1, true) else return nil

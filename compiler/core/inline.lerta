@@ -36,7 +36,7 @@ import
 from '../types'
 
 export inline := (program: ProgramWide, facts: NodeFacts, place: Place, block: Block) ->
-  Inliner(program, facts, place).block(block)
+  Inliner({ program, facts, place }).block(block)
 
 # The most copies of a loop's body that fusing may make: each yield of the function generates the
 # body, and a loop in that body that fuses another function copies that function's yields as many
@@ -151,7 +151,7 @@ class Inliner
       for (param, value) in function.params.zip(call.arguments)
         core_let(param, value)
     ]
-    inlined := Inlined
+    inlined := Inlined({
       name
       module_index
       body
@@ -160,6 +160,7 @@ class Inliner
       consumer: { variable: loop.variable, body: loop.body }
       type: void_type
       position: loop.position
+    })
     Discard(value: inlined, position: loop.position)
 
   # A loop through the source of the comprehension that the loop goes through, if it can (see
@@ -186,9 +187,9 @@ class Inliner
     var value: Expr = Read(variable: item, type: item.type)
     if element
       value = @literal_in_place(element, [read_item], position) else return nil
-    declared := Let(value, position, variable: loop.variable)
+    declared := Let({ value, position, variable: loop.variable })
     statements := [checks..., declared, loop.body.statements...]
-    For(source, position, variable: item, index: nil, body: core_block(statements))
+    For({ source, position, variable: item, index: nil, body: core_block(statements) })
 
   # The body of the function literal, in place, called with the arguments, if it can be: one that is
   # not weak, captures nothing weakly, sees not itself and neither yields nor awaits, whose
@@ -212,7 +213,7 @@ class Inliner
         { captured, variable: each.variable }
     ]
     { body } := function
-    Inlined(
+    Inlined({
       body
       position
       aliases
@@ -225,7 +226,7 @@ class Inliner
         ]
       )
       type: function.type.result
-    )
+    })
 
   # Puts the body of each function literal given to a parameter that the method only calls in place
   # of each call of it, which gives the parameters whose literals are called in place, so that their
@@ -420,7 +421,7 @@ is_unchanging := (type: Type) -> type is not IterType
 
 makes_closure := (expression: Expr) -> expression is Closure | Lazy
 
-core_block := (statements: Statement[]) -> Block(statements, value: nil)
+core_block := (statements: Statement[]) -> Block({ statements, value: nil })
 
 # The function that the call calls, its name in traces and its module's index, if a loop can fuse
 # it: a top-level function, not generic, that yields, given every argument.
@@ -439,7 +440,7 @@ top_level_function := (program: ProgramWide, module_index: Int, name: String) ->
   nil
 
 core_let := (variable: Var, value: Expr): Statement ->
-  Let(variable, value, position: value.position)
+  Let({ variable, value, position: value.position })
 
 # Whether the statement goes through the variable, read as it is, where it runs once each time the
 # statement does: as what a loop or a comprehension goes through, or as the receiver of a method of

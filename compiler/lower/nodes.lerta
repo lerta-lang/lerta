@@ -15,36 +15,40 @@ export bound := (
   name: String, value: core.Expr, position: Position?
 ): (core.Var, core.Statement, core.Expr) ->
   (variable, declaration) := held(name, value, position)
-  present := core.Present(type: bool_type, value: core.Read(variable, type: value.type))
+  present := core.Present(type: bool_type, value: core.Read({ variable, type: value.type }))
   (variable, declaration, present)
 
 # A variable of the name, and its declaration with the value.
 export held := (name: String, value: core.Expr, position: Position?): (core.Var, core.Statement) ->
-  variable := core.Var(name, type: value.type)
-  (variable, core.Let(variable, value, position))
+  variable := core.Var({ name, type: value.type })
+  (variable, core.Let({ variable, value, position }))
 
 # The collection that `fill` gives the statements that put items into, which starts as `empty`.
 export filled := (empty: core.Expr, fill: (core.Var) -> core.Statement[]): core.Expr ->
   { type, position } := empty
   (result, declaration) := held('(result)', empty, position)
-  value := core.Read(type, variable: result)
-  core.Do(type, position, block: core.Block(value, statements: [declaration, fill(result)...]))
+  value := core.Read({ type, variable: result })
+  core.Do({
+    type
+    position
+    block: core.Block({ value, statements: [declaration, fill(result)...] })
+  })
 
 # The statements followed by the expression: the block's value, or, if void, its last statement.
 export ending := (statements: core.Statement[], last: core.Expr?) ->
-  expression := last else return core.Block(statements, value: nil)
+  expression := last else return core.Block({ statements, value: nil })
   unless is_kind(expression.type, 'void')
-    return core.Block(statements, value: expression)
+    return core.Block({ statements, value: expression })
   core.Block(value: nil, statements: [statements..., core.Discard(expression)])
 
 export empty_block := -> core.Block(statements: [], value: nil)
 
 # A block of no statements that gives the value.
-export value_block := (value: core.Expr) -> core.Block(value, statements: [])
+export value_block := (value: core.Expr) -> core.Block({ value, statements: [] })
 
 export boolean := (value: Bool) -> core.Constant(type: bool_type, text: "#{value}")
 
-export negation := (operand: core.Expr) -> core.Unary(operand, type: bool_type, operator: 'not')
+export negation := (operand: core.Expr) -> core.Unary({ operand, type: bool_type, operator: 'not' })
 
 # The call of the builtin method of the name, as `push` or a set's `add`, on the result, with the
 # value. The value is evaluated before the result is read, as an element may skip its item by
@@ -52,13 +56,13 @@ export negation := (operand: core.Expr) -> core.Unary(operand, type: bool_type, 
 export added := (l: Lowering, result: core.Var, name: String, value: core.Expr): core.Statement ->
   (element, declaration) := held('(element)', value, nil)
   method := builtin_method(l.program, result.type, name)!
-  callee := core.BuiltinCallee(name, source: method, type: method.type)
-  call := core.Call(callee, type: void_type, arguments: [read(result), read(element)])
+  callee := core.BuiltinCallee({ name, source: method, type: method.type })
+  call := core.Call({ callee, type: void_type, arguments: [read(result), read(element)] })
   block := core.Block(statements: [declaration, core.Discard(call)], value: nil)
-  core.Discard(core.Do(block, type: void_type))
+  core.Discard(core.Do({ block, type: void_type }))
 
 # The variable's value.
-export read := (variable: core.Var) -> core.Read(variable, type: variable.type)
+export read := (variable: core.Var) -> core.Read({ variable, type: variable.type })
 
 # The operator applied to the operands: a comparison of two values that are not numbers, Bools,
 # Chars or enums, by `==` or `!=`, as the call of their `equals`, which compares them as the same
@@ -75,7 +79,7 @@ export operation := (
   if operator in ['<', '<=', '>', '>='] and own_equality(program, operand) == 'compare'
     result := ordering_type(program)
     return order_test(comparison_call(COMPARE, 'compare', left, right, result, position), operator)
-  core.Operate(operator, left, right, type, position)
+  core.Operate({ operator, left, right, type, position })
 
 # Whether values of the type are compared by the builtin operators.
 is_scalar := (type: Type) -> is_one_of_kinds(type, [NUMBER_KINDS..., 'Char', 'Bool', ENUM])
@@ -85,9 +89,10 @@ comparison_call := (
   member: BuiltinMember, name: String, left: core.Expr, right: core.Expr, result: Type,
   position: Position?
 ) ->
-  method := BuiltinMethod(member, type: FunctionType(result, params: [left.type]), parts: nil)
-  callee := core.BuiltinCallee(name, source: method, type: method.type)
-  core.Call(callee, position, arguments: [left, right], type: result)
+  method :=
+    BuiltinMethod({ member, type: FunctionType({ result, params: [left.type] }), parts: nil })
+  callee := core.BuiltinCallee({ name, source: method, type: method.type })
+  core.Call({ callee, position, arguments: [left, right], type: result })
 
 # Whether the Ordering that `compare` gave is one that the operator, `<` or the like, holds for.
 export order_test := (ordering: core.Expr, operator: String) ->
@@ -100,5 +105,5 @@ export order_test := (ordering: core.Expr, operator: String) ->
   ordering_type := ordering.type as EnumType!
   place := ordering_type.members.index_of({ text: member, is_name: true })!
   { position } := ordering
-  compared := core.Constant(position, type: ordering_type, text: "#{place}")
-  core.Operate(position, operator: equality, left: ordering, right: compared, type: bool_type)
+  compared := core.Constant({ position, type: ordering_type, text: "#{place}" })
+  core.Operate({ position, operator: equality, left: ordering, right: compared, type: bool_type })

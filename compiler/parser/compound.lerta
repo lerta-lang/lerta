@@ -121,7 +121,7 @@ export parse_function_literal := (tokens: TokenStream, weak = false) ->
   yields := marks.yields
   position := token.position()
   await_at := marks.await_at
-  FunctionLiteral(type_params, params, return_type, body, yields, await_at, position, weak)
+  FunctionLiteral({ type_params, params, return_type, body, yields, await_at, position, weak })
 
 # A parameter, and the declarations that start the body for one that is taken apart.
 struct ParsedParameter
@@ -150,8 +150,8 @@ parse_destructured_parameter := (tokens: TokenStream) ->
   tokens.fail position, 'a parameter taken apart cannot have a default' if next == '='
   tokens.fail position, 'a parameter taken apart cannot be variadic' if next == '...'
   holder := destructured_holder(destructuring, position)
-  parameter := Parameter(type, name: holder, default: nil, parts: destructuring.names)
-  ParsedParameter(parameter, parts: take_apart_held(destructuring, holder, false))
+  parameter := Parameter({ type, name: holder, default: nil, parts: destructuring.names })
+  ParsedParameter({ parameter, parts: take_apart_held(destructuring, holder, false) })
 
 # `{ a = 1, b: T? }`, a name with a type or a default after `{`, unlike `{ a, b }`.
 # The names may start on the line after the `{`.
@@ -179,24 +179,24 @@ parse_named_parameters := (tokens: TokenStream) ->
     for each in named
       RecordTypeField(name: each.name, type: field_type(tokens, each))
   ]
-  type := RecordTypeName(fields, position)
+  type := RecordTypeName({ fields, position })
   holder := destructured_holder({ names: [], of_tuple: false }, position)
-  parameter := Parameter(type, named, name: holder, default: nil)
+  parameter := Parameter({ type, named, name: holder, default: nil })
   parts := [
     for each in named
       take_apart_named(each, holder)
   ]
-  ParsedParameter(parameter, parts)
+  ParsedParameter({ parameter, parts })
 
 # `name := holder.name`, or `name := holder.name else default`.
 take_apart_named := (named: NamedParameter, holder: Identifier): Statement ->
   { name } := named
   { position } := name
-  field := Member(position, object: copy_identifier(holder), name: copy_identifier(name))
-  default :=
-    named.default else return Declaration(name, position, mutable: false, type: nil, value: field)
-  value := Coalesce(position, value: field, fallback: default)
-  Declaration(name, value, position, mutable: false, type: nil)
+  field := Member({ position, object: copy_identifier(holder), name: copy_identifier(name) })
+  default := named.default else return
+    Declaration({ name, position, mutable: false, type: nil, value: field })
+  value := Coalesce({ position, value: field, fallback: default })
+  Declaration({ name, value, position, mutable: false, type: nil })
 
 # `name = default`, `name: T = default` or `name: T?`, which a call may leave out, or `name: T`,
 # which it must give.
@@ -209,7 +209,7 @@ parse_named_parameter := (tokens: TokenStream) ->
     tokens.fail
       name.position
       "a named parameter of an optional type defaults to nil: '#{name.name}'"
-  NamedParameter(name, type, default)
+  NamedParameter({ name, type, default })
 
 # The type of the field that holds the named parameter: its own, made optional for one with a
 # default, as a call that leaves it out gives nil. Where it is left out, it is that of the default,
@@ -235,13 +235,13 @@ literal_type := (tokens: TokenStream, named: NamedParameter) ->
       when StringLiteral then 'String'
       when BooleanLiteral then 'Bool'
       else tokens.fail(position, "write the type of the named parameter '#{named.name.name}'")
-  NamedType(name, position, args: [], optional: true)
+  NamedType({ name, position, args: [], optional: true })
 
 # `[a, b, c]`; `[]` is empty. A first element followed by `for` makes a comprehension. An element
 # `xs...` gives the items of `xs` in its place.
 export parse_array_literal := (tokens: TokenStream, position: Position) ->
   parse_contents := ->
-    return ArrayLiteral(position, elements: []) if tokens.accept(']')
+    return ArrayLiteral({ position, elements: [] }) if tokens.accept(']')
     if at_prefix(tokens, position)
       return parse_prefix_comprehension(tokens, position, ']')
     first := parse_element(tokens)
@@ -251,7 +251,7 @@ export parse_array_literal := (tokens: TokenStream, position: Position) ->
         tokens.fail first.position, 'a spread cannot be the element of a comprehension'
       return parse_comprehension(tokens, first, position, ']')
     elements := tokens.parse_list_rest(']', -> parse_element(tokens), [first])
-    ArrayLiteral(elements, position)
+    ArrayLiteral({ elements, position })
   tokens.inside(parse_contents)
 
 # An item, which a spread `xs...` may be (see spread_of_value).
@@ -274,7 +274,7 @@ export parse_parenthesized := (tokens: TokenStream, position: Position) ->
       return parse_comprehension(tokens, first, position, ')')
     if tokens.peek().kind == ','
       items := tokens.parse_list_rest(')', -> parse_expression(tokens), [first])
-      return TupleLiteral(items, position)
+      return TupleLiteral({ items, position })
     tokens.expect_close ')'
 
     # Diagnostics about the group point at its opening parenthesis.
@@ -300,7 +300,7 @@ parse_map_contents := (tokens: TokenStream, position: Position): Expression ->
     return record_of(tokens, [item for item in items when item is RecordItem], position)
   if entries.is_empty() and items.length == 1
     return record_of(tokens, [item for item in items when item is RecordItem], position)
-  MapLiteral(position, items: [item for item in items when item is MapItem])
+  MapLiteral({ position, items: [item for item in items when item is MapItem] })
 
 type BraceItem = NamedValue | MapEntry | Comprehension
 
@@ -310,7 +310,7 @@ parse_brace_item := (tokens: TokenStream): BraceItem ->
   return parse_record_field(tokens) if at_record_field(tokens)
   key := parse_expression(tokens)
   tokens.expect ':'
-  MapEntry(key, value: parse_expression(tokens))
+  MapEntry({ key, value: parse_expression(tokens) })
 
 # A field among the entries of a map, or an entry among the fields of an anonymous struct, as the
 # one first written makes it.
@@ -376,7 +376,7 @@ record_of := (tokens: TokenStream, items: RecordItem[], position: Position) ->
   fields := [item for item in items when item is NamedValue]
   spreads := [item for item in items when item is Comprehension]
   partials := [spread for spread at i in spreads when i > 0]
-  RecordLiteral(fields, position, partials, spread: spreads.first())
+  RecordLiteral({ fields, position, partials, spread: spreads.first() })
 
 parse_record_field := (tokens: TokenStream) ->
   unless at_record_field(tokens)
@@ -385,7 +385,7 @@ parse_record_field := (tokens: TokenStream) ->
   name := parse_identifier(tokens)
   has_value := tokens.accept(':')
   value: Expression = has_value then parse_expression(tokens) else copy_identifier(name)
-  NamedValue(name, value)
+  NamedValue({ name, value })
 
 # With a subject, the `else` arm may be left out; whether it may is checked later.
 export parse_case := (tokens: TokenStream, position: Position) ->
@@ -400,7 +400,7 @@ export parse_case := (tokens: TokenStream, position: Position) ->
   tokens.expect 'else', "'when' or 'else'" if has_else
   otherwise := has_else then parse_arm_body(tokens, 'else')
   tokens.expect DEDENT, 'end of block'
-  Case(subject, arms, otherwise, position)
+  Case({ subject, arms, otherwise, position })
 
 # `try` and an indented block, then `catch` clauses and a `finally` clause, each with its block.
 export parse_try := (tokens: TokenStream, position: Position) ->
@@ -411,13 +411,13 @@ export parse_try := (tokens: TokenStream, position: Position) ->
   finally_body := has_finally then parse_block(tokens)
   if catches.is_empty() and finally_body == nil
     tokens.fail_expecting tokens.peek(), "'catch' or 'finally'"
-  Try(body, catches, finally_body, position)
+  Try({ body, catches, finally_body, position })
 
 parse_catch := (tokens: TokenStream) ->
   position := tokens.next().position()
   name := parse_identifier(tokens)
   type := parse_type_annotation(tokens)
-  Catch(name, type, position, body: parse_block(tokens))
+  Catch({ name, type, position, body: parse_block(tokens) })
 
 parse_case_arm := (tokens: TokenStream, has_subject: Bool): CaseArm ->
   tokens.expect_word 'when'

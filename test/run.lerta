@@ -219,11 +219,11 @@ compile_and_run := (test: TestCase, optimize: Bool) ->
     not others.any((line) -> not is_diagnostic(line))
   if is_compile_error
     stderr := lines(others).binary
-    return Outcome(stderr, stdout: b'', warnings: lines(warnings))
+    return Outcome({ stderr, stdout: b'', warnings: lines(warnings) })
   if built.status != 0 or not others.is_empty()
     throw SetupError("the build failed (#{built.failure}):\n#{built.errors}")
   { stdout, stderr, exit } := await run_program(executable)
-  Outcome(stdout, stderr, exit, warnings: lines(warnings))
+  Outcome({ stdout, stderr, exit, warnings: lines(warnings) })
 
 path_delimiter := platform == 'windows' then ';' else ':'
 
@@ -330,13 +330,9 @@ run_program := (path: String) ->
     ran := run
       file
       args...
-      cwd: cwd
-      env: command_env(prefix)
-      stdin: b''
-      stdout: output
-      stderr: errors
+      { cwd, env: command_env(prefix), stdin: b'', stdout: output, stderr: errors }
     exit := await exit_in_time(path, ran, run_timeout_seconds())
-    ProgramRun(exit, stdout: output.binary, stderr: errors.binary)
+    ProgramRun({ exit, stdout: output.binary, stderr: errors.binary })
   finally
     wine_prefixes.give_back prefix if prefix
 
@@ -402,7 +398,7 @@ optimized_check := (test: TestCase) ->
     if unoptimized := unoptimized_runs[test.label]
       return nil if (await unoptimized).exit == nil
     await run_test(test, true)
-  Check(wait, name: "#{test.label} (-O)", run: check)
+  Check({ wait, name: "#{test.label} (-O)", run: check })
 
 test_checks := (test: TestCase): Check[] ->
   [{ name: test.label, run: -> await run_test(test, false) }, optimized_check(test)]
@@ -433,4 +429,4 @@ export suite := (given: Target) ->
     await build_commands()
     if target.wine
       wine_prefixes = await start_wine_prefixes(work_dir, jobs())
-  SuiteChecks(title, checks, ready: set_up(), stop: -> await wine_prefixes.stop())
+  SuiteChecks({ title, checks, ready: set_up(), stop: -> await wine_prefixes.stop() })

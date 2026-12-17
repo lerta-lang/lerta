@@ -21,38 +21,43 @@ export lower_cast := (
   is_tested := held_type is UnionType | InterfaceType
   failed: core.Expr =
     if throws
-      core.FailedCast(position, type: never_type)
+      core.FailedCast({ position, type: never_type })
     else
-      core.Nil(type, position)
+      core.Nil({ type, position })
   if not is_tested and not is_assignable(held_type, member)
-    return
-      core.Do(type, position, block: core.Block(statements: [core.Discard(value)], value: failed))
+    return core.Do({
+      type
+      position
+      block: core.Block(statements: [core.Discard(value)], value: failed)
+    })
   wrapped := (value: core.Expr) ->
     if throws
       value
     else
-      core.Convert(type, position, value, kind: WRAP, itab: nil)
+      core.Convert({ type, position, value, kind: WRAP, itab: nil })
   if not is_tested and value.type is not OptionalType
     return wrapped(as_type(program, value, member))
   (variable, declaration) := held('(cast)', value, position)
   read_type := is_tested then member else held_type
-  read := core.Read(variable, position, type: read_type)
+  read := core.Read({ variable, position, type: read_type })
   chosen := wrapped(as_type(program, read, member))
-  holds := core.Holds
+  holds := core.Holds({
     position
     tested: member
     type: bool_type
-    value: core.Read(variable, type: variable.type)
-  cast := core.If
+    value: core.Read({ variable, type: variable.type })
+  })
+  cast := core.If({
     type
     position
     condition: holds
     then_block: core.Block(statements: [], value: chosen)
     else_block: core.Block(statements: [], value: failed)
-  core.Do(type, position, block: core.Block(statements: [declaration], value: cast))
+  })
+  core.Do({ type, position, block: core.Block(statements: [declaration], value: cast) })
 
 # The value, of a member of a union, as one of the union, in a box where it holds the member in one.
 as_type := (program: ProgramWide, value: core.Expr, type: Type): core.Expr ->
   return value if value.type == type or inner_of(type) is not UnionType
   kind: core.ConvertKind = is_boxed_member(program, value.type) then BOX else WRAP
-  core.Convert(type, kind, value, position: value.position, itab: nil)
+  core.Convert({ type, kind, value, position: value.position, itab: nil })

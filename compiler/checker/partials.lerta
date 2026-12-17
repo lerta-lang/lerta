@@ -52,7 +52,7 @@ export partial_fields := (
   return [] if of is not ObjectType or not of.is_struct
   info := info_of(program, of)
   field_of := (name: Identifier, type: Type?) ->
-    FieldInfo(name, type, mutable: false, value: nil, has_default: false, weak: false)
+    FieldInfo({ name, type, mutable: false, value: nil, has_default: false, weak: false })
 
   # Of a struct whose initializers are being checked, a field given by an initializer alone is
   # typed where it is needed, or once they are (see field_type), as the initializer may need this
@@ -90,7 +90,7 @@ export type_of_partial_call := (body: Body, call: Call, declared: ObjectType): O
   written_args := [arg for arg in call.args when not is_spread(arg)]
   reject_positional_args
     body
-    Call(callee, type_args, position, named_args, args: written_args)
+    Call({ callee, type_args, position, named_args, args: written_args })
     declared
   type_name := NamedType(name: declared.name, args: call.type_args, position: call.position)
   type := instantiate_object(program, body.resolver, declared, type_name)
@@ -157,11 +157,11 @@ given_construction := (
   var bits = 0
   for field at i in of.fields
     bits |= 1 << i if whole != nil or field.name.name in names
-  var given_bits: Expression = IntegerLiteral(position, text: "#{bits}", value: bits)
+  var given_bits: Expression = IntegerLiteral({ position, text: "#{bits}", value: bits })
   for partial in partials
     read := partial_read(body, partial, GIVEN)
-    given_bits = BinaryOperation(position, operator: '|', left: given_bits, right: read)
-  given := NamedValue(name: Identifier(position, name: GIVEN), value: given_bits)
+    given_bits = BinaryOperation({ position, operator: '|', left: given_bits, right: read })
+  given := NamedValue(name: Identifier({ position, name: GIVEN }), value: given_bits)
   struct_construction(type, [record.fields..., spread_fields..., given], nil, position)
 
 # The name of the field of a Partial that its spreads give (see spread_partial_fields).
@@ -178,7 +178,7 @@ whole_source := (body: Body, sources: Expression[], of: ObjectInfo): Expression?
 # The read of the field of the value of the struct spread first, or nil if none is.
 whole_read := (whole: Expression?, field: FieldInfo, position: Position): Expression ->
   return NilLiteral(position) unless whole
-  Member(position, object: whole, name: Identifier(field.name..., position))
+  Member({ position, object: whole, name: Identifier(field.name..., position) })
 
 # A spread after the first is of a Partial of the struct of the first.
 export reject_other_partial := (body: Body, partial: Expression, object: ObjectType) ->
@@ -197,7 +197,7 @@ export spread_value := (
 ) ->
   { position } := source
   is_optional := field_type(body.program, info, field, position) is OptionalType
-  read := Member(position, object: source, name: Identifier(field.name..., position))
+  read := Member({ position, object: source, name: Identifier(field.name..., position) })
   latest_given(body, read, partials, field, index, not is_optional)
 
 # The value of the field of the index from the last Partial that gives it, or else the value
@@ -210,22 +210,22 @@ latest_given := (
   var value = before
   for partial in partials
     read := partial_read(body, partial, name)
-    given := unwrap then Unwrap(position, operand: read) else read
+    given := unwrap then Unwrap({ position, operand: read }) else read
     condition := gives_field(body, partial, index, position)
-    value = Conditional(condition, position, then_value: given, else_value: value)
+    value = Conditional({ condition, position, then_value: given, else_value: value })
   value
 
 # Whether the Partial gives the field of the index in its struct, by the field's bit of GIVEN.
 gives_field := (body: Body, partial: Expression, index: Int, position: Position) ->
-  bit_value := IntegerLiteral(position, value: 1 << index, text: "#{1 << index}")
+  bit_value := IntegerLiteral({ position, value: 1 << index, text: "#{1 << index}" })
   given_bits := partial_read(body, partial, GIVEN)
-  bit := BinaryOperation(position, operator: '&', left: given_bits, right: bit_value)
-  zero := IntegerLiteral(position, value: 0, text: '0')
-  BinaryOperation(position, operator: '!=', left: bit, right: zero)
+  bit := BinaryOperation({ position, operator: '&', left: given_bits, right: bit_value })
+  zero := IntegerLiteral({ position, value: 0, text: '0' })
+  BinaryOperation({ position, operator: '!=', left: bit, right: zero })
 
 # The read of the field of the name of the Partial, which the checker lets through, as it makes it.
 partial_read := (body: Body, partial: Expression, name: String): Expression ->
   { position } := partial
-  read := Identifier(position, name)
+  read := Identifier({ position, name })
   body.facts.made_partial_reads.add read
-  Member(position, object: partial, name: read)
+  Member({ position, object: partial, name: read })

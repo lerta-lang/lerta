@@ -174,7 +174,7 @@ export tokenize := (source: String, path: String) -> lex(source, path).tokens
 export lex := (source: String, path: String) ->
   tokens: Token[]
   comments: Comment[]
-  layout := Layout(path, tokens)
+  layout := Layout({ path, tokens })
   lines := source_lines(source, path)
 
   # The lines up to this number are inside a `"""` or `'''` literal.
@@ -192,7 +192,7 @@ export lex := (source: String, path: String) ->
       continue
     line.fail 'tabs are not allowed in indentation', indent if line.bytes[indent] == b"\t"
     layout.start_line line, indent
-    var scanner = LineScanner(line, position: indent, depth: brackets)
+    var scanner = LineScanner({ line, position: indent, depth: brackets })
     while true
       tokens.append scanner.run()
       start := scanner.multiline_start else break
@@ -206,7 +206,7 @@ export lex := (source: String, path: String) ->
     brackets = scanner.depth
     layout.end_line last
   layout.finish lines.length
-  Lexed(tokens, comments)
+  Lexed({ tokens, comments })
 
 source_lines := (source: String, path: String): SourceLine[] ->
   texts := source.split("\n")
@@ -223,7 +223,7 @@ export without_carriage_return := (line: String) -> line.without_suffix("\r") el
 # The tokens of an interpolated expression, placed where it is in the source line, which
 # find_interpolation_end has read as code of an interpolation.
 export tokenize_fragment := (source: String, path: String, line: Int, column: Int) ->
-  fragment := SourceLine(path, bytes: source.binary, number: line, column_offset: column - 1)
+  fragment := SourceLine({ path, bytes: source.binary, number: line, column_offset: column - 1 })
   scanner := LineScanner(line: fragment, position: 0, depth: 0)
   tokens := scanner.run()
   end := fragment.column(fragment.length)
@@ -241,12 +241,13 @@ export tokenize_fragment := (source: String, path: String, line: Int, column: In
 export find_interpolation_end := (line: SourceLine, start: Int, enclosing: Int) ->
   if enclosing == MAX_NESTING
     line.fail "nesting deeper than #{MAX_NESTING}", start - 2
-  scanner := LineScanner
+  scanner := LineScanner({
     line
     position: start
     depth: 0
     in_interpolation: true
     interpolations: enclosing + 1
+  })
   scanner.run()
   line.fail 'a comment cannot be in an interpolation', index if index := scanner.comment_index
   line.fail 'unterminated string literal', start if start := scanner.multiline_start
@@ -257,7 +258,7 @@ export find_interpolation_end := (line: SourceLine, start: Int, enclosing: Int) 
 export MAX_NESTING := 500
 
 layout_token := (kind: TokenKind, line: Int, column: Int) ->
-  Token(kind, line, column, text: '', spaced: true)
+  Token({ kind, line, column, text: '', spaced: true })
 
 # Lines are laid out by indentation into blocks, which INDENT, NEWLINE and DEDENT mark, inside
 # brackets too: the parser reads the lines of a block that continues a line as its continuation
@@ -512,7 +513,7 @@ multiline_token := (line: SourceLine, start: Int, literal: MultilineLiteral) ->
   plain := plain_text(literal.parts)
   kind: TokenKind = plain != nil then STRING else INTERPOLATED
   parts := plain != nil then nil else literal.parts
-  Token(
+  Token({
     kind
     parts
     text: plain else ''
@@ -521,7 +522,7 @@ multiline_token := (line: SourceLine, start: Int, literal: MultilineLiteral) ->
     column: line.column(start)
     end_line: literal.line.number
     end_column: literal.line.column(literal.end)
-  )
+  })
 
 # The text of a literal without interpolations, or nil.
 plain_text := (parts: TemplatePart[]) ->

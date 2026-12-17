@@ -47,13 +47,13 @@ struct Parsed
 export parse_partially := (tokens: Token[], path: String) -> parse_program(tokens, path, true)
 
 parse_program := (tokens: Token[], path: String, in_blocks: Bool) ->
-  stream := TokenStream(tokens, path)
+  stream := TokenStream({ tokens, path })
   statements: Statement[]
   errors: Located[]
   stream.block_errors = errors if in_blocks
   while stream.peek().kind != EOF
     parse_line_or_skip stream, statements, errors
-  Parsed(statements, errors)
+  Parsed({ statements, errors })
 
 # Statements, one per line, up to the token that ends the block.
 parse_statements := (tokens: TokenStream, end: TokenKind) ->
@@ -231,9 +231,9 @@ wrap_in_postfix_condition := (tokens: TokenStream, statement: Statement): Statem
   position := statement.position
   body := [parts..., statement]
   if kind in ['if', 'unless']
-    If(condition, position, then_body: body, else_body: [])
+    If({ condition, position, then_body: body, else_body: [] })
   else
-    While(condition, body, position)
+    While({ condition, body, position })
 
 wrap_in_for := (tokens: TokenStream, statement: Statement) ->
   header := parse_loop_header(tokens)
@@ -241,11 +241,11 @@ wrap_in_for := (tokens: TokenStream, statement: Statement) ->
   position := statement.position
   guarded: Statement =
     if guard
-      If(position, condition: guard, then_body: [statement], else_body: [])
+      If({ position, condition: guard, then_body: [statement], else_body: [] })
     else
       statement
   body := [take_apart_item(header)..., guarded]
-  For(variable, iterable, body, position, index)
+  For({ variable, iterable, body, position, index })
 
 # `[weak] name := value` or `[weak] name: Type = value`, or `var` before a name, which takes `=`.
 parse_declaration := (tokens: TokenStream) ->
@@ -270,14 +270,14 @@ parse_declaration := (tokens: TokenStream) ->
 
     # The type of an empty Map or Set goes to its type arguments, as the formatter writes it.
     written := value is Call then nil else type
-    return Declaration(name, value, mutable, position, weak, omits_value, type: written)
+    return Declaration({ name, value, mutable, position, weak, omits_value, type: written })
 
   # A type, as `var` does, tells a declaration from an assignment; `:=` does without.
   operator: TokenKind = mutable or type then '=' else ':='
   tokens.expect operator
 
   value := parse_value(tokens)
-  Declaration(name, type, value, mutable, position, weak)
+  Declaration({ name, type, value, mutable, position, weak })
 
 # `[]`, or `Map<K, V>()` or `Set<T>()`, for a const or a `var` of the type that is written without a
 # value.
@@ -288,7 +288,14 @@ empty_value := (type: TypeName): Expression? ->
   named := type as NamedType else return nil
   return nil if named.optional or named.name not in ['Map', 'Set']
   callee := Identifier(position: at, name: named.name)
-  Call(callee, position: at, args: [], named_args: [], type_args: named.args, makes_builtin: true)
+  Call({
+    callee
+    position: at
+    args: []
+    named_args: []
+    type_args: named.args
+    makes_builtin: true
+  })
 
 # `{ a, b } := value`, as the declarations it stands for.
 export parse_destructuring_statement := (tokens: TokenStream) ->
@@ -318,13 +325,13 @@ parse_held_value := (tokens: TokenStream, operator: TokenKind) ->
   parse_value(tokens)
 
 holding := (holder: Identifier, value: Expression): Statement ->
-  Declaration(value, mutable: false, name: holder, position: holder.position)
+  Declaration({ value, mutable: false, name: holder, position: holder.position })
 
 parse_assignment := (tokens: TokenStream, target: Expression, operator: String) ->
   message := 'only a name, an indexed item or a field can be assigned to'
   assigned := assignment_target(target) else tokens.fail(target.position, message)
   value := parse_value(tokens)
-  Assignment(value, operator, target: assigned, position: target.position)
+  Assignment({ value, operator, target: assigned, position: target.position })
 
 assignment_target := (expression: Expression): AssignmentTarget? ->
   expression is Identifier | Index | Member then expression
@@ -358,7 +365,7 @@ parse_for := (tokens: TokenStream) ->
     message := "a for loop with a block has no 'when'; write an if in the block"
     tokens.fail guard.position, message
   body := take_apart_item(header) + parse_block(tokens)
-  For(variable, iterable, position, index, body)
+  For({ variable, iterable, position, index, body })
 
 # A condition, or `name := value`, which holds when the value is not nil, with no parts; or
 # `{ a, b } := value` or `(a, b) := value`, which binds a holder (see destructured_holder) and
@@ -372,11 +379,12 @@ parse_condition := (tokens: TokenStream): (Condition, Statement[]) ->
     value := parse_expression(tokens)
     holder :=
       destructured_holder(destructuring, destructuring.of_tuple then value.position else position)
-    return (Binding(value, position, name: holder), take_apart_held(destructuring, holder, false))
+    return
+      (Binding({ value, position, name: holder }), take_apart_held(destructuring, holder, false))
   return (parse_expression(tokens), []) unless at_binding(tokens)
   name := parse_identifier(tokens)
   tokens.next()
-  (Binding(name, position, value: parse_expression(tokens)), [])
+  (Binding({ name, position, value: parse_expression(tokens) }), [])
 
 at_binding := (tokens: TokenStream) ->
   tokens.peek().kind == IDENTIFIER and tokens.peek_at(1).kind == ':='
@@ -411,7 +419,7 @@ parse_head_and_block := (tokens: TokenStream, keyword: Token) ->
 parse_while := (tokens: TokenStream) ->
   token := tokens.next()
   (condition, body) := parse_head_and_block(tokens, token)
-  While(condition, body, position: token.position())
+  While({ condition, body, position: token.position() })
 
 # `unless`, which takes no `else`: `if` reads better with one.
 parse_unless := (tokens: TokenStream) ->
@@ -419,7 +427,7 @@ parse_unless := (tokens: TokenStream) ->
   position := keyword.position()
   (condition, then_body) := parse_head_and_block(tokens, keyword)
   tokens.fail_here "an 'unless' cannot have an 'else'" if tokens.peek().kind == 'else'
-  If(condition, then_body, position, else_body: [])
+  If({ condition, then_body, position, else_body: [] })
 
 # `if` with an optional `else` block; `else if` chains further.
 export parse_if := (tokens: TokenStream): If ->
@@ -427,7 +435,7 @@ export parse_if := (tokens: TokenStream): If ->
   position := keyword.position()
   (condition, then_body) := parse_head_and_block(tokens, keyword)
   if tokens.peek().kind != 'else'
-    return If(condition, then_body, position, else_body: [])
+    return If({ condition, then_body, position, else_body: [] })
   tokens.next()
   tokens.fail_here "an 'unless' cannot follow 'else'" if tokens.peek().kind == 'unless'
   else_body: Statement[] =
@@ -435,4 +443,4 @@ export parse_if := (tokens: TokenStream): If ->
       [tokens.nested(-> parse_if(tokens))]
     else
       parse_block(tokens)
-  If(condition, then_body, else_body, position)
+  If({ condition, then_body, else_body, position })

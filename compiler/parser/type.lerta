@@ -48,7 +48,7 @@ parse_union_members := (tokens: TokenStream, is_result = false) ->
 # The union of the members, or the member alone.
 union_of := (members: UnionMember[]): TypeName ->
   return members[0] if members.length == 1
-  UnionTypeName(members, position: members[0].position)
+  UnionTypeName({ members, position: members[0].position })
 
 # `(A, B) -> R`, a tuple, `(A, B)`, or a function type or a union in parentheses, `((A) -> R)?` or
 # `(A | B)?`, to make it optional. Any type in parentheses may be the items of an array:
@@ -59,14 +59,14 @@ parse_parenthesized_type := (tokens: TokenStream, is_result: Bool, as_member = f
   types := tokens.parse_list(')', -> parse_type_name(tokens))
   is_tuple := types.length > 1 and (is_result or tokens.peek().kind != '->')
   if is_tuple
-    tuple := TupleTypeName(position, items: types, optional: tokens.accept('?'))
+    tuple := TupleTypeName({ position, items: types, optional: tokens.accept('?') })
     return parse_array_suffix(tokens, tuple, position)
   if as_member and not is_result and tokens.peek().kind == '->'
     forms := '`A | ((B) -> C)`, `x is ((B) -> C)`'
     tokens.fail position, "a function type here is written in parentheses: #{forms}"
   if not is_result and tokens.accept('->')
     result := parse_type_name(tokens)
-    return FunctionTypeName(result, position, params: types)
+    return FunctionTypeName({ result, position, params: types })
   is_array := types.length == 1 and tokens.peek().kind == '['
   if is_array
     return parse_array_type(tokens, types[0], position)
@@ -76,7 +76,7 @@ parse_parenthesized_type := (tokens: TokenStream, is_result: Bool, as_member = f
     return parse_array_suffix(tokens, union, position)
   if inner is FunctionTypeName
     { params, result } := inner
-    function := FunctionTypeName(params, result, position, optional: tokens.accept('?'))
+    function := FunctionTypeName({ params, result, position, optional: tokens.accept('?') })
     return parse_array_suffix(tokens, function, position)
   if is_result
     tokens.fail position, 'a function type returned is written in parentheses: `((Int) -> Int)`'
@@ -110,7 +110,7 @@ parse_array_suffix := (tokens: TokenStream, type: TypeName, position: Position):
 parse_array_type := (tokens: TokenStream, element: TypeName, position: Position): ArrayTypeName ->
   tokens.next()
   tokens.expect ']'
-  array := ArrayTypeName(element, position, optional: tokens.accept('?'))
+  array := ArrayTypeName({ element, position, optional: tokens.accept('?') })
   return array if tokens.peek().kind != '['
   tokens.nested(-> parse_array_type(tokens, array, position))
 
@@ -134,12 +134,12 @@ export parse_cast_type := (tokens: TokenStream) ->
 parse_record_type := (tokens: TokenStream) ->
   position := tokens.next().position()
   fields := tokens.parse_list('}', -> parse_record_type_field(tokens))
-  RecordTypeName(fields, position, optional: tokens.accept('?'))
+  RecordTypeName({ fields, position, optional: tokens.accept('?') })
 
 parse_record_type_field := (tokens: TokenStream) ->
   name := parse_identifier(tokens)
   tokens.expect ':'
-  RecordTypeField(name, type: parse_type_name(tokens))
+  RecordTypeField({ name, type: parse_type_name(tokens) })
 
 export parse_named_type := (tokens: TokenStream) ->
   type := parse_named_type_alone(tokens)
@@ -153,7 +153,7 @@ parse_named_type_alone := (tokens: TokenStream) ->
   qualifies := tokens.peek().kind == '.' and tokens.peek_at(1).kind == IDENTIFIER
   full_name := qualifies then "#{name}.#{parse_qualified_rest(tokens)}" else name
   args: TypeName[] = tokens.peek().kind == '<' then parse_type_arguments(tokens) else []
-  NamedType(args, position, name: full_name)
+  NamedType({ args, position, name: full_name })
 
 parse_qualified_rest := (tokens: TokenStream) ->
   tokens.next()

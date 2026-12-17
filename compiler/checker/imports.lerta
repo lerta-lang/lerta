@@ -137,9 +137,9 @@ export export_of := (program: ProgramWide, module_index: Int, name: String): Exp
   return GenericExport(generic) if generic := generic_function(shared, name)
   case statement
     when Declaration
-      return FunctionExport(module_index, name) if statement.value is FunctionLiteral
+      return FunctionExport({ module_index, name }) if statement.value is FunctionLiteral
       type := shared.facts.types[statement.name]
-      ValueExport(module_index, name, type, constant: shared.top_level.locals[name]?.constant)
+      ValueExport({ module_index, name, type, constant: shared.top_level.locals[name]?.constant })
     # An extern's name is its own import, since add_extern rejects an import of the same name.
     # An extern's or an intrinsic's name is its own import, since add_extern and add_intrinsic
     # reject an import of the same name.
@@ -149,7 +149,7 @@ export export_of := (program: ProgramWide, module_index: Int, name: String): Exp
       source
     when TypeDeclaration
       type := object_type(shared, name)!
-      TypeExport(type, info: program.infos[type.symbol])
+      TypeExport({ type, info: program.infos[type.symbol] })
     when EnumDeclaration then TypeExport(shared.enums[name]!)
     when InterfaceDeclaration then InterfaceExport(shared.interfaces[name]!)
     when TypeAlias then TypeExport(alias_type(shared, statement.name))
@@ -202,7 +202,7 @@ add_import := (shared: Shared, statement: Import, exporter: Int) ->
       export_ref(program, exporter, name.name) else fail_no_export(program, statement.module, name)
     local := imported.alias else name
     fail_already_defined program, local if has_import(shared, local.name)
-    names[local.name] = ImportedName(source, name: local, used: false, module: statement.module)
+    names[local.name] = ImportedName({ source, name: local, used: false, module: statement.module })
 
 # Whether the module imports a value by the name: a function, a `const` or an extern.
 export imports_value := (shared: Shared, name: String) ->
@@ -221,15 +221,15 @@ names_a_type := (statement: Exportable) ->
 export add_extern := (shared: Shared, name: Identifier, type: Type, symbol: String) ->
   names := shared.imports.names
   fail_already_defined shared.program, name if has_import(shared, name.name)
-  source := ExternExport(type, symbol, module_index: shared.index, name: name.name)
-  names[name.name] = ImportedName(name, source, used: true, module: BUILTINS_MODULE)
+  source := ExternExport({ type, symbol, module_index: shared.index, name: name.name })
+  names[name.name] = ImportedName({ name, source, used: true, module: BUILTINS_MODULE })
 
 # An intrinsic that the module declares, which it calls as it calls those it imports.
 export add_intrinsic := (shared: Shared, name: Identifier, type: Type?) ->
   names := shared.imports.names
   fail_already_defined shared.program, name if has_import(shared, name.name)
-  source := IntrinsicExport(type, name: name.name)
-  names[name.name] = ImportedName(name, source, used: true, module: BUILTINS_MODULE)
+  source := IntrinsicExport({ type, name: name.name })
+  names[name.name] = ImportedName({ name, source, used: true, module: BUILTINS_MODULE })
 
 export has_import := (shared: Shared, name: String) ->
   name in shared.imports.names or name in shared.imports.modules
@@ -238,7 +238,7 @@ export has_import := (shared: Shared, name: String) ->
 # that name, which this gives (see qualified_import).
 export import_qualified_type := (shared: Shared, type_name: NamedType) ->
   (alias, name) := type_name.name.split_once('.') else return nil
-  qualified_import(shared, alias, Identifier(name, position: type_name.position))
+  qualified_import(shared, alias, Identifier({ name, position: type_name.position }))
 
 # The name that the export of a module imported as `alias` is imported by, `alias.export`, which
 # this imports on its first use, marking the module's import as used; nil if no module is imported
@@ -257,7 +257,7 @@ export qualified_import := (shared: Shared, alias: String, exported: Identifier)
   names := shared.imports.names
   unless qualified in names
     local := Identifier(exported..., name: qualified)
-    names[qualified] = ImportedName(source, name: local, used: true, module: imported.module)
+    names[qualified] = ImportedName({ source, name: local, used: true, module: imported.module })
   qualified
 
 # The imported name, marked as used.
@@ -282,7 +282,7 @@ export value_local := (shared: Shared, name: String) ->
   exported := imported_export(shared.program, imported) as ValueExport else return nil
   type := exported.type else return nil
   imported.used = true
-  local := Local(type, identifier: imported.name, used: true, constant: exported.constant)
+  local := Local({ type, identifier: imported.name, used: true, constant: exported.constant })
   imported.local = local
   local
 

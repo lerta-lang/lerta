@@ -25,17 +25,17 @@ from '../types'
 # The function of the serializer's type and the value's: `(serializer, value) -> void`.
 export serialize_function := (program: ProgramWide, coder: ObjectType, type: Type) ->
   writer := Var(name: 'serializer', type: coder)
-  value := Var(type, name: 'value')
-  d := Serializing(program, coder, writer)
+  value := Var({ type, name: 'value' })
+  d := Serializing({ program, coder, writer })
   statements: Statement[]
-  d.write_parts statements, Read(type, variable: value), type
+  d.write_parts statements, Read({ type, variable: value }), type
   Function(
     type: { params: [coder, type], result: void_type }
     this: nil
     params: [writer, value]
     captures: []
     itself: nil
-    body: Block(statements, value: nil)
+    body: Block({ statements, value: nil })
     settles: false
     yields: false
   )
@@ -66,8 +66,8 @@ class Serializing
   # The value, inline or by the function of its type.
   write := (out: Statement[], value: Expr, type: Type): void ->
     unless is_inline(type)
-      callee := SerializationCallee(type, direction: SERIALIZE)
-      out.push Discard(Call(callee, arguments: [@serializer(), value], type: void_type))
+      callee := SerializationCallee({ type, direction: SERIALIZE })
+      out.push Discard(Call({ callee, arguments: [@serializer(), value], type: void_type }))
       return
     case type
       when OptionalType
@@ -75,7 +75,7 @@ class Serializing
         present: Statement[]
         @write present, Read(variable: held, type: type.inner), type.inner
         absent: Statement[] = [@method('write_nil', [])]
-        condition := Present(value: Read(type, variable: held), type: bool_type)
+        condition := Present(value: Read({ type, variable: held }), type: bool_type)
         out.push @branch(condition, present, absent)
       when EnumType
         name := @builtin(value, 'to_string', string_type)
@@ -96,15 +96,15 @@ class Serializing
     body: Statement[]
     body.push @method('next_item', [])
     @write body, Read(variable: item, type: type.element), type.element
-    source := SequenceSource(Read(type, variable: held))
+    source := SequenceSource(Read({ type, variable: held }))
     out.push
-      For(
+      For({
         source
         variable: item
         index: nil
         body: Block(statements: body, value: nil)
         position: nil
-      )
+      })
     out.push @method('end_array', [])
     out.push @method('leave', []) if may_cycle
 
@@ -135,16 +135,16 @@ class Serializing
         body.push @method('entry_value', [])
         @write body, part(1, type.value), type.value
         body.push @method('end_entry', [])
-    iter := @builtin(Read(type, variable: held), 'iter', nil)
+    iter := @builtin(Read({ type, variable: held }), 'iter', nil)
     source := IterSource(iter)
     out.push
-      For(
+      For({
         source
         variable: entry
         index: nil
         body: Block(statements: body, value: nil)
         position: nil
-      )
+      })
     out.push @method("end_#{shape}", [])
     out.push @method('leave', []) if may_cycle
 
@@ -154,8 +154,8 @@ class Serializing
     out.push @method('begin_tuple', [count])
     for item_type at i in type.items
       out.push @method('next_item', [])
-      object := Read(type, variable: held)
-      item := Field(object, name: "#{i}", declared: item_type, type: item_type)
+      object := Read({ type, variable: held })
+      item := Field({ object, name: "#{i}", declared: item_type, type: item_type })
       @write out, item, item_type
     out.push @method('end_tuple', [])
 
@@ -175,8 +175,8 @@ class Serializing
       written: Statement[]
       name := Text(bytes: names[i].binary, type: string_type)
       written.push @method('write_field', [name])
-      object := Read(type, variable: held)
-      field := Field(object, name: names[i], declared: part, type: part)
+      object := Read({ type, variable: held })
+      field := Field({ object, name: names[i], declared: part, type: part })
       @write written, field, part
       if partial
         out.push @branch(@is_given(held, type, i), written, [])
@@ -193,7 +193,7 @@ class Serializing
     for member in type.members.all_but_last().reversed()
       written: Statement[]
       @write written, Read(variable: held, type: member), member
-      tested := Holds(value: Read(type, variable: held), tested: member, type: bool_type)
+      tested := Holds(value: Read({ type, variable: held }), tested: member, type: bool_type)
       otherwise = [@branch(tested, written, otherwise)]
     out.append otherwise
 
@@ -201,13 +201,13 @@ class Serializing
   serialize := (value: Expr, type: ObjectType, own: OwnSerialization) ->
     source := OwnMethod(receiver: type, generic: info_of(@program, type).generics['serialize'])
     method_type := FunctionType(params: [], result: own.serialized)
-    callee := MethodCallee(source, type: method_type, name: 'serialize', instance: own.to)
-    Call(callee, arguments: [value], type: own.serialized)
+    callee := MethodCallee({ source, type: method_type, name: 'serialize', instance: own.to })
+    Call({ callee, arguments: [value], type: own.serialized })
 
   # A const that holds the value, which the code reads again or narrows.
   held := (out: Statement[], value: Expr, type: Type) ->
-    variable := Var(type, name: 'part')
-    out.push Let(variable, value)
+    variable := Var({ type, name: 'part' })
+    out.push Let({ variable, value })
     variable
 
   enter := (out: Statement[], held: Var) ->
@@ -219,12 +219,12 @@ class Serializing
   # A call of the serializer's method of the name with the arguments.
   method := (name: String, args: Expr[]): Statement ->
     callee := coder_method(@program, @coder, name)
-    Discard(Call(callee, arguments: [@serializer(), args...], type: void_type))
+    Discard(Call({ callee, arguments: [@serializer(), args...], type: void_type }))
 
   # Whether the field at the index of the Partial held is given, by its bit in GIVEN.
   is_given := (held: Var, type: Type, index: Int): Expr ->
-    object := Read(type, variable: held)
-    given := Field(object, name: GIVEN, declared: int_type, type: int_type)
+    object := Read({ type, variable: held })
+    given := Field({ object, name: GIVEN, declared: int_type, type: int_type })
     bit := Constant(text: "#{1 << index}", type: int_type, position: nil)
     masked := Operate(operator: '&', left: given, right: bit, type: int_type, position: nil)
     zero := Constant(text: '0', type: int_type, position: nil)
@@ -233,23 +233,23 @@ class Serializing
   branch := (condition: Expr, chosen: Statement[], otherwise: Statement[]): Statement ->
     then_block := Block(statements: chosen, value: nil)
     else_block := Block(statements: otherwise, value: nil)
-    Discard(If(condition, then_block, else_block, type: void_type))
+    Discard(If({ condition, then_block, else_block, type: void_type }))
 
   # A call of the value's builtin method of the name, of no arguments, giving the result, or what
   # the method's type gives where it is nil.
   builtin := (value: Expr, name: String, result: Type?) ->
     source := builtin_method(@program, value.type, name)!
     method_type := source.type as FunctionType!
-    callee := BuiltinCallee(source, name, type: method_type)
-    Call(callee, arguments: [value], type: result else method_type.result)
+    callee := BuiltinCallee({ source, name, type: method_type })
+    Call({ callee, arguments: [value], type: result else method_type.result })
 
   address_of := (value: Expr) ->
     source := BuiltinMethod
       member: OBJECT_ADDRESS
       type: FunctionType(params: [], result: int_type)
       parts: nil
-    callee := BuiltinCallee(source, name: 'address', type: source.type)
-    Call(callee, arguments: [value], type: int_type)
+    callee := BuiltinCallee({ source, name: 'address', type: source.type })
+    Call({ callee, arguments: [value], type: int_type })
 
 # Whether a value of the type, an array's item or a map's key or value, leads to a struct's value
 # that may hold itself, through objects of which the array or the map may be the one on its way
@@ -265,7 +265,7 @@ leads_to_value_cycle := (program: ProgramWide, type: Type, visited: Set<String>)
 
 # Whether a value of the class or struct may hold itself, through its parts and theirs.
 may_hold_itself := (program: ProgramWide, type: ObjectType) ->
-  reach := Reach(program, target: type_key(type))
+  reach := Reach({ program, target: type_key(type) })
   part_types(program, type, nil).any((part) -> reach.reaches(part))
 
 # The parts of types that lead to a value of the target, a class or struct by its key.

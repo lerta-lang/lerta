@@ -54,10 +54,10 @@ export generate := (
   modules := program.modules
   ir_module_of := (module: Module) ->
     source_filename := quoted_name(module.symbol_name)
-    ir_module := IRModule(source_filename, function_attributes, coro_end_signature, program)
+    ir_module := IRModule({ source_filename, function_attributes, coro_end_signature, program })
     metadata := ir_module.metadata
     if source_lines
-      ir_module.source_lines = SourceLines(metadata, optimized)
+      ir_module.source_lines = SourceLines({ metadata, optimized })
     ir_module
 
   # The entry module comes last (see load_modules).
@@ -74,7 +74,7 @@ export generate := (
   ]
   module_code := (i: Int, ir_module: IRModule) ->
     shared := program.shared[i]
-    ModuleCode(
+    ModuleCode({
       program
       globals
       ir_module
@@ -85,7 +85,7 @@ export generate := (
       optimized
       system
       module: modules[i]
-    )
+    })
   for _ at i in modules
     generate_module module_code(i, ir_modules[i])
   linked := separate then ir_modules else [one]
@@ -105,19 +105,20 @@ generate_module := (code: ModuleCode) ->
   generate_one := (symbol: String, name: String, literal: FunctionLiteral, this_type: Type?) ->
     g := function_generator(code, extensions, facts, trace_name(name, this_type))
     generate_function g, '', symbol, literal, this_type, nil
-  main := Generator(code, extensions, facts, function_name: TOP_LEVEL_NAME, top_level_code: true)
+  main :=
+    Generator({ code, extensions, facts, function_name: TOP_LEVEL_NAME, top_level_code: true })
   main_code := [statement for statement in module.program when is_main_code(statement)]
   entry_index := program.modules.length - 1
   top_level_code := (index: Int) ->
     symbol := module_init_symbol(module_symbol_name(program, index))
-    TopLevelCode(symbol, awaits: program.shared[index].top_level_awaits)
+    TopLevelCode({ symbol, awaits: program.shared[index].top_level_awaits })
   if module.index == entry_index
     emit_register_raise main if program.builtins != nil
     emit_register_resume main.ir
     runs_first := [top_level_code(i) for i in 0..entry_index]
     awaits := program.shared.any(Shared.top_level_awaits)
     releases := released_globals(code.globals)
-    program_code := TopLevelCode(awaits, symbol: MAIN_SYMBOL)
+    program_code := TopLevelCode({ awaits, symbol: MAIN_SYMBOL })
     generate_main main, main_code, program_code, runs_first, releases, true
   else
     generate_main main, main_code, top_level_code(module.index), [], [], false

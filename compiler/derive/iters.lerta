@@ -61,16 +61,16 @@ export range_kind := (inclusive: Bool) ->
     statements.push Let(variable: item, value: read(current))
     statements.push assign(current, following)
   key := inclusive then 'inclusive range' else 'range'
-  IterKindCode(key, state, item: int_type, next: next_of(int_type, statements, read(item)))
+  IterKindCode({ key, state, item: int_type, next: next_of(int_type, statements, read(item)) })
 
 # The items of an array or the bytes of a Binary, which the Iter holds, by their places from 0,
 # below the length, which each item reads again.
 export sequence_kind := (type: Type) ->
-  sequence := Var(type, name: 'sequence')
+  sequence := Var({ type, name: 'sequence' })
   place := var_of('place', int_type)
   item_type := iterable_item(type)!
   property: BuiltinProperty = is_kind(type, 'Binary') then BINARY_LENGTH else ARRAY_LENGTH
-  length := Property(property, object: borrowed(sequence), type: int_type)
+  length := Property({ property, object: borrowed(sequence), type: int_type })
   item := Item(object: borrowed(sequence), index: read(place), default: nil, type: item_type)
   item.in_range = true
   given := Var(name: 'item', type: item_type)
@@ -80,7 +80,7 @@ export sequence_kind := (type: Type) ->
     assign(place, counted(read(place)))
   state: IterState[] = [{ variable: sequence, fixed: true }, { variable: place, fixed: false }]
   key := "sequence #{type_key(type)}"
-  IterKindCode(key, state, item: item_type, next: next_of(item_type, statements, read(given)))
+  IterKindCode({ key, state, item: item_type, next: next_of(item_type, statements, read(given)) })
 
 # The results of a function of one item, a closure, for each item of the source.
 export map_kind := (function_type: FunctionType) ->
@@ -92,12 +92,12 @@ export map_kind := (function_type: FunctionType) ->
   mapped := call(function, [read(item)])
   state: IterState[] = [{ variable: source, fixed: true }, { variable: function, fixed: true }]
   result := function_type.result
-  IterKindCode(
+  IterKindCode({
     state
     key: "map #{type_key(function_type)}"
     item: result
     next: next_of(result, statements, mapped)
-  )
+  })
 
 # The items of the source for which a function, a closure, gives true.
 export filter_kind := (item_type: Type) ->
@@ -108,12 +108,12 @@ export filter_kind := (item_type: Type) ->
   kept := given_if(call(test, [read(item)]), read(item))
   search := While(condition: bool_value(true), body: block([taken(source, item)..., kept]))
   state: IterState[] = [{ variable: source, fixed: true }, { variable: test, fixed: true }]
-  IterKindCode(
+  IterKindCode({
     state
     key: "filter #{type_key(item_type)}"
     item: item_type
     next: next_with(item_type, [search])
-  )
+  })
 
 # The elements of an Iter comprehension that names the index, `for x at i in xs`: the element's
 # function, a closure of the item and its place, from 0, for each item for which the guard's, if
@@ -146,7 +146,7 @@ export indexed_kind := (item_type: Type, guarded: Bool, element_type: FunctionTy
     { variable: place, fixed: false }
   key :=
     "indexed #{guarded then 'guarded ' else ''}#{type_key(item_type)} #{type_key(element_type)}"
-  IterKindCode(key, state, item: result, next: next_with(result, [search]))
+  IterKindCode({ key, state, item: result, next: next_with(result, [search]) })
 
 # The items that a value with has_next and next gives, which the Iter holds as an interface value
 # of the type (see iter_source_type), and calls through its itab.
@@ -154,12 +154,12 @@ export adapter_kind := (source_type: Type, item_type: Type) ->
   source := Var(name: 'source', type: source_type)
   more := interface_call(source, 0, 'has_next', bool_type)
   state: IterState[] = [{ variable: source, fixed: true }]
-  IterKindCode(
+  IterKindCode({
     state
     key: "adapter #{type_key(source_type)}"
     item: item_type
     next: next_of(item_type, [return_unless(more)], interface_call(source, 1, 'next', item_type))
-  )
+  })
 
 # Gives no item where the source has none, and takes its next item otherwise: as one value, nil at
 # the end, of an item type that is not optional; else through the Iter, which holds the item that
@@ -195,10 +195,12 @@ next_with := (item: Type, statements: Statement[]) ->
     yields: false
   )
 
-give := (value: Expr): Statement -> Discard(Return(value, type: never_type))
+give := (value: Expr): Statement -> Discard(Return({ value, type: never_type }))
 
 given_if := (condition: Expr, value: Expr): Statement ->
-  Discard(If(condition, then_block: block([give(value)]), else_block: block([]), type: void_type))
+  Discard(
+    If({ condition, then_block: block([give(value)]), else_block: block([]), type: void_type })
+  )
 
 # Gives no item unless the condition holds.
 return_unless := (condition: Expr): Statement ->
@@ -208,19 +210,19 @@ return_unless := (condition: Expr): Statement ->
 
 # A call of the builtin method of the Iter of the state (see compiler/core/loops.lerta).
 iter_call := (member: BuiltinMember, name: String, iter: Var, result: Type) ->
-  method_type := FunctionType(result, params: [])
-  source := BuiltinMethod(member, type: method_type, parts: nil)
+  method_type := FunctionType({ result, params: [] })
+  source := BuiltinMethod({ member, type: method_type, parts: nil })
   Call(
-    callee: BuiltinCallee(source, name, type: method_type)
+    callee: BuiltinCallee({ source, name, type: method_type })
     arguments: [borrowed(iter)]
     type: result
   )
 
 # A call of the method at the index of the interface value of the state, of no arguments.
 interface_call := (value: Var, index: Int, name: String, result: Type) ->
-  type := FunctionType(result, params: [])
-  callee := MethodCallee(name, type, source: InterfaceMethod(type, index), instance: nil)
-  Call(callee, arguments: [borrowed(value)], type: result)
+  type := FunctionType({ result, params: [] })
+  callee := MethodCallee({ name, type, source: InterfaceMethod({ type, index }), instance: nil })
+  Call({ callee, arguments: [borrowed(value)], type: result })
 
 # A call of the closure of the state with the arguments.
 call := (function: Var, arguments: Expr[]) ->
@@ -230,15 +232,20 @@ call := (function: Var, arguments: Expr[]) ->
 both := (left: Expr, right: Expr) -> choose(left, right, bool_value(false))
 
 choose := (condition: Expr, chosen: Expr, otherwise: Expr) ->
-  If(condition, then_block: block([], chosen), else_block: block([], otherwise), type: chosen.type)
+  If({
+    condition
+    then_block: block([], chosen)
+    else_block: block([], otherwise)
+    type: chosen.type
+  })
 
-block := (statements: Statement[], value: Expr? = nil) -> Block(statements, value)
+block := (statements: Statement[], value: Expr? = nil) -> Block({ statements, value })
 
-assign := (variable: Var, value: Expr) -> Assign(value, target: read(variable), operator: '=')
+assign := (variable: Var, value: Expr) -> Assign({ value, target: read(variable), operator: '=' })
 
-var_of := (name: String, type: Type) -> Var(name, type, mutable: true)
+var_of := (name: String, type: Type) -> Var({ name, type, mutable: true })
 
-read := (variable: Var) -> Read(variable, type: variable.type)
+read := (variable: Var) -> Read({ variable, type: variable.type })
 
 # A read of a fixed variable of the state, which the Iter holds while next runs.
 borrowed := (variable: Var) ->
@@ -258,4 +265,4 @@ int_value := (value: Int) -> Constant(text: "#{value}", type: int_type)
 bool_value := (value: Bool) -> Constant(text: "#{value}", type: bool_type)
 
 compare := (operator: String, left: Expr, right: Expr) ->
-  Operate(left, right, operator, type: bool_type)
+  Operate({ left, right, operator, type: bool_type })

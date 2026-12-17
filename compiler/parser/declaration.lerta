@@ -25,7 +25,7 @@ export parse_type_alias := (tokens: TokenStream) ->
   position := tokens.next().position()
   name := parse_identifier(tokens)
   tokens.expect '='
-  TypeAlias(name, position, type: parse_aliased_type(tokens))
+  TypeAlias({ name, position, type: parse_aliased_type(tokens) })
 
 # `export` before a `const` (a function or a value) or a type, or before the names of a module or
 # the module alone; the checker tells whether it is at the top level.
@@ -52,7 +52,7 @@ export parse_extern := (tokens: TokenStream) ->
   has_name := tokens.accept_word('as')
   name := has_name then parse_identifier(tokens) else symbol
   tokens.expect ':'
-  Extern(symbol, name, position, type: parse_type_name(tokens))
+  Extern({ symbol, name, position, type: parse_type_name(tokens) })
 
 # `intrinsic name`, `intrinsic name: Type`, or `intrinsic interface Name`.
 export parse_intrinsic := (tokens: TokenStream): Statement ->
@@ -60,7 +60,7 @@ export parse_intrinsic := (tokens: TokenStream): Statement ->
   position := tokens.next().position()
   name := parse_identifier(tokens)
   type := tokens.accept(':') then parse_type_name(tokens)
-  Intrinsic(position, name, type)
+  Intrinsic({ position, name, type })
 
 parse_intrinsic_interface := (tokens: TokenStream) ->
   position := tokens.next().position()
@@ -69,7 +69,7 @@ parse_intrinsic_interface := (tokens: TokenStream) ->
     tokens.fail type_params[0].name.position, 'an intrinsic interface has no type parameters'
   unless members.is_empty()
     tokens.fail members[0].position, 'an intrinsic interface has no members'
-  declaration := InterfaceDeclaration(name, type_params, position, members)
+  declaration := InterfaceDeclaration({ name, type_params, position, members })
   declaration.is_intrinsic = true
   declaration
 
@@ -100,15 +100,15 @@ parse_import_after := (tokens: TokenStream, position: Position) ->
   if tokens.peek().kind == STRING
     module := parse_module_name(tokens)
     unless tokens.accept_word('as')
-      return Import(position, module, names: [])
+      return Import({ position, module, names: [] })
     expect_name tokens, "a name after 'as'"
     alias := parse_identifier(tokens)
     type := tokens.accept(':') then parse_type_name(tokens)
-    return Import(position, module, alias, type, names: [])
+    return Import({ position, module, alias, type, names: [] })
   ends_line := tokens.peek().kind == NEWLINE
   names := ends_line then parse_name_block(tokens) else parse_name_line(tokens)
   tokens.expect_word 'from'
-  Import(names, position, module: parse_module_name(tokens))
+  Import({ names, position, module: parse_module_name(tokens) })
 
 # The names on the line, separated by commas; `from` follows the last one, which no comma does.
 parse_name_line := (tokens: TokenStream) ->
@@ -159,7 +159,7 @@ export parse_type_declaration := (tokens: TokenStream) ->
   if is_struct and args_position
     tokens.fail args_position, "a struct has no 'args': its fields are its constructor's arguments"
   position := token.position()
-  TypeDeclaration(name, type_params, members, is_struct, position, satisfies, args_position)
+  TypeDeclaration({ name, type_params, members, is_struct, position, satisfies, args_position })
 
 struct TypeBody
   members: MemberDeclaration[]
@@ -183,7 +183,7 @@ parse_type_body := (tokens: TokenStream) ->
     read_member_line tokens, members
     tokens.expect_line_end()
   tokens.next()
-  TypeBody(members, args_position)
+  TypeBody({ members, args_position })
 
 # `args` alone on its line, before an indented block: a field may be named `args` too.
 at_args_block := (tokens: TokenStream) ->
@@ -197,12 +197,12 @@ export parse_interface := (tokens: TokenStream) ->
   name := parse_identifier(tokens)
   type_params := parse_type_parameters(tokens)
   has_members := tokens.peek_at(1).kind == INDENT
-  InterfaceDeclaration(
+  InterfaceDeclaration({
     name
     type_params
     position
     members: has_members then parse_members(tokens) else []
-  )
+  })
 
 MAX_ENUM_MEMBERS := 1 << ENUM_BITS
 
@@ -215,7 +215,7 @@ export parse_enum := (tokens: TokenStream) ->
   members := tokens.parse_lines('indented members', -> parse_enum_member(tokens))
   message := "an enum has at most #{MAX_ENUM_MEMBERS} members"
   tokens.fail position, message if members.length > MAX_ENUM_MEMBERS
-  EnumDeclaration(name, members, position)
+  EnumDeclaration({ name, members, position })
 
 # A name, or a string literal, whose text must be known without running the program.
 parse_enum_member := (tokens: TokenStream): Identifier | StringLiteral ->
@@ -224,7 +224,7 @@ parse_enum_member := (tokens: TokenStream): Identifier | StringLiteral ->
   case token.kind
     when STRING
       tokens.next()
-      StringLiteral(position, value: token.text)
+      StringLiteral({ position, value: token.text })
     when INTERPOLATED then tokens.fail(position, 'an enum member cannot be interpolated')
     else parse_identifier(tokens)
 
@@ -234,7 +234,7 @@ export parse_extend := (tokens: TokenStream) ->
   position := tokens.next().position()
   type_params := parse_type_parameters(tokens)
   type := parse_type_name(tokens)
-  Extend(type_params, type, position, members: parse_members(tokens))
+  Extend({ type_params, type, position, members: parse_members(tokens) })
 
 parse_members := (tokens: TokenStream) ->
   members: MemberDeclaration[]
@@ -309,7 +309,7 @@ parse_member := (tokens: TokenStream) ->
   tokens.expect '=', expected if has_value and not is_const
   value := has_value then parse_value(tokens)
   position := token.position()
-  MemberDeclaration(name, modifier, type, value, throws, private, is_static, position)
+  MemberDeclaration({ name, modifier, type, value, throws, private, is_static, position })
 
 # `private` marks a member when a name, `var` or `weak` follows it, as a field may be named
 # `private` too.

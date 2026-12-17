@@ -78,31 +78,29 @@ export class Server
 ## `key`, in PEM, as `listen_tls` of std:net takes them, it serves over TLS. With a `listener`, as
 ## one that `inherit_socket` of std:net gives, it serves through that one, which it closes once
 ## closed, rather than listen at `host` and `port`, so `port` is not used.
-export serve := (
-  handler: (Request) -> Promise<Response>
-  {
-    host = '127.0.0.1'
-    port = 0
-    max_line = 8192
-    max_fields = 100
-    max_body = 10485760
-    idle_timeout = 5.0
-    head_timeout = 30.0
-    body_timeout = 30.0
-    write_timeout = 30.0
-    max_connections = 100
-    certificates: String?
-    key: String?
-    listener: Listener?
-  }
-): Server ->
-  options := ServerOptions
+export serve := (handler: (Request) -> Promise<Response>, {
+  host = '127.0.0.1'
+  port = 0
+  max_line = 8192
+  max_fields = 100
+  max_body = 10485760
+  idle_timeout = 5.0
+  head_timeout = 30.0
+  body_timeout = 30.0
+  write_timeout = 30.0
+  max_connections = 100
+  certificates: String?
+  key: String?
+  listener: Listener?
+}): Server ->
+  options := ServerOptions({
     host, port, max_line, max_fields, max_body, idle_timeout, head_timeout, body_timeout,
     write_timeout, max_connections, certificates, key, listener
+  })
   check_options options
   listening := listener_of(options)
   address := address_text(host, listening.port)
-  server := Server(handler, options, address, listener: listening)
+  server := Server({ handler, options, address, listener: listening })
   spawn accept_all(server)
   server
 
@@ -162,7 +160,7 @@ accept_all := (server: Server) ->
 
 serve_connection := (socket: Socket, server: Server) ->
   server.connections += 1
-  connection := Connection(socket, write_seconds: server.options.write_timeout)
+  connection := Connection({ socket, write_seconds: server.options.write_timeout })
   try
     var going_on = true
     while going_on

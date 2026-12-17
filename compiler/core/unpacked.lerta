@@ -44,7 +44,7 @@ export unpacked_function := (function: Function, record: RecordType) ->
   if uses(body, holder)
     made := MakeValues(type: holder.type, position: nil, values: fields_read(record, fields))
     body.statements.insert 0, Let(variable: holder, value: made, position: nil)
-  Function(
+  Function({
     body
     type: unpacked_type(function.type, record)
     params: [function.params.all_but_last()..., fields...]
@@ -53,7 +53,7 @@ export unpacked_function := (function: Function, record: RecordType) ->
     itself: function.itself
     settles: function.settles
     yields: function.yields
-  )
+  })
 
 # Reads of the fields' variables, as the record's values.
 fields_read := (record: RecordType, fields: Var[]): Argument[] ->
@@ -148,14 +148,14 @@ is_inert := (value: Expr) -> value is Constant | Nil | Text | Read
 hold := (lets: Statement[], value: Expr): Expr ->
   return value if is_inert(value)
   variable := Var(name: '(argument)', type: value.type)
-  lets.push Let(variable, value, position: nil)
-  Read(variable, type: value.type, position: nil)
+  lets.push Let({ variable, value, position: nil })
+  Read({ variable, type: value.type, position: nil })
 
 # The field of the struct, read anew where it is a variable's, as each node is in one place.
 field_of := (whole: Expr, field: RecordField) ->
   read := whole as Read?
   object := read then read_of(read.variable, read.type) else whole
-  Field(object, name: field.name, declared: field.type, type: field.type, position: nil)
+  Field({ object, name: field.name, declared: field.type, type: field.type, position: nil })
 
 # The function of the type, of a method of `this_type` if given, that takes the record apart and
 # calls its entry for the fields, for the calls that pass the record whole.
@@ -173,7 +173,7 @@ export unpacking_function := (type: FunctionType, this_type: Type?, record: Reco
   ]
   arguments := [present_read(this)..., leading..., fields...]
   body := entry_call(type, this, arguments)
-  Function(type, this, params, body, captures: [], itself: nil, settles: false, yields: false)
+  Function({ type, this, params, body, captures: [], itself: nil, settles: false, yields: false })
 
 # The entry for the fields of the function of the type that makes the record and calls the function,
 # whose body cannot take the fields apart, as it yields.
@@ -190,7 +190,7 @@ export packing_function := (type: FunctionType, this_type: Type?, record: Record
   leading := [read_of(variable) for variable in variables[..given]]
   arguments := [present_read(this)..., leading..., made]
   body := entry_call(type, this, arguments)
-  Function(
+  Function({
     this
     body
     params: variables
@@ -199,17 +199,17 @@ export packing_function := (type: FunctionType, this_type: Type?, record: Record
     itself: nil
     settles: false
     yields: false
-  )
+  })
 
 # A body that calls the function of the type with the arguments, which the entry is of (see
 # EntryCallee).
 entry_call := (type: FunctionType, this: Var?, arguments: Expr[]) ->
-  callee := EntryCallee(type, has_object: this != nil)
-  call := Call(callee, arguments, type: type.result, position: nil)
+  callee := EntryCallee({ type, has_object: this != nil })
+  call := Call({ callee, arguments, type: type.result, position: nil })
   if is_kind(type.result, 'void')
     return Block(statements: [Discard(value: call, position: nil)], value: nil)
   Block(statements: [], value: call)
 
-read_of := (variable: Var, type: Type = variable.type) -> Read(variable, type, position: nil)
+read_of := (variable: Var, type: Type = variable.type) -> Read({ variable, type, position: nil })
 
 present_read := (variable: Var?): Expr[] -> variable then [read_of(variable)] else []

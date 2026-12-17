@@ -52,11 +52,7 @@ execute := (
   ran := run
     program
     args...
-    cwd: cwd
-    stdin: stdin
-    stdout: output
-    stderr: errors
-    env: { process_env..., env... }
+    { cwd, stdin, stdout: output, stderr: errors, env: { process_env..., env... } }
   ended := await exit_in_time(program, ran)
   Outcome(status: ended.code, stdout: shown_text(output.binary), stderr: shown_text(errors.binary))
 
@@ -177,17 +173,17 @@ expect_clean := (outcome: Outcome) ->
   compare_text('stderr', '', outcome.stderr) + expect_status(0, outcome.status)
 
 clean_check := (name: String, source: String, optimize: Bool, macros: String[] = []) ->
-  Check(name, run: -> expect_clean(await build_and_run(source, optimize, macros)))
+  Check({ name, run: -> expect_clean(await build_and_run(source, optimize, macros)) })
 
 # A debug program that must stop with the message.
 stop_check := (name: String, source: String, message: String, macros: String[] = []) ->
-  Check(name, run: ->
+  Check({ name, run: ->
     outcome := await build_and_run(source, false, macros)
     [
       compare_text('stderr', "#{message}\n", outcome.stderr)...
       reason_unless(outcome.status != 0, 'expected the program to stop, but it exited with 0')...
     ]
-  )
+  })
 
 use_after_drop := (use: String) ->
   message := "#{use} of a dropped object"
@@ -220,7 +216,7 @@ run_on_terminal := (executable: String) ->
 
 # A check of what only POSIX targets have, such as /dev/null, fcntl and `script`.
 posix_target_check := (name: String, run: () -> Promise<String[]?>) ->
-  Check(name, run: -> target.windows then nil else await run())
+  Check({ name, run: -> target.windows then nil else await run() })
 on_posix_target := (check: Check) -> posix_target_check(check.name, check.run)
 
 # Not under Wine, which shows a link of the host as the directory that it names.
@@ -499,4 +495,4 @@ export suite := (given: Target) ->
     await set_up_runtime()
     if target.wine
       wine_prefixes = await start_wine_prefixes(work_dir, jobs())
-  SuiteChecks(title, checks: selected, ready: set_up(), stop: -> await wine_prefixes.stop())
+  SuiteChecks({ title, checks: selected, ready: set_up(), stop: -> await wine_prefixes.stop() })

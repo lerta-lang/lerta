@@ -40,17 +40,17 @@ class Rewriting
 
   # A const of the value, evaluated before the loop.
   const := (name: String, value: Expr) ->
-    variable := Var(name, type: value.type)
-    @statements.push Let(variable, value)
+    variable := Var({ name, type: value.type })
+    @statements.push Let({ variable, value })
     variable
 
   # A var of the value, evaluated before the loop.
   var_of := (name: String, value: Expr) ->
-    variable := Var(name, type: value.type, mutable: true)
-    @statements.push Let(variable, value)
+    variable := Var({ name, type: value.type, mutable: true })
+    @statements.push Let({ variable, value })
     variable
 
-  take_item := (value: Expr) -> @firsts.push Let(value, variable: @loop.variable)
+  take_item := (value: Expr) -> @firsts.push Let({ value, variable: @loop.variable })
 
   # The index, if the loop names one, counted from 0 in a var of its own.
   count_index := (step: Statement[]) ->
@@ -62,7 +62,7 @@ class Rewriting
   # The statements, then the `while` of the condition, which runs the step after each round.
   done := (condition: Expr, step: Statement[]): Statement ->
     body := block([@firsts..., @loop.body.statements...])
-    var looping: Statement = While(condition, body, position: @loop.position, step: block(step))
+    var looping: Statement = While({ condition, body, position: @loop.position, step: block(step) })
     if guard := @guard
       looping = Discard
         If(condition: guard, then_block: block([looping]), else_block: block([]), type: void_type)
@@ -148,7 +148,7 @@ modulo := (value: Expr, step: Var) ->
 break_if := (condition: Expr): Statement ->
   leave := Jump(kind: BREAK, type: void_type)
   Discard(
-    If(condition, then_block: block([Discard(leave)]), else_block: block([]), type: void_type)
+    If({ condition, then_block: block([Discard(leave)]), else_block: block([]), type: void_type })
   )
 
 # A ValueError where the step is below 1, as `a..b by 0` throws.
@@ -157,8 +157,9 @@ throw_unless_positive := (program: ProgramWide, step: Var, loop: For): Statement
   message :=
     Argument(name: 'message', value: Text(bytes: b'a step must be positive', type: string_type))
   error := Construct(type: itab.type, arguments: [message], position: loop.position)
-  value := Convert(itab, kind: INTERFACE, value: error, type: itab.target, position: loop.position)
-  thrown := Throw(value, type: void_type, position: loop.position)
+  value :=
+    Convert({ itab, kind: INTERFACE, value: error, type: itab.target, position: loop.position })
+  thrown := Throw({ value, type: void_type, position: loop.position })
   below := compare('<', read(step), int_value(1))
   Discard(
     If(
@@ -248,10 +249,10 @@ iter_loop := (loop: For, source: IterSource): Statement ->
 
 # A call of the builtin method of the Iter that the loop holds.
 iter_call := (member: BuiltinMember, name: String, iter: Var, result: Type) ->
-  method_type := FunctionType(result, params: [])
-  source := BuiltinMethod(member, type: method_type, parts: nil)
+  method_type := FunctionType({ result, params: [] })
+  source := BuiltinMethod({ member, type: method_type, parts: nil })
   Call(
-    callee: BuiltinCallee(source, name, type: method_type)
+    callee: BuiltinCallee({ source, name, type: method_type })
     arguments: [borrowed(iter)]
     type: result
   )
@@ -262,34 +263,34 @@ utf8_module := (program: ProgramWide) ->
 
 # A call of the function of std:internal/utf8 with the arguments.
 utf8_call := (module_index: Int, name: String, arguments: Expr[], result: Type) ->
-  type := FunctionType(result, params: [argument.type for argument in arguments])
-  callee := FunctionCallee(type, reference: { module_index, name })
-  Call(callee, arguments, type: result)
+  type := FunctionType({ result, params: [argument.type for argument in arguments] })
+  callee := FunctionCallee({ type, reference: { module_index, name } })
+  Call({ callee, arguments, type: result })
 
 length_of := (sequence: Var) ->
   property: BuiltinProperty = is_kind(sequence.type, 'Binary') then BINARY_LENGTH else ARRAY_LENGTH
-  Property(property, object: borrowed(sequence), type: int_type)
+  Property({ property, object: borrowed(sequence), type: int_type })
 
-read := (variable: Var) -> Read(variable, type: variable.type)
+read := (variable: Var) -> Read({ variable, type: variable.type })
 
 borrowed := (variable: Var) ->
   value := read(variable)
   value.borrowed = true
   value
 
-assign := (variable: Var, value: Expr) -> Assign(value, target: read(variable), operator: '=')
+assign := (variable: Var, value: Expr) -> Assign({ value, target: read(variable), operator: '=' })
 
-block := (statements: Statement[], value: Expr? = nil) -> Block(statements, value)
+block := (statements: Statement[], value: Expr? = nil) -> Block({ statements, value })
 
 # The value of the one that the condition chooses.
 choose := (condition: Expr, chosen: Expr, otherwise: Expr) ->
   then_block := block([], chosen)
-  If(condition, then_block, else_block: block([], otherwise), type: chosen.type)
+  If({ condition, then_block, else_block: block([], otherwise), type: chosen.type })
 
 int_value := (value: Int) -> Constant(text: "#{value}", type: int_type)
 
 compare := (operator: String, left: Expr, right: Expr) ->
-  Operate(left, right, operator, type: bool_type)
+  Operate({ left, right, operator, type: bool_type })
 
 # The Ints' sum or difference, which wraps around, where the loop knows that it does not or tests
 # whether it did.
@@ -299,12 +300,12 @@ minus := (left: Expr, right: Expr) -> wrapping(WRAPPING_SUB, 'wrapping_sub', lef
 
 or_nil := (member: BuiltinMember, name: String, left: Expr, right: Expr) ->
   method_type := FunctionType(params: [int_type], result: optional_type(int_type))
-  source := BuiltinMethod(member, type: method_type, parts: nil)
-  callee := BuiltinCallee(source, name, type: method_type)
-  Call(callee, arguments: [left, right], type: method_type.result)
+  source := BuiltinMethod({ member, type: method_type, parts: nil })
+  callee := BuiltinCallee({ source, name, type: method_type })
+  Call({ callee, arguments: [left, right], type: method_type.result })
 
 wrapping := (member: BuiltinMember, name: String, left: Expr, right: Expr) ->
   method_type := FunctionType(params: [int_type], result: int_type)
-  source := BuiltinMethod(member, type: method_type, parts: nil)
-  callee := BuiltinCallee(source, name, type: method_type)
-  Call(callee, arguments: [left, right], type: int_type)
+  source := BuiltinMethod({ member, type: method_type, parts: nil })
+  callee := BuiltinCallee({ source, name, type: method_type })
+  Call({ callee, arguments: [left, right], type: int_type })

@@ -130,7 +130,7 @@ reject_named_arguments := (body: Body, call: Call, name: String) ->
 assertion := (body: Body, call: Call) ->
   if call.args.length != 1
     fail body.program, call.position, 'assert takes one condition'
-  held := Held(body, prefix: local_prefix('assert', call.position))
+  held := Held({ body, prefix: local_prefix('assert', call.position) })
   test := held_test(held, call.args[0])
   shown := ->
     [
@@ -305,9 +305,12 @@ stderr_write := (body: Body, text: Expression): Statement ->
 runtime_call := (body: Body, symbol: String, arg: Expression, type: FunctionType): Statement ->
   expect_type body, arg, type.params[0]
   callee := named(symbol, arg.position)
-  call := Call(callee, position: arg.position, args: [arg], named_args: [], type_args: [])
+  call := Call({ callee, position: arg.position, args: [arg], named_args: [], type_args: [] })
   declarer := builtins_declarer(body.program, 'print_error')
-  record_reference body, callee, ExternReference(symbol, module_index: declarer.index, name: symbol)
+  record_reference
+    body
+    callee
+    ExternReference({ symbol, module_index: declarer.index, name: symbol })
   set_type body, callee, type
   set_type body, call, void_type
   call
@@ -335,9 +338,9 @@ literal_text := (body: Body, value: Expression): Expression? ->
 present_or := (value: Expression, absent: String, present: (Expression) -> Expression) ->
   at := value.position
   name := local_prefix('present', at)
-  binding := Binding(value, position: at, name: named(name, at))
+  binding := Binding({ value, position: at, name: named(name, at) })
   then_body: Statement[] = [present(named(name, at))]
-  If(then_body, position: at, condition: binding, else_body: [text(absent, at)])
+  If({ then_body, position: at, condition: binding, else_body: [text(absent, at)] })
 
 # The start of the names of the locals that the code made for a call at the position has, which no
 # source can write.
@@ -348,26 +351,27 @@ local_prefix := (name: String, at: Position) -> "#{name}@#{at.line}:#{at.column}
 # of the module's own functions, which are known before checking.
 held_local := (body: Body, name: String, value: Expression, type: Type) ->
   at := value.position
-  declaration := Declaration(value, position: at, mutable: false, type: nil, name: named(name, at))
+  declaration :=
+    Declaration({ value, position: at, mutable: false, type: nil, name: named(name, at) })
   define_local
     body
-    Local(type, identifier: declaration.name, declared: true, scope_depth: body.scopes.depth())
+    Local({ type, identifier: declaration.name, declared: true, scope_depth: body.scopes.depth() })
   declaration
 
-named := (name: String, at: Position) -> Identifier(name, position: at)
+named := (name: String, at: Position) -> Identifier({ name, position: at })
 
-text := (value: String, at: Position) -> StringLiteral(value, position: at)
+text := (value: String, at: Position) -> StringLiteral({ value, position: at })
 
 member := (object: Expression, name: String) ->
-  Member(object, position: object.position, name: named(name, object.position))
+  Member({ object, position: object.position, name: named(name, object.position) })
 
 member_call := (object: Expression, name: String) -> call_of(member(object, name), object.position)
 
 call_of := (callee: Expression, at: Position) ->
-  Call(callee, position: at, args: [], named_args: [], type_args: [])
+  Call({ callee, position: at, args: [], named_args: [], type_args: [] })
 
 concatenation := (left: Expression, right: Expression): Expression ->
-  BinaryOperation(left, right, operator: '+', position: left.position)
+  BinaryOperation({ left, right, operator: '+', position: left.position })
 
 # Where the call is, as diagnostics name it, and its code as written.
 quoted_call := (body: Body, call: Call) ->

@@ -25,7 +25,7 @@ export lower_shape_query := (
 field_shapes := (program: ProgramWide, record: Type, type: ArrayType, position: Position?) ->
   field_shape := type.element as ObjectType!
   shapes :=
-    Shapes(program, position, type: field_type_of(program, field_shape, 'shape') as ObjectType!)
+    Shapes({ program, position, type: field_type_of(program, field_shape, 'shape') as ObjectType! })
   items: core.Expr[] = [
     for (name, field_type, required) in record_fields(program, record)
       arguments: (String, core.Expr)[] =
@@ -34,7 +34,7 @@ field_shapes := (program: ProgramWide, record: Type, type: ArrayType, position: 
         ('required', shapes.bool(required))
       construct(field_shape, arguments, position)
   ]
-  core.MakeArray(type, items, position)
+  core.MakeArray({ type, items, position })
 
 # The fields of a class, a struct or an anonymous struct, each with its type and whether a record
 # read must give it, as one without a default or an optional type must.
@@ -59,7 +59,7 @@ record_fields := (program: ProgramWide, record: Type): (String, Type, Bool)[] ->
 # (see FieldsOf).
 export fields_function := (program: ProgramWide, record: Type, type: FunctionType) ->
   shapes := field_shapes(program, record, type.result as ArrayType!, nil)
-  core.Function(
+  core.Function({
     type
     this: nil
     params: []
@@ -68,7 +68,7 @@ export fields_function := (program: ProgramWide, record: Type, type: FunctionTyp
     body: core.Block(statements: [], value: shapes)
     settles: false
     yields: false
-  )
+  })
 
 # The Partial of the object's struct of the fields whose defaults read no field, each with the value
 # of its default.
@@ -80,8 +80,8 @@ defaults := (program: ProgramWide, object: ObjectType, partial: ObjectType, posi
     continue unless is_own_default(field)
     { name } := field.name
     field_type := field.type!
-    callee := core.DefaultCallee(name, type: object)
-    value := core.Call(position, callee, arguments: [], type: field_type)
+    callee := core.DefaultCallee({ name, type: object })
+    value := core.Call({ position, callee, arguments: [], type: field_type })
     held_type := field_type_of(program, partial, name)
 
     # The Partial holds its field optional.
@@ -89,10 +89,10 @@ defaults := (program: ProgramWide, object: ObjectType, partial: ObjectType, posi
       if field_type is OptionalType
         value
       else
-        core.Convert(position, value, kind: WRAP, type: held_type, itab: nil)
+        core.Convert({ position, value, kind: WRAP, type: held_type, itab: nil })
     arguments.push (name, wrapped)
     given |= 1 << i
-  arguments.push (GIVEN, core.Constant(position, text: "#{given}", type: int_type))
+  arguments.push (GIVEN, core.Constant({ position, text: "#{given}", type: int_type }))
   construct(partial, arguments, position)
 
 field_type_of := (program: ProgramWide, object: ObjectType, name: String) ->
@@ -100,14 +100,14 @@ field_type_of := (program: ProgramWide, object: ObjectType, name: String) ->
   info.fields.find((field) -> field.name.name == name)!.type!
 
 construct := (type: ObjectType, arguments: (String, core.Expr)[], position: Position?): core.Expr ->
-  core.Construct(
+  core.Construct({
     position
     type
     arguments: [
       for (name, value) in arguments
-        core.Argument(name, value, given: nil)
+        core.Argument({ name, value, given: nil })
     ]
-  )
+  })
 
 # The Shapes of types, as the generated code writes and reads them (see
 # compiler/derive/serialize.lerta).
@@ -170,7 +170,7 @@ class Shapes
     construct(@type, arguments, @position)
 
   array := (items: core.Expr[], item_type: Type): core.Expr ->
-    core.MakeArray(items, position: @position, type: ArrayType(item_type))
+    core.MakeArray({ items, position: @position, type: ArrayType(item_type) })
 
   text := (value: String): core.Expr ->
     core.Text(position: @position, bytes: value.binary, type: string_type)

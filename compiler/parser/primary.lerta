@@ -30,13 +30,13 @@ export parse_primary := (tokens: TokenStream): Expression ->
   token := tokens.next()
   position := token.position()
   case token.kind
-    when IDENTIFIER then Identifier(position, name: token.text)
-    when STRING then StringLiteral(position, value: token.text)
+    when IDENTIFIER then Identifier({ position, name: token.text })
+    when STRING then StringLiteral({ position, value: token.text })
     when INTERPOLATED, BINARY then parse_interpolation(tokens, token)
     when REGEX then regex_literal(token.text, position)
     when 'nil' then NilLiteral(position)
-    when 'break' then Jump(position, kind: 'break')
-    when 'continue' then Jump(position, kind: 'continue')
+    when 'break' then Jump({ position, kind: 'break' })
+    when 'continue' then Jump({ position, kind: 'continue' })
     when 'return'
       marks.return_at = marks.return_at else position if marks := tokens.innermost_function()
       value :=
@@ -44,19 +44,19 @@ export parse_primary := (tokens: TokenStream): Expression ->
           when at_block(tokens) then parse_value(tokens)
           when ends_expression(tokens) then nil
           else parse_continued_value(tokens)
-      Return(value, position)
-    when 'throw' then Throw(position, message: parse_continued_value(tokens))
+      Return({ value, position })
+    when 'throw' then Throw({ position, message: parse_continued_value(tokens) })
     when 'yield'
       marks.yields = true if marks := tokens.innermost_function()
-      Yield(position, value: parse_continued_value(tokens))
+      Yield({ position, value: parse_continued_value(tokens) })
     when '@' then parse_this(tokens, position)
-    when 'true', 'false' then BooleanLiteral(position, value: token.kind == 'true')
+    when 'true', 'false' then BooleanLiteral({ position, value: token.kind == 'true' })
     when 'case' then parse_case(tokens, position)
     when 'try' then parse_try(tokens, position)
     when '[' then parse_array_literal(tokens, position)
     when '{' then parse_map_literal(tokens, position)
     when INTEGER then integer_literal(token.text, position)
-    when FLOAT then FloatLiteral(position, text: token.text)
+    when FLOAT then FloatLiteral({ position, text: token.text })
     when '(' then parse_parenthesized(tokens, position)
     else tokens.fail_expecting(token, 'expression')
 
@@ -66,13 +66,13 @@ parse_this := (tokens: TokenStream, position: Position): Expression ->
   next := tokens.peek()
   tokens.fail next.position(), 'write @x, not @.x' if next.kind == '.'
   return object if next.kind != IDENTIFIER or next.spaced
-  Member(object, position, name: parse_identifier(tokens))
+  Member({ object, position, name: parse_identifier(tokens) })
 
 # Whether the next token ends the expression, so that `return` there has no value.
 ends_expression := (tokens: TokenStream) -> tokens.peek_continuation() in EXPRESSION_ENDS
 
 export integer_literal := (text: String, position: Position) ->
-  IntegerLiteral(position, text, value: integer_value(text))
+  IntegerLiteral({ position, text, value: integer_value(text) })
 
 # The value of an integer literal's text, with its minus, or nil if it is beyond Int, which the
 # checker rejects but where a Float is expected.
@@ -103,14 +103,18 @@ regex_literal := (text: String, position: Position) ->
   bytes := text.binary
   var flags_start = bytes.length
   flags_start -= 1 while bytes[flags_start - 1] != b'/'
-  RegexLiteral(position, pattern: bytes.text(0, flags_start - 1)!, flags: bytes.text(flags_start)!)
+  RegexLiteral({
+    position
+    pattern: bytes.text(0, flags_start - 1)!
+    flags: bytes.text(flags_start)!
+  })
 
 parse_interpolation := (tokens: TokenStream, token: Token) ->
   parts := [
     for part in token.parts!
       interpolation_part(tokens, part)
   ]
-  Interpolation(parts, binary: token.kind == BINARY, position: token.position())
+  Interpolation({ parts, binary: token.kind == BINARY, position: token.position() })
 
 interpolation_part := (tokens: TokenStream, part: TemplatePart): InterpolationPart ->
   case part
@@ -120,14 +124,14 @@ interpolation_part := (tokens: TokenStream, part: TemplatePart): InterpolationPa
 
 to_string_call := (value: Expression) ->
   position := value.position
-  callee := Member(position, object: value, name: Identifier(position, name: 'to_string'))
-  Call(callee, position, args: [], named_args: [], type_args: [])
+  callee := Member({ position, object: value, name: Identifier({ position, name: 'to_string' }) })
+  Call({ callee, position, args: [], named_args: [], type_args: [] })
 
 # The code belongs to the function literal around the string, which an `await` in it marks.
 parse_interpolated_code := (outer: TokenStream, source: String, line: Int, column: Int) ->
   path := outer.path
   fragment := tokenize_fragment(source, path, line, column)
-  tokens := TokenStream(path, tokens: fragment, interpolation: { line, column })
+  tokens := TokenStream({ path, tokens: fragment, interpolation: { line, column } })
   tokens.functions = outer.functions
   tokens.nesting = outer.nesting
   expression := parse_expression(tokens)

@@ -14,7 +14,7 @@ build_program := (name: String, source: String) ->
   dir := new_cli_dir("program-#{name}")
   executable := "#{dir}/program#{host_executable_suffix}"
   built := await run_command(compiler, ['build', source, '-o', executable], dir)
-  BuiltProgram(dir, executable, errors: expect_success('build', built))
+  BuiltProgram({ dir, executable, errors: expect_success('build', built) })
 
 # The message of an uncaught exception, without the trace that follows it; none without a newline.
 first_line := (text: String) ->
@@ -22,19 +22,13 @@ first_line := (text: String) ->
   "#{line}\n"
 
 # How program_check runs the program, and what else it expects of it.
-program_check := (
-  name: String
-  source: String
-  input: Binary
-  expected: String
-  {
-    env: Map<String, String> = {}
-    args: String[] = []
-    unset_env: String[] = []
-    expected_stderr = ''
-  }
-) ->
-  Check(name, run: ->
+program_check := (name: String, source: String, input: Binary, expected: String, {
+  env: Map<String, String> = {}
+  args: String[] = []
+  unset_env: String[] = []
+  expected_stderr = ''
+}) ->
+  Check({ name, run: ->
     built := await build_program(name, source)
     return built.errors unless built.errors.is_empty()
     ran := await run_command(built.executable, args, built.dir, input, env, unset_env)
@@ -43,7 +37,7 @@ program_check := (
       compare_output('stdout', expected.binary, ran.stdout)...
       compare_output('stderr', expected_stderr.binary, ran.stderr)...
     ]
-  )
+  })
 
 invalid_argument_check := ->
   posix_check('a built program reads what is not UTF-8 in command-line arguments as U+FFFD', ->
@@ -390,8 +384,7 @@ environment_check := (
     "#{root_dir}/tests/process/lib/print_env.lerta"
     b''
     expected
-    env: env
-    unset_env: unset_env
+    { env, unset_env }
   )
 
 # An empty TMPDIR counts as unset, so the directory is made in /tmp, not at the root.
@@ -556,9 +549,7 @@ color_check := (name: String, color_variables: Map<String, String>, expected: St
     "#{root_dir}/tests/io/lib/print_color.lerta"
     b''
     "stdout: #{expected}\n"
-    env: env
-    unset_env: unset_env
-    expected_stderr: "stderr: #{expected}\n"
+    { env, unset_env, expected_stderr: "stderr: #{expected}\n" }
   )
 
 # What tests/io/lib/print_styled.lerta prints, given the variables: `colored`, whether in styles.
@@ -572,9 +563,7 @@ styled_check := (name: String, color_variables: Map<String, String>, colored: Bo
     "#{root_dir}/tests/io/lib/print_styled.lerta"
     b''
     "#{stdout}\n'none'\n#{colors}\n"
-    env: env
-    unset_env: unset_env
-    expected_stderr: "#{stderr}\n"
+    { env, unset_env, expected_stderr: "#{stderr}\n" }
   )
 
 WARNING_LABEL := "\x1B[1;33mwarning:\x1B[0m"
@@ -586,7 +575,7 @@ colored_diagnostic_check := (
   name: String, command: String, text: String, status: Int, at: String, label: String,
   message: String
 ) ->
-  Check(name, run: ->
+  Check({ name, run: ->
     dir := new_cli_dir("colored-#{command}-#{status}")
     await write_file("#{dir}/a.lerta", text)
     output: String[] =
@@ -598,7 +587,7 @@ colored_diagnostic_check := (
       expect_status(status, ran.status)...
       reason_unless(ran.stderr_text().starts_with(diagnostic), "stderr: #{ran.stderr_text()}")...
     ]
-  )
+  })
 
 # The lines that it prints, `expected`, with stdout and stderr on a terminal, which `script` makes,
 # but as the shell redirection `redirect` sends them. The terminal ends lines with CRLF, and macOS's

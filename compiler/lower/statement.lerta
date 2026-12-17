@@ -51,7 +51,7 @@ export lower_statements := (l: Lowering, statements: Statement[]) ->
 export lower_top_level := (
   program: ProgramWide, facts: NodeFacts, statements: Statement[], module_index: Int
 ) ->
-  l := Lowering(program, facts, this: nil)
+  l := Lowering({ program, facts, this: nil })
   lowered: core.Statement[]
   for statement in statements
     if declaration := top_level_value(statement)
@@ -59,7 +59,7 @@ export lower_top_level := (
       global := global_of(l, { module_index, name: name.name }, name.name)
       value := lower_expression(l, declaration.value)
       l.variables[name] = global
-      lowered.push core.Let(value, variable: global, position: declaration.position)
+      lowered.push core.Let({ value, variable: global, position: declaration.position })
     else if node := lower_statement(l, statement)
       lowered.push node
   core.Block(statements: lowered, value: nil)
@@ -72,24 +72,24 @@ lower_statement := (l: Lowering, statement: Statement): core.Statement? ->
     when Assignment then lower_assignment(l, statement)
     when While then lower_while(l, statement)
     when For then lower_for(l, statement)
-    when If then core.Discard(position, value: lower_if(l, statement, void_type))
+    when If then core.Discard({ position, value: lower_if(l, statement, void_type) })
     when TypeDeclaration, EnumDeclaration, InterfaceDeclaration, TypeAlias then nil
     when Import, Extern, Intrinsic, Extend, Pass then nil
     # One that ends a branch of an if that gives no value, which the checker allows alone.
     when NilLiteral then nil
     else
       expression := statement as Expression else unreachable()
-      core.Discard(position, value: lower_expression(l, expression))
+      core.Discard({ position, value: lower_expression(l, expression) })
 
 lower_declaration := (l: Lowering, declaration: Declaration) ->
   { name, mutable, weak } := declaration
   shared := name in l.facts.shared_vars
   assigned_in_calls := name in l.facts.vars_assigned_in_calls
   variable :=
-    core.Var(mutable, shared, weak, assigned_in_calls, name: name.name, type: type_of(l, name))
+    core.Var({ mutable, shared, weak, assigned_in_calls, name: name.name, type: type_of(l, name) })
   lowered := lower_declared_value(l, declaration)
   l.variables[name] = variable
-  core.Let(variable, value: lowered, position: declaration.position)
+  core.Let({ variable, value: lowered, position: declaration.position })
 
 # A function literal held as it is, by a const, is a local function (see lower_local_function).
 lower_declared_value := (l: Lowering, declaration: Declaration) ->
@@ -108,9 +108,9 @@ lower_assignment := (l: Lowering, assignment: Assignment): core.Statement ->
     if indexed := assignment.target as Index?
       if indexed.default_value
         return updated_by_method(l, assignment, indexed, call)
-    return core.Assign(target, position, operator: '=', value: lower_expression(l, call))
+    return core.Assign({ target, position, operator: '=', value: lower_expression(l, call) })
   value := lower_expression(l, assignment.value)
-  core.Assign(value, target, position, operator: assignment.operator)
+  core.Assign({ value, target, position, operator: assignment.operator })
 
 # A variable of the function, a field of an object of a class or of a union of classes, of the type
 # that the checker gives the field (see field_target), or an item of an array or a value of a map,
@@ -124,12 +124,12 @@ lower_target := (l: Lowering, target: Expression): core.Read | core.Field | core
       default := lower_optional(l, target.default_value)
       object_type := object.type
       type := object_type is MapType then object_type.value else type_of(l, target)
-      core.Item(type, position, object, index, default)
+      core.Item({ type, position, object, index, default })
     when Member
       object := lower_expression(l, target.object)
       name := target.name.name
       type := type_of(l, target)
-      core.Field(type, position, object, name, declared: type)
+      core.Field({ type, position, object, name, declared: type })
     else
       identifier := target as Identifier!
       reference := l.facts.references[identifier]
@@ -138,7 +138,7 @@ lower_target := (l: Lowering, target: Expression): core.Read | core.Field | core
           global_of(l, global, identifier.name)
         else
           variable_of(l, identifier)!
-      core.Read(variable, position, type: variable.type)
+      core.Read({ variable, position, type: variable.type })
 
 # A loop whose condition binds a name runs while the name's value is not nil, which the loop's body
 # binds as it starts: plain nodes rather than a condition node of its own, as core-design.md's
@@ -147,10 +147,11 @@ lower_while := (l: Lowering, statement: While) ->
   condition := statement.condition
   position := statement.position
   unless condition is Binding
-    return core.While
+    return core.While({
       position
       condition: lower_condition(l, condition)
       body: lower_block(l, statement.body)
+    })
   (binding, present) := lower_binding(l, condition)
   absent := negation(present)
   break_out :=
@@ -158,7 +159,7 @@ lower_while := (l: Lowering, statement: While) ->
   leaves :=
     core.If(type: void_type, condition: absent, then_block: break_out, else_block: empty_block())
   body := [binding, core.Discard(leaves), lower_statements(l, statement.body)...]
-  core.While(position, condition: boolean(true), body: core.Block(statements: body, value: nil))
+  core.While({ position, condition: boolean(true), body: core.Block(statements: body, value: nil) })
 
 # The `if` as an expression of the type: one that gives no value is void. One whose condition binds
 # a name declares it first, with the value that may be nil, which its then block reads narrowed, in
@@ -166,7 +167,7 @@ lower_while := (l: Lowering, statement: While) ->
 export lower_if := (l: Lowering, statement: If, type: Type): core.Expr ->
   lower_branch := (statements: Statement[]) -> lower_body(l, statements, type)
   lowered := (condition: core.Expr) ->
-    core.If(
+    core.If({
       type
       condition
       then_block: lower_branch(statement.then_body)
@@ -174,12 +175,12 @@ export lower_if := (l: Lowering, statement: If, type: Type): core.Expr ->
         is_kind(type, 'void') then statement_else_body(statement) else statement.else_body
       )
       position: statement.position
-    )
+    })
   written := statement.condition
   unless written is Binding
     return lowered(lower_condition(l, written))
   (binding, present) := lower_binding(l, written)
-  core.Do(type, block: ending([binding], lowered(present)), position: statement.position)
+  core.Do({ type, block: ending([binding], lowered(present)), position: statement.position })
 
 # The declaration of the name that the binding binds, with its value, which may be nil, and whether
 # the value is not nil.
@@ -193,7 +194,7 @@ lower_binding := (l: Lowering, binding: Binding): (core.Statement, core.Expr) ->
 export lower_condition := (l: Lowering, condition: Expression): core.Expr ->
   value := lower_expression(l, condition)
   return value unless value.type is OptionalType
-  core.Present(value, type: bool_type, position: condition.position)
+  core.Present({ value, type: bool_type, position: condition.position })
 
 # `m[k, default: d] += x` through a method: the map, the key and the value are evaluated once, in
 # order, then the key's value is read, or else `d` is evaluated, and the method's result is set.
@@ -208,19 +209,21 @@ updated_by_method := (l: Lowering, assignment: Assignment, target: Index, call: 
   default := lower_expression(l, target.default_value!)
 
   # The key's value is read as `m[k] else d`, which, unlike `m[k, default: d]`, puts nothing.
-  found_item := core.Item
+  found_item := core.Item({
     position
     type: OptionalType(value_type)
     object: read(map)
     index: read(key)
     default: nil
+  })
   (found, found_let, present) := bound('(found)', found_item, position)
-  old_value := core.If
+  old_value := core.If({
     position
     type: value_type
     condition: present
     then_block: value_block(core.Read(variable: found, type: value_type))
     else_block: value_block(default)
+  })
   (old, old_let) := held('(old)', old_value, position)
   member := call.callee as Member!
   callee := method_callee(l, call, member, l.facts.members[member] as Method!)
@@ -232,9 +235,10 @@ updated_by_method := (l: Lowering, assignment: Assignment, target: Index, call: 
     lower_expression(l, argument)
   arguments := [lower_argument(argument) for argument in arguments_of(l.facts, call)]
   result :=
-    core.Call(callee, position, type: type_of(l, call), arguments: [read(old), arguments...])
-  item := core.Item(position, type: value_type, object: read(map), index: read(key), default: nil)
-  set := core.Assign(position, target: item, operator: '=', value: converting(l, result, call))
+    core.Call({ callee, position, type: type_of(l, call), arguments: [read(old), arguments...] })
+  item :=
+    core.Item({ position, type: value_type, object: read(map), index: read(key), default: nil })
+  set := core.Assign({ position, target: item, operator: '=', value: converting(l, result, call) })
   block :=
     core.Block(statements: [map_let, key_let, value_let, found_let, old_let, set], value: nil)
-  core.Discard(core.Do(block, position, type: void_type))
+  core.Discard(core.Do({ block, position, type: void_type }))

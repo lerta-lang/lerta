@@ -37,14 +37,14 @@ export lower_function := (
     for capture in captured
       { name, is_var } := capture
       assigned_in_calls := capture.declaration in facts.vars_assigned_in_calls
-      core.Var(
+      core.Var({
         name
         assigned_in_calls
         type: capture.type
         mutable: is_var
         shared: is_var
         weak: capture.is_weak
-      )
+      })
   ]
 
   # A method's `@` is its object; a function literal's is what it captures of its method's.
@@ -53,7 +53,7 @@ export lower_function := (
   weak_this := literal.weak then captured_this
   held_this := weak_this then core.Var(name: '@', type: weak_this.type)
   own_this := held_this != nil then held_this else captured_this
-  l := Lowering(program, facts, this: this != nil then this else own_this)
+  l := Lowering({ program, facts, this: this != nil then this else own_this })
   for (capture, variable) in captured.zip(captures)
     l.variables[capture.declaration] = variable unless variable == captured_this
   itself := literal in facts.sees_itself then itself_of(l, literal, type)
@@ -75,7 +75,7 @@ export lower_function := (
     for param in literal.params[defaults_from..]
       lower_expression(l, param.default!)
   ]
-  core.Function(type, this, params, captures, itself, body, settles, yields, defaults)
+  core.Function({ type, this, params, captures, itself, body, settles, yields, defaults })
 
 # The body of a weak function literal, which holds the object of its `@`, captured weakly, as `this`
 # for the call, or does nothing once the object is gone.
@@ -106,9 +106,9 @@ export lower_computed_value := (
   program: ProgramWide, facts: NodeFacts, value: Expression, type: Type, this_type: Type?
 ) ->
   this := this_type then core.Var(name: '@', type: this_type)
-  l := Lowering(program, facts, this)
+  l := Lowering({ program, facts, this })
   body := core.Block(statements: [], value: lower_expression(l, value))
-  core.Function(
+  core.Function({
     this
     body
     type: { params: [], result: type }
@@ -117,7 +117,7 @@ export lower_computed_value := (
     itself: nil
     settles: false
     yields: false
-  )
+  })
 
 # The entry of the function that takes its first `given` arguments, and the object of a method,
 # computes the default of the next parameter, which sees `@` and the parameters before it, and calls
@@ -128,7 +128,7 @@ export lower_default_entry := (
 ) ->
   type := facts.types[literal] as FunctionType!
   this := this_type then core.Var(name: '@', type: this_type)
-  l := Lowering(program, facts, this)
+  l := Lowering({ program, facts, this })
   params := [
     for param at i in literal.params[..given]
       variable := core.Var(name: param.name.name, type: type.params[i])
@@ -139,9 +139,9 @@ export lower_default_entry := (
   default := core.Let(variable: next, value: lower_expression(l, literal.params[given].default!))
   passed: core.Expr[] = [read(each) for each in [params..., next]]
   arguments := present_read(this) + passed
-  callee := core.EntryCallee(type, has_object: this != nil)
-  call := core.Call(callee, arguments, type: type.result)
-  core.Function(
+  callee := core.EntryCallee({ type, has_object: this != nil })
+  call := core.Call({ callee, arguments, type: type.result })
+  core.Function({
     this
     params
     type: { params: type.params[..given], result: type.result }
@@ -150,7 +150,7 @@ export lower_default_entry := (
     body: ending([default], call)
     settles: false
     yields: false
-  )
+  })
 
 present_read := (variable: core.Var?): core.Expr[] -> variable then [read(variable)] else []
 
@@ -158,7 +158,7 @@ present_read := (variable: core.Var?): core.Expr[] -> variable then [read(variab
 # is written.
 itself_of := (l: Lowering, literal: FunctionLiteral, type: FunctionType) ->
   declaration := l.facts.local_function_names[literal]!
-  variable := core.Var(type, name: declaration.name)
+  variable := core.Var({ type, name: declaration.name })
   l.variables[declaration] = variable
   variable
 

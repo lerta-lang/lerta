@@ -39,7 +39,7 @@ export lower_expression := (l: Lowering, expression: Expression): core.Expr ->
 
   # The checker gives every `nil` the type that it is used as.
   if expression is NilLiteral
-    return core.Nil(position, type: target!)
+    return core.Nil({ position, type: target! })
   converting(l, lower_value(l, expression), expression)
 
 # The value, lowered from the expression, converted as the checker converts the expression, if it
@@ -55,7 +55,7 @@ convert := (l: Lowering, value: core.Expr, expression: Expression, target: Type)
   itab := l.facts.itabs[expression]
   make := (kind: core.ConvertKind, of: core.Expr, type: Type) ->
     uses_itab := kind in [INTERFACE, ADAPTER]
-    core.Convert(kind, type, position, value: of, itab: uses_itab then itab)
+    core.Convert({ kind, type, position, value: of, itab: uses_itab then itab })
 
   # A value of a member's interface, made first, is what the union's box holds.
   if inner_of(target) is UnionType and itab != nil
@@ -87,7 +87,7 @@ lower_value := (l: Lowering, written: Expression): core.Expr ->
     return constant_node(constant, type, position)
   case expression
     when BooleanLiteral, FloatLiteral, IntegerLiteral
-      core.Constant(type, position, text: literal_text(expression, type))
+      core.Constant({ type, position, text: literal_text(expression, type) })
     when StringLiteral then lower_string(l, expression, type, position)
     when Interpolation then lower_interpolation(l, expression, type)
     when ArrayLiteral then lower_array(l, expression, type)
@@ -99,31 +99,31 @@ lower_value := (l: Lowering, written: Expression): core.Expr ->
     when Comprehension then lower_comprehension(l, expression, type)
     when FunctionLiteral then lower_closure(l, expression, false)
     when Identifier then lower_identifier(l, expression, type)
-    when This then core.Read(type, position, variable: l.this!)
+    when This then core.Read({ type, position, variable: l.this! })
     when Call then lower_call(l, expression, type)
     when Member then lower_member(l, expression, type)
     when BinaryOperation then lower_binary(l, expression, type)
     when If then lower_if(l, expression, type)
     when Conditional
-      core.If(
+      core.If({
         type
         position
         condition: lower_condition(l, expression.condition)
         then_block: value_block(lower_expression(l, expression.then_value))
         else_block: value_block(lower_expression(l, expression.else_value))
-      )
+      })
     when Return
       value := expression.value
-      core.Return(position, type: never_type, value: value then lower_expression(l, value))
+      core.Return({ position, type: never_type, value: value then lower_expression(l, value) })
     when Jump
       kind: core.JumpKind = expression.kind == 'break' then BREAK else CONTINUE
-      core.Jump(kind, position, type: never_type)
+      core.Jump({ kind, position, type: never_type })
     when UnaryOperation then lower_unary(l, expression, type)
     when Coalesce then lower_coalesce(l, expression, type)
-    when Unwrap then core.Unwrap(type, position, value: lower_expression(l, expression.operand))
+    when Unwrap then core.Unwrap({ type, position, value: lower_expression(l, expression.operand) })
     when IsTest
       tested := l.facts.types[expression.type]!
-      core.Holds(type, position, tested, value: lower_expression(l, expression.value))
+      core.Holds({ type, position, tested, value: lower_expression(l, expression.value) })
     when Cast
       value := lower_expression(l, expression.value)
       lower_cast(l.program, value, expression.throws, type, position)
@@ -134,13 +134,13 @@ lower_value := (l: Lowering, written: Expression): core.Expr ->
       # An operand that never gives a value is not a Promise.
       promise := lower_expression(l, expression.operand)
       if promise.type is PromiseType
-        core.Await(type, position, promise)
+        core.Await({ type, position, promise })
       else
         promise
-    when Yield then core.Yield(type, position, value: lower_expression(l, expression.value))
+    when Yield then core.Yield({ type, position, value: lower_expression(l, expression.value) })
     when RegexLiteral
       { pattern, flags } := expression
-      core.Regex(type, position, pattern, flags, program: l.facts.regex_programs[expression]!)
+      core.Regex({ type, position, pattern, flags, program: l.facts.regex_programs[expression]! })
     else unreachable()
 
 # `x else y`: the value, held by a variable, where it is not nil, read narrowed, and otherwise the
@@ -149,13 +149,14 @@ lower_coalesce := (l: Lowering, coalesce: Coalesce, type: Type): core.Expr ->
   value := lower_expression(l, coalesce.value)
   optional := value.type as OptionalType!
   (variable, declaration, present) := bound('(value)', value, nil)
-  chosen := core.If
+  chosen := core.If({
     type
     condition: present
-    then_block: value_block(core.Read(variable, type: optional.inner))
+    then_block: value_block(core.Read({ variable, type: optional.inner }))
     else_block: value_block(lower_expression(l, coalesce.fallback))
+  })
   block := core.Block(statements: [declaration], value: chosen)
-  core.Do(type, block, position: coalesce.position)
+  core.Do({ type, block, position: coalesce.position })
 
 lower_unary := (l: Lowering, unary: UnaryOperation, type: Type): core.Expr ->
   if call := l.facts.operator_calls[unary]
@@ -163,15 +164,20 @@ lower_unary := (l: Lowering, unary: UnaryOperation, type: Type): core.Expr ->
   position := unary.position
   if unary.operator == 'not'
     operand := lower_condition(l, unary.operand)
-    return core.Unary(type, position, operand, operator: 'not')
-  core.Unary(type, position, operator: unary.operator, operand: lower_expression(l, unary.operand))
+    return core.Unary({ type, position, operand, operator: 'not' })
+  core.Unary({
+    type
+    position
+    operator: unary.operator
+    operand: lower_expression(l, unary.operand)
+  })
 
 lower_string := (l: Lowering, literal: StringLiteral, type: Type, position: Position): core.Expr ->
   if index := l.facts.enum_literals[literal]
-    return core.Constant(type, position, text: "#{index}")
+    return core.Constant({ type, position, text: "#{index}" })
   if is_kind(type, 'Char')
-    return core.Constant(type, position, text: "#{literal.value.iter().next().to_int()}")
-  core.Text(type, position, bytes: literal.value.binary)
+    return core.Constant({ type, position, text: "#{literal.value.iter().next().to_int()}" })
+  core.Text({ type, position, bytes: literal.value.binary })
 
 # What the checker replaced the expression with, through each replacement in turn, or the
 # expression itself.
@@ -183,30 +189,30 @@ replaced := (l: Lowering, expression: Expression): Expression ->
 lower_identifier := (l: Lowering, identifier: Identifier, type: Type): core.Expr ->
   position := identifier.position
   if name := l.facts.intrinsic_values[identifier]
-    return core.Intrinsic(name, type, position)
+    return core.Intrinsic({ name, type, position })
   reference := l.facts.references[identifier]
   case reference
     when ScopedLocal
       variable := variable_of(l, identifier)!
-      core.Read(variable, type, position)
+      core.Read({ variable, type, position })
     when TopLevelValue
-      core.Read(type, position, variable: global_of(l, reference, identifier.name))
-    when EnumValue then core.Constant(type, position, text: "#{reference.index}")
-    when FunctionReference then core.FunctionValue(type, position, reference)
+      core.Read({ type, position, variable: global_of(l, reference, identifier.name) })
+    when EnumValue then core.Constant({ type, position, text: "#{reference.index}" })
+    when FunctionReference then core.FunctionValue({ type, position, reference })
     when LocalFunction then lower_closure(l, reference.literal, false)
     else unreachable()
 
 export global_of := (l: Lowering, reference: TopLevelValue, name: String) ->
   return found if found := l.globals[reference]
   declared := l.program.shared[reference.module_index].top_level.locals[reference.name]!
-  variable := core.Var(name, type: declared.type, mutable: declared.mutable, global: reference)
+  variable := core.Var({ name, type: declared.type, mutable: declared.mutable, global: reference })
   l.globals[reference] = variable
   variable
 
 constant_node := (constant: Constant, type: Type, position: Position): core.Expr ->
   if constant is String
-    return core.Text(type, position, bytes: constant.binary)
-  core.Constant(type, position, text: "#{constant}")
+    return core.Text({ type, position, bytes: constant.binary })
+  core.Constant({ type, position, text: "#{constant}" })
 
 # `and` and `or` evaluate their right operand only where their left one does not decide.
 lower_binary := (l: Lowering, binary: BinaryOperation, type: Type): core.Expr ->
@@ -221,15 +227,16 @@ lower_binary := (l: Lowering, binary: BinaryOperation, type: Type): core.Expr ->
     right := value_block(lower_condition(l, binary.right))
     decided := value_block(boolean(operator == 'or'))
     is_and := operator == 'and'
-    return core.If
+    return core.If({
       type
       position
       condition: left
       then_block: is_and then right else decided
       else_block: is_and then decided else right
+    })
   if is_nil_test(binary)
     value := binary.left is NilLiteral then binary.right else binary.left
-    present := core.Present(position, value: lower_expression(l, value), type: bool_type)
+    present := core.Present({ position, value: lower_expression(l, value), type: bool_type })
     return operator == '!=' then present else negation(present)
   left := lower_expression(l, binary.left)
   right := lower_expression(l, binary.right)

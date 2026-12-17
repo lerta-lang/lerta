@@ -59,12 +59,12 @@ export type_of_identifier := (body: Body, identifier: Identifier, is_callee: Boo
   return type if type := body.facts.bound_statics[identifier]
   if module_index := body.facts.static_values[identifier]
     declared := static_value_local(body, identifier, module_index)
-    record_reference body, identifier, TopLevelValue(module_index, name)
+    record_reference body, identifier, TopLevelValue({ module_index, name })
     record_name_constant body, identifier, declared.constant
     return declared.type
   if module_index := body.facts.statics[identifier]
     fail_only_called body, identifier if generic_function(program.shared[module_index], name)
-    record_reference body, identifier, FunctionReference(name, module_index)
+    record_reference body, identifier, FunctionReference({ name, module_index })
     return function_type_of(program, module_index, name, position)!
   if local := lookup(body, name)
     origin := local.original()
@@ -88,7 +88,7 @@ export type_of_identifier := (body: Body, identifier: Identifier, is_callee: Boo
     record_name_constant body, identifier, origin.constant
     return local.type
   if function_type := function_type_of(program, shared.index, name, position)
-    record_reference body, identifier, FunctionReference(name, module_index: shared.index)
+    record_reference body, identifier, FunctionReference({ name, module_index: shared.index })
     return function_type
   fail_only_called body, identifier if generic_function(shared, name) != nil
   if object_type(shared, name) != nil
@@ -131,7 +131,7 @@ static_value_local := (body: Body, name: Identifier, module_index: Int): Local -
 record_local_function_use := (body: Body, identifier: Identifier, literal: FunctionLiteral) ->
   record_reference body, identifier, LocalFunction(literal)
   views := visible_from(declaring_body(body, identifier.name))
-  use := LocalFunctionUse(views, reader: body, name: identifier)
+  use := LocalFunctionUse({ views, reader: body, name: identifier })
   body.facts.local_function_uses[literal, default: []].push(use)
 
 # The names seen from the body and the bodies around it, as each sees them where it is now.
@@ -333,17 +333,20 @@ type_of_export := (body: Body, exported: Export, identifier: Identifier, is_call
     when ExternExport
       fail_only_called body, identifier unless is_callee
       { symbol, module_index } := exported
-      record_reference body, identifier, ExternReference(symbol, module_index, name: exported.name)
+      record_reference
+        body
+        identifier
+        ExternReference({ symbol, module_index, name: exported.name })
       exported.type
     when FunctionExport
       { module_index } := exported
-      record_reference body, identifier, FunctionReference(module_index, name: exported.name)
+      record_reference body, identifier, FunctionReference({ module_index, name: exported.name })
       function_type_of(body.program, module_index, exported.name, position)!
     # A builtin value has no local in the module for local_reference to find, unlike an imported
     # one, so its reference is recorded here.
     when ValueExport
       { module_index } := exported
-      record_reference body, identifier, TopLevelValue(module_index, name: exported.name)
+      record_reference body, identifier, TopLevelValue({ module_index, name: exported.name })
       record_name_constant body, identifier, exported.constant
       exported.type!
 
@@ -359,7 +362,7 @@ export local_reference := (body: Body, name: String, local: Local): Reference ->
   shared := body.shared
   origin := local.original()
   if body.sees_top_level and origin == shared.top_level.locals[name]
-    return TopLevelValue(name, module_index: shared.index)
+    return TopLevelValue({ name, module_index: shared.index })
   imported := shared.imports.names[name]
   if imported and imported.local == origin
     exported := imported_export(body.program, imported) as ValueExport!

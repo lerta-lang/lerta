@@ -66,7 +66,7 @@ export parse := (pattern: String, flags = ''): Syntax | PatternError ->
   try
     node := parser.parse_alternation()
     parser.fail "unmatched ')'" unless parser.done()
-    Syntax(node, group_count: parser.names.length - 1, names: parser.names)
+    Syntax({ node, group_count: parser.names.length - 1, names: parser.names })
   catch e: Invalid
     PatternError(message: e.message, column: e.at + 1)
 
@@ -106,7 +106,7 @@ class Parser
   # The char after the one at `at`, which may be read, as `{` or `(?` does.
   peek_next := -> @chars.get(@at + 1)
 
-  fail := (message: String, at: Int = @at) -> throw Invalid(message, at)
+  fail := (message: String, at: Int = @at) -> throw Invalid({ message, at })
 
   take := (c: Char) ->
     return false if @peek() != c
@@ -151,7 +151,7 @@ class Parser
     greedy := not @take('?')
     if c := @peek()
       @fail 'invalid nested repetition operator' if c in ['*', '+', '?'] or @peek_repeat_count()
-    Repeat(min, max, greedy, node: atom)
+    Repeat({ min, max, greedy, node: atom })
 
   # The bounds of `*`, `+`, `?` or `{n}`, `{n,}`, `{n,m}` at `at`, read, or nil if none is there. A
   # `{` that starts no count is a literal, as in RE2.
@@ -210,7 +210,7 @@ class Parser
     return @parse_special_group(start, saved) if @take('?')
     index := @names.length
     @names.push nil
-    @close_group(start, saved, Capture(index, node: @parse_alternation()))
+    @close_group(start, saved, Capture({ index, node: @parse_alternation() }))
 
   # A group that starts with `(?`: named, without a capture, of flags, or lookaround.
   parse_special_group := (start: Int, saved: Flags): Node? ->
@@ -222,7 +222,7 @@ class Parser
       name := @read_name(start)
       index := @names.length
       @names.push name
-      return @close_group(start, saved, Capture(index, node: @parse_alternation()))
+      return @close_group(start, saved, Capture({ index, node: @parse_alternation() }))
     @fail 'lookaround is not supported', start if is_lookaround_mark(@peek()) or is_lookbehind
     if @take(':')
       return @close_group(start, saved, @parse_alternation())

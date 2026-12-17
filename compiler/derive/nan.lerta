@@ -33,7 +33,7 @@ struct Floats
 floats_of := (program: ProgramWide, type: Type) ->
   finder := FloatFinder(program)
   holds := finder.holds(type)
-  Floats(holds, cycles: finder.cycles)
+  Floats({ holds, cycles: finder.cycles })
 
 # Goes through the parts of types that a comparison by contents goes through: a class or struct
 # that compares by its own method, or as the same object, ends the way, as its comparison observes
@@ -96,17 +96,17 @@ parts_of := (program: ProgramWide, type: Type): Type[] ->
 
 # `(value) -> Bool`: whether it holds a NaN, a float's own or one of its parts'.
 export has_nan_function := (program: ProgramWide, type: Type) ->
-  value := Var(type, name: 'value')
+  value := Var({ type, name: 'value' })
   statements: Statement[]
   finder := FloatFinder(program)
-  result := looking(program, finder, type, Read(type, variable: value), statements)
+  result := looking(program, finder, type, Read({ type, variable: value }), statements)
   Function(
     type: { params: [type], result: bool_type }
     this: nil
     params: [value]
     captures: []
     itself: nil
-    body: Block(statements, value: result)
+    body: Block({ statements, value: result })
     settles: false
     yields: false
   )
@@ -118,14 +118,14 @@ looking := (
   case type
     when OptionalType
       inner := Read(variable: (value as Read!).variable, type: type.inner)
-      present := Present(value, type: bool_type)
+      present := Present({ value, type: bool_type })
       choose(present, has_nan(inner), boolean(false))
     when UnionType
       variable := (value as Read!).variable
       members := [member for member in type.members when finder.holds(member)]
       members.reversed().fold(boolean(false), (otherwise, member) ->
-        holds := Holds(value: Read(variable, type), tested: member, type: bool_type)
-        choose(holds, has_nan(Read(variable, type: member)), otherwise)
+        holds := Holds(value: Read({ variable, type }), tested: member, type: bool_type)
+        choose(holds, has_nan(Read({ variable, type: member })), otherwise)
       )
     when ArrayType
       statements.push found_in(finder, SequenceSource(value), type.element, (item) -> [item])
@@ -171,20 +171,20 @@ found_in := (
     else_block: Block(statements: [], value: nil)
     type: void_type
     position: nil
-  For(
+  For({
     source
     variable: item
     index: nil
     body: Block(statements: [Discard(leave)], value: nil)
     position: nil
-  )
+  })
 
 # Whether the value, which may hold floats, holds a NaN (see emit_has_nan).
 has_nan := (value: Expr): Expr ->
   type := FunctionType(params: [], result: bool_type)
-  source := BuiltinMethod(type, member: HAS_NAN, parts: nil)
+  source := BuiltinMethod({ type, member: HAS_NAN, parts: nil })
   Call(
-    callee: BuiltinCallee(source, type, name: 'has_nan')
+    callee: BuiltinCallee({ source, type, name: 'has_nan' })
     arguments: [value]
     type: bool_type
     position: nil
@@ -200,15 +200,15 @@ iter_of := (program: ProgramWide, map: Expr) ->
   )
 
 either := (left: Expr, right: Expr): Expr ->
-  Operate(left, right, operator: '|', type: bool_type, position: nil)
+  Operate({ left, right, operator: '|', type: bool_type, position: nil })
 
 choose := (condition: Expr, chosen: Expr, otherwise: Expr): Expr ->
-  If(
+  If({
     condition
     then_block: Block(statements: [], value: chosen)
     else_block: Block(statements: [], value: otherwise)
     type: bool_type
     position: nil
-  )
+  })
 
 boolean := (value: Bool): Expr -> Constant(text: "#{value}", type: bool_type, position: nil)

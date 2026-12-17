@@ -37,7 +37,7 @@ extend Walker
     outer := @shapes
     @shapes = []
     walk ONE
-    shape := ValueShape(first, kind, last: @at - 1, shapes: @shapes)
+    shape := ValueShape({ first, kind, last: @at - 1, shapes: @shapes })
     @shapes = outer
     @shapes.push shape
 
@@ -236,10 +236,11 @@ extend Walker
 
     # The shapes inside follow it: a call's arguments stay the last shapes of its statement.
     if is_chain
-      @shapes.push ChainShape(first, dots, last: @at - 1)
+      @shapes.push ChainShape({ first, dots, last: @at - 1 })
     if keeps_lines and not kept.is_empty() and literal_under_members(node) == nil
       block := inner.find((shape) -> is_unbracketed(shape) and in_block(shape)) as ListShape?
-      @shapes.push ChainShape(first, last: @at - 1, dots: kept, kept: true, block_end: block?.close)
+      @shapes.push
+        ChainShape({ first, last: @at - 1, dots: kept, kept: true, block_end: block?.close })
     @shapes.append inner
 
   walk_link := (node: Member | Call | Index, before: CodeGap): void ->
@@ -258,11 +259,12 @@ extend Walker
             @take_spelled 'default', gap
             @value @take(':', NONE), default_value!, false
         last := default_value else index
-        items := ListItems
+        items := ListItems({
           walk
           count: default_value then 2 else 1
           simple: (_) -> false
           function_last: last is FunctionLiteral
+        })
         @bracketed '[', NONE, ']', NONE, items
 
   # A negative literal is the two tokens `-` and the number.
@@ -399,7 +401,7 @@ extend Walker
     outer := @shapes
     @shapes = []
     walked := @list(items.count, ONE, items.walk, @at in @line_starts)
-    shape := ListShape
+    shape := ListShape({
       open
       braced
       bracketed: false
@@ -409,6 +411,7 @@ extend Walker
       commas: walked.commas
       function_last: items.function_last
       shapes: @shapes
+    })
     @shapes = outer
     @shapes.push shape
 
@@ -474,7 +477,7 @@ extend Walker
     @breaks_operations = breaks
     return unless breaks
     operands := [@operations[operation]!.right for operation in @operation_chain(node)]
-    shape := OperationShape(first, operands, last: @at - 1, shapes: @shapes)
+    shape := OperationShape({ first, operands, last: @at - 1, shapes: @shapes })
     @shapes = outer
     @shapes.push shape
 
@@ -521,11 +524,12 @@ extend Walker
         is_simple(item.key) and is_simple(item.value)
       else
         is_simple(item)
-    items := ListItems
+    items := ListItems({
       walk
       count: map_items.length
       simple: (i) -> is_simple_item(map_items[i])
       function_last: map_items.last() is MapEntry and value_of(map_items.last()!) is FunctionLiteral
+    })
     @literal node, '{', before, '}', INSIDE, items
 
   record := (node: RecordLiteral, before: CodeGap) ->
@@ -541,11 +545,12 @@ extend Walker
         @take IDENTIFIER, gap
         if @at_kind(':')
           @value @take(':', NONE), field.value, in_block
-    items := ListItems
+    items := ListItems({
       walk
       count: spread_count + fields.length
       simple: (i) -> i >= spread_count and is_simple(fields[i - spread_count].value)
       function_last: [field.value for field in fields].last() is FunctionLiteral
+    })
 
     # `{}`, of no fields, has no space inside.
     @literal node, '{', before, '}', items.count == 0 then NONE else INSIDE, items

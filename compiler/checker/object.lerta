@@ -53,8 +53,14 @@ export struct_construction := (
   position: Position
   partials: Comprehension[] = []
 ) ->
-  callee := Identifier(position, name: type.name)
-  Call(callee, position, named_args, args: spread then [spread, partials...] else [], type_args: [])
+  callee := Identifier({ position, name: type.name })
+  Call({
+    callee
+    position
+    named_args
+    args: spread then [spread, partials...] else []
+    type_args: []
+  })
 
 # The struct that the expected type is, or makes optional.
 export expected_struct := (expected: Type?) ->
@@ -133,7 +139,7 @@ record_construction := (body: Body, call: Call, declared: ObjectType) ->
   reject_record_and_named body, call
   reject_record_of_value body, record, declared
   { callee, type_args, position } := call
-  Call(callee, type_args, position, args: [], named_args: record.fields)
+  Call({ callee, type_args, position, args: [], named_args: record.fields })
 
 # A record whose field names no field of the type, which was meant as the value alone of one,
 # `W({ kind: 'k' })` for a field `p: { kind: String }`: a record alone gives the arguments.
@@ -180,7 +186,7 @@ positional_construction := (body: Body, call: Call, declared: ObjectType) ->
     fail body.program, value.position, message
   name := Identifier(position: value.position, name: required[0].name.name)
   { callee, type_args, position } := call
-  Call(callee, type_args, position, args: [], named_args: [{ name, value }])
+  Call({ callee, type_args, position, args: [], named_args: [{ name, value }] })
 
 # The one argument of a construction that is neither the name of one of its arguments (see
 # construction_arguments) nor a spread.
@@ -324,7 +330,7 @@ spread_construction := (body: Body, call: Call, declared: ObjectType): Call? ->
     reject_other_partial body, partial, object!
   rest := [arg for arg in call.args when not is_spread(arg)]
   { callee, type_args, position, named_args } := call
-  written := Call(callee, type_args, position, named_args, args: rest)
+  written := Call({ callee, type_args, position, named_args, args: rest })
   reject_positional_args body, written, declared
   names := Set([arg.name.name for arg in construction_arguments(written)])
   info := info_of(body.program, object!)
@@ -335,14 +341,14 @@ spread_construction := (body: Body, call: Call, declared: ObjectType): Call? ->
         value: spread_value(body, source, partials, info, field, index)
       )
   ]
-  Call(callee, type_args, position, args: rest, named_args: copied + named_args)
+  Call({ callee, type_args, position, args: rest, named_args: copied + named_args })
 
 # A field of the value of a spread, read where it is, as the argument of that name.
 read_field := (source: Expression, name: String) ->
   { position } := source
   NamedValue(
-    name: Identifier(position, name)
-    value: Member(position, object: source, name: Identifier(position, name))
+    name: Identifier({ position, name })
+    value: Member({ position, object: source, name: Identifier({ position, name }) })
   )
 
 # The spreads among the items, which must come first, and each be of a name, `@` or a path of

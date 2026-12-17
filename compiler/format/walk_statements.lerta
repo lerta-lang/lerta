@@ -36,7 +36,7 @@ extend Walker
     @block_statements = []
     @depth = depth
     line i for i in 0..count
-    block := BlockShape(head, starts: @block_starts, statements: @block_statements)
+    block := BlockShape({ head, starts: @block_starts, statements: @block_statements })
     @depth = outer_depth
     @block_starts = outer_starts
     @block_statements = outer_statements
@@ -85,7 +85,7 @@ extend Walker
       @stranded = @stranded[..outer_stranded]
     if walked and not kept
       outer[gap] = decided for (gap, decided) in @gaps
-      walked_statement := StatementShape(start, end: @at, shapes: @shapes)
+      walked_statement := StatementShape({ start, end: @at, shapes: @shapes })
       @block_statements.push walked_statement
       @walked.push walked_statement
       @line_statements.add start
@@ -208,12 +208,12 @@ extend Walker
     @shapes = []
     start := @at
     @statement body, before
-    body_shape := StatementShape(start, end: @at, shapes: @shapes)
+    body_shape := StatementShape({ start, end: @at, shapes: @shapes })
     @shapes = []
     keyword := @at
     guard := head()
     stacked := body is If | While | For and is_written_postfix(body)
-    shape := PostfixShape
+    shape := PostfixShape({
       keyword
       guard
       stacked
@@ -222,6 +222,7 @@ extend Walker
       last: @at - 1
       postfix: true
       shapes: @shapes
+    })
     @shapes = outer
     @shapes.push shape
 
@@ -235,7 +236,7 @@ extend Walker
     one := written.length == 1 and block.statements.length == 1
     return if not one or not takes_postfix(written[0]) or @has_comments(head, statement.end)
     head_last := block.starts[0] - 1
-    shape := PostfixShape
+    shape := PostfixShape({
       head_last
       keyword: head
       last: head_last
@@ -244,6 +245,7 @@ extend Walker
       guard: nil
       stacked: false
       shapes: []
+    })
     @shapes.push shape
 
   # The block of a statement below its head, which the next token of the statement closes.
@@ -370,7 +372,7 @@ extend Walker
       @union_line union
     else
       @type type, ONE
-    shape := ValueShape(first, kind, last: @at - 1, shapes: @shapes)
+    shape := ValueShape({ first, kind, last: @at - 1, shapes: @shapes })
     @shapes = outer
     @shapes.push shape
 
@@ -390,7 +392,7 @@ extend Walker
       members.push @at
       gap: CodeGap = starts then LineStart(@depth + 1) else ONE
       @type member, gap
-    @shapes.push UnionShape(members, last: @at - 1)
+    @shapes.push UnionShape({ members, last: @at - 1 })
 
   # The members of a union on the line of `=`, with `|` between them.
   union_line := (union: UnionTypeName) ->
@@ -399,7 +401,7 @@ extend Walker
       @take '|', ONE if i > 0
       members.push @at
       @type member, ONE
-    @shapes.push UnionShape(members, last: @at - 1)
+    @shapes.push UnionShape({ members, last: @at - 1 })
 
   # `extern`, its symbol, `as` and its name if it has one, and its type.
   extern_declaration := (node: Extern, before: CodeGap) ->
@@ -519,7 +521,7 @@ extend Walker
     @unbracketed items
     list := @shapes.pop() as ListShape!
     from_at := @take_spelled('from', ONE)
-    @shapes.push ImportShape(from_at, names: list, last: @take(STRING, ONE))
+    @shapes.push ImportShape({ from_at, names: list, last: @take(STRING, ONE) })
 
   import_name := (name: ImportName, before: CodeGap) ->
     @take IDENTIFIER, before
@@ -587,11 +589,11 @@ extend Walker
     @shapes = []
     @on_own_line = false
     @statement written[0], ONE
-    statement := StatementShape(start, end: @at, shapes: @shapes)
+    statement := StatementShape({ start, end: @at, shapes: @shapes })
     @shapes = outer_shapes
     @on_own_line = outer_line
     @close head, false
-    block := BlockShape(head, starts: [start], statements: [statement])
+    block := BlockShape({ head, starts: [start], statements: [statement] })
     { head, block, joinable, rule }
 
   # `case`, with its subject or without one, and its arms below it (see ArmsShape).
@@ -615,7 +617,7 @@ extend Walker
         commas: true
         shapes: []
       }
-    @shapes.push ArmsShape(head, arms)
+    @shapes.push ArmsShape({ head, arms })
     @close head, true
 
   # `try` and its block, then each `catch`, its name and its type if it has one, and `finally`,
@@ -653,7 +655,7 @@ extend Walker
     @shapes = outer
     then_at := @at_kind('then') then @take('then', ONE)
     body := @body(then_at else start, arm.body, BRANCHES)
-    ArmShape(
+    ArmShape({
       start
       then_at
       body
@@ -661,7 +663,7 @@ extend Walker
       patterns: walked.starts
       breakable: has_subject
       commas: walked.commas
-    )
+    })
 
 written_body := (node: For) -> written_statements(node.body)
 
