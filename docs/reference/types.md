@@ -522,7 +522,7 @@ type Expr = Num | Add | Mul
 ### Aliases
 
 - `type Name = ...` names a type at the top level.
-- An alias may refer to types and aliases declared later, but not to itself.
+- An alias may refer to types and aliases declared later, but not to itself, and takes no type parameters.
 - After a `=` that ends the line, the indented lines below are the members of a union, one or more on each line:
   ```lerta
   type Shape =

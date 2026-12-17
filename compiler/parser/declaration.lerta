@@ -17,13 +17,19 @@ import
   parse_type_parameters
 from './type'
 
+# `type Name =`, or `type Name<`, whose type parameters parse_type_alias refuses: a call of a
+# function `type` that compares a name is written with a space before `<`.
 export at_type_alias := (tokens: TokenStream) ->
-  name_follows := tokens.peek_at(1).kind == IDENTIFIER
-  tokens.at_word('type') and name_follows and tokens.peek_at(2).kind == '='
+  return false if not tokens.at_word('type') or tokens.peek_at(1).kind != IDENTIFIER
+  after_name := tokens.peek_at(2)
+  after_name.kind == '=' or (after_name.kind == '<' and not after_name.spaced)
 
 export parse_type_alias := (tokens: TokenStream) ->
   position := tokens.next().position()
   name := parse_identifier(tokens)
+  after_name := tokens.peek()
+  if after_name.kind == '<'
+    tokens.fail after_name.position(), 'a type alias takes no type parameters so far'
   tokens.expect '='
   TypeAlias({ name, position, type: parse_aliased_type(tokens) })
 
