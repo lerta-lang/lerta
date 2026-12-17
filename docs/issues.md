@@ -2,10 +2,6 @@
 
 Known defects. Each says where it is, how to see it and how to fix it. An issue marked *unverified* was found by reading the code and has not been reproduced.
 
-## A time of no date escapes std:json's and std:args' errors
-
-`datetime_text` in `std/internal/datetimes.lerta` writes a `LocalSeconds` or a `UTCSeconds` through `LocalDateTime.at` or `UTCDateTime.at`, which throw a bare `ValueError` for seconds that have no date. So `encode_json<{ at: UTCSeconds }>({ at: { seconds: 1e300 } })` throws `no date for the time 1e+300`, not a `JSONError` at `$.at`, as a Float that is not finite does. Only a `LocalSeconds` or a `UTCSeconds` built so meets it: `LocalDateTime` and `UTCDateTime` give seconds of a date. To fix: a `WriteFailure` for a value that the format cannot write, which `write_datetime` gives for such seconds.
-
 ## A build may remove a linked object that another build is about to link
 
 *Unverified.* `remove_other_objects` in `compiler/linked_cache.lerta` removes a linked file's objects of other contents once it keeps its own. A build that ran at the same time and found one of those in the cache, but has not linked it yet, fails to link: two builds of one C file, one started before and one after a header of it changed. To fix: remove only objects older than some age, or keep the one that a build found by linking a copy of it.
