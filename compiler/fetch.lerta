@@ -17,9 +17,33 @@ export LOCK_NAME := 'package.lock'
 export versioned_name := (package: VersionedPackage) ->
   "#{package.url}@#{format_version(package.version)}"
 
-# The directory of the cache that the tree of the version is kept in.
+# The directory of the cache that the tree of the version is kept in, `<URL>@<version>` with each
+# capital letter of the URL written `!` and its small one, so that URLs that differ only in case
+# name different directories where the file system ignores case. A URL holds ASCII alone, and no
+# `!` (see is_package_url).
 export fetched_root := (package: VersionedPackage) ->
-  join(packages_cache(), versioned_name(package))
+  join(packages_cache(), "#{cased_name(package.url)}@#{format_version(package.version)}")
+
+cased_name := (url: String) ->
+  [
+    for c in url
+      c.is_upper() then "!#{c.to_lower()}" else "#{c}"
+  ].join()
+
+# The name `<URL>@<version>/<path>` of a path from the cache's directory of trees, its URL's capital
+# letters written back (see fetched_root).
+export uncased_name := (name: String) ->
+  (url, rest) := name.split_once('@') else return name
+  var written = ''
+  var capital = false
+  for c in url
+    if c == '!'
+      capital = true
+    else
+      letter := capital then c.to_upper() else c
+      written += letter
+      capital = false
+  "#{written}@#{rest}"
 
 # The hash of the tree of the version in `dir`, fetched there first if it is not. The tree is
 # fetched beside it, its hash written, and then renamed into place, so that the tree is there whole

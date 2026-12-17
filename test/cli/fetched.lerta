@@ -478,6 +478,47 @@ fetched_named := ->
     )...
   ]
 
+# URLs that differ only in the case of their paths name different trees in the cache, where the
+# file system ignores case too, and diagnostics name a module of either by its URL as written.
+cased_urls := ->
+  place := await new_place('cased-urls')
+  { host } := place
+  lower_files :=
+    'package.llit': ''
+    'exports.lerta': "export version := (): String -> 'lower'\n"
+  await publish(place, 'lower', '1.0.0', lower_files)
+  upper_files :=
+    'package.llit': ''
+    'exports.lerta': "export version := (): String -> throw ValueError('upper')\n"
+  await publish(place, 'upper', '1.0.0', upper_files)
+  app := place.app()
+  await write_file(
+    "#{app}/package.llit"
+    manifest("'lower': '#{host}/lib@1.0.0'", "'upper': '#{host}/Lib@1.0.0'")
+  )
+  main := "import version from 'lower'\nimport version as upper from 'upper'\n" +
+    "print version()\nprint upper()\n"
+  await write_file("#{app}/main.lerta", main)
+  env :=
+    'GIT_CONFIG_COUNT': '2'
+    'GIT_CONFIG_KEY_0': "url.file://#{place.repos()}/lower.insteadOf"
+    'GIT_CONFIG_VALUE_0': "https://#{host}/lib"
+    'GIT_CONFIG_KEY_1': "url.file://#{place.repos()}/upper.insteadOf"
+    'GIT_CONFIG_VALUE_1': "https://#{host}/Lib"
+  ran := await run_command(compiler, ['run', 'main.lerta'], app, b'', env)
+  trees := list_dir("#{cache_dir}/packages/#{host}").sorted()
+  [
+    reason_unless(ran.stdout_text() == "lower\n", "stdout is: #{ran.stdout_text()}")...
+    reason_unless(
+      "#{host}/Lib@1.0.0/exports.lerta" in ran.stderr_text()
+      "stderr is: #{ran.stderr_text()}"
+    )...
+    reason_unless(
+      trees == ['!lib@1.0.0', '!lib@1.0.0.tree', 'lib@1.0.0', 'lib@1.0.0.tree']
+      "the cache holds #{trees.join(', ')}"
+    )...
+  ]
+
 export checks: Check[] =
   { name: 'lerta run fetches and selects the versions of packages', run: -> await selected() }
   { name: 'lerta run refuses a tree that package.lock records otherwise', run: ->
@@ -505,4 +546,7 @@ export checks: Check[] =
   { name: 'lerta update raises an item of requires alone', run: -> await update_required_alone() }
   { name: 'lerta run names modules of fetched packages by URL and version', run: ->
     await fetched_named()
+  }
+  { name: 'lerta run fetches URLs that differ only in case into trees of their own', run: ->
+    await cased_urls()
   }

@@ -149,7 +149,7 @@ targets:
 
 ### Versions
 
-- **A URL** is written without its scheme, as `github.com/foo/router`: a host with a dot, in lower case, then a path. Its version is the tag `v<major>.<minor>.<patch>` of the git repository `https://<URL>`; git's `url.<base>.insteadOf` setting puts another place, as a mirror, a local directory or one reached by ssh, in place of it.
+- **A URL** is written without its scheme, as `github.com/foo/router`: a host with a dot, in lower case, then a path, of ASCII letters, digits and `._-~`, as a host's own name in Unicode is written in its ASCII form, `xn--...`. Its version is the tag `v<major>.<minor>.<patch>` of the git repository `https://<URL>`; git's `url.<base>.insteadOf` setting puts another place, as a mirror, a local directory or one reached by ssh, in place of it.
 - **Versions of different majors are different packages,** which a program may hold together, as their types are different: a package is told by its URL and major.
   - 0 is a major like any other: 0.3 and 0.4 are versions of one package.
   - Why not as Cargo, where they are two: most packages start there, and two versions held together, where neither author meant to break the other, give two types of one name.

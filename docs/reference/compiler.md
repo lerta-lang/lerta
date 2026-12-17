@@ -564,7 +564,7 @@ lerta verify <source>
 - The runtime's directory keeps the object of each standard module that a build compiles too, which a later build of the same module's code links instead of compiling it again (see [Names](#names)). A program's own modules are compiled each time, so that the cache does not grow with each change of them.
 - It keeps the object of each `.c`, `.m` and `.ll` file that a build links, too, by the file's path, and that of its contents and of the headers that it includes, but those of the system, which are not counted for the runtime either. A build of other contents replaces it, so that the cache does not grow with each change; a build links copies of its own, which no other build removes.
 - An optimized build keeps what ThinLTO optimizes there too.
-- It keeps the trees of the [packages fetched](modules.md#versions) in `packages/`, each `<URL>@<version>` beside `<URL>@<version>.tree`, the tree's hash. A tree is fetched beside its place, as `<URL>@<version>.fetching-<process ID>`, and renamed into it whole, so that a fetch cut short leaves no tree, though a fetch killed may leave that directory, which no build removes.
+- It keeps the trees of the [packages fetched](modules.md#versions) in `packages/`, each `<URL>@<version>` beside `<URL>@<version>.tree`, the tree's hash, with each capital letter of the URL written `!` and its small one, as `example.com/!lib@1.0.0` of `example.com/Lib`, so that URLs that differ only in case name trees of their own where the file system ignores case. A tree is fetched beside its place, as `<URL>@<version>.fetching-<process ID>`, and renamed into it whole, so that a fetch cut short leaves no tree, though a fetch killed may leave that directory, which no build removes.
 
 ### Where
 
