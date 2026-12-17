@@ -207,6 +207,7 @@ A callee followed by an indented block gives the block as the call's arguments, 
 - `:=` after `var` is an error.
 - A [destructuring](types.md#anonymous-structs) declares its names with `:=` too, and so does the condition of an `if` or a `while` that binds a name (see [control flow](control-flow.md#if-and-while)).
 - The members of a class or struct are declared so too (see [members](objects.md#members)).
+- `_`, as a const, a loop variable or a parameter, names a value left unused: it defines no name, so a scope may hold any number of them, and reading it is an error. Declaring `_` as a `var`, an export or a function is an error.
 - A const or a `var` (not a field) whose type is written as an array, `Map<K, V>` or `Set<T>` (not optional, nor through an alias) may leave out its value. It is then empty, a new one each time the declaration runs: `names: String[]` is `names: String[] = []`, and `var seen: Set<String>` is `var seen = Set<String>()`.
   - A field does not, as one without a value is a constructor argument (see [members](objects.md#members)).
 - Why: there is no `let` and no function declaration (`def`), so that declarations look the same at the top level and inside functions, for values and for functions.

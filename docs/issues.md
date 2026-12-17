@@ -30,6 +30,3 @@ A method of an object passed where a function type is expected, `take(router.han
 
 `Routed(params: Map(), context: 1)` of `struct Routed<C>` with `params: Map<String, String>` is reported as `the type of an empty map must be written`, as is `{ params: Map(), context: 1 }` where a `Routed<Int>` is expected, though the field's type holds no type parameter, while `Routed<Int>(params: Map(), context: 1)`, of written type arguments, and a generic function's call of the same parameters take it. `constructed_instance` in `compiler/checker/object.lerta` types the arguments that are no literals without an expected type, to infer the type arguments from them. To fix: give an argument whose field's type holds no type parameter, or none left unbound, that type as expected, as the call of a generic function gives it.
 
-## A second `_` in a scope is taken for a definition of a name already defined
-
-`_ := f()` twice in one scope, or once in a loop whose variable is `_`, is an error, `'_' is already defined in this scope`, though [the style](reference/style.md) names an unused variable `_`. To fix: define no name for `_`, so that each `_` is a value left unused.

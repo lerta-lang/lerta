@@ -2,7 +2,7 @@
 # and, if it is found in an instance of a generic function, the innermost instance being checked.
 # It ends the checking of the part of the program it is found in, and the errors of all the parts
 # end the build together, after the warnings (see check_part and report_errors).
-import Identifier, Position from '../ast'
+import Declaration, FunctionLiteral, Identifier, Position from '../ast'
 import compile_errors, DiagnosticKind, Located from '../errors'
 import is_standard_module, Module from '../loader'
 import is_fetched from '../package'
@@ -25,6 +25,18 @@ export fail := (program: ProgramWide, at: Position, message: String) ->
 
 export fail_already_defined := (program: ProgramWide, name: Identifier) ->
   fail program, name.position, "'#{name.name}' is already defined"
+
+# `_` names a value left unused (see define_local), which no var, export or function can be.
+export reject_unused_misdeclared := (program: ProgramWide, declaration: Declaration) ->
+  return if declaration.name.name != '_'
+  misdeclared :=
+    case
+      when declaration.mutable then 'a var'
+      when declaration.exported then 'exported'
+      when declaration.value is FunctionLiteral then 'a function'
+      else nil
+  if misdeclared
+    fail program, declaration.position, "'_' cannot be #{misdeclared}: it names a value left unused"
 
 # Fails as nothing gives the type argument `name` of `callee`; the advice writes the call as
 # `written`.

@@ -8,7 +8,9 @@ from '../ast'
 import check_assignment from './assignment'
 import check_case_statement, check_try_statement from './case'
 import declared_constant from './constants'
-import check_part, fail, fail_already_defined, warn, warn_if_unused from './diagnostics'
+import
+  check_part, fail, fail_already_defined, reject_unused_misdeclared, warn, warn_if_unused
+from './diagnostics'
 import expect_condition, expect_optional, expect_type, type_of from './expression'
 import
   described_parameter, has_function, is_taken_apart_parameter, required_params
@@ -287,6 +289,7 @@ export narrow_where_holds := (body: Body, condition: Expression) ->
 
 # A top-level function was added to the module's functions before checking started.
 check_declaration := (body: Body, declaration: Declaration) ->
+  reject_unused_misdeclared body.program, declaration
   value := declaration.value
   if value is FunctionLiteral
     return if body.is_top_level()
@@ -359,9 +362,14 @@ reject_if_not_storable := (body: Body, type: Type, value: Expression) ->
   if is_one_of_kinds(type, ['void', 'never', 'nil'])
     fail body.program, value.position, "cannot store a value of type #{format_type(type)}"
 
+# Defines the local's name in the innermost scope; not `_`, an unused value that any number of
+# locals of a scope name, which no code reads.
 export define_local := (body: Body, local: Local) ->
   { name, position } := local.identifier
   { program, shared } := body
+  if name == '_'
+    body.facts.types[local.identifier] = local.type
+    return
   is_top_level := body.is_top_level()
   is_taken := has_function(shared, name) or names_type_or_import(shared, name)
   fail_already_defined program, local.identifier if is_top_level and is_taken
