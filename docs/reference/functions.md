@@ -49,7 +49,7 @@ A parameter of a top-level function or a method may have a default, `name: Type 
 
 ### Named parameters
 
-The last parameters may be named, written in `{}`: `fetch := (url: String, { method = 'GET', body: Binary? }) -> ...`. A call gives them as named arguments, in any order, or leaves out those with a default or an optional type: `fetch(url)`, `fetch(url, body: data, method: 'POST')`.
+The last parameters may be named, written in `{}`: `fetch := (url: String, { method = 'GET', body: Binary? }) -> ...`. A call gives them as named arguments, in any order, or in a record (see [anonymous structs](types.md#as-arguments)), and leaves out those with a default or an optional type: `fetch(url)`, `fetch(url, body: data, method: 'POST')`, `fetch(url, { body })`.
 
 - Each has a default, `name = value` or `name: Type = value`, or an optional type, `name: Type?`, which a call may leave out, or neither, `name: Type`, which it must give: `missing argument 'name'`.
 - One left out is given nil. Inside the function, one with a default is the default where it is nil, of `Type` alone; one without is nil.
@@ -63,7 +63,7 @@ The last parameters may be named, written in `{}`: `fetch := (url: String, { met
 - A default is computed in the function, as its body starts, at each call that leaves its parameter out, in order. It sees what the body sees before it: the names of the module, `@` in a method, the other parameters, and the named parameters before it.
 - The type may be left out when the default is an `Int`, `Float`, `String` or `Bool` literal, as for a [default](#defaults).
 - They come last, in one `{}`, after a [variadic parameter](#variadic-parameters) too. The other parameters have no defaults so far.
-- A named parameter cannot be named `_`, nor be of a type parameter of a generic function or method so far, as instances could differ in it: `a generic function takes named arguments only where no type parameter is named`.
+- A named parameter cannot be named `_`, nor be of a type parameter of a generic function or method so far, as instances could differ in it: `a generic function takes named arguments only where no type parameter is named`. A record there is then the value of the anonymous struct, every field given.
 
 ### Variadic parameters
 

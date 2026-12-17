@@ -36,9 +36,9 @@ connected := (
   key: String = LOCALHOST_KEY
   trusted: String = LOCALHOST
 ) ->
-  listener := listen_tls(host, certificates: certificates, key: key)
+  listener := listen_tls(host, { certificates, key })
   accepting := listener.accept()
-  client := await connect_tls(host, listener.port, trusted: trusted)
+  client := await connect_tls(host, listener.port, { trusted })
   (listener, client, await accepting)
 
 # The message of the failure, with the port that the system chose written as PORT.
@@ -52,10 +52,10 @@ failure := <T>(attempt: () -> Promise<T>, port: Int) ->
 # What a client that trusts `trusted` fails with as it connects to a server of the certificate and
 # key, and what the server's first read fails with then.
 rejected := (certificates: String, key: String, trusted: String?) ->
-  listener := listen_tls('127.0.0.1', certificates: certificates, key: key)
+  listener := listen_tls('127.0.0.1', { certificates, key })
   accepting := listener.accept()
   { port } := listener
-  client_failure := await failure(-> await connect_tls('127.0.0.1', port, trusted: trusted), port)
+  client_failure := await failure(-> await connect_tls('127.0.0.1', port, { trusted }), port)
   server := await accepting
   server_failure := await failure(-> await server.reader.read_line(), port)
   (client_failure, server_failure)
@@ -231,7 +231,7 @@ describe 'a client', ->
     for trusted in ['', 'not PEM']
       await assert_rejects(
         ValueError('no certificate in the trusted certificates')
-        connect_tls('127.0.0.1', 1, trusted: trusted)
+        connect_tls('127.0.0.1', 1, { trusted })
       )
     await assert_rejects(
       ValueError('a NUL byte in the certificates')
@@ -317,8 +317,7 @@ describe 'a server', ->
     assert await client.reader.read_line() else 'end' == 'end'
 
   test 'throws a ValueError for a certificate or a key that does not parse, or a key of another', ->
-    listen := (certificates: String, key: String) ->
-      listen_tls('127.0.0.1', certificates: certificates, key: key)
+    listen := (certificates: String, key: String) -> listen_tls('127.0.0.1', { certificates, key })
     assert_throws ValueError('not a certificate chain in PEM'), -> listen('not PEM', LOCALHOST_KEY)
     key_failure := ValueError('not a private key in PEM, or not one of the certificate')
     assert_throws key_failure, -> listen(LOCALHOST, 'not PEM')
@@ -430,7 +429,7 @@ describe 'serve', ->
 
   test 'serves over TLS through a listener of TCP given', ->
     listener := listen_tcp('127.0.0.1')
-    server := serve(answer_url, listener: listener, certificates: LOCALHOST, key: LOCALHOST_KEY)
+    server := serve(answer_url, { listener, certificates: LOCALHOST, key: LOCALHOST_KEY })
     url := "https://127.0.0.1:#{listener.port}/"
     client := Client(trusted: LOCALHOST)
     assert await (await client.fetch(url)).text() else '' == url
@@ -439,7 +438,7 @@ describe 'serve', ->
 
   test 'serves through a listener of TLS given', ->
     listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
-    server := serve(answer_url, listener: listener)
+    server := serve(answer_url, { listener })
     url := "https://127.0.0.1:#{listener.port}/"
     client := Client(trusted: LOCALHOST)
     assert await (await client.fetch(url)).text() else '' == url
@@ -449,7 +448,7 @@ describe 'serve', ->
   test 'throws a ValueError for certificates for a listener of TLS given', ->
     listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
     assert_throws ValueError('certificates for a listener of TLS'), ->
-      serve(answer_url, listener: listener, certificates: LOCALHOST, key: LOCALHOST_KEY)
+      serve(answer_url, { listener, certificates: LOCALHOST, key: LOCALHOST_KEY })
 
   test 'throws a ValueError for certificates or a key alone, or ones that do not parse', ->
     assert_throws ValueError('certificates without a key'), ->

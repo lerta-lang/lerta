@@ -176,7 +176,8 @@ A list is parameters, arguments, an index, the items of an array or a map, the f
 
 ### Shorthand
 
-- When the value of a named argument or a field is a variable of the same name, write the name alone: `Point(x, y: 2)`, `{ a }`.
+- When the value of a field is a variable of the same name, write the name alone: `{ a }`. So when that of a named argument is, write the named arguments in a record: `Point({ x, y: 2 })`, `fetch(url, { method, body: data })`.
+  - Why: a name alone among the arguments would be a positional one, while in a record it is always a field.
 
 ### Values alone
 

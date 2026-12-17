@@ -13,11 +13,11 @@ echo := (request: Request) ->
   return Response(body: 'skipped') if request.url.ends_with('/skip')
   headers := Headers()
   headers.set 'X-Echo', request.headers.get('X-NAME') else 'none'
-  Response(
+  Response({
     headers
     body: "#{request.method} #{request.url} #{(await request.text())!}"
     status: 201
-  )
+  })
 
 # The lines of a response, up to its end, which its content-length gives.
 read_response := (client: Socket) ->
@@ -48,15 +48,15 @@ described := (request: Request) ->
     headers.set 'Content-Length', '99'
     headers.set 'Connection', 'upgrade'
     headers.set 'Transfer-Encoding', 'chunked'
-    return Response(headers, body: 'own')
+    return Response({ headers, body: 'own' })
   if path == 'dated'
     headers := Headers()
     headers.set 'Date', 'yesterday'
-    return Response(headers, body: 'old')
+    return Response({ headers, body: 'old' })
   if path == 'pushed'
     headers := Headers()
     headers.fields.push ('Date', 'yesterday')
-    return Response(headers, body: 'old')
+    return Response({ headers, body: 'old' })
   Response(body: "#{request.url} #{body.length}")
 
 # Sends the request, and gives the lines of the head of its response, the empty one that ends it
@@ -72,7 +72,7 @@ head_of := (client: Socket, request: String) ->
 describe 'a server', ->
   test 'serves through a listener given, which it closes once closed', ->
     listener := listen_tcp('127.0.0.1')
-    server := serve((_: Request) -> { body: 'given' }, listener: listener)
+    server := serve((_: Request) -> { body: 'given' }, { listener })
     assert server.port == listener.port
     response := await fetch("http://127.0.0.1:#{listener.port}/")
     assert (await response.text())! == 'given'
@@ -93,7 +93,7 @@ describe 'a server', ->
     listener := listen_tcp('127.0.0.1')
     listener.close()
     assert_throws IOError('cannot serve through a closed listener'), ->
-      serve((_: Request) -> Response(), listener: listener)
+      serve((_: Request) -> Response(), { listener })
 
   # The headers are told apart regardless of case.
   test 'hands the method, the URL, the headers and the body to the handler', ->
@@ -159,14 +159,14 @@ describe 'a server', ->
     url := "http://127.0.0.1:#{server.port}/"
     texts := [
       for body in [NOT_UTF8.to_binary(), b'', b'hi']
-        (await (await fetch(url, method: 'POST', body: body)).text())!
+        (await (await fetch(url, { method: 'POST', body })).text())!
     ]
     assert texts == ["'(not UTF-8)'", "''", "'hi'"]
     await server.close()
 
   test 'hands the host of the client to the handler', ->
     for (host, written) in [('127.0.0.1', '127.0.0.1'), ('::1', '[::1]')]
-      server := serve((request) -> { body: request.remote_host else 'none' }, host: host)
+      server := serve((request) -> { body: request.remote_host else 'none' }, { host })
       response := await fetch("http://#{written}:#{server.port}/")
       assert (await response.text())! == host
       await server.close()
@@ -278,7 +278,7 @@ describe 'a server, of the URL it hands to the handler,', ->
   test 'gives that of an HTTP/1.0 request from its Host, or from the address it listens at', ->
     seen: String[]
     for host in ['127.0.0.1', '::1']
-      old_server := serve(described, host: host)
+      old_server := serve(described, { host })
       for request in ["GET /old HTTP/1.0\r\nHost: b\r\n\r\n", "GET /old HTTP/1.0\r\n\r\n"]
         old_client := await connect_tcp(host, old_server.port)
         seen.append await head_of(old_client, request)

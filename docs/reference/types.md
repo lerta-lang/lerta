@@ -661,7 +661,9 @@ divide := (a: Int, b: Int): { quotient: Int, remainder: Int } ->
 
 - When the last parameter of a call is of an anonymous struct type, its argument may be given as named arguments without `{}`: `draw('a', x: 1, y: 2)` is `draw('a', { x: 1, y: 2 })`.
 - Named arguments may leave out its optional fields, which are given nil, but not the others, `missing argument 'file'`, and leave it out whole when all of its fields are optional: with `log := (text: String, at: { file: String?, line: Int? })`, `log('a', line: 3)` is `log('a', { file: nil, line: 3 })` and `log('a')` is `log('a', { file: nil, line: nil })`. So the [named parameters](functions.md#named-parameters) are given.
-- A value of it given as a positional argument has every field.
+- A record written there, without a spread, gives the named arguments, so it may leave out what they may: `log('a', { line })` is `log('a', line: line)`. Named arguments are written all in the record or all outside it.
+  - Not where the named parameters' types name a type parameter, which take no named arguments (see [named parameters](functions.md#named-parameters)), nor after a variadic parameter whose items a record may be, an anonymous struct, a struct or a type parameter's, which the record is one of.
+- Another value of it given as a positional argument has every field.
 - Named arguments come after the others, as in the construction of a class or struct.
 
 ### Destructuring

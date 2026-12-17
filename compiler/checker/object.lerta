@@ -6,14 +6,15 @@ import
 from '../ast'
 import fail, fail_cannot_infer from './diagnostics'
 import expect_type, reject_type_arguments, require_type, set_type, type_of from './expression'
+import reject_record_and_named from './arguments'
 import function_type_of, has_function, method_key from './functions'
 import float_first from './literals'
 import lookup, record_reference from './name'
 import Constructor from './references'
 import field_type, FieldInfo, info_of, is_argument, object_type, ObjectInfo from './object_types'
 import
-  is_partial, partial_construction, partial_of, partial_value_type, reject_other_partial,
-  spread_value, type_of_partial_call
+  is_partial, is_partial_type, partial_construction, partial_of, partial_value_type,
+  reject_other_partial, spread_value, type_of_partial_call
 from './partials'
 import Body from './shared'
 import instantiate_object from './type_names'
@@ -71,12 +72,16 @@ export type_of_construction := (
   body: Body, call: Call, declared: ObjectType, expected: Type?
 ): ObjectType ->
   program := body.program
-  return partial if partial := type_of_partial_call(body, call, declared)
-  if expanded := expanded_construction(body, call, declared)
+  replaced := (expanded: Call) ->
     body.facts.replacements[call] = expanded
     type := type_of_construction(body, expanded, declared, expected)
     set_type body, expanded, type
-    return type
+    type
+
+  # A record gives the arguments of a Partial too.
+  return replaced(record) if record := record_construction(body, call, declared)
+  return partial if partial := type_of_partial_call(body, call, declared)
+  return replaced(expanded) if expanded := expanded_construction(body, call, declared)
   reject_positional_args body, call, declared
   named_args := construction_arguments(call)
   typed: Map<Expression, Type>
@@ -119,14 +124,41 @@ expanded_construction := (body: Body, call: Call, declared: ObjectType): Call? -
   return spread if spread := spread_construction(body, call, declared)
   positional_construction(body, call, declared)
 
+# A construction of a record alone, `Point({ x, y: 2 })`, as that of its fields as named arguments;
+# not one of a spread, which may be a value alone.
+record_construction := (body: Body, call: Call, declared: ObjectType) ->
+  return nil if call.args.length != 1
+  record := call.args[0] as RecordLiteral else return nil
+  return nil if record.spread
+  reject_record_and_named body, call
+  reject_record_of_value body, record, declared
+  { callee, type_args, position } := call
+  Call(callee, type_args, position, args: [], named_args: record.fields)
+
+# A record whose field names no field of the type, which was meant as the value alone of one,
+# `W({ kind: 'k' })` for a field `p: { kind: String }`: a record alone gives the arguments.
+reject_record_of_value := (body: Body, record: RecordLiteral, declared: ObjectType) ->
+  return if is_partial_type(body.program, declared)
+  info := info_of(body.program, declared)
+  unknown := record.fields.find((field) -> info.field_named(field.name.name) == nil) else return
+  { name, position } := unknown.name
+  type := format_type(declared)
+  hint := 'a record alone gives the arguments; name the argument that a record is the value of'
+  fail body.program, position, "#{type} has no field '#{name}': #{hint}"
+
 # Whether the construction gives only the one argument that must be given, by its name, with a
-# value that a construction could give alone: not a name of one of its arguments, which would name
-# that argument instead (see positional_value).
+# value that a construction could give alone: not a name of another of its arguments, which would
+# name that argument instead (see positional_value). So `S(x)` of the argument `x`, which is its
+# value alone too.
 may_give_alone := (call: Call, info: ObjectInfo, required: FieldInfo[]) ->
-  return false if required.length != 1 or not call.args.is_empty() or call.named_args.length != 1
+  return false if required.length != 1
+  only := required[0].name.name
+  if call.named_args.is_empty()
+    return call.args.length == 1 and (call.args[0] as Identifier?)?.name == only
+  return false if not call.args.is_empty() or call.named_args.length != 1
   { name, value } := call.named_args[0]
-  names_argument := value is Identifier and info.field_named(value.name)
-  name.name == required[0].name.name and not names_argument
+  names_other := value is Identifier and value.name != only and info.field_named(value.name)
+  name.name == only and not names_other
 
 # The fields without initializers that are not optional, whose arguments a construction must give.
 # A field of no type yet is a Partial's, typed once its struct is (see partial_fields), and optional

@@ -58,7 +58,7 @@ class Node
   children: Node[] = []
 
   add := (name: String) ->
-    child := Node(name, parent: @)
+    child := Node({ name, parent: @ })
     @children.push child
     child
 

@@ -324,8 +324,13 @@ export class Breaker
       # An item that ends in a block in the source keeps the lines this round, as a comma after it
       # would end a line of the block; they join once the block is laid out (see missing_commas).
       after_block := items.any((item) -> @follows_block(item))
+      fits := @fits(open, close, @column_of(open), false)
       if open in @opened
         @open list, base
+      else if @hugs_record(list, base, holding) and (holding != nil or not fits)
+        @with_commas list.items
+        @flatten_items list, LONG_LISTS
+        @flatten close, LONG_LISTS
       else if holding
         if holding == last and ends_with_body and @fits(open, close, @column_of(open), false)
           @end_with_body list, base
@@ -333,7 +338,7 @@ export class Breaker
           @open list, base
       else if after_block
         @open list, base
-      else if @fits(open, close, @column_of(open), false)
+      else if fits
         @with_commas list.items
         @flatten_items list, LONG_LISTS
         @flatten close, LONG_LISTS
@@ -343,6 +348,19 @@ export class Breaker
       else
         @open list, base
       @decide list.shapes
+
+    # Whether the list's last item is a record in braces, as of named arguments, whose own lines its
+    # brackets hug, `f(1, {` and `})`: the items before it, which `holding` does not hold, on the
+    # line of the opening bracket, where the record holds lines or would not fit on one below it.
+    hugs_record := (list: ListShape, base: Int, holding: Int?) ->
+      record := list.shapes.last() as ListShape else return false
+      { items } := list
+      is_last := record.open == items.last() and record.close + 1 == list.close
+      return false if not is_last or @code[record.open].kind != '{'
+      return true if items.length == 1
+      return false if holding != nil and holding < items.length - 1
+      return false unless @fits(list.open, record.open, @column_of(list.open), false)
+      holding != nil or not @fits(record.open, record.close, 2 * (base + 1) + 1, false)
 
     # The list on its line, but for its closing bracket, after the body of its last item.
     end_with_body := (list: ListShape, base: Int) ->
@@ -543,8 +561,7 @@ export class Breaker
           else if not bracketed
             # Which a value cannot take on its line.
             @in_blocks.add args.open
-          else if not args.function_last and not @breaks(first, last + 1)
-            # Unless a function's body takes the lines below.
+          else if not @holds_lines(args) and not @breaks(first, last + 1)
             @unparenthesize args, "\n" + ' '.repeat(@source_indentation(args.open) + 2)
         when TWO_WAY
           if on_line()
@@ -698,6 +715,14 @@ export class Breaker
       else
         @lay_out_items items, item_last, @line_depth(open) + 1, list.simple, list.commas, nil
       @decide list.shapes
+
+    # Whether the arguments end with what takes the lines below as it is, which a block below would
+    # leave as written: a function's body, or a literal in brackets that spans lines, alone.
+    holds_lines := (args: ListShape) ->
+      return true if args.function_last
+      literal := args.shapes.last() as ListShape else return false
+      is_whole := args.items.length == 1 and literal.open == args.items[0]
+      is_whole and literal.bracketed and @code[literal.open].line != @code[literal.close].line
 
     # Whether the list is a literal that the call ends with, which can break after its opening
     # bracket on the line of the call.

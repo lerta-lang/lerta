@@ -11,7 +11,8 @@ import required_params from './functions'
 import is_partial_type from './partials'
 import Body from './shared'
 import
-  format_type, FunctionType, inner_of, nil_type, OptionalType, RecordField, RecordType, Type
+  ArrayType, format_type, FunctionType, inner_of, nil_type, ObjectType, OptionalType, RecordField,
+  RecordType, Type, TypeParameterType
 from '../types'
 
 # The result of a call of a function of the type, once its arguments are checked. `declaration`,
@@ -23,17 +24,28 @@ export check_arguments := (
   unless callee_type is FunctionType
     fail program, call.position, "cannot call a value of type #{format_type(callee_type)}"
   params := callee_type.params
-  packed := packed_arguments(body, call, declaration)
-  args := packed else call.args
-  gathered := gathered_of(body, call, args, params)
+  split := named_arguments(body, call, params, declaration)
+  { named } := split
+  packed := packed_arguments(body, call, split.args, declaration)
+  args := packed else split.args
+  gathered := gathered_of(body, call, args, named, params)
   passed := gathered then [args..., gathered] else args
   check_argument_count body, call, declaration, given: passed.length, params: params.length
   for arg at i in args
     expect_type body, arg, params[i]
   if gathered
     expect_type body, gathered, params.last()!
+    note_named_call body, call, params, declaration
   body.facts.arguments[call] = passed if packed or gathered
   callee_type.result
+
+# Records the call as one of named parameters whose arguments a record may give (see
+# NodeFacts.named_parameter_calls): not where a record would be an item of a variadic parameter.
+export note_named_call := (body: Body, call: Call, params: Type[], declaration: FunctionLiteral?) ->
+  return unless inner_of(params.last()!) is RecordType
+  variadic := declaration?.params.find_index(Parameter.variadic)
+  return if variadic != nil and takes_records(params[variadic])
+  body.facts.named_parameter_calls.add call
 
 export check_argument_count := (
   body: Body, call: Call, declaration: FunctionLiteral?, counts: { given: Int, params: Int }
@@ -67,84 +79,118 @@ comparisons_more := (arg: Expression) ->
 # one, an array literal of them, `f(a, [b, c])` of `f(a, b, c)` for `f = (x: Int, rest: Int...)`, as
 # codegen passes them; a spread among them is one of the literal. Nil if the declaration has no
 # variadic parameter. A spread anywhere else is an error.
-export packed_arguments := (body: Body, call: Call, declaration: FunctionLiteral?) ->
+export packed_arguments := (
+  body: Body, call: Call, args: Expression[], declaration: FunctionLiteral?
+) ->
   program := body.program
   params := declaration?.params else []
   place := params.find_index(Parameter.variadic)
   packed :=
     if place != nil
-      pack_from(body, call, params, place)
+      pack_from(body, call, args, params, place)
     else
       nil
-  if spread := (packed else call.args).find(is_spread)
+  if spread := (packed else args).find(is_spread)
     fail
       program
       spread.position
       'a spread `xs...` can only be an item of an array or an argument of a variadic parameter'
   packed
 
-pack_from := (body: Body, call: Call, params: Parameter[], place: Int) ->
+pack_from := (body: Body, call: Call, args: Expression[], params: Parameter[], place: Int) ->
   # There may be fewer arguments than `place`, which is reported below, after a spread among them.
-  fixed := call.args[..min(place, call.args.length)]
+  fixed := args[..min(place, args.length)]
   if spread := fixed.find(is_spread)
     rest := params[place].name.name
     fail
       body.program
       spread.position
       "a spread fills only the variadic parameter '#{rest}', after the others"
-  count := call.args.length
+  count := args.length
   if count < place
     fail body.program, call.position, "expected at least #{place} argument(s), got #{count}"
-  elements := call.args[place..]
+  elements := args[place..]
   position := elements.first()?.position else call.position
   [fixed..., ArrayLiteral(elements, position)]
 
+# The positional arguments and the named ones of the call. A record written last where the named
+# parameters are, `f(1, { b })`, gives the named arguments, so that it may leave out what they may.
+export named_arguments := (body: Body, call: Call, params: Type[], declaration: FunctionLiteral?) ->
+  { args } := call
+  as_written := { args, named: call.named_args }
+  record := args.last() as RecordLiteral else return as_written
+  last := params.last() else return as_written
+  return as_written if record.spread or inner_of(last) is not RecordType
+  return as_written unless at_named_place(args.length, params, declaration)
+  reject_record_and_named body, call
+  { args: args.all_but_last(), named: record.fields }
+
+# Whether the last of `count` arguments is at the place of the named parameters, the last of
+# `params`: after one for each other parameter, or after those before the variadic one, unless that
+# one takes values that a record may be, an anonymous struct, a struct or a type parameter's, which
+# the record is then.
+at_named_place := (count: Int, params: Type[], declaration: FunctionLiteral?) ->
+  variadic := declaration?.params.find_index(Parameter.variadic) else return count == params.length
+  count > variadic and not takes_records(params[variadic])
+
+takes_records := (variadic: Type) ->
+  item := inner_of((variadic as ArrayType!).element)
+  item is RecordType | TypeParameterType or (item is ObjectType and item.is_struct)
+
+# A record of named arguments written with others, `f(1, { b }, c: 2)`.
+export reject_record_and_named := (body: Body, call: Call) ->
+  named := call.named_args.first() else return
+  message := 'write the named arguments all in the record or all outside it'
+  fail body.program, named.name.position, message
+
 # The argument that the named arguments, or none where the named parameters are all optional, are
 # gathered into, if there is one.
-export gathered_of := (body: Body, call: Call, args: Expression[], params: Type[]) ->
+export gathered_of := (
+  body: Body, call: Call, args: Expression[], named: NamedValue[], params: Type[]
+) ->
   last := params.last()
   can_leave_out := last is RecordType and has_optional_fields(last)
   leaves_out := args.length == params.length - 1 and can_leave_out
-  return nil if call.named_args.is_empty() and not leaves_out
-  gathered_argument(body, call, params.last())
+  return nil if named.is_empty() and not leaves_out
+  gathered_argument(body, call, named, params.last())
 
 # Named arguments, or none, are gathered into an anonymous struct of the named parameters, so that
 # codegen generates the call as any other.
-gathered_argument := (body: Body, call: Call, last_param: Type?): Expression ->
-  position := call.named_args.first()?.name.position else call.position
+gathered_argument := (body: Body, call: Call, named: NamedValue[], last_param: Type?): Expression ->
+  position := named.first()?.name.position else call.position
   type := inner_of(last_param else nil_type)
 
   # A Partial is made of the fields named alone, as from a record where it is expected.
   if is_partial_type(body.program, type)
-    return RecordLiteral(position, fields: call.named_args)
+    return RecordLiteral(position, fields: named)
   unless type is RecordType
     message := 'named arguments construct a class or struct, or give named parameters'
     fail body.program, position, message
-  reject_unknown_fields body, call, type
-  reject_missing_fields body, call, type
-  RecordLiteral(position, fields: [call.named_args..., left_out_fields(call, type)...])
+  reject_unknown_fields body, named, type
+  reject_missing_fields body, call, named, type
+  RecordLiteral(position, fields: [named..., left_out_fields(call, named, type)...])
 
 # An anonymous struct whose fields all take nil, as those of named parameters, `{ a = 1 }`, do; a
 # call may leave out any of them, or the whole struct.
 has_optional_fields := (type: RecordType) -> type.fields.all((field) -> field.type is OptionalType)
 
-reject_unknown_fields := (body: Body, call: Call, type: RecordType) ->
-  for arg in call.named_args
+reject_unknown_fields := (body: Body, named: NamedValue[], type: RecordType) ->
+  for arg in named
     { name, position } := arg.name
     unless type.fields.any((field) -> field.name == name)
       fail body.program, position, "#{format_type(type)} has no field '#{name}'"
 
 # Each field of a type that is not optional, which a call cannot leave out, as a construction of a
 # struct cannot leave out one without a default.
-reject_missing_fields := (body: Body, call: Call, type: RecordType) ->
-  given := [arg.name.name for arg in call.named_args]
+reject_missing_fields := (body: Body, call: Call, named: NamedValue[], type: RecordType) ->
+  given := [arg.name.name for arg in named]
   is_missing := (field: RecordField) -> field.type is not OptionalType and field.name not in given
   missing := type.fields.find(is_missing) else return
   fail body.program, call.position, "missing argument '#{missing.name}'"
 
 # nil for each optional field of the anonymous struct that the call does not name.
-left_out_fields := (call: Call, type: RecordType) ->
-  given := [arg.name.name for arg in call.named_args]
+left_out_fields := (call: Call, named: NamedValue[], type: RecordType) ->
+  given := [arg.name.name for arg in named]
   { position } := call
   nil_for := (name: String) ->
     NamedValue(name: Identifier(position, name), value: NilLiteral(position))

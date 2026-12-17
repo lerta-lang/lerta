@@ -1,6 +1,7 @@
-# A named argument of a construction that is a variable of its name is written as the name alone
-# where only such arguments go before it, and only reported where it would move before others;
-# other calls keep it.
+# The named arguments of a construction, or of a call of named parameters, one of which is a
+# variable of its name, or of a construction that writes such a name alone, go in a record, where
+# each such is written alone; a construction of its one argument by its name keeps it, as its value
+# alone.
 import 'std:process' as process
 import Exit as Ended from 'std:process'
 
@@ -22,8 +23,8 @@ class Crate
     kind: Kind
     size: Int
     owner: Crate?
-  pack := (size: Int) -> Crate(owner: @, kind: SMALL, size: size)
-  sized := (size: Int) -> Crate(kind: @kind, size: size, owner: nil)
+  pack := (size: Int) -> Crate({ owner: @, kind: SMALL, size })
+  sized := (size: Int) -> Crate({ kind: @kind, size, owner: nil })
 
 struct Pair<A>
   first: A
@@ -40,42 +41,70 @@ struct Segment
 
 next := -> 1
 
-run := (name: String, { verbose: Bool }) -> verbose then name else ''
+run := (name: String, { verbose: Bool, quiet = false }) -> verbose and not quiet then name else ''
 
-shift := (x: Int, y: Int) -> Point(x, y)
-swap := (x: Int, y: Int) -> Point(y, x)
-moved := (x: Int) -> Point(y: 2, x: x)
-partly := (x: Int) -> Point(x, y: x)
-named := (size: Int) -> Box(label: 'box', size: size)
-after_call := (label: String) -> Box(size: next(), label: label)
-before_call := (label: String) -> Box(label, size: next())
-alone := (x: Int, y: Int) -> Point(x, y)
-qualified := (code: Int) -> process.Exit(code, signal: nil)
-renamed := (signal: Int?) -> Ended(code: 0, signal: signal)
-paired := (first: Int) -> Pair(first, second: 0)
+say := (text: String, { verbose: Bool }) -> print run(text, { verbose })
+
+class Single
+  args
+    value: Int
+    note: String?
+
+single := (value: Int) -> [Single(value).value, Single(value).value]
+
+shift := (x: Int, y: Int) -> Point({ x, y })
+swap := (x: Int, y: Int) -> Point({ y, x })
+moved := (x: Int) -> Point({ y: 2, x })
+partly := (x: Int) -> Point({ x, y: x })
+named := (size: Int) -> Box({ label: 'box', size })
+after_call := (label: String) -> Box({ size: next(), label })
+before_call := (label: String) -> Box({ label, size: next() })
+alone := (x: Int, y: Int) -> Point({ x, y })
+qualified := (code: Int) -> process.Exit({ code, signal: nil })
+renamed := (signal: Int?) -> Ended({ code: 0, signal })
+paired := (first: Int) -> Pair({ first, second: 0 })
 wide := (alpha: Int, gamma: Int) ->
-  Wide(
+  Wide({
     beta: 2
     # the alpha
-    alpha: alpha
-    gamma: gamma
-  )
+    alpha
+    gamma
+  })
 expected := (x: Int): Point -> { y: 1, x }
 generic := <T>(x: Int, other: T) -> Point(x: x, y: 0)
-nested := (x: Int) -> [Point(x, y: x).y, partly(Point(y: 0, x: x).x).x]
+nested := (x: Int) -> [Point({ x, y: x }).y, partly(Point({ y: 0, x }).x).x]
 narrowed := (x: Int | String) ->
   if x is Int
-    Point(y: 1, x: x).x
+    Point({ y: 1, x }).x
   else
     0
-behind_member := (label: String) -> Box(size: named(1).size, label: label)
-behind_operation := (x: Int, y: Int) -> Point(y: -1, x: x).x + Point(y: y + 1, x: x).x
-behind_both := (alpha: Int, gamma: Int) -> Wide(alpha, beta: next(), gamma: gamma)
-inside := (x: Int, to: Point) -> Segment(to, from: { y: 0, x })
-parenthesized := (x: Int, y: Int) -> Point(x, y)
-behind_local := (other: Box, label: String) -> Box(size: other.label.binary.length, label: label)
+behind_member := (label: String) -> Box({ size: named(1).size, label })
+behind_operation := (x: Int, y: Int) -> Point({ y: -1, x }).x + Point({ y: y + 1, x }).x
+behind_both := (alpha: Int, gamma: Int) -> Wide({ alpha, beta: next(), gamma })
+inside := (x: Int, to: Point) -> Segment({ to, from: { y: 0, x } })
+parenthesized := (x: Int, y: Int) -> Point({ x, y })
+behind_local := (other: Box, label: String) -> Box({ size: other.label.binary.length, label })
+handled := (a: Int, { tag: Int, on: (Int) -> Int }) -> on(a) + tag
+tag := 1
+print handled(1, { tag, on: (v) ->
+  w := v + 1
+  w * 2
+})
+struct Item
+  n: Int
+
+items_of := (xs: Item..., { b = 1 }) -> xs.length + b
+anything := <T>(xs: T..., { b = 1 }) -> xs.length + b
+b := 10
+print items_of({ n: 1 }, b: b) + anything(1, b: b)
+makers := [(a: Int, { count = 1 }) -> a + count]
+count := 2
+print makers[0](1, count: count)
 verbose := true
-print run('a', verbose: verbose)
+print run('a', { verbose })
+print run('b', { quiet: false, verbose })
+say 'c', { verbose }
+print single(1)[0]
 print shift(1, 2).y + swap(3, 4).x + moved(5).x + partly(6).y + named(7).size
 print after_call('b').label + before_call('c').label
 print alone(8, 9).y + qualified(1).code + renamed(nil).code + paired(3).first

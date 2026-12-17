@@ -77,7 +77,7 @@ The rewrites below depend on the checking of a program that holds the file.
 | [Structs constructed with `{}`](#structs-constructed-with-) | [Expected types](style.md#expected-types) |
 | [Types written once](#types-written-once) | [Expected types](style.md#expected-types) |
 | [Exported return types](#exported-return-types) | [Type annotations](style.md#type-annotations) |
-| [Named arguments written alone](#named-arguments-written-alone) | [Shorthand](style.md#shorthand) |
+| [Named arguments written in records](#named-arguments-written-in-records) | [Shorthand](style.md#shorthand) |
 | [Values written alone](#values-written-alone) | [Values alone](style.md#values-alone) |
 | [Default comparisons left out](#default-comparisons-left-out) | [Default comparisons](style.md#default-comparisons) |
 | [Sort keys written with `sorted_by`](#sort-keys-written-with-sorted_by) | [Sort keys](style.md#sort-keys) |
@@ -155,16 +155,16 @@ Besides:
 - It only reports one that is generic, or whose type names what the module does not name as it is.
 - One whose declaration writes its type, `export area: (Float) -> Float = (side) -> side * side`, needs none, and the types of its literal are left out as those of any literal where a function type is expected (see [Type annotations left out](#type-annotations-left-out)).
 
-## Named arguments written alone
+## Named arguments written in records
 
-- It writes a named argument of a construction of a class or a struct that is a variable of its name, `Point(y: 2, x: x)`, as the name alone, `Point(x, y: 2)`.
-- From the first named argument, up to one that is not written alone: one after such an argument, which would go before it, is only reported.
-- Not a named argument of a call of a function, which a name alone would pass as positional.
+- It writes the named arguments of a construction of a class or a struct, or of a call of named parameters, one of which is a variable of its name, `Point(y: 2, x: x)`, in a record, where each such is the name alone, `Point({ y: 2, x })`; so too those of a construction that writes such a name alone, `Point(x, y: 2)`.
+- Not those of a construction of its one argument by its name, `Box(value: value)`, which it writes as the value alone, `Box(value)` (see [Values written alone](#values-written-alone)); nor of one with a spread, nor of one that it writes as a record itself (see [Structs constructed with `{}`](#structs-constructed-with-)).
+- Around the arguments on the line of the parentheses, or on lines of their own between them, `Point({` and `})`; of a call without parentheses, those on the line of its callee, or in a block below it, `Point({` and `})` then. It only reports the others.
 
 ## Values written alone
 
 - It writes a construction of a class or a struct that gives by its name only the one argument that must be given, `ValueError(message: 'bad')`, as its value alone, `ValueError('bad')`.
-- Not where the value is a name of an argument of the type, which alone would give that argument instead, nor the same field of another value, which is a spread (see [Copies written as spreads](#copies-written-as-spreads)), nor a record, `{ message: 'bad' }`.
+- Not where the value is a name of another argument of the type, which alone would give that argument instead, nor the same field of another value, which is a spread (see [Copies written as spreads](#copies-written-as-spreads)), nor a record, `{ message: 'bad' }`, nor where the value is a record, which alone would give its fields as the arguments.
 
 ## Default comparisons left out
 
