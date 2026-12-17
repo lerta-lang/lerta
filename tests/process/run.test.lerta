@@ -277,7 +277,7 @@ describe 'a program that run gives a socket', ->
   test 'listens through a listener, at its port', ->
     listener := listen_tcp('127.0.0.1')
     printed := Buffer()
-    taking := run('take_socket', socket: listener, stdout: printed)
+    taking := run('take_socket', share: listener, stdout: printed)
     connection := await connect_tcp('127.0.0.1', listener.port)
     assert await connection.reader.read_line() == "listening at #{listener.port}"
     await taking
@@ -289,7 +289,7 @@ describe 'a program that run gives a socket', ->
     listener := listen_tcp('127.0.0.1')
     taking := [
       for _ in 0..2
-        run('take_socket', socket: listener, stdout: Buffer())
+        run('take_socket', share: listener, stdout: Buffer())
     ]
     answer := "listening at #{listener.port}"
     var answered = 0
@@ -304,7 +304,7 @@ describe 'a program that run gives a socket', ->
   # As a program that hands it on does.
   test 'gives a listener that this program closes at once', ->
     listener := listen_tcp('127.0.0.1')
-    taking := run('take_socket', socket: listener, stdout: Buffer())
+    taking := run('take_socket', share: listener, stdout: Buffer())
     listener.close()
     connection := await connect_tcp('127.0.0.1', listener.port)
     assert await connection.reader.read_line() == "listening at #{listener.port}"
@@ -314,7 +314,7 @@ describe 'a program that run gives a socket', ->
     listener := listen_tcp('127.0.0.1')
     await assert_rejects(
       IOError('cannot run: no-such-command')
-      run('no-such-command', socket: listener)
+      run('no-such-command', share: listener)
     )
 
   test 'is refused one that is closed', ->
@@ -322,7 +322,7 @@ describe 'a program that run gives a socket', ->
     listener.close()
     await assert_rejects(
       IOError('cannot give a closed socket to take_socket')
-      run('take_socket', socket: listener)
+      run('take_socket', share: listener)
     )
 
   test 'writes to a connected socket', ->
@@ -334,7 +334,7 @@ describe 'a program that run gives a socket', ->
     # Sent before, which the program reads, as nothing here has read it.
     await client.write("sent before\n")
     printed := Buffer()
-    await run('take_socket', socket: server, stdout: printed)
+    await run('take_socket', share: server, stdout: printed)
     assert await client.reader.read_line() == 'connected after sent before'
     assert printed.text() == "socket\ntaken once\n"
 
@@ -345,7 +345,7 @@ describe 'a program that run gives a socket', ->
     assert alone.text() == "none\ntaken once\n"
     listener := listen_tcp('127.0.0.1')
     with_run := Buffer()
-    taking := run('take_socket', 'run', socket: listener, stdout: with_run)
+    taking := run('take_socket', 'run', share: listener, stdout: with_run)
     connection := await connect_tcp('127.0.0.1', listener.port)
     _ := await connection.reader.read_line()
     await taking
@@ -353,15 +353,15 @@ describe 'a program that run gives a socket', ->
 
   test 'alone gives the variable that tells a program it is given one', ->
     printed := Buffer()
-    variables := { env..., 'LERTA_INHERITED_SOCKET': '1' }
-    await run('print_place', 'LERTA_INHERITED_SOCKET', env: variables, stdout: printed)
-    assert printed.text() == "LERTA_INHERITED_SOCKET=unset\n"
+    variables := { env..., 'LERTA_INHERITED': 'socket' }
+    await run('print_place', 'LERTA_INHERITED', env: variables, stdout: printed)
+    assert printed.text() == "LERTA_INHERITED=unset\n"
 
   test 'is refused one of TLS', ->
     listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
     await assert_rejects(
       ValueError('a TLS socket cannot be given to a program')
-      run('take_socket', socket: listener)
+      run('take_socket', share: listener)
     )
 
 describe 'inherit_socket', ->

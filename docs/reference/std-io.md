@@ -302,7 +302,7 @@ They are named parameters, and each may be left out.
 | `cwd: String?` | The directory the program runs in; else this program's. |
 | `env: Map<String, String> = env` | The program's environment variables, all of them; else those of `env`. To change a few, write `{ env..., 'NAME': 'value' }`, or copy `env` and remove names from the copy. |
 | `kill_after = 5.0` | The seconds that a cancel waits for the program to end before it kills it. |
-| `socket: Listener \| Socket?` | A TCP socket of [std:net](std-net.md#stdnet) that the program is given, as `inherit_socket` of std:net takes it, through a pipe of its own; this program keeps it too. Not one of TLS, whose session it cannot be given. |
+| `share: Listener \| Socket?` | What the program shares with this one, which keeps it too: a TCP socket of [std:net](std-net.md#stdnet), as `inherit_socket` of std:net takes it, through a pipe of its own. Not one of TLS, whose session it cannot be given. |
 
 - **A shared stdin.** While a read of `stdin` of std:io waits for input, as one that was cancelled still does until input comes, the read and the program each take a part of what comes.
 - **Input.** A program that ends without reading all of its input is no failure, and a write to it that fails ends the input so, whatever the failure.
@@ -316,12 +316,12 @@ They are named parameters, and each may be left out.
 - **Errors as output.** `stderr: STDOUT` gives the program's errors the very file of its output, as `2>&1` does, so the two are in the order the program writes them: with a `Buffer` as `stdout`, both are in it, and count together toward its `limit`.
 - **Both outputs.** One `Writer` may take both outputs, as `2>&1` does. `run` ends the `Writer`s once both outputs have ended, so such a `Writer` is ended twice.
 - **A waiting Writer.** A `run` given a `Writer` that waits for its reader, as a socket's does, must not be awaited before that reader reads, or a program that writes more than its pipe holds waits for ever.
-- **A socket given.** The two programs then share it: a `Listener` gives each connection to one of the programs that accept with it, which spread the connections across processors, as a server's processes do. Which of them takes a connection is the system's choice: on Windows, one that accepts again at once, as one with nothing else to do, may take them all while another waits. A program that has never accepted with it takes none, so this one may keep it to give to the next program, as a program that runs the others and runs again one that ends does.
+- **A socket shared.** The two programs then share it: a `Listener` gives each connection to one of the programs that accept with it, which spread the connections across processors, as a server's processes do. Which of them takes a connection is the system's choice: on Windows, one that accepts again at once, as one with nothing else to do, may take them all while another waits. A program that has never accepted with it takes none, so this one may keep it to give to the next program, as a program that runs the others and runs again one that ends does.
   - A program that `run` runs given no socket takes none, even when this one was given one.
   - The socket comes through the program's fourth stream, which a program that does not take it holds open until it ends, as do the programs that it runs. A variable of the environment tells a program that it is given one, so a program given none takes none, but one given that variable by other means may read its fourth stream.
 - On Windows, the names of variables are compared without case: of two names in `env` that differ in case alone, the program is given the one added last. As `env` holds the names that it reads upper-cased, a copy of it loses one by its upper-case name.
-- `LERTA_INHERITED_SOCKET`, the variable that tells a program that it is given a socket, is given with `socket` alone, whatever `env` holds.
-- **Invalid options** throw a `ValueError`: `stdout: STDOUT` (`stdout cannot be Output.STDOUT`), a name in `env` that is empty or holds `=` other than first (as Windows's own `=C:` does) or a NUL byte, a negative `kill_after`, and a `socket` of TLS (`a TLS socket cannot be given to a program`). A closed `socket` rejects the `Promise` with an `IOError`, `cannot give a closed socket to <command>`.
+- `LERTA_INHERITED`, the variable that tells a program what it is given, `socket` for a socket, is given with `share` alone, whatever `env` holds.
+- **Invalid options** throw a `ValueError`: `stdout: STDOUT` (`stdout cannot be Output.STDOUT`), a name in `env` that is empty or holds `=` other than first (as Windows's own `=C:` does) or a NUL byte, a negative `kill_after`, and a `share` of a TLS socket (`a TLS socket cannot be given to a program`). A closed socket in `share` rejects the `Promise` with an `IOError`, `cannot give a closed socket to <command>`.
 
 ### Exit
 
