@@ -7,12 +7,15 @@ from '../ast'
 import fail from './diagnostics'
 import type_of from './expression'
 import field_type_by_name from './fields'
-import has_method, names_method from './member'
+import find_member, has_method, names_method from './member'
 import extern_named, generic_callee, lookup, qualified_name from './name'
 import Body from './shared'
 import names_plain_type, resolve from './type_names'
 import Position from '../position'
-import format_type, FunctionType, inner_of_expected, Type from '../types'
+import
+  format_type, format_types, FunctionType, inner_of, inner_of_expected, is_assignable,
+  is_one_of_kinds, Type
+from '../types'
 
 # A C function or a generic function by its name, or a method by its type's name, `Char.is_digit`,
 # which takes the receiver as its first argument, or a field so, `Span.unused`, which takes the
@@ -94,10 +97,35 @@ export type_of_bound_method := (body: Body, member: Member, expected: Type?) ->
   unless holds_for_good(body, object)
     message := 'a method used as a value is of `@` or of a name that cannot be assigned, so far'
     fail body.program, object.position, message
+  reject_unfit_method body, member, expected
   { name, position } := member.name
   names := arguments(count, position)
   call := method_call(object, name, reads(names), position)
   type_of_calling_literal(body, member, expected, names, call)
+
+# A method that the literal calling it could not pass what the function type expected gives, so
+# many values or one that does not fit a parameter, is reported as a function is, by the two types,
+# rather than backwards, as the argument given to the method that takes another type. A parameter
+# that a value converts to, as an interface, and a result that does not fit are left to the call
+# and to the literal.
+reject_unfit_method := (body: Body, member: Member, expected: Type?) ->
+  wanted := inner_of_expected(expected)
+  return unless wanted is FunctionType
+  found := find_member(body, type_of(body, member.object), member.name) else return
+  method := found.type
+  return if method is not FunctionType or not cannot_take(method, wanted)
+  { first, second } := format_types(wanted, method)
+  fail body.program, member.position, "expected #{first}, got #{second}"
+
+cannot_take := (method: FunctionType, wanted: FunctionType) ->
+  return true if wanted.params.length > method.params.length
+  refuses := (given: Type, index: Int) -> refuses_for_good(given, method.params[index])
+  (0..wanted.params.length).any((index) -> refuses(wanted.params[index], index))
+
+# A parameter that the value does not fit, and that no conversion gives it.
+refuses_for_good := (value: Type, param: Type) ->
+  converted := is_one_of_kinds(inner_of(param), [INTERFACE, UNION, ITER, TYPE_PARAMETER])
+  not converted and not is_assignable(value, param)
 
 # Whether the expression is one of those above, which takes its type from the function type
 # expected, as a function literal does.
