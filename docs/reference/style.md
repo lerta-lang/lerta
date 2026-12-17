@@ -159,6 +159,8 @@ A list is parameters, arguments, an index, the items of an array or a map, the f
 - A list that does not fit on one line goes on lines of its own inside the brackets, or in a bracketless block:
   - for patterns, the [block of `when`](control-flow.md#case-with-a-subject), with `then` on the line after it;
   - for the arguments of a call that is a statement or a whole value on a line of its own, [a block below the callee](syntax.md#bracketless-blocks), if the callee is one of a [call without parentheses](syntax.md#calls).
+- A list in the condition of an `if`, `unless`, `while` or `until`, or of an arm of a `case` without a subject, stays on its line, as an operation in the head of a block does (see [Long operations](#long-operations)), but for a function at its end whose body takes lines of its own. Name a part of a condition that does not fit, by hand: `lerta fmt` reports the line.
+  - Why: no line can continue the condition outside brackets, so it could break only inside one of them, as `counts[` over `3` and `] > 0`, which hides the condition.
 - Each line holds as many items as fit when every item is simple: a name, a short literal, a parameter `name: Type`, `name: value` with such a value, or a pattern.
 - Otherwise each item, as a call or an operation, or one that stands for a line of text, goes on a line of its own (see [continued lines](syntax.md#continued-lines)).
 - A line holding several items ends with a comma, except the last line of the list. A line holding one item does not.

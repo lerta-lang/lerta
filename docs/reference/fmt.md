@@ -21,7 +21,7 @@ What `lerta fmt` (see [the compiler](compiler.md#fmt)) checks, and what `--fix` 
   The rule is named by its heading in the style: the one that decides the gap, or that asks for the rewrite.
 - What a rewrite changes in the layout of the statement that holds it is reported once the rewrite is made.
 - A comment that it cannot place where it is, as one after a `(` that opens an operand, is reported under [Comments](style.md#comments) with a message saying to move it, and its statement keeps its gaps as written.
-- A line over 100 columns that it keeps or writes, such as one of a comment, a string or an operation that stays on one line (see [Long operations](style.md#long-operations)), which it cannot break, is reported under [Line length](style.md#line-length) with a message saying to shorten it by hand: one that it keeps at its 101st column, but one [kept as written](#code-kept-as-written).
+- A line over 100 columns that it keeps or writes, such as one of a comment, a string, an operation that stays on one line (see [Long operations](style.md#long-operations)) or a condition (see [Long lists](style.md#long-lists)), which it cannot break, is reported under [Line length](style.md#line-length) with a message saying to shorten it by hand: one that it keeps at its 101st column, but one [kept as written](#code-kept-as-written).
 
 ## `--fix`
 

@@ -2,19 +2,6 @@
 
 Known defects. Each says where it is, how to see it and how to fix it. An issue marked *unverified* was found by reading the code and has not been reproduced.
 
-## The formatter breaks a long condition inside an index
-
-`lerta fmt --fix` lays out a condition of `and`s that does not fit on its line by breaking the brackets of an index in it, rather than between its operands:
-
-```lerta
-if argv.length in 4..=5 and argv[0] == 'train' and counts[2] > 0 and counts[
-  3
-] > 0 and (argv.length == 4 or counts[4] > 0)
-  print 'train'
-```
-
-The same holds for a `when` of a `case`. Where `compiler/format/lines.lerta` decides it is not traced. To fix: break such a condition between its operands, or hold it as written and report it; until then, naming a part of the condition first keeps it on one line.
-
 ## A time of no date escapes std:json's and std:args' errors
 
 `datetime_text` in `std/internal/datetimes.lerta` writes a `LocalSeconds` or a `UTCSeconds` through `LocalDateTime.at` or `UTCDateTime.at`, which throw a bare `ValueError` for seconds that have no date. So `encode_json<{ at: UTCSeconds }>({ at: { seconds: 1e300 } })` throws `no date for the time 1e+300`, not a `JSONError` at `$.at`, as a Float that is not finite does. Only a `LocalSeconds` or a `UTCSeconds` built so meets it: `LocalDateTime` and `UTCDateTime` give seconds of a date. To fix: a `WriteFailure` for a value that the format cannot write, which `write_datetime` gives for such seconds.
