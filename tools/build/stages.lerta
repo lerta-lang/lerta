@@ -1,8 +1,11 @@
 # The compiler's stages, from minilerta, which the Makefile builds from the seed, to the
 # bootstrap's check that the compiler builds itself to the same IR (see
 # docs/internals/architecture.md#bootstrap).
-import is_dir, list_dir, make_dir, read_file, remove_tree, rename, write_file from 'std:io'
+import
+  copy_file, is_dir, list_dir, make_dir, read_file, remove_tree, rename, write_file
+from 'std:io'
 import platform from 'std:process'
+import dir_name from 'std:path'
 import std_files_in from '../../compiler/home_files'
 import description_path, SYSTEMS from '../../compiler/platform_description'
 import executable_suffix, target_triple from '../../compiler/clang'
@@ -200,10 +203,14 @@ export test_bootstrap := (bootstrap: Bootstrap, built = false) ->
     throw BuildError("bootstrap: minilerta's entry and dump-llvm print different IR")
   print "bootstrap: stage2, stage3 and minilerta's entry print the same IR"
 
+# The license notices of what the seed's IR holds: Lerta's, and the Unicode Character
+# Database's, whose tables std embeds.
+SEED_NOTICES := ['LICENSE-MIT', 'LICENSE-APACHE', 'third_party/ucd/LICENSE']
+
 # Writes the seed from the IR that test_bootstrap has found to be a fixed point: an archive of the
-# IR, named by its SHA-256, which seed.sha256 takes. The archive is made in build/, to be
-# uploaded to the release `seeds`, and unpacked into downloads/seed as the Makefile unpacks it, so
-# that the build goes on with it before then.
+# IR and its notices, named by its SHA-256, which seed.sha256 takes. The archive is made in build/,
+# to be uploaded to the release `seeds`, and unpacked into downloads/seed as the Makefile unpacks
+# it, so that the build goes on with it before then.
 export make_seed := ->
   await test_bootstrap(bootstrap_for(nil))
   next := 'downloads/seed.next'
@@ -220,6 +227,9 @@ export make_seed := ->
     MINILERTA_MAIN
     seed_flags...
   )
+  for notice in SEED_NOTICES
+    make_dir dir_name("#{next}/#{notice}")
+    await copy_file(notice, "#{next}/#{notice}")
   archive := 'build/seed.tar.xz'
   await step('tar', '-cJf', archive, '-C', next, '.')
   hashed := await captured(SHA256[0], [SHA256[1..]..., archive], b'')
