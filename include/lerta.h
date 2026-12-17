@@ -398,11 +398,12 @@ bool lerta_rename_path(const LertaString *from, const LertaString *to);
 // bytes, zeroed, or 0 if the system cannot make it; or what the program that ran this one shared
 // with it by its name, which the variable that tells it so holds (see lerta_program_run), or 0 if
 // that names no shared memory. Its name is what a program run opens it by; its file, what a program
-// run inherits on POSIX.
+// run inherits on POSIX; its address, that of its first byte, at a cache line.
 int64_t lerta_shared_new(int64_t size);
 int64_t lerta_shared_inherit(const LertaString *name);
 int64_t lerta_shared_size(int64_t pointer);
 int64_t lerta_shared_file(int64_t pointer);
+int64_t lerta_shared_address(int64_t pointer);
 LertaString *lerta_shared_name(int64_t pointer);
 void lerta_shared_free(int64_t pointer);
 

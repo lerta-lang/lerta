@@ -8,6 +8,7 @@ import
   Intrinsic, IsTest, Member, NilLiteral, Position, Range, Statement, StringLiteral, This, Throw,
   UnaryOperation
 from '../ast'
+import ATOMIC_INTRINSICS, type_of_atomic_call from './atomics'
 import fail from './diagnostics'
 import may_name_member, type_of_enum_query from './enums'
 import expect_type, set_type, type_of from './expression'
@@ -30,6 +31,7 @@ import
   bool_type, EnumType, format_type, FunctionType, is_one_of_kinds, OptionalType, Type, void_type
 from '../types'
 
+# Besides the atomic operations of ATOMIC_INTRINSICS.
 INTRINSICS :=
   'assert'
   'unreachable'
@@ -67,10 +69,12 @@ export declare_intrinsics := (shared: Shared, statements: Statement[]) ->
     unless is_standard_name(module_location(program.entry_path, shared.path))
       fail program, statement.position, 'only a standard module can declare an intrinsic'
     type := declared_type(shared, statement)
-    known := type then name.name in VALUE_INTRINSICS else name.name in INTRINSICS
+    known := type then name.name in VALUE_INTRINSICS else is_intrinsic_function(name.name)
     unless known
       fail program, name.position, "no intrinsic '#{name.name}'"
     add_intrinsic shared, name, type
+
+is_intrinsic_function := (name: String) -> name in INTRINSICS or name in ATOMIC_INTRINSICS
 
 # The type of an intrinsic value, which must be the one that the compiler gives it; nil for a
 # function.
@@ -91,9 +95,10 @@ export struct IntrinsicCode
   value: Expression?
 
 # The type of the call. `serialize_value`, `deserialize_value`, `field_shapes` and `defaults` of
-# std:serialize, and `parse` and `members` of std:enums, are calls of the code that the lowering or
-# codegen makes for each type (see type_of_serialization_call, type_of_shape_query and
-# type_of_enum_query); the others give code of their own.
+# std:serialize, `parse` and `members` of std:enums, and the atomic operations of std:shared, are
+# calls of the code that the lowering or codegen makes for each type (see
+# type_of_serialization_call, type_of_shape_query, type_of_enum_query and type_of_atomic_call); the
+# others give code of their own.
 export type_of_intrinsic_call := (body: Body, call: Call, name: String, expected: Type?) ->
   if name == 'serialize_value'
     return type_of_serialization_call(body, call, SERIALIZE)
@@ -107,6 +112,8 @@ export type_of_intrinsic_call := (body: Body, call: Call, name: String, expected
     return type_of_shape_query(body, call, FIELD_SHAPES)
   if name == 'defaults'
     return type_of_shape_query(body, call, DEFAULTS)
+  if operation := ATOMIC_INTRINSICS[name]
+    return type_of_atomic_call(body, call, operation)
   unless name == 'type_name'
     reject_named_arguments body, call, name
   code: IntrinsicCode =

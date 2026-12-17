@@ -3,8 +3,8 @@ import Call, Identifier, Member from '../ast'
 import BuiltinMethod from '../checker/builtins'
 import EnumValue, InterfaceProperty, Method, Property from '../checker/member_targets'
 import
-  Serialization, CollectionMaker, Constructor, EnumQuery, ExternReference, FunctionReference,
-  LocalFunction, ShapeQuery
+  AtomicQuery, Serialization, CollectionMaker, Constructor, EnumQuery, ExternReference,
+  FunctionReference, LocalFunction, ShapeQuery
 from '../checker/references'
 import lower_shape_query from './shapes'
 import arguments_of from '../checker/shared'
@@ -36,12 +36,19 @@ export lower_call := (l: Lowering, call: Call, type: Type): core.Expr ->
       return lower_enum_query(l, call, reference, type)
     if reference is ShapeQuery
       return lower_shape_query(l.program, reference, type, call.position)
+    if reference is AtomicQuery
+      callee := core.AtomicCallee({ operation: reference.operation, type: reference.type })
+      arguments := lower_arguments(l, call)
+      return core.Call({ type, callee, arguments, position: call.position })
   (values, target) := callee_of(l, call)
-  lowered := [
+  arguments := values + lower_arguments(l, call)
+  core.Call({ type, callee: target, arguments, position: call.position })
+
+lower_arguments := (l: Lowering, call: Call) ->
+  [
     for argument in arguments_of(l.facts, call)
       lower_expression(l, argument)
   ]
-  core.Call({ type, callee: target, arguments: values + lowered, position: call.position })
 
 # What the call calls, and the values that it passes before the arguments: a method's object, or a
 # function value.

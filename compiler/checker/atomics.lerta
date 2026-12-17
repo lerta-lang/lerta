@@ -1,0 +1,85 @@
+# The atomic operations of std:shared on the items of shared memory: `atomic_load<T>(address)`,
+# `atomic_store<T>(address, value)`, `atomic_compare_exchange<T>(address, expected, desired)`,
+# `atomic_add<T>(address, delta)` and `atomic_size<T>()`, of an integer type T, which the interface
+# Atomic bounds where the generic is checked as it stands; codegen makes each an instruction.
+import Call, Identifier, Position from '../ast'
+import fail from './diagnostics'
+import record_reference from './name'
+import AtomicOperation, AtomicQuery from './references'
+import expect_type from './expression'
+import resolve from './type_names'
+import Body, ProgramWide, Shared from './shared'
+import
+  bool_type, format_type, int_type, InterfaceType, is_integer, Type, TypeParameterType, void_type
+from '../types'
+
+ATOMICS_MODULE := 'std:shared'
+
+# The operation of each intrinsic, by its name.
+export ATOMIC_INTRINSICS: Map<String, AtomicOperation> =
+  'atomic_load': LOAD
+  'atomic_store': STORE
+  'atomic_compare_exchange': COMPARE_EXCHANGE
+  'atomic_add': ADD
+  'atomic_size': SIZE
+
+# The type of the call, the item that a load gives, the item before an add, whether a compare and
+# exchange stored the desired item, or the size of an item in bytes. The address is an Int, and
+# each value after it a T.
+export type_of_atomic_call := (body: Body, call: Call, operation: AtomicOperation) ->
+  { program } := body
+  name := (call.callee as Identifier!).name
+  unless call.named_args.is_empty()
+    fail program, call.position, "#{name} takes no named arguments"
+  if call.type_args.length != 1
+    fail program, call.position, "#{name} takes one type argument, an integer type"
+  written := call.type_args[0]
+  type := resolve(program, body.resolver, written)
+  reject_non_atomic body, type, written.position
+  values := value_count(operation)
+  if call.args.length != values + (operation == SIZE then 0 else 1)
+    fail program, call.position, "#{name} takes #{arguments_described(operation)}"
+  for arg at i in call.args
+    expect_type body, arg, i == 0 and operation != SIZE then int_type else type
+  record_reference body, call.callee as Identifier!, AtomicQuery({ operation, type })
+  case operation
+    when LOAD, ADD then type
+    when STORE then void_type
+    when COMPARE_EXCHANGE then bool_type
+    when SIZE then int_type
+
+# The values of T that the operation takes after the address.
+value_count := (operation: AtomicOperation) ->
+  case operation
+    when LOAD, SIZE then 0
+    when STORE, ADD then 1
+    when COMPARE_EXCHANGE then 2
+
+arguments_described := (operation: AtomicOperation) ->
+  case operation
+    when LOAD then 'an address'
+    when STORE then 'an address and a value'
+    when ADD then 'an address and a delta'
+    when COMPARE_EXCHANGE then 'an address, the expected value and the desired one'
+    when SIZE then 'no arguments'
+
+# Whether the interface type is std:shared's Atomic, which the integer types satisfy.
+export is_atomic_bound := (program: ProgramWide, bound: InterfaceType) ->
+  is_declared_by := (shared: Shared) -> shared.name == bound.module and is_atomics_module(shared)
+  bound.name == 'Atomic' and program.shared.any(is_declared_by)
+
+# The module that declares Atomic, also when it is the entry module, as when it is built on its own.
+is_atomics_module := (shared: Shared) ->
+  is_entry := shared.path == nil and shared.program.entry_path == ATOMICS_MODULE
+  shared.name == ATOMICS_MODULE or is_entry
+
+# Rejects a type that does not satisfy Atomic.
+export reject_non_atomic := (body: Body, type: Type, at: Position) ->
+  return if is_integer(type) or is_atomic_parameter(body, type)
+  fail body.program, at, "#{format_type(type)} does not satisfy Atomic: it is not an integer type"
+
+# Whether the type is a type parameter that Atomic bounds, which stands for an integer type.
+is_atomic_parameter := (body: Body, type: Type) ->
+  return false if type is not TypeParameterType or not type.standing
+  bounds := body.resolver.bounds[type.name] else return false
+  bounds.any((bound) -> is_atomic_bound(body.program, bound))

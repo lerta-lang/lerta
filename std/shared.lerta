@@ -2,7 +2,9 @@
 
 import env from './internal/environment'
 import INHERITED, SHARED_MEMORY from './internal/handle'
-import inherited_memory, SharedMemory from './internal/shared_memory'
+import
+  inherited_memory, Mapping, mapping_of, memory_address, SharedMemory
+from './internal/shared_memory'
 
 export SharedMemory from './internal/shared_memory'
 
@@ -16,3 +18,54 @@ export inherit_memory := (): SharedMemory? ->
   return nil unless name
   memory_taken = true
   inherited_memory(name)
+
+## The integer types, which a SharedView reads and writes.
+# The compiler tells the types that satisfy it (see compiler/checker/atomics.lerta), and it bounds
+# type parameters alone; its member is there as an interface has one.
+export interface Atomic
+  to_string: () -> String
+
+# Each an instruction on the item of T at the address (see compiler/codegen/atomic.lerta).
+intrinsic atomic_load
+intrinsic atomic_store
+intrinsic atomic_compare_exchange
+intrinsic atomic_add
+intrinsic atomic_size
+
+extend SharedMemory
+  ## The items of T from the byte at `offset`, a multiple of their size: `length` of them, else as
+  ## many as fit.
+  view := <T: Atomic>(offset = 0, length: Int? = nil): SharedView<T> ->
+    size := atomic_size<T>()
+    if offset < 0 or offset > @size or offset % size != 0
+      throw ValueError("a view at #{offset} of #{@size} bytes, as items of #{size} bytes")
+    room := (@size - offset) / size
+    count := length else room
+    unless count in 0..=room
+      throw ValueError("a view of #{count} items at #{offset}, where #{room} fit")
+    SharedView<T>(mapping: mapping_of(@), address: memory_address(@) + offset, length: count)
+
+## Items of shared memory, which each program that shares it reads and writes at once: each
+## operation is atomic, and all of them, of all the programs, happen in one order.
+export class SharedView<T: Atomic>
+  args
+    private
+      mapping: Mapping
+      address: Int
+    length: Int
+
+  ## The item.
+  load := (index: Int): T -> atomic_load<T>(@item_address(index))
+
+  store := (index: Int, value: T): void -> atomic_store<T>(@item_address(index), value)
+
+  ## Stores `desired` if the item is `expected`, and tells whether it did.
+  compare_exchange := (index: Int, expected: T, desired: T): Bool ->
+    atomic_compare_exchange<T>(@item_address(index), expected, desired)
+
+  ## Adds `delta` to the item, wrapping as `wrapping_add` does, and gives the item before.
+  add := (index: Int, delta: T): T -> atomic_add<T>(@item_address(index), delta)
+
+  private item_address := (index: Int) ->
+    throw IndexError("index #{index}, of #{@length} items") unless index in 0..@length
+    @address + index * atomic_size<T>()

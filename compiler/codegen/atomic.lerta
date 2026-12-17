@@ -1,0 +1,28 @@
+# The atomic operations of std:shared, each an instruction on the item at an address, sequentially
+# consistent, as the other programs that share the memory see them in one order (see
+# checker/atomics).
+import AtomicCallee from '../core/core'
+import IRBuilder from './ir_builder'
+import ir_type from './lerta_ir'
+import integer_bits from '../types'
+
+# The value of the operation, of the operands: the address, then the values; nothing for a store.
+# An add wraps, as the item is the other programs' too, which would see an overflow's item anyway.
+export emit_atomic := (ir: IRBuilder, callee: AtomicCallee, operands: String[]) ->
+  { type } := callee
+  size := integer_bits(type) / 8
+  width := ir_type(ir.program, type)
+  item := -> ir.assign("inttoptr i64 #{operands[0]} to ptr")
+  case callee.operation
+    when SIZE then "#{size}"
+    when LOAD then ir.assign("load atomic #{width}, ptr #{item()} seq_cst, align #{size}")
+    when STORE
+      ir.emit "store atomic #{width} #{operands[1]}, ptr #{item()} seq_cst, align #{size}"
+      ''
+    when ADD
+      delta := "#{width} #{operands[1]}"
+      ir.assign("atomicrmw add ptr #{item()}, #{delta} seq_cst, align #{size}")
+    when COMPARE_EXCHANGE
+      values := "#{width} #{operands[1]}, #{width} #{operands[2]}"
+      pair := ir.assign("cmpxchg ptr #{item()}, #{values} seq_cst seq_cst, align #{size}")
+      ir.assign("extractvalue { #{width}, i1 } #{pair}, 1")

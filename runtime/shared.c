@@ -78,6 +78,10 @@ int64_t lerta_shared_size(int64_t pointer) { return shared_of(pointer)->size; }
 
 int64_t lerta_shared_file(int64_t pointer) { return shared_of(pointer)->file; }
 
+int64_t lerta_shared_address(int64_t pointer) {
+  return (int64_t)(intptr_t)(shared_of(pointer)->mapping + HEADER_SIZE);
+}
+
 LertaString *lerta_shared_name(int64_t pointer) { return lerta_string_from_c(shared_of(pointer)->name); }
 
 void lerta_shared_free(int64_t pointer) {
