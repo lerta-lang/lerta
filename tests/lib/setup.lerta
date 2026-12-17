@@ -16,6 +16,21 @@ build := (file: String) ->
   output := join(built_dir, "#{name}#{EXE}")
   (await run(compiler, 'build', join(COMMANDS_DIR, file), '-o', output, '-O')).code
 
-codes :=
-  await [build(file) for file in list_dir(COMMANDS_DIR) when file.ends_with('.lerta')].awaited()
-exit codes.all((code) -> code == 0) then 0 else 1
+# A few at once: all at once, the builds took more memory than a machine of 24 CPUs and 8 GB has,
+# as each may run as many clang at once as there are CPUs; one after another, they took three times
+# as long as four at once, as a build of a small program waits on steps that use one CPU.
+AT_ONCE := 4
+
+files := [file for file in list_dir(COMMANDS_DIR) when file.ends_with('.lerta')]
+var next = 0
+var failed = false
+
+# Each builds the next file until none is left.
+builder := ->
+  while next < files.length
+    file := files[next]
+    next += 1
+    failed = true if await build(file) != 0
+
+await [builder() for _ in 0..AT_ONCE].awaited()
+exit failed then 1 else 0
