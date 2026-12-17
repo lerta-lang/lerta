@@ -5,6 +5,7 @@ import Check from '../lib/report'
 import compare_output, expect_status, reason_unless from '../lib/expect'
 import cache_dir, compiler, SetupError from '../lib/lerta'
 import CliRun, new_cli_dir, run_command from '../lib/cli'
+import local_display_path from '../../compiler/source'
 import Buffer, is_dir, is_file, list_dir, make_dir, read_text, remove_tree, write_file from 'std:io'
 import env, run from 'std:process'
 
@@ -480,6 +481,36 @@ fetched_named := ->
     )...
   ]
 
+# A local file whose path from the entry module's directory is the name of a fetched package's file
+# is named by its own path, not taken for the fetched one.
+local_named_as_fetched := ->
+  place := await new_place('local-named')
+  thrower := "export fail := (): void -> throw ValueError('failed')\n"
+  await publish(place, 'thrower', '1.0.0', { 'package.llit': '', 'exports.lerta': thrower })
+  app := place.app()
+  name := "#{place.host}/thrower@1.0.0"
+  await write_file("#{app}/package.llit", manifest("'thrower': '#{name}'"))
+  make_dir "#{app}/src/#{name}"
+  await write_file("#{app}/src/#{name}/exports.lerta", "export X: Int = 'x'\n")
+  main := "import fail from 'thrower'\nimport X from './#{name}/exports'\nprint X\nfail()\n"
+  await write_file("#{app}/src/main.lerta", main)
+  ran := await lerta(place, 'run', 'src/main.lerta')
+  expect_refused(ran, "src/#{name}/exports.lerta:1:17: error: expected Int, got String\n")
+
+# Only a path named as a fetched package's file, `<URL>@<version>` and what follows, takes `./`.
+local_display_paths := ->
+  cases :=
+    ('example.com/x@1.0.0/m.lerta', './example.com/x@1.0.0/m.lerta')
+    ('example.com/x@1.0.0', './example.com/x@1.0.0')
+    ('example.com/x@1.0/m.lerta', 'example.com/x@1.0/m.lerta')
+    ('a@b/m.lerta', 'a@b/m.lerta')
+    ('../example.com/x@1.0.0/m.lerta', '../example.com/x@1.0.0/m.lerta')
+    ('lib/m.lerta', 'lib/m.lerta')
+  [
+    for (path, expected) in cases when local_display_path(path) != expected
+      "#{path} is shown as #{local_display_path(path)}"
+  ]
+
 # URLs that differ only in the case of their paths name different trees in the cache, where the
 # file system ignores case too, and diagnostics name a module of either by its URL as written.
 cased_urls := ->
@@ -552,3 +583,7 @@ export checks: Check[] =
   { name: 'lerta run fetches URLs that differ only in case into trees of their own', run: ->
     await cased_urls()
   }
+  { name: 'lerta run names a local file by its path, though named as a fetched one', run: ->
+    await local_named_as_fetched()
+  }
+  { name: 'a local path named as a fetched file is shown with ./', run: -> local_display_paths() }
