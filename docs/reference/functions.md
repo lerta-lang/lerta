@@ -55,6 +55,7 @@ The last parameters may be named, written in `{}`: `fetch := (url: String, { met
 - One left out is given nil. Inside the function, one with a default is the default where it is nil, of `Type` alone; one without is nil.
   - So a nil given is the same as leaving it out: `fetch(url, method: nil)` uses `'GET'`.
   - So one of an optional type has no default other than nil: `a named parameter of an optional type defaults to nil`.
+  - An option on by default that a call may turn off is of a union with an enum instead: `{ frame: String | Off = 'DENY' }`, turned off by `frame: OFF` of `enum Off` whose member is `OFF`, which tells turning it off from leaving it out.
 - They are a parameter of an anonymous struct, whose fields are optional but for those that must be given, `{ method: String?, body: Binary? }` (see [anonymous structs](types.md#as-arguments)), which is the function's type: `(String, { method: String?, body: Binary? }) -> Response`.
   - A call through a function value or an interface gives them, or leaves them out, as a direct call does.
   - Two functions whose defaults differ are of one type.
