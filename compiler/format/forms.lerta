@@ -57,13 +57,19 @@ left_part := (expression: Expression) ->
     when Call then expression.callee
     when Index then expression.object
     when Unwrap then expression.operand
+    when FunctionLiteral then expression.written_as
     when If
       expression.nil_safe then (expression.condition as Binding!).value
     else nil
 
+# Whether the expression is a function literal written with `->`, not as an argument that reads its
+# parameter as `.name`, which is laid out as the argument.
+export has_arrow := (expression: Expression?) ->
+  expression is FunctionLiteral and expression.written_as == nil
+
 # The expressions whose own first token is a `(`.
 export starts_with_parenthesis := (expression: Expression) ->
-  expression is TupleLiteral | FunctionLiteral or is_lazy(expression)
+  expression is TupleLiteral or has_arrow(expression) or is_lazy(expression)
 
 is_lazy := (expression: Expression) -> expression is Comprehension and expression.lazy != nil
 
@@ -71,7 +77,10 @@ is_lazy := (expression: Expression) -> expression is Comprehension and expressio
 export runs_to_end := (expression: Expression): Bool ->
   case expression
     when Return then expression.value != nil
-    when Throw, Yield, FunctionLiteral, Case, Try then true
+    when Throw, Yield, Case, Try then true
+    when FunctionLiteral
+      written := expression.written_as else return true
+      runs_to_end(written)
     when If then not expression.nil_safe
     when Coalesce then runs_to_end(expression.fallback)
     else false
@@ -79,7 +88,7 @@ export runs_to_end := (expression: Expression): Bool ->
 # A callee that may take its arguments without parentheses: a name, or a field of `@` or of one.
 is_command_callee := (callee: Expression): Bool ->
   case callee
-    when Identifier then not callee.is_nil_safe_object()
+    when Identifier then not callee.is_nil_safe_object() and not callee.is_implicit_parameter()
     when Member then callee.object is This or is_command_callee(callee.object)
     else false
 
@@ -105,7 +114,7 @@ starts_argument := (expression: Expression) ->
       ArrayLiteral, MapLiteral, RecordLiteral, TupleLiteral, Case, Throw, Await
     then true
     when Comprehension then not expression.spread
-    when FunctionLiteral then expression.type_params.is_empty()
+    when FunctionLiteral then expression.type_params.is_empty() and has_arrow(expression)
     else false
 
 # A string longer than this may stand for a line of text, which a list puts on a line of its own.
@@ -183,15 +192,20 @@ ends_open := (node: Statement): Bool ->
       values := node.args + [named.value for named in node.named_args]
       last := values.last() else return false
       ends_open(last)
-    when FunctionLiteral, Case, Try then true
+    when Case, Try then true
+    when FunctionLiteral
+      written := node.written_as else return true
+      ends_open(written)
     when If then not node.nil_safe
     else false
 
-# A call whose callee could take its arguments without parentheses, or in a block.
+# A call whose callee could take its arguments without parentheses, or in a block; not one of a
+# function written without its parameter, which only an argument in parentheses is.
 export is_block_call := (node: Expression) ->
   call := node as Call else return false
-  has_arguments := not call.args.is_empty() or not call.named_args.is_empty()
-  has_arguments and is_command_callee(call.callee)
+  values := call.args + [named.value for named in call.named_args]
+  keeps_parentheses := values.any((value) -> value is FunctionLiteral and not has_arrow(value))
+  not values.is_empty() and not keeps_parentheses and is_command_callee(call.callee)
 
 # A literal that a block without brackets can hold: one that reads as the literal there, with more
 # than one element, no spread, and no name alone for a field, which would read as an element.

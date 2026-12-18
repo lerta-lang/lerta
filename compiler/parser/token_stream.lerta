@@ -1,6 +1,6 @@
 # A cursor over the tokens, shared by the modules of the parser.
 import compile_error, Located from '../errors'
-import Position from '../ast'
+import Identifier, Position from '../ast'
 import depth_change, MAX_NESTING, Token, TokenKind from '../lexer/tokens'
 
 # Whether a function literal has a `yield` of its own, outside the literals in it, and where its
@@ -10,6 +10,12 @@ export class FunctionMarks
   var await_at: Position?
   var return_at: Position?
 
+  # Marks what a part of the function's body, parsed apart from it, marked.
+  add := (part: FunctionMarks) ->
+    @yields = @yields or part.yields
+    @await_at = part.await_at if @await_at == nil
+    @return_at = part.return_at if @return_at == nil
+
 # Where a statement starts, and the state of the stream there, to which skip_to_next_statement
 # brings it back.
 struct StreamMark
@@ -17,12 +23,19 @@ struct StreamMark
   spread: Position?
   brackets: Int
   functions: Int
+  implicit: ImplicitParameter?
 
   # What the innermost function literal had of its own, which the statement may have marked.
   yields: Bool
   await_at: Position?
 
   nesting: Int
+
+# The parameter of the function that an argument is if a `.name` in it reads it.
+export class ImplicitParameter
+  args
+    name: Identifier
+  var read = false
 
 export class TokenStream
   args
@@ -60,6 +73,11 @@ export class TokenStream
   # What each function literal being parsed, innermost last, has of its own.
   var functions: FunctionMarks[] = []
 
+  # The parameter that `.name` reads where it is parsed: that of the function that the innermost
+  # argument in parentheses is made, once one reads it (see parse_parenthesized_argument); nil
+  # outside such an argument.
+  var implicit: ImplicitParameter?
+
   # How deep the expression being parsed is in the tree it makes, which is limited (see deepen).
   var nesting = 0
 
@@ -89,6 +107,11 @@ export class TokenStream
     token := @tokens[index]
     @index = index + 1 if token.kind != EOF
     token
+
+  # Whether the token just read is the first of its line.
+  read_first_of_line := ->
+    return false if @interpolation != nil
+    @index < 2 or @tokens[@index - 2].kind in [NEWLINE, INDENT, DEDENT]
 
   # The index of the token `offset` tokens ahead, past the tokens that are skipped.
   index_at := (offset: Int) ->
@@ -402,6 +425,14 @@ export class TokenStream
     @functions.pop()
     { body, marks }
 
+  # Runs `parse` where `.name` reads the parameter, or none.
+  with_implicit := <T>(parameter: ImplicitParameter?, parse: () -> T): T ->
+    outer := @implicit
+    @implicit = parameter
+    result := parse()
+    @implicit = outer
+    result
+
   # A `yield` or `await` outside every function literal marks none; the checker rejects it.
   innermost_function := -> @functions.last()
 
@@ -430,6 +461,7 @@ export class TokenStream
       spread: @spread
       brackets: @brackets.length
       functions: @functions.length
+      implicit: @implicit
       yields: @functions.last()?.yields else false
       await_at: @functions.last()?.await_at
       nesting: @nesting
@@ -443,6 +475,7 @@ export class TokenStream
     @spread = start.spread
     @brackets.truncate start.brackets
     @functions.truncate start.functions
+    @implicit = start.implicit
     if marks := @functions.last()
       marks.yields = start.yields
       marks.await_at = start.await_at

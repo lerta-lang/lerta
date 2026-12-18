@@ -11,7 +11,7 @@ import TokenKind from '../lexer/tokens'
 import add_result_calls from './typed'
 import FUNCTION_BODIES from './rules'
 import
-  is_block_call, is_block_literal, is_simple, is_taken_apart, is_written_in_block,
+  has_arrow, is_block_call, is_block_literal, is_simple, is_taken_apart, is_written_in_block,
   literal_under_members, starts_command
 from './forms'
 import binary_precedence, COMPARISON, POSTFIX, precedence from './precedence'
@@ -168,7 +168,11 @@ extend Walker
           simple: (i) -> is_simple(items[i])
           lines: false
         @bracketed '(', before, ')', NONE, tuple_items
-      when FunctionLiteral then @function(node, before)
+      when FunctionLiteral
+        if written := node.written_as
+          @expression written, before
+        else
+          @function node, before
       when Case
         add_result_calls @value_calls, node
         @case_value node, before
@@ -263,7 +267,7 @@ extend Walker
           walk
           count: default_value then 2 else 1
           simple: (_) -> false
-          function_last: last is FunctionLiteral
+          function_last: has_arrow(last)
         })
         @bracketed '[', NONE, ']', NONE, items
 
@@ -318,14 +322,17 @@ extend Walker
     @chain node.then_body[0] as Expression!, NONE
 
   member := (node: Member, before: CodeGap) ->
-    if node.object is This and @at_kind('@')
+    object := node.object
+    if object is This and @at_kind('@')
       @take '@', before
+    # `.name` of the parameter of a function written without it, which stands for no token.
+    else if object is Identifier and object.is_implicit_parameter()
+      @take '.', before
     else
-      @chain node.object, before
-      object := node.object as Identifier?
+      @chain object, before
 
       # Of `x?.y`, whose rest is in the `?.`, not after the value so far, as a member line would be.
-      is_nil_safe := object != nil and object.is_nil_safe_object()
+      is_nil_safe := object is Identifier and object.is_nil_safe_object()
       @chain_dots!.push(@at)
       @chain_nil_safe = true if is_nil_safe
 
@@ -353,7 +360,7 @@ extend Walker
         else
           @named named_args[i - args.length], gap
       simple: (i) -> is_simple(values[i])
-      function_last: values.last() is FunctionLiteral
+      function_last: has_arrow(values.last())
     if @at_kind('(') and not @code[@at].spaced
       @bracketed '(', NONE, ')', NONE, items
     else
@@ -534,7 +541,7 @@ extend Walker
       walk
       count: map_items.length
       simple: (i) -> is_simple_item(map_items[i])
-      function_last: map_items.last() is MapEntry and value_of(map_items.last()!) is FunctionLiteral
+      function_last: map_items.last() is MapEntry and has_arrow(value_of(map_items.last()!))
     })
     @literal node, '{', before, '}', INSIDE, items
 
@@ -555,7 +562,7 @@ extend Walker
       walk
       count: spread_count + fields.length
       simple: (i) -> i >= spread_count and is_simple(fields[i - spread_count].value)
-      function_last: [field.value for field in fields].last() is FunctionLiteral
+      function_last: has_arrow([field.value for field in fields].last())
     })
 
     # `{}`, of no fields, has no space inside.

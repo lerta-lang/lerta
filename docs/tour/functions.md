@@ -56,14 +56,16 @@ twice := (f: (Int) -> Int, x: Int) -> f(f(x))
 
 print twice((x) -> x + 3, 10)
 print [3, 1, 2].sorted_by((x) -> -x)
+print ['pear', 'fig'].sorted_by(.count())
 ```
 
 ```output
 16
 [3, 2, 1]
+['fig', 'pear']
 ```
 
-A function is a value of a type such as `(Int) -> Int`. A function literal passed where that type is expected leaves out the types of its parameters, which come from the expected type.
+A function is a value of a type such as `(Int) -> Int`. A function literal passed where that type is expected leaves out the types of its parameters, which come from the expected type. An argument in parentheses that reads a member of no object, as `.count()`, is a function of the value whose member it is: `(text) -> text.count()` (see [implicit parameter](../reference/functions.md#implicit-parameter)).
 
 ```lerta
 counter := ->

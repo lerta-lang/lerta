@@ -3,7 +3,7 @@
 # here (see docs/reference/std.md#stdformula).
 import
   ArrayLiteral, BinaryOperation, Binding, BooleanLiteral, Call, children_of, Coalesce,
-  Comprehension, Declaration, is_spread, Expression, FunctionLiteral, Identifier, If,
+  Comprehension, Declaration, is_spread, Expression, FunctionLiteral, Identifier, If, IMPLICIT_NAME,
   IntegerLiteral, Member, NamedValue, Position, RecordLiteral, Statement, StringLiteral,
   TupleLiteral, UnaryOperation
 from '../ast'
@@ -50,7 +50,7 @@ export type_of_formula := (body: Body, literal: FunctionLiteral, formula: Object
   names := Set(parameter_names(literal))
   term := builder.term(expression_of(program, literal), names)
   args :=
-    named('parameters', texts(parameter_names(literal), position))
+    named('parameters', texts(shown_names(literal), position))
     named('body', term)
     named('outside', array(builder.outside, position))
   construction := struct_construction(instance, args, nil, position)
@@ -123,6 +123,14 @@ mentions := (node: Statement, names: Set<String>): Bool ->
 
 parameter_names := (literal: FunctionLiteral) -> [param.name.name for param in literal.params]
 
+# The names of the parameters as the tree has them.
+shown_names := (literal: FunctionLiteral) -> [shown_name(param.name) for param in literal.params]
+
+# The parameter of a function written without it has one name in a tree: such a function reads
+# that of no other such function, and one written with that name around it is an error (see
+# argument).
+shown_name := (name: Identifier) -> name.is_implicit_parameter() then IMPLICIT_NAME else name.name
+
 # Makes the construction of the Term of each expression of a formula's body, and gathers the
 # expressions outside it: those that read none of its parameters.
 class Builder
@@ -141,7 +149,7 @@ class Builder
     { position } := expression
     case expression
       when Identifier
-        @make('Parameter', [named('name', text(expression.name, position))], position)
+        @make('Parameter', [named('name', text(shown_name(expression), position))], position)
       when Member then @member(expression, names)
       when Call then @method_call(expression, names)
       when If then @optional(expression, names)
@@ -245,9 +253,15 @@ class Builder
       return @term(arg, names) unless arg is FunctionLiteral
       { position } := arg
       reject_unreadable @body.program, arg
+
+      # The tree would name two parameters alike, one of which the function may read.
+      if arg.written_as != nil and IMPLICIT_NAME in names
+        message := "a parameter named '#{IMPLICIT_NAME}' is taken for the implicit parameter " +
+          'of a function in a formula: rename it'
+        fail @body.program, position, message
       own := parameter_names(arg)
       args :=
-        named('parameters', texts(own, position))
+        named('parameters', texts(shown_names(arg), position))
         named('body', @term(expression_of(@body.program, arg), names | Set(own)))
       @make('Function', args, position)
 

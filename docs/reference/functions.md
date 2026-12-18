@@ -149,6 +149,32 @@ print [1, 2, 3].map((x) -> x * x).to_array().length
 - A literal that writes its return type writes its parameters' types too: `(x): T -> x` does not parse.
 - `return` in a function literal returns from the literal; `break` and `continue` cannot leave a loop around it.
 
+### Implicit parameter
+
+```lerta
+struct Person
+  name: String
+  age: Int
+
+people: Person[] = [{ name: 'Ann', age: 30 }, { name: 'Bob', age: 12 }]
+least := 18
+print people.filter(.age >= least).map(.name).to_array()
+```
+
+```output
+['Ann']
+```
+
+- An argument in parentheses that reads a member of no object, `.name`, is a function of one parameter, whose member it is: `people.filter(.age >= least)` is `people.filter((person) -> person.age >= least)`.
+- The function is the whole argument, positional or named, and each `.name` in it reads the one parameter: `.age >= 18 and .name != 'Bob'`. So does one in an array, a struct, a tuple, parentheses or an interpolation in it: `people.map({ id: .age, label: "#{.name}!" })`.
+- The innermost argument is the function: in `teams.filter(.people.any(.age >= 60))`, `.age` reads a person and `.people` a team. So an argument of a call inside reads none of the parameter: `people.filter(.name == normalize(.nick))` makes `.nick` a function, an error there; write the parameter, `(person) -> person.name == normalize(person.nick)`.
+- The parameter has no name, so the argument reads it by its members alone, and hides no name around it.
+- Its type is the one expected, as that of a parameter written without it; where none is, as for an argument that is no function, it is an error: `the type of what `.name` reads is not known here`.
+- Outside such an argument, a `.name` that continues no value is an error: in a function literal written with `->`, even one in the argument, and in the arguments of a call [without parentheses](syntax.md#calls-without-parentheses) or [in a block](syntax.md#arguments-in-a-block).
+- In a block inside the argument, as of an `if`, a line that starts with `.name` after another is a [member line](syntax.md#member-lines) of the value above it, as anywhere. Among arguments on lines of their own, it is an argument, as each line is: `f(` and then `-4` and `.abs()` on a line each is `f(-4, .abs())`.
+- The argument is one value, so it cannot `return`, and is no spread.
+- Why: a function of one value that reads its members, as a condition or a key, is the most common argument, and its parameter's name tells nothing there.
+
 ### Captures
 
 - A function literal sees the locals around it.

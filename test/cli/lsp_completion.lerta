@@ -111,6 +111,36 @@ completion_names_check := ->
     ]
   )
 
+completion_implicit_check := ->
+  Check(name: 'lerta lsp completes the members of an implicit parameter, not its name', run: ->
+    dir := new_cli_dir('lsp-completion-implicit')
+    path := "#{dir}/a.lerta"
+    text := "struct Point\n  x: Int\n  y: Int\nf := (points: Point[]) ->\n" +
+      "  print points.filter(.x > 0 and .)\n  print points.filter(.x > po)\n"
+    await write_file(path, text)
+    uri := uri_of(path)
+    messages :=
+      did_open(uri, text)
+      did_change(uri, text)
+      completion_request(uri, 4, 34)
+      completion_request(uri, 5, 29, 2)
+    .join()
+    ran := await session(dir, messages)
+    output := ran.stdout_text()
+    names := [item.label for item in completion_items(output, 2)]
+    made := [name for name in names when ':' in name]
+    [
+      expect_status(0, ran.status)...
+      compare_text(
+        'completion items'
+        "x 5 Int\ny 5 Int\nequals 2 (Point) -> Bool\nhash 2 () -> Int"
+        [completion_item_text(item) for item in completion_items(output, 1)].join("\n")
+      )...
+      reason_unless('points' in names, 'missing completion name points')...
+      reason_unless(made.is_empty(), "completion exposed the parser's names #{made}")...
+    ]
+  )
+
 completion_bounds_check := ->
   Check(name: 'lerta lsp completes the members that the bounds of a type parameter give it', run: ->
     dir := new_cli_dir('lsp-completion-bounds')
@@ -711,6 +741,7 @@ export checks :=
   completion_static_check()
   completion_top_level_check()
   completion_bounds_check()
+  completion_implicit_check()
   completion_partial_check()
   completion_contexts_check()
   completion_imports_check()

@@ -2,14 +2,15 @@
 # reads compound expressions.
 import
   Await, BinaryOperation, Binding, Call, Cast, Conditional, Coalesce, copy_identifier, Declaration,
-  Expression, FloatLiteral, Identifier, If, Index, IsTest, Member, NamedValue, nil_safe_object,
-  NilLiteral, Position, Range, Statement, TupleItem, TypeName, UnaryOperation, Unwrap
+  Expression, FloatLiteral, FunctionLiteral, Identifier, If, implicit_parameter, Index, is_spread,
+  IsTest, Member, NamedValue, nil_safe_object, NilLiteral, Parameter, Position, Range, Statement,
+  TupleItem, TypeName, UnaryOperation, Unwrap
 from '../ast'
 import Token, TokenKind from '../lexer/tokens'
 import at_block, parse_block_literal, starts_member from './block_literal'
 import integer_literal, parse_primary from './primary'
 import parse_element, spread_of from './compound'
-import TokenStream from './token_stream'
+import ImplicitParameter, TokenStream from './token_stream'
 import
   at_object_type_arguments, at_type_arguments, parse_cast_type, parse_tested_type,
   parse_type_arguments, type_arguments_end
@@ -116,7 +117,7 @@ export parse_block_arguments := (tokens: TokenStream, callee: Expression) ->
   no_arguments := Arguments(args: [], named_args: [])
   call := callee is Call then callee else call_of(callee, no_arguments, [])
   items: Argument[]
-  tokens.read_block_items -> items.push parse_block_argument(tokens)
+  tokens.with_implicit nil, -> tokens.read_block_items(-> items.push(parse_block_argument(tokens)))
   { args, named_args } := to_arguments(tokens, items)
   if not call.named_args.is_empty() and not named_args.is_empty()
     message := 'named arguments are all on the line or all in the indented block'
@@ -520,7 +521,7 @@ export parse_command_call := (tokens: TokenStream) ->
     if at_block(tokens)
       Arguments(args: [], named_args: [])
     else
-      parse_arguments(tokens)
+      tokens.with_implicit(nil, -> parse_arguments(tokens))
   call_of(callee, arguments, type_args)
 
 # The index after `[`, and the default of a map's value after it, `m[k, default: d]`, through `]`;
@@ -628,7 +629,56 @@ export take_apart_item := (header: LoopHeader) ->
 
 # The arguments after an opening parenthesis, through the closing one.
 parse_parenthesized_arguments := (tokens: TokenStream) ->
-  to_arguments(tokens, tokens.parse_list(')', -> parse_argument(tokens)))
+  to_arguments(tokens, tokens.parse_list(')', -> parse_parenthesized_argument(tokens)))
+
+# An argument in parentheses is a function of one parameter if it reads the members of no object,
+# `.name`: `people.filter(.age >= 18)` is `people.filter((person) -> person.age >= 18)`. The members
+# are the parameter's; what the argument marks is the function's then, and its own function's
+# otherwise.
+parse_parenthesized_argument := (tokens: TokenStream) ->
+  position := tokens.peek().position()
+  parameter := ImplicitParameter(implicit_parameter(position))
+  parsed := tokens.with_implicit(parameter, -> tokens.in_function(-> parse_argument(tokens)))
+  { marks } := parsed
+  argument := parsed.body
+  unless parameter.read
+    tokens.innermost_function()?.add(marks)
+    return argument
+  tokens.fail at, RETURN_OF_IMPLICIT if at := marks.return_at
+  { value } := argument
+  tokens.fail value.position, SPREAD_OF_IMPLICIT if is_spread(value)
+  function := FunctionLiteral({
+    position: value.position
+    params: [Parameter(parameter.name)]
+    body: [value]
+    type_params: []
+    yields: marks.yields
+    await_at: marks.await_at
+    weak: false
+  })
+  function.written_as = value
+  Argument(argument..., value: function)
+
+RETURN_OF_IMPLICIT := "'return' cannot be in a function written without its parameter"
+
+SPREAD_OF_IMPLICIT := 'a function written without its parameter cannot be spread'
+
+# `.name` where an expression starts: the member of the parameter of the function that the argument
+# it is in is (see parse_parenthesized_argument).
+export parse_implicit_member := (tokens: TokenStream, dot: Token) ->
+  position := dot.position()
+
+  # A `.` that starts a line there is a member line where none can be (see at_member_line).
+  tokens.fail_expecting dot, 'expression' if tokens.implicit == nil and tokens.read_first_of_line()
+  parameter := tokens.implicit else tokens.fail(position, IMPLICIT_OUTSIDE)
+  parameter.read = true
+
+  # The parameter is read where the `.` is, the token that stands for it.
+  object := Identifier(parameter.name..., position: position)
+  Member({ position, object, name: parse_identifier(tokens) })
+
+IMPLICIT_OUTSIDE :=
+  '`.name` reads the parameter of a function written as an argument in parentheses: f(.name)'
 
 # Arguments separated by commas, to the end of the line, as a call without parentheses has.
 export parse_arguments := (tokens: TokenStream) ->

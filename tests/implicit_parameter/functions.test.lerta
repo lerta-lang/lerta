@@ -1,0 +1,156 @@
+# Functions written without their parameter: an argument in parentheses that reads it as `.name`.
+import sleep from 'std:time'
+import Formula from 'std:formula'
+import test from 'std:test'
+
+struct Team
+  name: String
+
+struct Person
+  name: String
+  age: Int
+  team: Team?
+
+people := (): Person[] ->
+  [{ name: 'ann', age: 30, team: Team('core') }, { name: 'bob', age: 12, team: nil }]
+
+apply := (value: Int, convert: (Int) -> Int) -> convert(value)
+
+converted := (value: Int, { by: (Int) -> Int }) -> by(value)
+
+later := (value: Int) ->
+  await sleep(0)
+  value
+
+struct Key
+  of: (Person) -> Int
+
+keyed := <T, K>(value: T, key: (T) -> K) -> key(value)
+
+drained := (items: (Int) -> Iter<Int>) -> items(-3).to_array()
+
+defaulted := (size: Int = apply(-3, .abs())) -> size
+
+class Holder
+  size := apply(-4, .abs())
+
+names_of := (formula: Formula<(Person) -> Bool, Int>) -> formula.parameters
+
+test 'a member', -> assert people().map(.name).to_array() == ['ann', 'bob']
+
+test 'a method', -> assert people().filter(.name.starts_with('b')).count() == 1
+
+test 'an operand, with a value from outside', ->
+  least := 18
+  assert people().filter(.age >= least).map(.name).to_array() == ['ann']
+
+test 'the object of `?.`', -> assert people().map(.team?.name else '-').to_array() == ['core', '-']
+
+test 'several members of one parameter', ->
+  assert people().filter(.age > 20 and .name != 'bob').count() == 1
+
+test 'in a struct, an array, a tuple and parentheses', ->
+  assert people().map({ id: .age, name: .name }).to_array()[0] == { id: 30, name: 'ann' }
+  assert people().map([.name, .name]).to_array()[0] == ['ann', 'ann']
+  assert people().map((.name, .age)).to_array()[0] == ('ann', 30)
+  assert people().map((.age + 1) * 2).to_array()[0] == 62
+
+test 'in an interpolation', ->
+  assert people().map("#{.name} is #{.age}").to_array()[0] == 'ann is 30'
+
+test 'after an operator', -> assert [1, -2].map(-.abs()).to_array() == [-1, -2]
+
+test 'in a conditional', ->
+  assert people().map(.age >= 18 then .name else 'minor').to_array() == ['ann', 'minor']
+
+test 'an index', -> assert [[1, 2], [3, 4]].map(.reversed()[0]).to_array() == [2, 4]
+
+test 'in the blocks of an `if` and the arms of a `case`', ->
+  sizes := [1, -2].map(
+    if .abs() > 1
+      doubled := .abs() * 2
+      doubled + 1
+    else
+      0
+  )
+  assert sizes.to_array() == [0, 5]
+  kinds := [1, -2].map(
+    case
+      when .abs() > 1 then 'large'
+      else 'other'
+  )
+  assert kinds.to_array() == ['other', 'large']
+
+test 'in an index, a comprehension and after `?.`', ->
+  rows := [[1, 2], [3]]
+  assert rows.map(rows[.length - 1][0]).to_array() == [3, 1]
+  assert rows.map([item * .length for item in .reversed()]).to_array() == [[4, 2], [3]]
+  assert people().map(.team?.name.count() else 0).to_array() == [4, 0]
+
+test 'the argument of a constructor and of a generic function', ->
+  key := Key(.age)
+  assert key.of(people()[0]) == 30
+  assert keyed(people()[1], .age) == 12
+
+test 'a yield makes the function one that yields', -> assert drained(yield .abs()) == [3]
+
+test 'in the block of a comprehension in parentheses', ->
+  rows := [[1, 2], [3]]
+  sizes := rows.map(
+    (
+      for item in .reversed()
+        size := .length
+        item * size
+    ).to_array()
+  )
+  assert sizes.to_array() == [[4, 2], [3]]
+
+test 'in two interpolations of a string, and in one inside another', ->
+  assert [-1].map("#{apply(2, .abs())}#{apply(3, .abs() + 1)}#{.abs()}").to_array() == ['241']
+  assert [-1].map("#{.abs() + "#{apply(3, .abs())}".count()}").to_array() == ['2']
+
+test 'narrows what it reads', ->
+  ages := people().map(.team != nil and .team.name == 'core' then .age else 0)
+  assert ages.to_array() == [30, 0]
+
+test 'in a call that is a default, and in a value of a field', ->
+  assert defaulted() == 3
+  assert Holder().size == 4
+
+test 'an argument on a line of its own that follows another', ->
+  size := apply(
+    -4000000000000000000 + 3999999999999999999 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0 + 0
+    .abs() + 1000 + 1000 + 1000 + 1000 + 1000 + 1000 + 1000 + 1000 + 1000 + 1000 + 1000 + 1000
+  )
+  assert size == 12001
+
+test 'what an argument inside marks reaches its function', ->
+  promise := [-1].map(.abs() + apply(await later(1), .abs()))
+  assert await promise.to_array()[0] == 2
+
+test 'each argument is a function of its own', ->
+  assert people().filter(.age > 20).map(.name).to_array() == ['ann']
+
+test 'the innermost argument is the function', ->
+  assert [[1], [-2, 3]].map(.map(.abs()).to_array()).to_array() == [[1], [2, 3]]
+
+test 'beside other arguments', -> assert apply(-3, .abs()) == 3
+
+test 'a named argument', -> assert converted(-3, by: .abs()) == 3
+
+test 'on the lines of an argument', ->
+  count := people().filter(.age >= 18 and .name != 'bob').count()
+  assert count == 1
+
+test 'a name that the source could give the parameter is the one outside', ->
+  it := 5
+  assert [1, 2].map(.abs() + it).to_array() == [6, 7]
+
+test 'awaits as its function does', ->
+  promises := [-1, 2].map(await later(1) * .abs()).to_array()
+  assert await promises[0] == 1
+  assert await promises[1] == 2
+
+test 'an await beside it is of the function around', -> assert apply(await later(-2), .abs()) == 2
+
+test 'a tree of the function names the parameter `it`', -> assert names_of(.age >= 18) == ['it']

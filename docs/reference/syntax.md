@@ -266,7 +266,7 @@ text :=
 - Where several such values start on that line, the line continues the innermost one that ends before it:
   - after `g := (x) -> x`, the body `x`, as after `when 1 then 'a'` the value `'a'`;
   - a function literal whose body takes the lines below ends there, so the member applies to the function.
-- Inside brackets, the lines are items instead (see [continued lines](#continued-lines)).
+- Inside brackets, the lines are items instead (see [continued lines](#continued-lines)); one that starts with `.` among arguments is a function of an [implicit parameter](functions.md#implicit-parameter).
 - The line is an error after `break` or `continue`, and after a statement that ends with a block, such as an `if`, or with [arguments in a block](#arguments-in-a-block).
 - A value that ends with arguments in a block takes it, as it takes one after a literal.
 
@@ -287,6 +287,7 @@ text :=
 - `x.name()` calls a method of `x`, `x.name` reads a property and `xs[i]` indexes. A map's index may name a default after the key, `m[k, default: d]`.
 - As with `(`, no space is allowed before `.` or `[`. At the start of a statement, `f [1]` is the call `f([1])`.
 - `(x)` groups an expression.
+- An argument in parentheses that starts a value with `.name` is a function of an [implicit parameter](functions.md#implicit-parameter): `xs.map(.name)`.
 - Parsing is decided purely by syntax. If `f` is not a function, the type checker rejects it.
 
 ### Calls without parentheses
