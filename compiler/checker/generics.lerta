@@ -2,7 +2,8 @@
 import FunctionLiteral, Identifier, Position, TypeParameter from '../ast'
 import check_definition_body, check_instance, check_instance_defaults from './bodies'
 import
-  abort_part, check_part, error_module_path, fail, fail_already_defined, fail_in_context
+  abort_part, call_location, check_part, error_module_path, fail, fail_already_defined,
+  fail_in_context
 from './diagnostics'
 import ExtensionMethod, Extensions, with_methods from './extensions'
 import annotated_type, FunctionEntry, parameter_types from './functions'
@@ -44,6 +45,9 @@ export class Instance
 
     # Tells apart the instances of the same type arguments with different extends.
     variant: Int
+
+    # The calls that made it, from the one that first called it (see made_at).
+    made: String
 
   # What is found of the nodes of its body, which it shares with the other instances.
   facts := NodeFacts()
@@ -270,9 +274,16 @@ add_instance := (
   program: ProgramWide, ref: GenericRef, type_arguments: Type[], methods: ExtensionMethod[],
   variant: Int, at: Position
 ) ->
-  instance := new_instance(program, ref, type_arguments, methods, variant, at)
+  instance := new_instance(program, ref, type_arguments, methods, variant, at, made_at(program, at))
   generic_of(program, ref).instances.push(instance)
   instance
+
+# The calls that made an instance first called at `at`: that call, and if it is in the body of an
+# instance, the calls that made that one, down to a call outside any instance.
+made_at := (program: ProgramWide, at: Position) ->
+  location := call_location(program, at)
+  outer := program.instances_checked.last() else return "from #{location}"
+  "from #{outer.name} at #{location}, #{outer.made}"
 
 # The instance of type arguments that name type parameters, which a body checked at its definition
 # calls: its type alone, from the callee's definition when the return type is inferred. The generic
@@ -283,7 +294,7 @@ signature := (
   at: Position
 ) ->
   generic := generic_of(program, ref)
-  instance := new_instance(program, ref, type_arguments, methods, 0, at)
+  instance := new_instance(program, ref, type_arguments, methods, 0, at, '')
   instance.defaults_checked = true
   generic.signatures.push instance
   return instance if instance.entry.type
@@ -297,7 +308,7 @@ signature := (
 
 new_instance := (
   program: ProgramWide, ref: GenericRef, type_arguments: Type[], methods: ExtensionMethod[],
-  variant: Int, at: Position
+  variant: Int, at: Position, made: String
 ) ->
   generic := generic_of(program, ref)
   type_bindings := opaque_bindings(ref, bindings(generic, type_arguments))
@@ -308,7 +319,7 @@ new_instance := (
   entry := FunctionEntry({ this_type, literal: generic.literal, name: generic.name })
   extensions := with_methods(program.shared[generic.module_index].extensions, methods)
   instance :=
-    Instance({ entry, type_arguments, methods, extensions, resolver, variant, generic: ref })
+    Instance({ entry, type_arguments, methods, extensions, resolver, variant, made, generic: ref })
   entry.type = resolve_annotation(program, generic, instance, at)
   instance
 
@@ -391,7 +402,7 @@ export check_definition := (program: ProgramWide, generic: GenericFunction) ->
     check_definition_body program, generic.module_index, generic.definition
   entry.state = check_part(program, check_body) then CHECKED else FAILED
 
-# An error in the body says which instance it was found in.
+# An error in the body says which instance it was found in, and the calls that made it.
 check := (program: ProgramWide, generic: GenericFunction, instance: Instance) ->
   check_definition program, generic
   if generic.definition.entry.state == FAILED
@@ -399,9 +410,9 @@ check := (program: ProgramWide, generic: GenericFunction, instance: Instance) ->
     return
   instance.entry.state = CHECKING
   check_body := (): void ->
-    program.contexts.push "in #{describe(generic, instance)}"
+    program.instances_checked.push { name: describe(generic, instance), made: instance.made }
     check_instance program, generic.module_index, instance
-    program.contexts.pop()
+    program.instances_checked.pop()
   instance.entry.state = check_part(program, check_body) then CHECKED else FAILED
 
 # The defaults of the instance, for the call at `at` that leaves arguments out; an error in one is

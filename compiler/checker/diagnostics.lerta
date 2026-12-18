@@ -1,5 +1,6 @@
 # Errors and warnings found by the checker. An error names the module whose code is being checked
-# and, if it is found in an instance of a generic function, the innermost instance being checked.
+# and, if it is found in an instance of a generic function, the innermost instance being checked
+# and the calls that made it.
 # It ends the checking of the part of the program it is found in, and the errors of all the parts
 # end the build together, after the warnings (see check_part and report_errors).
 import Declaration, FunctionLiteral, Identifier, Position from '../ast'
@@ -18,10 +19,8 @@ struct CheckAborted: Error
 export fail := (program: ProgramWide, at: Position, message: String) ->
   if call := program.annotated_call
     report_error_in program, call.path, call.at, "#{message} (#{call.context})"
-  contexts := program.contexts
-  if contexts.is_empty()
-    report_error program, at, message
-  fail_in_context program, at, message, contexts.last()!
+  instance := program.instances_checked.last() else return report_error(program, at, message)
+  fail_in_context program, at, message, "in #{instance.name}, #{instance.made}"
 
 export fail_already_defined := (program: ProgramWide, name: Identifier) ->
   fail program, name.position, "'#{name.name}' is already defined"
@@ -73,16 +72,16 @@ export abort_part := ->
 # checking goes on with the other parts and finds their errors too. Returns whether the part
 # checked. The stacks of what is being checked are left as the part found them.
 export check_part := (program: ProgramWide, check: () -> void) ->
-  { modules_checked, contexts, functions_checked, annotated_call } := program
+  { modules_checked, instances_checked, functions_checked, annotated_call } := program
   module_depth := modules_checked.length
-  context_depth := contexts.length
+  instance_depth := instances_checked.length
   function_depth := functions_checked.length
   try
     check()
     true
   catch _: CheckAborted
     modules_checked.truncate module_depth
-    contexts.truncate context_depth
+    instances_checked.truncate instance_depth
     functions_checked.truncate function_depth
     program.annotated_call = annotated_call
     false
@@ -102,6 +101,11 @@ export report_errors := (program: ProgramWide) ->
 export error_module_path := (program: ProgramWide) ->
   index := program.modules_checked.last()
   index then program.modules[index].display_path
+
+# Where the call at `at`, in the module being checked, is, as a diagnostic places it.
+export call_location := (program: ProgramWide, at: Position) ->
+  path := module_location(program.entry_path, error_module_path(program))
+  "#{path}:#{at.line}:#{at.column}"
 
 # Diagnostics name the module whose code is checked: from enter_module on, or while `check` runs.
 export enter_module := (shared: Shared) -> shared.program.modules_checked.push shared.index

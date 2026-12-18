@@ -390,7 +390,7 @@ The function is also checked once for each distinct set of type arguments, with 
 
 - That check gives the instance what its type arguments make of the body, as their members, operators and conversions to interface values.
 - It checks what the definition cannot: such calls through a function value, and the types that the body writes, as `Set<T>` for a `T` without hash.
-- An error found there names the instance, as in `(in call<Int>)`.
+- An error found there names the instance and the calls that made it, each instance from the one whose body first called it, down to a call outside any instance, as in `(in call<Int>, from relay<Int> at lib.lerta:4:3, from main.lerta:9:1)`.
 - An instance whose return type is written is checked once the calling module is, as a function is. So its body may use a top-level value declared after the call (which throws if it is not initialized when the body runs).
 - One whose return type is inferred is checked at its first call.
 
