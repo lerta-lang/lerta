@@ -3,7 +3,8 @@
 # that the handler gives; a body read without awaiting; and the Date of each response. What the
 # server answers is given by the lines of its responses, with each Date field written as
 # `Date: DATE`.
-import fetch, Client, Headers, Request, Response, serve, Server from 'std:http'
+import Client, fetch, Headers, Request, Response, Server from 'std:http'
+import serving from './lib/serving'
 import Pipe, Reader from 'std:io'
 import connect_tcp, listen_tcp from 'std:net'
 import sleep from 'std:time'
@@ -171,7 +172,7 @@ describe 'a body that is a Reader', ->
   # The Reader is closed once sent, or once it is not to be.
   test 'is sent by the server in chunks, or to HTTP/1.0 up to the end of the connection', ->
     log = []
-    server := serve(streaming)
+    server := serving(Server.create(), streaming)
     assert
       await answer(
         server
@@ -260,7 +261,7 @@ describe 'a body that is a Reader', ->
 
   test 'is not sent for 204 or a status that is no final one', ->
     log = []
-    server := serve(streaming)
+    server := serving(Server.create(), streaming)
     assert
       await answer(server, "GET /no-content HTTP/1.1\r\nHost: a\r\n\r\n") ==
         [
@@ -286,7 +287,7 @@ describe 'a body that is a Reader', ->
 
   test 'that fails ends the connection', ->
     log = []
-    server := serve(streaming)
+    server := serving(Server.create(), streaming)
     assert
       await answer(
         server
@@ -307,7 +308,7 @@ describe 'a body that is a Reader', ->
     await server.close()
 
   test 'leaves the writer waiting for a peer that does not read', ->
-    server := serve(streaming)
+    server := serving(Server.create(), streaming)
     client := await connect_tcp('127.0.0.1', server.port)
     await client.write("GET /many HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
     await sleep(0.3)
@@ -320,7 +321,7 @@ describe 'a body that is a Reader', ->
 
   # While it reads the response, which may come first.
   test 'is sent by fetch in chunks, and fails the fetch if it fails', ->
-    server := serve(streaming)
+    server := serving(Server.create(), streaming)
     url := "http://127.0.0.1:#{server.port}"
     log = []
     assert await post(url, 'echo', fed(['sent', ' in parts'])) == '200 POST chunked: sent in parts'
@@ -332,7 +333,7 @@ describe 'a body that is a Reader', ->
   # A 307 would send again the body, which has been read; a 303 asks for a GET without it.
   test 'follows no redirect that would send it again', ->
     log = []
-    server := serve(streaming)
+    server := serving(Server.create(), streaming)
     url := "http://127.0.0.1:#{server.port}"
     assert await post(url, 'redirect', fed(['sent'])) == '307 '
     assert await post(url, 'see-other', fed(['sent'])) == '200 GET -: '
@@ -343,7 +344,7 @@ describe 'a body that is a Reader', ->
   # The rest is not sent, and a fetch that throws first closes the Reader.
   test 'gives a response that comes before the body has been sent', ->
     log = []
-    server := serve(streaming)
+    server := serving(Server.create(), streaming)
     url := "http://127.0.0.1:#{server.port}"
     assert await post(url, 'early', fed(['x'.repeat(1048576) for _ in 0..8])) == '413 '
     var message = ''
@@ -363,7 +364,7 @@ describe 'a body that is a Reader', ->
 
   test 'goes on a new connection, which is kept once the response has been read', ->
     log = []
-    server := serve(streaming)
+    server := serving(Server.create(), streaming)
     url := "http://127.0.0.1:#{server.port}"
     kept := Client()
     await (await kept.fetch("#{url}/echo")).text()
@@ -375,7 +376,7 @@ describe 'a body that is a Reader', ->
   # Up to 65536 bytes, the last chunk with the last of it; what it gives later, or before a read
   # that fails, goes on its own.
   test 'is sent by the server with what it gives at once joined', ->
-    server := serve(joining)
+    server := serving(Server.create(), joining)
     assert
       await lines_of(server, "GET /joined HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n") ==
         [
@@ -466,7 +467,7 @@ describe 'a body that is a Reader', ->
 describe 'a body that is a Reader of the length that the handler gives', ->
   # Rather than in chunks, and the connection goes on after it.
   test 'is sent with its Content-Length', ->
-    server := serve(lengthed, port: 0, idle_timeout: 0.2)
+    server := serving(Server.create(port: 0, idle_timeout: 0.2), lengthed)
     assert
       await shown(server, ['GET /exact HTTP/1.1', 'GET /exact HTTP/1.1']) ==
         [
@@ -496,7 +497,7 @@ describe 'a body that is a Reader of the length that the handler gives', ->
     await server.close()
 
   test 'that ends before the length, or goes on after it, ends the connection', ->
-    server := serve(lengthed, port: 0, idle_timeout: 0.2)
+    server := serving(Server.create(port: 0, idle_timeout: 0.2), lengthed)
     assert
       await shown(server, ['GET /short HTTP/1.1', 'GET /exact HTTP/1.1']) ==
         ['HTTP/1.1 200 OK', 'Content-Length: 9', 'Connection: keep-alive', '', 'abc']
@@ -506,7 +507,7 @@ describe 'a body that is a Reader of the length that the handler gives', ->
     await server.close()
 
   test 'whose length is not a number, or is given twice, is answered 500', ->
-    server := serve(lengthed, port: 0, idle_timeout: 0.2)
+    server := serving(Server.create(port: 0, idle_timeout: 0.2), lengthed)
     for path in ['/bad', '/twice', '/empty', '/minus', '/plus', '/huge']
       assert
         await shown(server, ["GET #{path} HTTP/1.1", 'GET /exact HTTP/1.1']) ==
@@ -515,7 +516,7 @@ describe 'a body that is a Reader of the length that the handler gives', ->
 
   # Which HTTP/1.0 keeps only when asked.
   test 'lets a connection of HTTP/1.0 go on', ->
-    server := serve(lengthed, port: 0, idle_timeout: 0.2)
+    server := serving(Server.create(port: 0, idle_timeout: 0.2), lengthed)
     alive := "GET /exact HTTP/1.0\r\nConnection: keep-alive"
     assert
       await shown(server, [alive, alive]) ==
@@ -537,7 +538,7 @@ describe 'a body that is a Reader of the length that the handler gives', ->
 
 describe 'a handler that starts reading the body without awaiting it, and responds', ->
   test 'ends its connection, not the server, which goes on serving other connections', ->
-    server := serve(unawaited)
+    server := serving(Server.create(), unawaited)
     assert
       await status_of(server, "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nab") ==
         'HTTP/1.1 204 No Content'
@@ -549,7 +550,7 @@ describe 'a handler that starts reading the body without awaiting it, and respon
 describe 'the Date of a response', ->
   # Though the server makes it once a second.
   test 'is that of its own second', ->
-    server := serve((_) -> { body: 'ok' })
+    server := serving(Server.create(), (_) -> { body: 'ok' })
     url := "http://127.0.0.1:#{server.port}/"
     date := -> (await fetch(url)).headers.get('date')!
     first := await date()

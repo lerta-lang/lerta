@@ -3,7 +3,8 @@
 # sends after the last response.
 import Signal from 'std:async'
 import connect_tcp, Socket from 'std:net'
-import Request, Response, serve, Server from 'std:http'
+import Request, Response, Server from 'std:http'
+import serving from './lib/serving'
 import monotonic, sleep from 'std:time'
 import describe, test from 'std:test'
 
@@ -35,7 +36,7 @@ describe 'a server, of a client that is slow to send,', ->
   # A connection that sends nothing, or nothing more after a response, or not the whole request
   # line.
   test 'closes a connection idle past idle_timeout, before or after a response', ->
-    server := serve(handler([]), idle_timeout: 0.3)
+    server := serving(Server.create(idle_timeout: 0.3), handler([]))
     assert (await statuses_of(server, [])).is_empty()
     assert await statuses_of(server, ["GET / HTTP/1.1\r\nHost: a\r\n\r\n"]) == ['HTTP/1.1 200 OK']
     assert (await statuses_of(server, ['GET / ', "HTTP/1.1\r\nHost: a\r\n\r\n"])).is_empty()
@@ -44,21 +45,21 @@ describe 'a server, of a client that is slow to send,', ->
     await server.close()
 
   test 'answers a head that does not come within head_timeout 408', ->
-    server := serve(handler([]), head_timeout: 0.3)
+    server := serving(Server.create(head_timeout: 0.3), handler([]))
     statuses := await statuses_of(server, ["GET / HTTP/1.1\r\n", "Host: a\r\n\r\n"])
     assert statuses == ['HTTP/1.1 408 Request Timeout']
     await server.close()
 
   # Which the pause before the rest of the head stays within.
   test 'waits for the rest of a head within a head_timeout past the idle one', ->
-    server := serve(handler([]), idle_timeout: 0.3, head_timeout: 3.0)
+    server := serving(Server.create(idle_timeout: 0.3, head_timeout: 3.0), handler([]))
     statuses := await statuses_of(server, ["GET / HTTP/1.1\r\n", "Host: a\r\n\r\n"])
     assert statuses == ['HTTP/1.1 200 OK']
     await server.close()
 
   test 'fails the read of a body that stops coming in the handler, and closes the connection', ->
     errors: String[]
-    server := serve(handler(errors), body_timeout: 0.3)
+    server := serving(Server.create(body_timeout: 0.3), handler(errors))
     parts := ["POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\nab", 'cd']
     assert await statuses_of(server, parts) == ['HTTP/1.1 500 Internal Server Error']
     assert errors == ['a body timed out']
@@ -75,7 +76,7 @@ describe 'closing a server', ->
         started.resolve()
         await answered.promise()
       Response(body: "ok\n")
-    server := serve(handle, idle_timeout: 3600.0)
+    server := serving(Server.create(idle_timeout: 3600.0), handle)
 
     # The response's lines, up to its end or the connection's.
     read_response := (socket: Socket) ->
@@ -154,7 +155,7 @@ describe 'a connection that reads and drops what its client still sends after th
 
   # Well within the 2 seconds it would otherwise take.
   test 'is closed at once with the server', ->
-    server := serve((_: Request) -> { body: "ok\n" })
+    server := serving(Server.create(), (_: Request) -> { body: "ok\n" })
     client := await served(server)
 
     # The server lingers once its write has ended, which may be after the client has read it.
@@ -165,7 +166,7 @@ describe 'a connection that reads and drops what its client still sends after th
     client.close()
 
   test 'closes once its 2 seconds have passed, even while the client goes on sending', ->
-    server := serve((_: Request) -> { body: "ok\n" })
+    server := serving(Server.create(), (_: Request) -> { body: "ok\n" })
     client := await served(server)
     assert await writes_fail(client, 10.0)
     client.close()

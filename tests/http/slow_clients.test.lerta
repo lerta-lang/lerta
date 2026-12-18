@@ -2,7 +2,8 @@
 # that the handler leaves unread, nor take more than max_connections.
 import connect_tcp from 'std:net'
 import Reader from 'std:io'
-import Request, Response, serve from 'std:http'
+import Request, Response, Server from 'std:http'
+import serving from './lib/serving'
 import masked_dates from './lib/date'
 import monotonic, sleep from 'std:time'
 import describe, test from 'std:test'
@@ -25,7 +26,7 @@ endless := (request: Request): Response ->
 describe 'a server, of a response that its client is slow to take,', ->
   # Sent as it comes or at once; and the server's close still ends.
   test 'closes the connection once a write waits past write_timeout', ->
-    writer := serve(endless, write_timeout: 0.2)
+    writer := serving(Server.create(write_timeout: 0.2), endless)
     for path in ['/endless', '/large']
       unread := await connect_tcp('127.0.0.1', writer.port)
       await unread.write("GET #{path} HTTP/1.1\r\nHost: a\r\n\r\n")
@@ -44,7 +45,7 @@ describe 'a server, of a response that its client is slow to take,', ->
   # buffers to drain, even on a machine that runs many other tests at once, but shorter than the
   # whole takes, over 7 seconds.
   test 'sends a large body whole to a client that keeps taking it', ->
-    large := serve((_: Request) -> { body: large_body }, write_timeout: 4.0)
+    large := serving(Server.create(write_timeout: 4.0), (_: Request) -> { body: large_body })
     steady := await connect_tcp('127.0.0.1', large.port)
     await steady.write("GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
     var taken = 0
@@ -67,7 +68,7 @@ describe 'a server, of a body that the handler leaves unread,', ->
   # 64 KiB of it, after which the next request is served, and one more byte, after which it is not,
   # also of data in chunks; and some of it that does not come.
   test 'reads past 64 KiB of its data at most, within body_timeout', ->
-    ignoring := serve((_: Request) -> { body: 'ignored' })
+    ignoring := serving(Server.create(), (_: Request) -> { body: 'ignored' })
     chunked := "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
     in_chunks := (size: Int) ->
       "#{chunked}#{size.to_hex()}\r\n#{'x'.repeat(size)}\r\n0\r\n\r\n#{last}"
@@ -90,7 +91,7 @@ describe 'a server, of a body that the handler leaves unread,', ->
     await ignoring.close()
 
   test 'reads past some that does not come no longer than body_timeout, if it is shorter', ->
-    hasty := serve((_: Request) -> { body: 'ignored' }, body_timeout: 0.3)
+    hasty := serving(Server.create(body_timeout: 0.3), (_: Request) -> { body: 'ignored' })
     short := await connect_tcp('127.0.0.1', hasty.port)
     await short.write(head(10))
     shortly := monotonic()
@@ -100,7 +101,7 @@ describe 'a server, of a body that the handler leaves unread,', ->
     await hasty.close()
 
   test 'reads past one that keeps coming, but too slowly in all, only within the 2 seconds', ->
-    ignoring := serve((_: Request) -> { body: 'ignored' })
+    ignoring := serving(Server.create(), (_: Request) -> { body: 'ignored' })
     trickling := await connect_tcp('127.0.0.1', ignoring.port)
     await trickling.write(head(40))
     assert await trickling.reader.read_line() == 'HTTP/1.1 200 OK'
@@ -133,7 +134,7 @@ describe 'a server, past max_connections,', ->
     (await client.reader.read_all()).text()!.split("\r\n")[0]
 
   test 'keeps a connection waiting while one has not sent its first request', ->
-    one := serve((_: Request) -> { body: 'served' }, max_connections: 1)
+    one := serving(Server.create(max_connections: 1), (_: Request) -> { body: 'served' })
     silent := await connect_tcp('127.0.0.1', one.port)
     await sleep(0.1)
     answer := answer_of(one.port, closing)
@@ -144,7 +145,9 @@ describe 'a server, past max_connections,', ->
     await one.close()
 
   test 'keeps a connection waiting while one is idle after a response, up to its idle_timeout', ->
-    one := serve((_: Request) -> { body: 'served' }, max_connections: 1, idle_timeout: 1.0)
+    one := serving(Server.create(max_connections: 1, idle_timeout: 1.0), (_: Request) ->
+      { body: 'served' }
+    )
     kept := await connect_tcp('127.0.0.1', one.port)
     await kept.write("GET / HTTP/1.1\r\nHost: a\r\n\r\n")
     assert await kept.reader.read_line() == 'HTTP/1.1 200 OK'
@@ -157,7 +160,7 @@ describe 'a server, past max_connections,', ->
     await one.close()
 
   test 'closes a connection that waits with the server', ->
-    one := serve((_: Request) -> { body: 'served' }, max_connections: 1)
+    one := serving(Server.create(max_connections: 1), (_: Request) -> { body: 'served' })
     holding := await connect_tcp('127.0.0.1', one.port)
     await sleep(0.1)
     held := answer_of(one.port, closing)
@@ -175,7 +178,7 @@ describe 'a server, past max_connections,', ->
 
   # After its 2 seconds of lingering at most.
   test 'serves a connection that waits once the write of the one before has timed out', ->
-    timed := serve(endless, max_connections: 1, write_timeout: 0.2)
+    timed := serving(Server.create(max_connections: 1, write_timeout: 0.2), endless)
     stuck := await connect_tcp('127.0.0.1', timed.port)
     await stuck.write("GET /endless HTTP/1.1\r\nHost: a\r\n\r\n")
     waiting := await connect_tcp('127.0.0.1', timed.port)

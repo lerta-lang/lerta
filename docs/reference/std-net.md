@@ -7,13 +7,16 @@ TCP, UDP and TLS, HTTP over them, and URLs. The other standard modules, and what
 An HTTP/1.1 server and client over [std:net](#stdnet). The server's handler takes a `Request` and gives a `Response`, and the client's `fetch` gives a `Response`, as in JavaScript.
 
 ```lerta
-import fetch, Request, Response, serve from 'std:http'
+import fetch, Request, Response, Server from 'std:http'
 
 handle := (request: Request) -> Response(body: "hello, #{request.url}")
 
-server := serve(handle, port: 8080)
+server := Server.create(port: 8080)
+serving := server.serve(handle)
 response := await fetch('http://127.0.0.1:8080/', method: 'POST', body: 'hi')
 print (await response.text())!
+await server.close()
+await serving
 ```
 
 ### Messages
@@ -27,7 +30,7 @@ print (await response.text())!
 
 - **Request.**
   - Its `url` is the target in absolute form as it is, or else `http://`, or `https://` for a server over TLS, with the `Host` field and the target.
-  - In place of a `Host` that an HTTP/1.0 request leaves out, it takes the host that `serve` was given and the port, an IPv6 address in brackets: `http://0.0.0.0:8080/` for a server that listens at every address.
+  - In place of a `Host` that an HTTP/1.0 request leaves out, it takes the host that `Server.create` was given and the port, an IPv6 address in brackets: `http://0.0.0.0:8080/` for a server that listens at every address.
   - Its `body` is a `Reader` in a request that the server gives the handler.
   - Its `remote_host`, in a request that the server gives the handler, is the numeric host of the client, as `peer` of its [Socket](#stdnet) gives it, or nil if the peer had gone. In a request that a program makes, it is nil unless the program gives one.
   - Behind a proxy, `remote_host` is the proxy's. What the client's is, as `X-Forwarded-For` tells, is the program's to read, as only it knows which proxies to trust.
@@ -58,10 +61,17 @@ print (await response.text())!
 
 | Name | |
 |---|---|
-| `serve(handler: (Request) -> Promise<Response>, { host, port, ... }): Server` | Listens at once, as `listen_tcp` does, or `listen_tls` with `certificates` and `key`, and serves each connection until the server is closed. The options below are [named parameters](functions.md#named-parameters): `serve(handle, port: 8080)`. |
-| `Server` | A class of `port: Int`, the port it listens at, and `close(): Promise` (below). |
+| `Server.create({ host, port, ... }): Server` | A server that listens at once, as `listen_tcp` does, or `listen_tls` with `certificates` and `key`. The connections wait, unaccepted, until `serve`. The options below are [named parameters](functions.md#named-parameters): `Server.create(port: 8080)`. |
+| `Server` | A class of `port: Int`, the port it listens at, `serve(handler: (Request) -> Promise<Response>): Promise` and `close(): Promise` (below). |
 
-#### The options of serve
+A program that is a server awaits `serve`, so that a signal closes it (see [Server.serve](#serverserve)):
+
+```lerta
+server := Server.create(port: 8080)
+await server.serve(handle)
+```
+
+#### The options of Server.create
 
 | Option | |
 |---|---|
@@ -79,11 +89,18 @@ print (await response.text())!
 
 - A body beyond `max_body` is answered 413 before the body is read.
 - For a body in chunks, the handler's read fails with an `IOError`, `a body too large`, once its data goes beyond `max_body`, or once its lines go beyond it and 64 KiB more together: the sizes, the line end after each chunk and the trailer, each counted with CR LF.
-- A negative option throws a `ValueError`, `a negative <name>: <value>`, as `serve` starts, and a `max_connections` below 1 one of `max_connections below 1: <value>`. So do `certificates` without `key`, `certificates without a key`, `key` without `certificates`, `a key without certificates`, certificates or a key that `listen_tls` refuses, and `certificates` with a `listener` of TLS, `certificates for a listener of TLS`. A closed `listener` throws an `IOError`, `cannot serve through a closed listener`.
+- A negative option throws a `ValueError`, `a negative <name>: <value>`, as `Server.create` makes the server, and a `max_connections` below 1 one of `max_connections below 1: <value>`. So do `certificates` without `key`, `certificates without a key`, `key` without `certificates`, `a key without certificates`, certificates or a key that `listen_tls` refuses, and `certificates` with a `listener` of TLS, `certificates for a listener of TLS`. A closed `listener` throws an `IOError`, `cannot serve through a closed listener`.
 - `max_connections` keeps the server within the system's limit of open files only if the files of a connection, times `max_connections`, plus those of the rest of the program, stay below it. A connection holds its socket and the files that the handler opens, as the one that `serve_files` sends or the connections of `fetch`.
   - Why 100: a connection of `serve_files` holds two files, and a process may open 256 by default on macOS.
 - `write_timeout` bounds each part, not the whole response: a client that takes each part within it keeps its connection, however long the whole takes, and `max_connections` bounds such connections.
   - A part is taken once the system has buffered it, which may first wait for much of what it buffers to drain: on Linux, by default, up to half of its 4 MB, so a `write_timeout` must also cover that at the slowest rate a client is to keep up with.
+
+#### Server.serve
+
+- It accepts the connections and serves each with the handler until the server is closed, and is resolved once every connection has ended.
+- A cancel of it, as that of SIGINT, SIGTERM or SIGHUP in a program whose top-level code awaits it (see [signals](functions.md#signals)), closes the server, as `close` does, and it is resolved once the requests being served have gone on to their response, through the handlers' `finally` blocks.
+- A server closed before `serve` is resolved at once, accepting nothing.
+- A server serves once, with one handler: a second call throws a `ValueError`, `a server serves with one handler, once`.
 
 #### Server.close
 
@@ -157,9 +174,9 @@ These responses, and the 500 below, have an empty body.
 ### Files
 
 ```lerta
-import serve, serve_files from 'std:http'
+import Server, serve_files from 'std:http'
 
-server := serve(serve_files('public'), port: 8080)
+await Server.create(port: 8080).serve(serve_files('public'))
 ```
 
 `serve_files(root: String, { outside_links = false }): (Request) -> Promise<Response>` gives a handler that serves the files under a directory, as a static web server does. An empty `root` throws a `ValueError`, `serve the files under an empty root`, as the paths under it would start at the root of the file system; on Windows a drive alone, as `C:`, serves the current directory of that drive, as the system takes it. `outside_links`, a named parameter, as in `serve_files(root, outside_links: true)`, tells whether a symbolic link under `root` is followed outside it (see Symbolic links below).

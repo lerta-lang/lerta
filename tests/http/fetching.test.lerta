@@ -1,7 +1,8 @@
 # What fetch sends and gives: the request it writes, with the host and content-length that the
 # client writes itself, the response it reads, the URL it writes with its characters escaped, and
 # what it refuses.
-import fetch, Headers, Request, Response, serve from 'std:http'
+import fetch, Headers, Request, Response, Server from 'std:http'
+import serving from './lib/serving'
 import Reader from 'std:io'
 import RawRequest, raw_server from './lib/raw_server'
 import assert_rejects, describe, test from 'std:test'
@@ -32,7 +33,7 @@ describe 'fetch', ->
 
   # The response is read as its body comes.
   test 'sends a GET without its fragment, and gives the response with its headers', ->
-    server := serve(echo)
+    server := serving(Server.create(), echo)
     response := await fetch("http://127.0.0.1:#{server.port}/a?b=1#fragment")
     assert await shown(response) == "200 GET http://127.0.0.1:PORT/a?b=1 [] ''"
     assert response.headers.get_all('Set-Cookie') == ['a=1; Path=/', 'b=2, c']
@@ -41,7 +42,7 @@ describe 'fetch', ->
 
   # Its target is `/`, and its Host the port that the URL writes alone.
   test 'sends a GET of a URL without a path, and writes the port only if the URL does', ->
-    server := serve(echo)
+    server := serving(Server.create(), echo)
     response := await fetch("http://127.0.0.1:#{server.port}")
     assert await shown(response) == "200 GET http://127.0.0.1:PORT/ [] ''"
     with_query := await fetch("http://127.0.0.1:#{server.port}?q")
@@ -49,7 +50,7 @@ describe 'fetch', ->
     await server.close()
 
   test 'writes its own host and content-length, and leaves out connection and transfer-encoding', ->
-    server := serve(echo)
+    server := serving(Server.create(), echo)
     headers := Headers()
     headers.set 'X-Name', 'lerta'
 
@@ -73,7 +74,7 @@ describe 'fetch', ->
     await server.close()
 
   test 'writes the length of an empty body only for the methods that send one', ->
-    server := serve(echo)
+    server := serving(Server.create(), echo)
     base := "http://127.0.0.1:#{server.port}"
     put := await fetch("#{base}/empty", method: 'PUT')
     assert await shown(put) == "200 PUT http://127.0.0.1:PORT/empty ['content-length: 0'] ''"
@@ -104,7 +105,7 @@ describe 'fetch', ->
 
   # As a server sends a Response whose body is a Reader, as it comes.
   test 'gives a response that a server can send on', ->
-    server := serve(echo)
+    server := serving(Server.create(), echo)
     base := "http://127.0.0.1:#{server.port}"
     assert await shown(await fetch("#{base}/reader")) == '200 '
     assert await shown(await fetch("#{base}/fetched")) == "200 GET http://127.0.0.1:PORT/a [] ''"
@@ -124,7 +125,7 @@ describe 'fetch, of the characters that a request line cannot hold as they are,'
     { body: target }
 
   test 'writes each byte of their UTF-8 as %XX, and keeps a % as it is', ->
-    server := serve(targets)
+    server := serving(Server.create(), targets)
     base := "http://127.0.0.1:#{server.port}"
     cases :=
       ('/café', 'caf%C3%A9')
@@ -139,7 +140,7 @@ describe 'fetch, of the characters that a request line cannot hold as they are,'
     await server.close()
 
   test 'writes so the Location of a redirect that it follows', ->
-    server := serve(targets)
+    server := serving(Server.create(), targets)
     response := await fetch("http://127.0.0.1:#{server.port}/redirect")
     assert (await response.text())! == 'to%20%C3%A9'
     await server.close()

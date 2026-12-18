@@ -1,7 +1,8 @@
 # What a server hands to the handler and what it writes back: requests on one connection kept alive,
 # their method, URL, headers and body, read as text or a Binary or left unread; and what each
 # response holds, its head byte by byte, with its Date field written as `Date: DATE`.
-import fetch, Headers, Request, Response, serve from 'std:http'
+import fetch, Headers, Request, Response, Server from 'std:http'
+import serving from './lib/serving'
 import connect_tcp, listen_tcp, Socket from 'std:net'
 import process_id, run from 'std:process'
 import masked_date, masked_dates from './lib/date'
@@ -72,7 +73,7 @@ head_of := (client: Socket, request: String) ->
 describe 'a server', ->
   test 'serves through a listener given, which it closes once closed', ->
     listener := listen_tcp('127.0.0.1')
-    server := serve((_: Request) -> { body: 'given' }, { listener })
+    server := serving(Server.create({ listener }), (_: Request) -> { body: 'given' })
     assert server.port == listener.port
     response := await fetch("http://127.0.0.1:#{listener.port}/")
     assert (await response.text())! == 'given'
@@ -93,11 +94,11 @@ describe 'a server', ->
     listener := listen_tcp('127.0.0.1')
     listener.close()
     assert_throws IOError('cannot serve through a closed listener'), ->
-      serve((_: Request) -> Response(), { listener })
+      serving(Server.create({ listener }), (_: Request) -> Response())
 
   # The headers are told apart regardless of case.
   test 'hands the method, the URL, the headers and the body to the handler', ->
-    server := serve(echo)
+    server := serving(Server.create(), echo)
     client := await connect_tcp('127.0.0.1', server.port)
     await client.write(
       "POST /a?b=1 HTTP/1.1\r\nHost: example.com\r\nx-name: lerta\r\nContent-Length: 5\r\n\r\nhello"
@@ -128,7 +129,7 @@ describe 'a server', ->
     await server.close()
 
   test 'answers two requests in one write, the first with a body that the handler leaves unread', ->
-    server := serve(echo)
+    server := serving(Server.create(), echo)
     client := await connect_tcp('127.0.0.1', server.port)
     await client.write(
       "POST /skip HTTP/1.1\r\nHost: example.com\r\nContent-Length: 3\r\n\r\nabc" +
@@ -155,7 +156,7 @@ describe 'a server', ->
     await server.close()
 
   test "gives a request's body as text, nil if it is not valid UTF-8, '' if it is empty", ->
-    server := serve(quoted_text)
+    server := serving(Server.create(), quoted_text)
     url := "http://127.0.0.1:#{server.port}/"
     texts := [
       for body in [NOT_UTF8.to_binary(), b'', b'hi']
@@ -166,13 +167,15 @@ describe 'a server', ->
 
   test 'hands the host of the client to the handler', ->
     for (host, written) in [('127.0.0.1', '127.0.0.1'), ('::1', '[::1]')]
-      server := serve((request) -> { body: request.remote_host else 'none' }, { host })
+      server :=
+        serving(Server.create({ host }), (request) -> { body: request.remote_host else 'none' })
       response := await fetch("http://#{written}:#{server.port}/")
       assert (await response.text())! == host
       await server.close()
 
   test 'hands the host of a client of IPv4 as IPv4, at an address of IPv6 too', ->
-    server := serve((request) -> { body: request.remote_host else 'none' }, host: '::')
+    server :=
+      serving(Server.create(host: '::'), (request) -> { body: request.remote_host else 'none' })
     response := await fetch("http://127.0.0.1:#{server.port}/")
     assert (await response.text())! == '127.0.0.1'
     await server.close()
@@ -185,7 +188,7 @@ describe 'a server', ->
 describe 'a response', ->
   # Though its content-length is that of the body.
   test 'to HEAD has no body', ->
-    server := serve(described)
+    server := serving(Server.create(), described)
     client := await connect_tcp('127.0.0.1', server.port)
     assert
       await head_of(client, "HEAD /head HTTP/1.1\r\nHost: a\r\n\r\n") ==
@@ -198,7 +201,7 @@ describe 'a response', ->
     await server.close()
 
   test 'of 204 and 304 has no body', ->
-    server := serve(described)
+    server := serving(Server.create(), described)
     client := await connect_tcp('127.0.0.1', server.port)
     assert
       await head_of(client, "GET /empty HTTP/1.1\r\nHost: a\r\n\r\n") ==
@@ -215,7 +218,7 @@ describe 'a response', ->
     await server.close()
 
   test 'of a status that has no reason phrase has none', ->
-    server := serve(described)
+    server := serving(Server.create(), described)
     client := await connect_tcp('127.0.0.1', server.port)
     assert
       await head_of(client, "GET /teapot HTTP/1.1\r\nHost: a\r\n\r\n") ==
@@ -230,7 +233,7 @@ describe 'a response', ->
 
   # In place of the handler's.
   test 'has the content-length, transfer-encoding and connection that the server writes', ->
-    server := serve(described)
+    server := serving(Server.create(), described)
     client := await connect_tcp('127.0.0.1', server.port)
     assert
       await head_of(client, "GET /own HTTP/1.1\r\nHost: a\r\n\r\n") ==
@@ -245,7 +248,7 @@ describe 'a response', ->
 
   # Set or pushed among the fields.
   test 'has a Date field, but one that the handler gives its own', ->
-    server := serve(described)
+    server := serving(Server.create(), described)
     client := await connect_tcp('127.0.0.1', server.port)
     assert
       await head_of(client, "GET /dated HTTP/1.1\r\nHost: a\r\n\r\n") ==
@@ -265,7 +268,7 @@ describe 'a response', ->
 describe 'a server, of the URL it hands to the handler,', ->
   # With the body, which the handler reads as a Binary.
   test 'gives that of a target in absolute form', ->
-    server := serve(described)
+    server := serving(Server.create(), described)
     client := await connect_tcp('127.0.0.1', server.port)
     absolute :=
       "POST HTTP://b/abs HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nConnection: close\r\n\r\nab"
@@ -278,7 +281,7 @@ describe 'a server, of the URL it hands to the handler,', ->
   test 'gives that of an HTTP/1.0 request from its Host, or from the address it listens at', ->
     seen: String[]
     for host in ['127.0.0.1', '::1']
-      old_server := serve(described, { host })
+      old_server := serving(Server.create({ host }), described)
       for request in ["GET /old HTTP/1.0\r\nHost: b\r\n\r\n", "GET /old HTTP/1.0\r\n\r\n"]
         old_client := await connect_tcp(host, old_server.port)
         seen.append await head_of(old_client, request)

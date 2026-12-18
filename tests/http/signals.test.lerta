@@ -1,0 +1,71 @@
+# A server that a signal ends while it serves a request: it closes, the request goes on to its
+# response, through the handler's finally block, and then the program ends by the signal.
+import Buffer from 'std:io'
+import fetch, Request, Server from 'std:http'
+import inherit_socket, Listener, listen_tcp from 'std:net'
+import argv, executable, run from 'std:process'
+import assert_rejects, describe, test from 'std:test'
+import monotonic, sleep from 'std:time'
+
+# Run again by the test, serving through the listener that it was given, and printing what it does.
+if argv == ['serve']
+  listener := await inherit_socket()
+  throw IOError('given no listener') unless listener is Listener
+  server := Server.create({ listener })
+  await server.serve((_: Request) ->
+    try
+      print 'ready'
+      await sleep(0.5)
+      { body: 'served' }
+    finally
+      print 'finally'
+  )
+  print 'closed'
+
+# Until the program has printed `ready`; one that never does fails after 4 seconds.
+ready := (output: Buffer) ->
+  deadline := monotonic() + 4
+  until 'ready' in output.text() else ''
+    assert monotonic() < deadline
+    await sleep(0.01)
+
+describe 'a server that serves until a signal', ->
+  test 'closes, letting the request being served end', ->
+    listener := listen_tcp('127.0.0.1')
+    told := Buffer()
+    program := run(executable(), 'serve', stdout: told, share: listener)
+    response := fetch("http://127.0.0.1:#{listener.port}/")
+    await ready(told)
+    listener.close()
+    program.cancel()
+    assert await (await response).text() == 'served'
+    await assert_rejects(CancelledError('cancelled'), program)
+    assert told.text() == "ready\nfinally\nclosed\n"
+
+  test 'serves once', ->
+    server := Server.create()
+    serving := server.serve((_: Request) -> { body: '' })
+    await assert_rejects(
+      ValueError('a server serves with one handler, once')
+      server.serve((_: Request) -> { body: '' })
+    )
+    await server.close()
+    await serving
+
+  test 'ends with a cancel from code, closed', ->
+    server := Server.create()
+    serving := server.serve((_: Request) -> { body: '' })
+    serving.cancel()
+    await serving
+    refused :=
+      try
+        await fetch("http://127.0.0.1:#{server.port}/")
+        false
+      catch _: IOError
+        true
+    assert refused
+
+  test 'ends at once once closed before it', ->
+    server := Server.create()
+    await server.close()
+    await server.serve((_: Request) -> { body: '' })

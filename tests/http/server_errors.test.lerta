@@ -3,14 +3,15 @@
 # after a response that the handler gives.
 import Buffer, Reader from 'std:io'
 import connect_tcp from 'std:net'
-import fetch, Headers, Request, Response, serve, Server from 'std:http'
+import fetch, Headers, Request, Response, Server from 'std:http'
+import serving from './lib/serving'
 import argv, executable, exit, run from 'std:process'
 import describe, test from 'std:test'
 
 # Run again by the test of what a handler throws, whose errors it reads: the statuses of a request
 # that the handler throws for, and of one that it gives a status that is no final one for.
 if argv == ['throw']
-  server := serve(failing)
+  server := serving(Server.create(), failing)
   for path in ['/throw', '/switch']
     print (await fetch("http://127.0.0.1:#{server.port}#{path}")).status
   await server.close()
@@ -157,7 +158,7 @@ connection_headers := (server: Server, requests: String[]) ->
 describe 'a server', ->
   # And with 500 a handler that throws.
   test 'answers what it cannot hand to the handler itself', ->
-    server := serve(failing)
+    server := serving(Server.create(), failing)
     for (request, expected) in failures
       # With the request, so that a failure names it.
       assert
@@ -182,7 +183,7 @@ describe 'a server with limits', ->
   # A request line or a field longer than it takes, too many fields, and a body longer than it
   # takes, which it does not read, closing the connection though the request keeps it alive.
   test 'answers a request beyond them itself', ->
-    server := serve(counted, max_line: 32, max_fields: 3, max_body: 4)
+    server := serving(Server.create(max_line: 32, max_fields: 3, max_body: 4), counted)
     assert
       await statuses_of(
         server
@@ -206,7 +207,7 @@ describe 'a server with limits', ->
 
   # Though it is still sending.
   test 'gives the client the response to a body far beyond them before the connection closes', ->
-    server := serve(counted, max_body: 4)
+    server := serving(Server.create(max_body: 4), counted)
     client := await connect_tcp('127.0.0.1', server.port)
     body := 'x'.repeat(200000)
     writing := client.write
@@ -231,7 +232,7 @@ describe 'a server with limits', ->
     await server.close()
 
   test 'of 0 takes an empty body alone', ->
-    empty_only := serve(counted, max_body: 0)
+    empty_only := serving(Server.create(max_body: 0), counted)
     statuses: String[]
     for length in [0, 1]
       client := await connect_tcp('127.0.0.1', empty_only.port)
@@ -246,24 +247,35 @@ describe 'a server with limits', ->
 
   # And fewer connections than one.
   test 'refuses a negative limit or timeout as it starts', ->
-    assert refusal(-> serve(counted, max_line: -1)) == 'a negative max_line: -1'
-    assert refusal(-> serve(counted, max_fields: -1)) == 'a negative max_fields: -1'
-    assert refusal(-> serve(counted, max_body: -1)) == 'a negative max_body: -1'
-    assert refusal(-> serve(counted, idle_timeout: -1.0)) == 'a negative idle_timeout: -1.0'
-    assert refusal(-> serve(counted, head_timeout: -1.0)) == 'a negative head_timeout: -1.0'
-    assert refusal(-> serve(counted, body_timeout: -1.0)) == 'a negative body_timeout: -1.0'
-    assert refusal(-> serve(counted, write_timeout: -1.0)) == 'a negative write_timeout: -1.0'
-    assert refusal(-> serve(counted, max_connections: 0)) == 'max_connections below 1: 0'
+    assert refusal(-> serving(Server.create(max_line: -1), counted)) == 'a negative max_line: -1'
+    assert
+      refusal(-> serving(Server.create(max_fields: -1), counted)) == 'a negative max_fields: -1'
+    assert refusal(-> serving(Server.create(max_body: -1), counted)) == 'a negative max_body: -1'
+    assert
+      refusal(-> serving(Server.create(idle_timeout: -1.0), counted)) ==
+        'a negative idle_timeout: -1.0'
+    assert
+      refusal(-> serving(Server.create(head_timeout: -1.0), counted)) ==
+        'a negative head_timeout: -1.0'
+    assert
+      refusal(-> serving(Server.create(body_timeout: -1.0), counted)) ==
+        'a negative body_timeout: -1.0'
+    assert
+      refusal(-> serving(Server.create(write_timeout: -1.0), counted)) ==
+        'a negative write_timeout: -1.0'
+    assert
+      refusal(-> serving(Server.create(max_connections: 0), counted)) ==
+        'max_connections below 1: 0'
 
   test 'of INT_MAX has none', ->
-    unlimited := serve(counted, max_line: INT_MAX)
+    unlimited := serving(Server.create(max_line: INT_MAX), counted)
     assert await status_of(unlimited, "GET / HTTP/1.1\r\nHost: a\r\n\r\n") == 'HTTP/1.1 200 OK'
     await unlimited.close()
 
 # The handler gives its Response without awaiting.
 describe 'a connection', ->
   test 'of HTTP/1.0 closes after a response unless asked to keep it alive', ->
-    server := serve(no_content)
+    server := serving(Server.create(), no_content)
     assert
       await connection_headers(server, ["GET / HTTP/1.0\r\nHost: a\r\n\r\n"]) ==
         ['Connection: close', 'end']
@@ -280,7 +292,7 @@ describe 'a connection', ->
     await server.close()
 
   test 'of HTTP/1.1 goes on after a response unless asked to close', ->
-    server := serve(no_content)
+    server := serving(Server.create(), no_content)
     close :=
       "\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n"
       "GET / HTTP/1.1\r\nHost: a\r\nConnection: x, Close\r\n\r\n"
@@ -294,7 +306,7 @@ describe 'a connection', ->
     await server.close()
 
   test 'to a closed server is refused', ->
-    server := serve(no_content)
+    server := serving(Server.create(), no_content)
     await server.close()
     var refused = false
     try

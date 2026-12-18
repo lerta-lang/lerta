@@ -2,7 +2,8 @@
 # `/`, and 304 for a copy that is still good; but not the hidden files.
 import make_dir, real_path, remove_tree, write_file from 'std:io'
 import connect_tcp from 'std:net'
-import fetch, Headers, serve, serve_files from 'std:http'
+import fetch, Headers, serve_files, Server from 'std:http'
+import serving from './lib/serving'
 import absolute, relative from 'std:path'
 import at_exit, cwd, platform from 'std:process'
 import assert_throws, describe, test from 'std:test'
@@ -32,7 +33,7 @@ await write_file("#{root}/#{name}", text) for (name, text) in files
 BIG := [n.to_string() for n in 0..30000].join("\n")
 await write_file("#{root}/big.txt", BIG)
 
-server := serve(serve_files(root), port: 0)
+server := serving(Server.create(port: 0), serve_files(root))
 base := "http://127.0.0.1:#{server.port}"
 
 # The status, the content-type, the location and the body of the response, `-` for a field that
@@ -202,7 +203,7 @@ describe 'serve_files, of its root,', ->
     roots := [("#{root}#{separator}/", ''), ('/', "/#{below_root}"), ('//', "/#{below_root}")]
     for (ending, prefix) in roots
       for outside_links in [false, true]
-        ended := serve(serve_files(ending, { outside_links }), port: 0)
+        ended := serving(Server.create(port: 0), serve_files(ending, { outside_links }))
         for (path, expected) in [("#{prefix}/a.txt", 'hello'), ("#{prefix}/dir/", '<p>index</p>')]
           response := await fetch("http://127.0.0.1:#{ended.port}#{path}")
           assert
@@ -218,7 +219,7 @@ describe 'serve_files, of its root,', ->
       ("/#{relative(real_path(cwd()), root)}/a.txt", '200 hello')
       ('/Windows/win.ini', '404 not found')
     for outside_links in [false, true]
-      served := serve(serve_files("#{drive}:", { outside_links }), port: 0)
+      served := serving(Server.create(port: 0), serve_files("#{drive}:", { outside_links }))
       for (path, expected) in paths
         response := await fetch("http://127.0.0.1:#{served.port}#{path}")
         assert
@@ -227,7 +228,7 @@ describe 'serve_files, of its root,', ->
       await served.close()
 
   test 'serves one that is a file at `/`', ->
-    single := serve(serve_files("#{root}/a.txt"), port: 0)
+    single := serving(Server.create(port: 0), serve_files("#{root}/a.txt"))
     response := await fetch("http://127.0.0.1:#{single.port}/")
     assert response.status == 200
     assert (await response.text())! == 'hello'

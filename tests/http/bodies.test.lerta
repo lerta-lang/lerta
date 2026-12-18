@@ -6,7 +6,8 @@ import timeout, TimeoutError from 'std:async'
 import Reader from 'std:io'
 import connect_tcp from 'std:net'
 import sleep from 'std:time'
-import Request, Response, serve, Server from 'std:http'
+import Request, Response, Server from 'std:http'
+import serving from './lib/serving'
 import masked_dates from './lib/date'
 import describe, test from 'std:test'
 
@@ -22,7 +23,7 @@ reading := (request: Request) ->
   first := await read()
   Response(body: request.url.ends_with('/again') then "#{first}, then #{await read()}" else first)
 
-chunk_server := -> serve(reading, max_body: 70000, body_timeout: 0.2)
+chunk_server := -> serving(Server.create(max_body: 70000, body_timeout: 0.2), reading)
 
 # The lines of what the server answers to `requests`, sent on one connection, until it closes it;
 # the client ends its side unless it is `slow`.
@@ -520,7 +521,7 @@ describe 'a request that expects 100-continue', ->
   # Or before the head of a response whose body, sent as it comes, may read it, whether it does or
   # not; the connection then goes on.
   test 'gets `100 Continue` once the handler starts to read its body', ->
-    server := serve(expecting)
+    server := serving(Server.create(), expecting)
     assert
       await continued(server, expect_head('/', 'HTTP/1.1', LENGTH), "abc#{NEXT}", true) ==
         [
@@ -596,7 +597,7 @@ describe 'a request that expects 100-continue', ->
 
   # Which then closes the connection, as the client may not send the body.
   test 'gets none if the handler answers, or throws, without reading it', ->
-    server := serve(expecting)
+    server := serving(Server.create(), expecting)
     assert
       await continued(server, expect_head('/ignore', 'HTTP/1.1', LENGTH), 'abc') ==
         [
@@ -630,7 +631,7 @@ describe 'a request that expects 100-continue', ->
     await server.close()
 
   test 'gets none for HTTP/1.0, without a body, or for another expectation', ->
-    server := serve(expecting)
+    server := serving(Server.create(), expecting)
     assert
       await continued(server, expect_head('/', 'HTTP/1.0', LENGTH), 'abc') ==
         [

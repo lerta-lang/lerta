@@ -18,11 +18,11 @@ export Body, Headers, Request, Response from './internal/http_message'
 export Client, fetch from './internal/http_client'
 export serve_files from './internal/http_files'
 
-## A server that `serve` started, listening at `port`.
+## An HTTP server that `Server.create` made, listening at `port` until it is closed. `serve`
+## serves its connections with a handler.
 export class Server
   args
     listener: Listener
-    handler: (Request) -> Promise<Response>
     options: ServerOptions
 
     # Where it listens, as the host of the URL of a request that names none.
@@ -31,7 +31,42 @@ export class Server
 
   ## Of the URL that a request is handed with.
   scheme := @listener.tls then 'https' else 'http'
+
+  ## Listens at once, at a free port if `port` is 0, the connections waiting unaccepted until
+  ## `serve`. The options tell how much and how long it waits for of a request: the bytes of its
+  ## request line or of a field, its fields, and the bytes of its body; the seconds before the
+  ## request line of a request comes, before the rest of its head does, and before each chunk of its
+  ## body does; the seconds before the client takes each part of a response; and the connections it
+  ## serves at once, past which it waits to accept another. With `certificates` and `key`, in PEM,
+  ## as `listen_tls` of std:net takes them, it serves over TLS. With a `listener`, as one that
+  ## `inherit_socket` of std:net gives, it serves through that one, which it closes once closed,
+  ## rather than listen at `host` and `port`, so `port` is not used.
+  static create := ({
+    host = '127.0.0.1'
+    port = 0
+    max_line = 8192
+    max_fields = 100
+    max_body = 10485760
+    idle_timeout = 5.0
+    head_timeout = 30.0
+    body_timeout = 30.0
+    write_timeout = 30.0
+    max_connections = 100
+    certificates: String?
+    key: String?
+    listener: Listener?
+  }): Server ->
+    options := ServerOptions({
+      host, port, max_line, max_fields, max_body, idle_timeout, head_timeout, body_timeout,
+      write_timeout, max_connections, certificates, key, listener
+    })
+    check_options options
+    listening := listener_of(options)
+    Server({ options, listener: listening, address: address_text(host, listening.port) })
   private
+    # What serves the requests, once `serve` has been called.
+    var handler: ((Request) -> Promise<Response>)?
+
     var closed = false
 
     # The connections that wait for their next request, before the whole of its request line has
@@ -51,15 +86,30 @@ export class Server
     # room for it, which a server closed meanwhile closes then.
     var room: Signal?
 
+  ## Serves each connection with the handler until the server is closed, and resolves once every
+  ## connection has ended. A cancel, as that of a signal that ends the program, closes it: the
+  ## requests being served go on to their response, as `close` says.
+  serve := (handler: (Request) -> Promise<Response>): Promise ->
+    throw ValueError('a server serves with one handler, once') if @handler
+    @handler = handler
+    try
+      await accept_all(@)
+    catch _: CancelledError
+      pass
+    finally
+      # Closed however accepting ended: by a close, a cancel or an error that it throws on.
+      await @close()
+
   ## Stops listening, and closes the connections that wait for their next request or linger after
   ## their last, even if what a lingering one leaves unread resets it. Those being served go on to
   ## their response, and end then, lingering as ever. Resolves once every connection has ended.
   close := (): Promise ->
-    @closed = true
-    @listener.close()
-    socket.close() for socket in @waiting
-    socket.close() for socket in @lingering
-    @end_if_done()
+    unless @closed
+      @closed = true
+      @listener.close()
+      socket.close() for socket in @waiting
+      socket.close() for socket in @lingering
+      @end_if_done()
     await @ended.promise()
 
   private
@@ -68,41 +118,6 @@ export class Server
     make_room := ->
       @room?.resolve()
       @room = nil
-
-## Listens at once, and serves each connection until the server is closed. The options tell where
-## it listens, at a free port if `port` is 0, and how much and how long it waits for of a request:
-## the bytes of its request line or of a field, its fields, and the bytes of its body; the seconds
-## before the request line of a request comes, before the rest of its head does, and before each
-## chunk of its body does; the seconds before the client takes each part of a response; and the
-## connections it serves at once, past which it waits to accept another. With `certificates` and
-## `key`, in PEM, as `listen_tls` of std:net takes them, it serves over TLS. With a `listener`, as
-## one that `inherit_socket` of std:net gives, it serves through that one, which it closes once
-## closed, rather than listen at `host` and `port`, so `port` is not used.
-export serve := (handler: (Request) -> Promise<Response>, {
-  host = '127.0.0.1'
-  port = 0
-  max_line = 8192
-  max_fields = 100
-  max_body = 10485760
-  idle_timeout = 5.0
-  head_timeout = 30.0
-  body_timeout = 30.0
-  write_timeout = 30.0
-  max_connections = 100
-  certificates: String?
-  key: String?
-  listener: Listener?
-}): Server ->
-  options := ServerOptions({
-    host, port, max_line, max_fields, max_body, idle_timeout, head_timeout, body_timeout,
-    write_timeout, max_connections, certificates, key, listener
-  })
-  check_options options
-  listening := listener_of(options)
-  address := address_text(host, listening.port)
-  server := Server({ handler, options, address, listener: listening })
-  spawn accept_all(server)
-  server
 
 # The listener given, or else a new one of TCP; through TLS when the certificates and the key are
 # given.
@@ -225,7 +240,7 @@ respond := (connection: Connection, server: Server, incoming: Incoming) ->
   failed := -> await connection.write(own_response(500, { method, chunked }))
   response :=
     try
-      await server.handler(request)
+      await server.handler!(request)
     catch error: Error
       print_trace error
       await failed()

@@ -24,7 +24,8 @@ import './data/rsa.key' as RSA_KEY: String
 import './data/rsa.pem' as RSA: String
 import spawn, timeout, TimeoutError from 'std:async'
 import sleep from 'std:time'
-import Client, Request, Response, serve from 'std:http'
+import Client, Request, Response, Server from 'std:http'
+import serving from '../http/lib/serving'
 import connect_tcp, connect_tls, listen_tcp, listen_tls, Socket, upgrade_tls from 'std:net'
 import assert_rejects, assert_throws, describe, test from 'std:test'
 
@@ -385,7 +386,7 @@ answer_url := (request: Request) -> Response(body: request.url)
 describe 'serve', ->
   # The second fetch goes on the connection that the first left kept.
   test 'serves over TLS, its URLs https ones, on connections kept alive', ->
-    server := serve(answer_url, certificates: LOCALHOST, key: LOCALHOST_KEY)
+    server := serving(Server.create(certificates: LOCALHOST, key: LOCALHOST_KEY), answer_url)
     client := Client(trusted: LOCALHOST)
     origin := "https://localhost:#{server.port}"
     for path in ['/first', '/second']
@@ -396,7 +397,7 @@ describe 'serve', ->
     await server.close()
 
   test 'serves the next connection after a handshake that fails', ->
-    server := serve(answer_url, certificates: LOCALHOST, key: LOCALHOST_KEY)
+    server := serving(Server.create(certificates: LOCALHOST, key: LOCALHOST_KEY), answer_url)
     url := "https://127.0.0.1:#{server.port}/"
     untrusting := Client(trusted: OTHER)
     assert await failure(-> await untrusting.fetch(url), server.port) == UNTRUSTED
@@ -407,7 +408,7 @@ describe 'serve', ->
 
   # Of a request without Host, of HTTP/1.0, the server's address; one in absolute form, as it is.
   test 'gives the URL of a request without Host, or in absolute form', ->
-    server := serve(answer_url, certificates: LOCALHOST, key: LOCALHOST_KEY)
+    server := serving(Server.create(certificates: LOCALHOST, key: LOCALHOST_KEY), answer_url)
     { port } := server
     for (request_line, url) in [
       ('GET /old HTTP/1.0', "https://127.0.0.1:#{port}/old")
@@ -422,14 +423,17 @@ describe 'serve', ->
 
   # Its first read, which waits for the handshake, waits for the request line within idle_timeout.
   test 'closes a connection that does not send its handshake in idle_timeout', ->
-    server := serve(answer_url, certificates: LOCALHOST, key: LOCALHOST_KEY, idle_timeout: 0.1)
+    server := serving
+      Server.create(certificates: LOCALHOST, key: LOCALHOST_KEY, idle_timeout: 0.1)
+      answer_url
     silent := await connect_tcp('127.0.0.1', server.port)
     assert await silent.reader.read(65536) == nil
     await server.close()
 
   test 'serves over TLS through a listener of TCP given', ->
     listener := listen_tcp('127.0.0.1')
-    server := serve(answer_url, { listener, certificates: LOCALHOST, key: LOCALHOST_KEY })
+    server :=
+      serving(Server.create({ listener, certificates: LOCALHOST, key: LOCALHOST_KEY }), answer_url)
     url := "https://127.0.0.1:#{listener.port}/"
     client := Client(trusted: LOCALHOST)
     assert await (await client.fetch(url)).text() else '' == url
@@ -438,7 +442,7 @@ describe 'serve', ->
 
   test 'serves through a listener of TLS given', ->
     listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
-    server := serve(answer_url, { listener })
+    server := serving(Server.create({ listener }), answer_url)
     url := "https://127.0.0.1:#{listener.port}/"
     client := Client(trusted: LOCALHOST)
     assert await (await client.fetch(url)).text() else '' == url
@@ -448,16 +452,17 @@ describe 'serve', ->
   test 'throws a ValueError for certificates for a listener of TLS given', ->
     listener := listen_tls('127.0.0.1', certificates: LOCALHOST, key: LOCALHOST_KEY)
     assert_throws ValueError('certificates for a listener of TLS'), ->
-      serve(answer_url, { listener, certificates: LOCALHOST, key: LOCALHOST_KEY })
+      serving(Server.create({ listener, certificates: LOCALHOST, key: LOCALHOST_KEY }), answer_url)
 
   test 'throws a ValueError for certificates or a key alone, or ones that do not parse', ->
     assert_throws ValueError('certificates without a key'), ->
-      serve(answer_url, certificates: LOCALHOST)
-    assert_throws ValueError('a key without certificates'), -> serve(answer_url, key: LOCALHOST_KEY)
+      serving(Server.create(certificates: LOCALHOST), answer_url)
+    assert_throws ValueError('a key without certificates'), ->
+      serving(Server.create(key: LOCALHOST_KEY), answer_url)
     assert_throws ValueError('not a private key in PEM, or not one of the certificate'), ->
-      serve(answer_url, certificates: LOCALHOST, key: OTHER_KEY)
+      serving(Server.create(certificates: LOCALHOST, key: OTHER_KEY), answer_url)
     assert_throws ValueError('not a certificate chain in PEM'), ->
-      serve(answer_url, certificates: 'not PEM', key: LOCALHOST_KEY)
+      serving(Server.create(certificates: 'not PEM', key: LOCALHOST_KEY), answer_url)
 
 # A server of plain TCP that greets a client in plain text, waits for its STARTTLS, then relays the
 # connection, both ways, to a TLS server of localhost, whose listener it gives with the client.
