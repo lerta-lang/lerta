@@ -8,6 +8,7 @@ from './internal/shared_memory'
 
 extern lerta_shared_read_floats: (Int, Float[]) -> void
 extern lerta_shared_write_floats: (Int, Float[]) -> void
+extern lerta_shared_yield: () -> void
 
 export SharedMemory from './internal/shared_memory'
 
@@ -51,6 +52,9 @@ export class SharedLayout
   floats := (length: Int): FloatRegion ->
     FloatRegion({ offset: @place(length, FLOAT_SIZE), length })
 
+  ## A region of a barrier, which SharedBarrier waits at.
+  barrier := (): BarrierRegion -> BarrierRegion(@atomics<UInt64>(2))
+
   # The offset of a region of `length` items of `size` bytes, after the regions before it.
   private place := (length: Int, size: Int) ->
     throw ValueError("a region of #{length} items") if length < 0
@@ -70,6 +74,12 @@ export class FloatRegion
     offset: Int
     length: Int
 
+## A region of a SharedLayout, of a barrier: the count of the programs that have come to it, and
+## the times that all have.
+export class BarrierRegion
+  args
+    private words: AtomicRegion<UInt64>
+
 FLOAT_SIZE := 8
 
 extend SharedMemory
@@ -77,6 +87,12 @@ extend SharedMemory
   atomics := <T: Atomic>(region: AtomicRegion<T>): SharedAtomics<T> ->
     address := region_address(@, region.offset, region.length, atomic_size<T>())
     SharedAtomics<T>(mapping: mapping_of(@), address: address, length: region.length)
+
+  ## The barrier of the region, at which `parties` programs wait for each other.
+  barrier := (region: BarrierRegion, parties: Int): SharedBarrier ->
+    throw ValueError("a barrier of #{parties} parties") if parties < 1
+    throw ValueError("a barrier of #{region.words.length} items, not 2") if region.words.length != 2
+    SharedBarrier({ words: @atomics(region.words), parties })
 
   ## The Floats of the region, which plain copies read and write.
   floats := (region: FloatRegion): SharedFloats ->
@@ -142,3 +158,29 @@ export class SharedAtomics<T: Atomic>
   private item_address := (index: Int) ->
     throw IndexError("index #{index}, of #{@length} items") unless index in 0..@length
     @address + index * atomic_size<T>()
+
+## A barrier of shared memory, which each of its parties waits at until all have come, again and
+## again. What a party wrote before it came, Floats among them, the others see once they leave.
+export class SharedBarrier
+  args
+    private words: SharedAtomics<UInt64>
+    parties: Int
+
+  ## Waits until all the parties have come, holding the thread: it spins, then gives its time to
+  ## others, as waking by the event loop would take far longer than the parties take to come.
+  wait := (): void ->
+    times := @words.load(TIMES)
+    if @words.add(COME, 1) + 1 == @parties.to_bits()
+      # The count before the times, which a party leaves by, so that none comes again before it;
+      # the atomics happen in one order, which makes this so, and the writes before them seen.
+      @words.store COME, 0
+      @words.add TIMES, 1
+      return
+    var spins = 0
+    while @words.load(TIMES) == times
+      spins += 1
+      lerta_shared_yield() if spins > SPINS
+
+# The words of a barrier, and the spins before a party waiting gives its time to others.
+(COME, TIMES) := (0, 1)
+SPINS := 1000

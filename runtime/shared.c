@@ -93,6 +93,8 @@ void lerta_shared_write_floats(int64_t address, const LertaArray *items) {
   memcpy((void *)(intptr_t)address, items->items, (size_t)items->length * sizeof(double));
 }
 
+void lerta_shared_yield(void) { lerta_os_yield(); }
+
 void lerta_shared_free(int64_t pointer) {
   Shared *shared = shared_of(pointer);
   lerta_os_close_shared(shared->mapping, shared->mapped_size, shared->file);

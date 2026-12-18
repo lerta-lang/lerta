@@ -460,6 +460,8 @@ void lerta_os_close_shared(void *memory, int64_t size, int64_t file) {
   CloseHandle((HANDLE)(intptr_t)file);
 }
 
+void lerta_os_yield(void) { SwitchToThread(); }
+
 bool lerta_os_remove_tree(const char *path) { return lerta_remove_tree_by_paths(path); }
 
 // The CRT's tm has no offset, so it is how far the local time's fields are ahead of UTC's, less than

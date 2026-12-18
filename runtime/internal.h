@@ -330,6 +330,8 @@ void *lerta_os_open_shared(const char *name, int64_t *file, int64_t *size);
 void lerta_os_drop_opened_shared(void *memory, int64_t size, int64_t file);
 void lerta_os_keep_shared(int64_t file);
 void lerta_os_close_shared(void *memory, int64_t size, int64_t file);
+// Gives the rest of the thread's time slice to another, as a program waiting on shared memory does.
+void lerta_os_yield(void);
 // Whether a program run inherits shared memory as its fourth stream, as on POSIX.
 #ifdef _WIN32
 #define LERTA_SHARED_AS_STREAM false

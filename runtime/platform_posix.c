@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -523,6 +524,8 @@ void lerta_os_close_shared(void *memory, int64_t size, int64_t file) {
   munmap(memory, (size_t)size);
   close((int)file);
 }
+
+void lerta_os_yield(void) { sched_yield(); }
 
 // The links on the way to the path are followed, as its last part alone is the tree, removed in
 // the directory that holds it as its entries are; slashes at its end are left out, as they would

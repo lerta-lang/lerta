@@ -1,6 +1,9 @@
 # The items of the regions of shared memory, read and written here and in the programs it runs.
+import Buffer from 'std:io'
 import run from 'std:process'
-import Atomic, AtomicRegion, FloatRegion, SharedLayout, SharedMemory from 'std:shared'
+import
+  Atomic, AtomicRegion, BarrierRegion, FloatRegion, SharedLayout, SharedMemory
+from 'std:shared'
 import assert_throws, describe, test from 'std:test'
 import 'std:async'
 
@@ -189,3 +192,63 @@ describe 'the Floats of shared memory', ->
     into := Array(2, 0.0)
     written.read into
     assert into == [1.25, 2.5]
+
+describe 'a barrier of shared memory', ->
+  test 'lets a party of one through at once, again and again', ->
+    layout := SharedLayout()
+    region := layout.barrier()
+    barrier := SharedMemory(layout.size()).barrier(region, 1)
+    barrier.wait() for _ in 0..3
+    assert barrier.parties == 1
+
+  test
+    'is placed by the layout apart from the regions around it, and only in memory that holds it'
+    ->
+      layout := SharedLayout()
+      _ := layout.atomics<Byte>(1)
+      (first, second) := (layout.barrier(), layout.barrier())
+      assert layout.size() == 40
+      memory := SharedMemory(layout.size())
+      memory.barrier(first, 1).wait()
+      memory.barrier(second, 1).wait()
+      assert_throws ValueError('a region of 2 items of 8 bytes at 24, of 32 bytes'), ->
+        SharedMemory(32).barrier(second, 1)
+
+  test 'is made over the items of a region of the layout, if two, which it waits at', ->
+    layout := SharedLayout()
+    words := layout.atomics<UInt64>(2)
+    memory := SharedMemory(layout.size())
+    memory.barrier(BarrierRegion(words), 1).wait()
+    assert memory.atomics(words).load(1) == 1
+    assert_throws ValueError('a barrier of 1 items, not 2'), ->
+      memory.barrier(BarrierRegion(AtomicRegion<UInt64>({ offset: 0, length: 1 })), 1)
+
+  test 'is refused fewer than one party', ->
+    layout := SharedLayout()
+    region := layout.barrier()
+    memory := SharedMemory(layout.size())
+    assert_throws ValueError('a barrier of 0 parties'), -> memory.barrier(region, 0)
+    assert_throws ValueError('a barrier of -1 parties'), -> memory.barrier(region, -1)
+
+  # The program of tests/bin/wait_at_barrier.lerta checks, after each wait, the Floats that the
+  # others wrote before it, and prints how many it found wrong.
+  test 'holds each party until all have come, and shows each what the others wrote before', ->
+    parties := 4
+    layout := SharedLayout()
+    _ := layout.barrier()
+    _ := layout.floats(parties)
+    memory := SharedMemory(layout.size())
+    outputs := [Buffer() for _ in 0..parties]
+    runs := [
+      for place in 0..parties
+        run(
+          'wait_at_barrier'
+          "#{parties}"
+          "#{place}"
+          '200'
+          share: memory
+          stdout: outputs[place]
+        )
+    ]
+    await runs.awaited()
+    assert [output.text() for output in outputs] == Array(parties, "0\n")
