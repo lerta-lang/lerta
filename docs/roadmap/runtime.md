@@ -34,6 +34,10 @@ An inner loop that indexes an array that a top-level value holds, as `bodies[j]`
 
 A loop that reads a `Binary` through `get` and `?.`, `end += 1 while bytes.get(end)?.is_digit()`, should cost what one written with the check, `end < bytes.length and bytes[end].is_digit()`, does. In std:json's `JSONReader`, which reads digits and spaces so, decoding 20,000 objects with spaces between their parts ran 4% more instructions than with the check, which the loops had before.
 
+## NaN checks in a try
+
+In the body of a `try`, an argument is observed (see [where NaN is checked](../reference/types.md#where-nan-is-checked)), and so is the receiver of a collection's method: `flat.push item` looks at every float of `flat` at each push, so that filling an array of structs that hold floats takes time of the square of its length. `in_workers` of the Othello engine took tens of seconds so, flattening 60,000 examples of 64 floats each, against none outside a `try`. Planned: the receiver of a collection's method that keeps it in the body (`push`, `insert`, an item written), a variable declared in the body, is not observed; the item that it takes is, as a value that a collection takes, and the collection is once it leaves the body.
+
 ## Discarded values
 
 These apply when a value in statement position is not captured, beyond [the reference](../reference/errors.md#discarded-values).
