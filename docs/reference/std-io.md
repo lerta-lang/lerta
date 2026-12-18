@@ -332,22 +332,33 @@ They are named parameters, and each may be left out.
 ## std:shared
 
 ```lerta
-import SharedMemory from 'std:shared'
+import SharedLayout, SharedMemory from 'std:shared'
 import run from 'std:process'
 
-memory := SharedMemory(1 << 20)
+# The worker describes the same layout, and takes the memory with inherit_memory().
+layout := SharedLayout()
+done := layout.atomics<UInt64>(1)
+weights := layout.floats(1000)
+memory := SharedMemory(layout.size())
+memory.floats(weights).write Array(1000, 0.5)
 await run('worker', share: memory)
-print memory.view<UInt64>().load(0)
+print memory.atomics(done).load(0)
 ```
 
 | Name | Description |
 |---|---|
 | `SharedMemory` | A class of `size: Int`: memory of `size` bytes, zeroed, which this program shares with the programs it gives it to, as `share` of [run](#the-options-of-run). `SharedMemory(size)` throws a `ValueError`, `shared memory of a negative size: <size>`, and an `IOError`, `cannot make shared memory of <size> bytes`, if the system cannot make it. The memory is unmapped once nothing holds it, in each program; it is gone once no program holds it. |
-| `memory.view<T>(offset = 0, length: Int? = nil): SharedView<T>` | The items of the integer type T, from the byte at `offset`: `length` of them, else as many as fit. Throws a `ValueError` for an offset out of the memory or not a multiple of T's size, `a view at <offset> of <size> bytes, as items of <item size> bytes`, and for a length that does not fit, `a view of <length> items at <offset>, where <room> fit`. |
-| `SharedView<T: Atomic>` | A class of `length: Int` and the methods below, which hold the memory while the view is held. Each is atomic, and all of them, of all the programs that share the memory, happen in one order (sequentially consistent). An index out of the items throws an `IndexError`, `index <index>, of <length> items`. |
-| `view.load(index: Int): T`, `view.store(index: Int, value: T)` | Reads and writes the item. |
-| `view.add(index: Int, delta: T): T` | Adds to the item, wrapping as `wrapping_add` does, and gives the item before. |
-| `view.compare_exchange(index: Int, expected: T, desired: T): Bool` | Stores `desired` if the item is `expected`, and tells whether it did. |
+| `SharedLayout` | A class of no arguments: the regions of memory that programs share, one after another, which each program describes alike. Each region comes after those before it, at a multiple of its items' size. |
+| `layout.atomics<T: Atomic>(length: Int): AtomicRegion<T>`, `layout.floats(length: Int): FloatRegion` | A region of `length` items, of the integer type T or of Floats. A negative length throws a `ValueError`, `a region of <length> items`. |
+| `layout.size(): Int` | The bytes that the regions take, of which memory of the layout is made: `SharedMemory(layout.size())`. |
+| `AtomicRegion<T: Atomic>`, `FloatRegion` | Classes of `offset: Int` and `length: Int`, the region's first byte and its items, which a layout gives; one made directly may lay another type's items over a region of the layout. |
+| `memory.atomics(region: AtomicRegion<T>): SharedAtomics<T>`, `memory.floats(region: FloatRegion): SharedFloats` | The items of the region. A region that the memory does not hold, as memory that a program inherits may be smaller than its layout, throws a `ValueError`, `a region of <length> items of <item size> bytes at <offset>, of <size> bytes`. |
+| `SharedAtomics<T: Atomic>` | A class of `length: Int` and the methods below, which hold the memory while they are held. Each is atomic, and all of them, of all the programs that share the memory, happen in one order (sequentially consistent). An index out of the items throws an `IndexError`, `index <index>, of <length> items`. |
+| `atomics.load(index: Int): T`, `atomics.store(index: Int, value: T)` | Reads and writes the item. |
+| `atomics.add(index: Int, delta: T): T` | Adds to the item, wrapping as `wrapping_add` does, and gives the item before. |
+| `atomics.compare_exchange(index: Int, expected: T, desired: T): Bool` | Stores `desired` if the item is `expected`, and tells whether it did. |
+| `SharedFloats` | A class of `length: Int` and the methods below, which hold the memory while it is held. They copy, not atomically: a program sees the Floats that another wrote once it has seen, through a SharedAtomics, an item that the other stored after writing them. Items out of the region throw an `IndexError`, `items <first>..<end>, of <length> items`. |
+| `floats.read(into: Float[], at = 0)`, `floats.write(items: Float[], at = 0)` | Copies the items from item `at` into `into`, as many as it holds, or copies `items` to them. |
 | `Atomic` | The interface of the integer types, which bounds T, as `Enum` bounds enums: another type is an error, `<type> does not satisfy Atomic: it is not an integer type`. It bounds type parameters alone: `'Atomic' can only bound a type parameter`. |
 | `inherit_memory(): SharedMemory?` | Takes the memory that the program that ran this one gave it, at its size. Nil if it gave none, as `LERTA_INHERITED` does not start with `memory:` then, if it cannot be mapped, and for each call after the first. |
 

@@ -84,6 +84,15 @@ int64_t lerta_shared_address(int64_t pointer) {
 
 LertaString *lerta_shared_name(int64_t pointer) { return lerta_string_from_c(shared_of(pointer)->name); }
 
+// The Floats of the array, from or to the address in shared memory, whose bounds std checks.
+void lerta_shared_read_floats(int64_t address, LertaArray *into) {
+  memcpy(into->items, (void *)(intptr_t)address, (size_t)into->length * sizeof(double));
+}
+
+void lerta_shared_write_floats(int64_t address, const LertaArray *items) {
+  memcpy((void *)(intptr_t)address, items->items, (size_t)items->length * sizeof(double));
+}
+
 void lerta_shared_free(int64_t pointer) {
   Shared *shared = shared_of(pointer);
   lerta_os_close_shared(shared->mapping, shared->mapped_size, shared->file);

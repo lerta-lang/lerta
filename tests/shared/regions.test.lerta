@@ -1,0 +1,191 @@
+# The items of the regions of shared memory, read and written here and in the programs it runs.
+import run from 'std:process'
+import Atomic, AtomicRegion, FloatRegion, SharedLayout, SharedMemory from 'std:shared'
+import assert_throws, describe, test from 'std:test'
+import 'std:async'
+
+# The `length` atomic items of T, of memory of a layout of them alone.
+atomics_of := <T: Atomic>(length: Int) ->
+  layout := SharedLayout()
+  region := layout.atomics<T>(length)
+  SharedMemory(layout.size()).atomics(region)
+
+describe 'a layout of shared memory', ->
+  test "places each region after those before it, at a multiple of its items' size", ->
+    layout := SharedLayout()
+    assert layout.size() == 0
+    bytes := layout.atomics<Byte>(3)
+    words := layout.atomics<UInt64>(2)
+    floats := layout.floats(2)
+    halves := layout.atomics<UInt16>(1)
+    assert [bytes.offset, words.offset, floats.offset, halves.offset] == [0, 8, 24, 40]
+    assert layout.size() == 42
+    assert layout.atomics<Byte>(0).offset == 42 and layout.size() == 42
+
+  test 'is refused a region of a negative length', ->
+    assert_throws ValueError('a region of -1 items'), -> SharedLayout().floats(-1)
+
+describe 'the atomic items of shared memory', ->
+  test 'holds the items of its region, zeroed', ->
+    words := atomics_of<UInt64>(2)
+    assert words.length == 2
+    assert words.load(0) == 0 and words.load(1) == 0
+
+  test 'stores items and loads them', ->
+    words := atomics_of<Int>(2)
+    words.store 1, -5
+    assert words.load(1) == -5
+    assert words.load(0) == 0
+
+  test 'shares the memory with the items of the other regions', ->
+    layout := SharedLayout()
+    (first, second) := (layout.atomics<UInt64>(1), layout.atomics<UInt64>(1))
+    memory := SharedMemory(layout.size())
+    stored := memory.atomics(second)
+    stored.store 0, 7
+    again := memory.atomics(second)
+    assert again.load(0) == 7 and memory.atomics(first).load(0) == 0
+
+  test 'adds, giving the item before, and wraps', ->
+    words := atomics_of<UInt64>(1)
+    assert words.add(0, 3) == 0
+    assert words.add(0, 4) == 3
+    assert words.load(0) == 7
+    small := atomics_of<Int8>(1)
+    small.store 0, 127
+    assert small.add(0, 1) == 127
+    assert small.load(0) == -128
+
+  test 'keeps the sign of a narrow item', ->
+    small := atomics_of<Int8>(1)
+    small.store 0, -1
+    assert small.load(0) == -1
+    quarters := atomics_of<Int32>(2)
+    quarters.store 1, -70000
+    assert quarters.load(1) == -70000
+    assert quarters.compare_exchange(1, -70000, 5)
+    assert not small.compare_exchange(0, 1, 2)
+    assert small.compare_exchange(0, -1, -2)
+    assert small.load(0) == -2
+
+  test 'holds no items of a region of none', ->
+    none := atomics_of<Byte>(0)
+    assert none.length == 0
+    assert_throws IndexError('index 0, of 0 items'), -> none.load(0)
+
+  test 'stores the desired item only if it holds the expected one', ->
+    words := atomics_of<UInt64>(1)
+    words.store 0, 5
+    assert not words.compare_exchange(0, 4, 9)
+    assert words.load(0) == 5
+    assert words.compare_exchange(0, 5, 9)
+    assert words.load(0) == 9
+
+  test 'is refused an index out of its items', ->
+    words := atomics_of<UInt64>(2)
+    assert_throws IndexError('index 2, of 2 items'), -> words.load(2)
+    assert_throws IndexError('index -1, of 2 items'), -> words.store(-1, 0)
+
+  test "is refused a region out of the memory, or not at a multiple of its items' size", ->
+    memory := SharedMemory(16)
+    refused := (offset: Int, length: Int) ->
+      items := "#{length} items of 8 bytes at #{offset}"
+      assert_throws ValueError("a region of #{items}, of 16 bytes"), ->
+        memory.atomics(AtomicRegion<UInt64>({ offset, length }))
+    refused 4, 1
+    refused -8, 1
+    refused 8, -1
+    refused 24, 0
+    refused 0, 1 << 61
+    assert_throws ValueError('a region of 1 items of 8 bytes at 4, of 16 bytes'), ->
+      memory.floats(FloatRegion({ offset: 4, length: 1 }))
+    assert memory.atomics(AtomicRegion<UInt64>({ offset: 16, length: 0 })).length == 0
+
+  test 'is refused a region that the memory does not hold', ->
+    layout := SharedLayout()
+    _ := layout.atomics<Byte>(1)
+    words := layout.atomics<UInt64>(2)
+    assert_throws ValueError('a region of 2 items of 8 bytes at 8, of 16 bytes'), ->
+      SharedMemory(16).atomics(words)
+
+  test 'reads the bytes of the items of another type, of a region made over them', ->
+    layout := SharedLayout()
+    words := layout.atomics<UInt64>(1)
+    memory := SharedMemory(layout.size())
+    stored := memory.atomics(words)
+    stored.store 0, 0x0102030405060708
+    bytes := memory.atomics(AtomicRegion<Byte>({ offset: words.offset, length: 8 }))
+    assert bytes.load(0) == 8 and bytes.load(7) == 1
+    halves := memory.atomics(AtomicRegion<UInt32>({ offset: 4, length: 1 }))
+    assert halves.load(0) == 0x01020304
+
+  # The memory made is held by nothing else, so it would be unmapped as soon as its items are taken.
+  test 'keeps the memory while it is held', ->
+    words := atomics_of<UInt64>(1)
+    words.store 0, 1
+    assert words.load(0) == 1
+
+  # The program of tests/bin/add_to_memory.lerta adds to the first item and stores in another.
+  test 'gives the items that the programs it runs write, each add of theirs counted', ->
+    layout := SharedLayout()
+    (count, places) := (layout.atomics<UInt64>(1), layout.atomics<UInt64>(4))
+    memory := SharedMemory(layout.size())
+    runs := [
+      for place in 0..4
+        run('add_to_memory', '10000', "#{place}", share: memory)
+    ]
+    await runs.awaited()
+    assert memory.atomics(count).load(0) == 40000
+    for place in 0..4
+      assert memory.atomics(places).load(place) == 10000
+
+describe 'the Floats of shared memory', ->
+  test 'are written and read, zeroed before', ->
+    layout := SharedLayout()
+    region := layout.floats(3)
+    floats := SharedMemory(layout.size()).floats(region)
+    assert floats.length == 3
+    into := Array(3, 1.0)
+    floats.read into
+    assert into == [0.0, 0.0, 0.0]
+    floats.write [1.5, -2.0, 1e300]
+    floats.read into
+    assert into == [1.5, -2.0, 1e300]
+
+  test 'are written and read from an item', ->
+    layout := SharedLayout()
+    region := layout.floats(4)
+    floats := SharedMemory(layout.size()).floats(region)
+    floats.write [3.0, 4.0], 2
+    into := Array(3, 0.0)
+    floats.read into, 1
+    assert into == [0.0, 3.0, 4.0]
+
+  test 'are refused items out of the region', ->
+    layout := SharedLayout()
+    region := layout.floats(2)
+    floats := SharedMemory(layout.size()).floats(region)
+    assert_throws IndexError('items 1..3, of 2 items'), -> floats.write([1.0, 2.0], 1)
+    assert_throws IndexError('items -1..0, of 2 items'), -> floats.read(Array(1, 0.0), -1)
+    assert_throws IndexError('items 2..3, of 2 items'), -> floats.read(Array(1, 0.0), 2)
+    floats.read Array(0, 0.0), 2
+    floats.write [], 2
+
+  test 'are refused a region that the memory does not hold', ->
+    layout := SharedLayout()
+    region := layout.floats(3)
+    assert_throws ValueError('a region of 3 items of 8 bytes at 0, of 16 bytes'), ->
+      SharedMemory(16).floats(region)
+
+  # The program of tests/bin/add_to_memory.lerta writes Floats after its items, with `floats`.
+  test 'are read by the programs it runs, and written by them', ->
+    layout := SharedLayout()
+    _ := layout.atomics<UInt64>(5)
+    region := layout.floats(2)
+    memory := SharedMemory(layout.size())
+    written := memory.floats(region)
+    written.write [1.25, 0.0]
+    await run('add_to_memory', '1', '0', 'floats', share: memory)
+    into := Array(2, 0.0)
+    written.read into
+    assert into == [1.25, 2.5]
