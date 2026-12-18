@@ -3,7 +3,7 @@
 import Buffer from 'std:io'
 import fetch, Request, Server from 'std:http'
 import inherit_socket, Listener, listen_tcp from 'std:net'
-import argv, executable, run from 'std:process'
+import argv, executable, platform, run from 'std:process'
 import assert_rejects, describe, test from 'std:test'
 import monotonic, sleep from 'std:time'
 
@@ -30,17 +30,19 @@ ready := (output: Buffer) ->
     await sleep(0.01)
 
 describe 'a server that serves until a signal', ->
-  test 'closes, letting the request being served end', ->
-    listener := listen_tcp('127.0.0.1')
-    told := Buffer()
-    program := run(executable(), 'serve', stdout: told, share: listener)
-    response := fetch("http://127.0.0.1:#{listener.port}/")
-    await ready(told)
-    listener.close()
-    program.cancel()
-    assert await (await response).text() == 'served'
-    await assert_rejects(CancelledError('cancelled'), program)
-    assert told.text() == "ready\nfinally\nclosed\n"
+  # A cancel sends the program no signal on Windows, where it terminates it at once.
+  unless platform == 'windows'
+    test 'closes, letting the request being served end', ->
+      listener := listen_tcp('127.0.0.1')
+      told := Buffer()
+      program := run(executable(), 'serve', stdout: told, share: listener)
+      response := fetch("http://127.0.0.1:#{listener.port}/")
+      await ready(told)
+      listener.close()
+      program.cancel()
+      assert await (await response).text() == 'served'
+      await assert_rejects(CancelledError('cancelled'), program)
+      assert told.text() == "ready\nfinally\nclosed\n"
 
   test 'serves once', ->
     server := Server.create()
