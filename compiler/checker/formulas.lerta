@@ -4,7 +4,7 @@
 import
   ArrayLiteral, BinaryOperation, Binding, BooleanLiteral, Call, children_of, Coalesce,
   Comprehension, Declaration, is_spread, Expression, FunctionLiteral, Identifier, If, IMPLICIT_NAME,
-  IntegerLiteral, Member, NamedValue, Position, RecordLiteral, Statement, StringLiteral,
+  IntegerLiteral, Member, NamedValue, Position, Range, RecordLiteral, Statement, StringLiteral,
   TupleLiteral, UnaryOperation
 from '../ast'
 import type_of_literal_as from './closure'
@@ -161,6 +161,7 @@ class Builder
           position
         )
       when BinaryOperation
+        return @within(expression, names) if expression.right is Range
         @operation(
           'BinaryOperation'
           expression.operator
@@ -206,6 +207,15 @@ class Builder
     operation := (name: String, operator: String, operands: NamedValue[], position: Position) ->
       @reject position if operator == 'in'
       @make(name, [named('operator', text(operator, position)), operands...], position)
+
+    within := (test: BinaryOperation, names: Set<String>) ->
+      range := test.right as Range!
+      args :=
+        named('value', @term(test.left, names))
+        named('first', @term(range.start!, names))
+        named('last', @term(range.end!, names))
+        named('inclusive', BooleanLiteral({ position: range.position, value: range.inclusive }))
+      @make('Within', args, test.position)
 
     # Whether the object of a method is computed from a parameter, as that of `x?.rest` is, which
     # is so read.

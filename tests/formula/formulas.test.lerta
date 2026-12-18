@@ -67,6 +67,21 @@ describe 'the tree of a formula', ->
     assert condition == "((p.age >= $0) and ((p.name == $1) or (p.team_id == $2))) [19, 'ann', nil]"
     assert people.where((p) -> not -p.age < 0) == '(not ((- p.age) < $0)) [0]'
 
+  test 'tests a value in a range, whose ends may read the parameters', ->
+    least := 18
+    assert people.where(.age in least..65) == '(it.age in $0..$1) [18, 65]'
+    assert people.where(.age not in 18..=65) == '(not (it.age in $0..=$1)) [18, 65]'
+    condition := people.where((p) -> 30 in p.age..=(p.age + 10))
+    assert condition == '($0 in p.age..=(p.age + $1)) [30, 10]'
+    assert people.where((p) -> p.name in 'a'..'n') == "(p.name in $0..$1) ['a', 'n']"
+    assert people.where((p) -> 5 in 1..10) == '$0 [true]'
+    ranged: Formula<(Person) -> Bool, Char | Float> = (p) ->
+      p.share in 0.5..1.5 and p.initial in 'a'..='z'
+    assert show(ranged.body) == '((p.share in $0..$1) and (p.initial in $2..=$3))'
+    assert
+      people.where(.age in 1..10 and .name in 'a'..'b') ==
+        "((it.age in $0..$1) and (it.name in $2..$3)) [1, 10, 'a', 'b']"
+
   test 'marks the member and the method of an object that may be nil', ->
     assert
       people.where((p) -> p.manager?.manager?.name == 'ann') ==

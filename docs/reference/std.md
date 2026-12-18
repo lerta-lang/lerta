@@ -200,6 +200,7 @@ WHERE p.age >= ? and p.name == ? [18, 'ann']
   | `Outside(index)` | A value outside the formula: that of the index in `outside`. |
   | `UnaryOperation(operator, operand)` | `-x`, `not x`. |
   | `BinaryOperation(operator, left, right)` | `a + b`, `a == b`, `a and b` and the like, but `in`. |
+  | `Within(value, first, last, inclusive)` | `x in a..b`, and `x in a..=b` where `inclusive`; `x not in a..b` is its `not`. |
   | `Otherwise(value, fallback)` | `x else y`. |
   | `MethodCall(object, name, arguments, optional)` | `object.name(a, b)`, without named or type arguments or a spread. |
   | `Function(parameters, body)` | A function literal that is an argument of a method, of one expression too, which reads the parameters around it. |
