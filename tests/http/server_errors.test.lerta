@@ -8,10 +8,21 @@ import serving from './lib/serving'
 import argv, executable, exit, run from 'std:process'
 import describe, test from 'std:test'
 
-# Run again by the test of what a handler throws, whose errors it reads: the statuses of a request
-# that the handler throws for, and of one that it gives a status that is no final one for.
-if argv == ['throw']
-  server := serving(Server.create(), failing)
+# Run again by the tests of what a handler throws, whose errors they read: the statuses of a
+# request that the handler throws for, and of one that it gives a status that is no final one for.
+# With 'wrap', an on_error writes a line before the trace; with 'rethrow', it throws the error.
+if argv in [['throw'], ['wrap'], ['rethrow']]
+  wrapping := (error: Error) ->
+    print_error 'wrapped'
+    print_trace error
+  created :=
+    if argv == ['wrap']
+      Server.create(on_error: wrapping)
+    else if argv == ['rethrow']
+      Server.create(on_error: (error) -> throw error)
+    else
+      Server.create()
+  server := serving(created, failing)
   for path in ['/throw', '/switch']
     print (await fetch("http://127.0.0.1:#{server.port}#{path}")).status
   await server.close()
@@ -158,7 +169,8 @@ connection_headers := (server: Server, requests: String[]) ->
 describe 'a server', ->
   # And with 500 a handler that throws.
   test 'answers what it cannot hand to the handler itself', ->
-    server := serving(Server.create(), failing)
+    thrown: String[]
+    server := serving(Server.create(on_error: (error) -> thrown.push(error.message)), failing)
     for (request, expected) in failures
       # With the request, so that a failure names it.
       assert
@@ -167,6 +179,18 @@ describe 'a server', ->
     for (request, expected) at i in binary_failures
       # With the index, so that a failure names it.
       assert "#{i}: #{await status_of(server, request)}" == "#{i}: #{expected}"
+
+    # Not what answers 500 without a throw, as a status that is no final one.
+    assert
+      thrown ==
+        [
+          'failed'
+          'failed'
+          'a body ended early'
+          'a header value holds a control character: location'
+          'failed'
+          'unwrapped nil'
+        ]
     await server.close()
 
   test 'writes what a handler throws to stderr, with its trace', ->
@@ -178,6 +202,22 @@ describe 'a server', ->
     assert lines[1].starts_with('  at failing (')
     assert lines[2].starts_with('  at respond (')
     assert lines[3..] == ['']
+
+  test 'writes the trace of what a handler throws from an on_error', ->
+    (statuses, errors) := (Buffer(), Buffer())
+    await run(executable(), 'wrap', stdout: statuses, stderr: errors)
+    assert statuses.text() == "500\n500\n"
+    lines := errors.text()!.split("\n")
+    assert lines[..2] == ['wrapped', 'failed']
+    assert lines[2].starts_with('  at failing (')
+    assert lines[3].starts_with('  at respond (')
+    assert lines[4..] == ['']
+
+  test 'drops what an on_error throws, and answers 500 all the same', ->
+    (statuses, errors) := (Buffer(), Buffer())
+    await run(executable(), 'rethrow', stdout: statuses, stderr: errors)
+    assert statuses.text() == "500\n500\n"
+    assert errors.text() == ''
 
 describe 'a server with limits', ->
   # A request line or a field longer than it takes, too many fields, and a body longer than it

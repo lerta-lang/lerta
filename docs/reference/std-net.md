@@ -86,6 +86,7 @@ await server.serve(handle)
 | `certificates: String?`, `key: String?` | The chain of certificates and the private key in PEM, as `listen_tls` of [std:net](#tls) takes them, with which the server serves over TLS; without them, over TCP. A connection's handshake goes on as it waits for its first request line, within `idle_timeout`, and one that fails ends the connection, as a client that has gone does. |
 | `listener: Listener?` | A listener of [std:net](#stdnet) that the server serves through, such as the one that `inherit_socket` gives a program that another runs, rather than one of its own at `host` and `port`, so `port` is not used; `host` still names the server in the URL of a request without Host. With `certificates` and `key`, it serves over TLS through one of TCP. Closing the server closes it. |
 | `max_connections = 100` | The connections served at once. Past them, the next one waits, accepted, for one to end, and those after it wait in the system, as do those that come faster than they are accepted. A connection keeps its place while it waits for its next request, for up to `idle_timeout`, and while it lingers after its last, for up to 2 seconds. |
+| `on_error = (error) -> print_trace(error)` | What is called with what a handler throws (see [errors of the handler](#errors-of-the-handler)), an `(Error) -> void`. |
 
 - A body beyond `max_body` is answered 413 before the body is read.
 - For a body in chunks, the handler's read fails with an `IOError`, `a body too large`, once its data goes beyond `max_body`, or once its lines go beyond it and 64 KiB more together: the sizes, the line end after each chunk and the trailer, each counted with CR LF.
@@ -155,8 +156,8 @@ These responses, and the 500 below, have an empty body.
 
 #### Errors of the handler
 
-- A handler that throws is answered 500, as one does that reads a body that ends before its `Content-Length`. What it throws is written to stderr with its trace, as [`print_trace`](builtins.md#print_trace) writes it.
-- So is a `Response` of a status outside 200 to 599, of a `Reader` as its body, or of fields that `Headers` would not take, put in `fields` directly.
+- A handler that throws is answered 500, as one does that reads a body that ends before its `Content-Length`. What it throws is handed to the option `on_error` before the response is written, which by default writes it to stderr with its trace, as [`print_trace`](builtins.md#print_trace) does; what `on_error` throws is dropped.
+- So is a `Response` of a status outside 200 to 599, of a `Reader` as its body, or of fields that `Headers` would not take, put in `fields` directly. Nothing is thrown then, so `on_error` is not called.
 - The connection is closed then.
 
 #### Writing a response

@@ -321,14 +321,18 @@ describe 'a body that is a Reader', ->
 
   # While it reads the response, which may come first.
   test 'is sent by fetch in chunks, and fails the fetch if it fails', ->
-    server := serving(Server.create(), streaming)
+    thrown: String[]
+    server := serving(Server.create(on_error: (error) -> thrown.push(error.message)), streaming)
     url := "http://127.0.0.1:#{server.port}"
     log = []
     assert await post(url, 'echo', fed(['sent', ' in parts'])) == '200 POST chunked: sent in parts'
     assert await post(url, 'echo', fed(['sent'], true)) == 'failed: the source failed'
     await sleep(0.05)
     assert log == ['fed', 'fed']
+
+    # The handler's read of the body that fetch has left unended fails by then.
     await server.close()
+    assert thrown == ['a body ended early']
 
   # A 307 would send again the body, which has been read; a 303 asks for a GET without it.
   test 'follows no redirect that would send it again', ->
