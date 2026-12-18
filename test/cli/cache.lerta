@@ -18,6 +18,7 @@ import
   write_file
 from 'std:io'
 import process_id from 'std:process'
+import sleep from 'std:time'
 import MBEDTLS from '../../third_party/mbedtls'
 import runtime_c_names from '../../compiler/platform_description'
 
@@ -591,6 +592,10 @@ found_object_check := ->
     cache := new_cli_dir('linked-copy-cache')
     source := "#{dir}/glue.c"
     await write_file(source, 'int glue(void) { return 1; }')
+
+    # The cache keeps an object only if its source's time is before the start of the compilation
+    # (see keep_compiled); the pause is longer than the step of the file times, so that they differ.
+    await sleep(0.05)
     runtime := CachedRuntime({
       dir: cache
       objects: []
@@ -618,8 +623,8 @@ found_object_check := ->
     [
       reason_unless(kept.length == 1, "expected one object in the cache, found: #{kept}")...
       reason_unless(compiled_count == 1, "compiled #{compiled_count} objects, not one")...
-      reason_unless(compiled[0].starts_with("#{dir}/first-"), "linked #{compiled[0]}")...
-      reason_unless(linked[0].starts_with("#{dir}/second-"), "linked #{linked[0]}")...
+      reason_unless(compiled[0].starts_with(join(dir, 'first-')), "linked #{compiled[0]}")...
+      reason_unless(linked[0].starts_with(join(dir, 'second-')), "linked #{linked[0]}")...
       reason_unless(is_file(linked[0]), 'the copy went with the object in the cache')...
     ]
   )
