@@ -6,10 +6,6 @@ Known defects. Each says where it is, how to see it and how to fix it. An issue 
 
 `system_client_config` in `std/internal/tls.lerta` throws an `IOError`, `no trusted certificates on the system`, where none of the files that hold the system's certificates is there, which `connect_tls`, `upgrade_tls` and `https` fetches reach without `trusted`. No test reaches it, as the suite runs on machines that have one of those files. To fix: let a test name the files to look for, as by an environment variable that only tests set, and name one that is not there.
 
-## A `deserialize` that is a static value is not taken
-
-A class or struct whose `deserialize` is a [static value](reference/objects.md#static-values) holding a function, `static deserialize := from_text`, rather than a static function, is reported as having none: `Celsius has serialize without a static deserialize`. `own_serialization` in `compiler/checker/serializable.lerta` looks only among the static functions. To fix: take a static value of the function type too, calling it through its value, or say in the message that `deserialize` must be a static function.
-
 ## A generic class's instance breaks the chain of calls that made an instance
 
 An error in an instance of a generic function names the calls that made it (see `made_at` in `compiler/checker/generics.lerta`), but an instance of a generic class or struct records none, as `add_instance` in `compiler/checker/object_types.lerta` is given no position: a function instance that checking a class instance makes, as `Many.deserialize<B>` that checking `Many<B>` makes, ends its chain at its call in the class's source, `(in Many.deserialize<B>, from lib.lerta:8:39)`, naming no call of the program's own source. To fix: give each class or struct instance the call that first made it, and push it as an instance being checked while its initializers and satisfaction are checked.

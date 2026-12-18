@@ -44,7 +44,7 @@ class Celsius
 ```
 
 - A class or struct with a method `serialize` and a [static member](objects.md#static-members) `deserialize` is written as the value that `serialize` gives, of a Serializable type `J`, and read as a `J` that `deserialize` takes, wherever it is a part. So std:json writes a `Celsius` as `"21.5C"`.
-  - `serialize` takes no arguments, and `deserialize` is of type `(J) -> Self`; neither takes type parameters. One without the other is an error.
+  - `serialize` takes no arguments, and `deserialize` is of type `(J) -> Self`; neither takes type parameters. One without the other is an error. `deserialize` is a static function: beside `serialize`, a [static value](objects.md#static-values) of the name is an error, `Celsius.deserialize must be a static function, not a static value`, as it has no value before the top-level code reaches it.
   - Then the type is Serializable if `J` is, whatever its fields: they may be private, weak or no data.
   - `J` may not be the type itself, made optional or a member of a union, nor convert back to it so through other types' `serialize`, which would convert itself without end.
   - These are errors at the call that asks Serializable of the type, as the others are.
