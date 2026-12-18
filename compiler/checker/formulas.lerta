@@ -1,0 +1,275 @@
+# Formula<F, V> of std:formula: a function literal written where one is expected is checked as a
+# function of F, and is then the construction of the Formula of its tree, which the checker makes
+# here (see docs/reference/std.md#stdformula).
+import
+  ArrayLiteral, BinaryOperation, Binding, BooleanLiteral, Call, children_of, Coalesce,
+  Comprehension, Declaration, is_spread, Expression, FunctionLiteral, Identifier, If,
+  IntegerLiteral, Member, NamedValue, Position, RecordLiteral, Statement, StringLiteral,
+  TupleLiteral, UnaryOperation
+from '../ast'
+import type_of_literal_as from './closure'
+import fail from './diagnostics'
+import type_of from './expression'
+import struct_construction from './object'
+import field_type, info_of from './object_types'
+import Body, ProgramWide from './shared'
+import is_pattern from './type_patterns'
+import
+  ArrayType, format_type, format_types, FunctionType, inner_of_expected, is_assignable, ObjectType,
+  Type, UnionType
+from '../types'
+
+FORMULA_MODULE := 'std:formula'
+
+# The Formula that the expected type is, or makes optional.
+export expected_formula := (program: ProgramWide, expected: Type?): ObjectType? ->
+  type := inner_of_expected(expected)
+  return nil unless type is ObjectType
+  info := program.infos[type.symbol] else return nil
+  generic := info.generic else info
+  is_formula := generic.declaration.name.name == 'Formula' and
+    program.shared[generic.module_index].name == FORMULA_MODULE
+  is_formula then type
+
+# The literal as the Formula expected: of the function type that the Formula names, or of the
+# literal's own where that names type parameters still to infer, which it then gives.
+export type_of_formula := (body: Body, literal: FunctionLiteral, formula: ObjectType): Type ->
+  program := body.program
+  { position } := literal
+  written := formula.args[0]
+  values := formula.args[1]
+  if is_pattern(values)
+    fail program, position, 'the type of the values outside a formula is not known here; write it'
+  reject_unreadable program, literal
+  function := type_of_literal_as(body, literal, expected_function(program, written, position))
+  if not is_pattern(written) and not is_assignable(function, written)
+    { first, second } := format_types(written, function)
+    fail program, position, "expected a function of the type #{first}, got #{second}"
+  instance := ObjectType(formula..., args: [is_pattern(written) then function else written, values])
+  builder := Builder({ body, terms: term_types(program, instance, position) })
+  names := Set(parameter_names(literal))
+  term := builder.term(expression_of(program, literal), names)
+  args :=
+    named('parameters', texts(parameter_names(literal), position))
+    named('body', term)
+    named('outside', array(builder.outside, position))
+  construction := struct_construction(instance, args, nil, position)
+  body.facts.made_constructions[construction] = instance
+  body.facts.replacements[literal] = construction
+  type_of(body, construction, instance)
+
+# The function type that the Formula names, which may name type parameters still to infer, or nil
+# of one that is a type parameter itself.
+expected_function := (program: ProgramWide, written: Type, at: Position): FunctionType? ->
+  return written if written is FunctionType
+  return nil if is_pattern(written)
+  fail(program, at, "a formula is of a function type, not #{format_type(written)}")
+
+# The classes of std:formula that a Term is one of, and RecordField, by their names.
+term_types := (program: ProgramWide, formula: ObjectType, at: Position) ->
+  member_type := (object: ObjectType, name: String) ->
+    info := info_of(program, object)
+    field_type(program, info, info.field_named(name)!, at)
+  terms := member_type(formula, 'body') as UnionType!
+  types := Map([(term.name, term) for term in terms.members when term is ObjectType])
+  fields := member_type(types['Record']!, 'fields') as ArrayType!
+  types['RecordField'] = fields.element as ObjectType!
+  types
+
+# A formula, or a function in one, is read, not called: it cannot wait, yield or be weak, and each
+# of its parameters is a name alone, which the tree reads.
+reject_unreadable := (program: ProgramWide, literal: FunctionLiteral) ->
+  { position } := literal
+  if literal.yields or literal.awaits
+    fail program, position, 'a formula is a function of one expression, which cannot wait or yield'
+  if literal.weak
+    fail program, position, 'a formula is no weak function, as it is not called'
+  if literal.params.any((param) -> not param.parts.is_empty() or param.is_named())
+    fail program, position, 'a parameter of a formula is a name, which its tree reads'
+
+# The one expression that the literal's body is.
+expression_of := (program: ProgramWide, literal: FunctionLiteral): Expression ->
+  statement := literal.body.length == 1 then literal.body[0]
+  return expression if expression := statement as Expression?
+  fail(program, literal.position, 'a formula is a function of one expression')
+
+named := (name: String, value: Expression) ->
+  NamedValue({ value, name: Identifier({ name, position: value.position }) })
+
+text := (value: String, position: Position): Expression -> StringLiteral({ value, position })
+
+array := (elements: Expression[], position: Position): Expression ->
+  ArrayLiteral({ position, elements })
+
+texts := (values: String[], position: Position): Expression ->
+  array(values.map((value) -> text(value, position)).to_array(), position)
+
+# Whether the node reads one of the names, which are of a formula's parameters, but where a
+# function literal or a comprehension in it takes the name for a parameter or an item of its own.
+mentions := (node: Statement, names: Set<String>): Bool ->
+  return node.name in names if node is Identifier
+  reads := (visible: Set<String>) -> (child: Statement) -> mentions(child, visible)
+  case node
+    when FunctionLiteral then children_of(node).any(reads(names - Set(parameter_names(node))))
+    when Comprehension
+      own := [node.variable.name]
+      own.push index.name if index := node.index
+
+      # `for (a, b) in xs` declares the names that it takes the item apart into.
+      own.append [binding.name.name for binding in node.bindings when binding is Declaration]
+      others := [child for child in children_of(node) when child != node.iterable]
+      mentions(node.iterable, names) or others.any(reads(names - Set(own)))
+    else children_of(node).any(reads(names))
+
+parameter_names := (literal: FunctionLiteral) -> [param.name.name for param in literal.params]
+
+# Makes the construction of the Term of each expression of a formula's body, and gathers the
+# expressions outside it: those that read none of its parameters.
+class Builder
+  args
+    body: Body
+    terms: Map<String, ObjectType>
+  outside: Expression[] = []
+
+  # The objects of `x?.rest`, as Terms, by the names that their rests read them by.
+  private nil_safe := Map<String, Expression>()
+
+  # The Term of the expression, where the names are the parameters of the formula and of the
+  # functions around the expression in it.
+  term := (expression: Expression, names: Set<String>): Expression ->
+    return @outside_term(expression) unless mentions(expression, names)
+    { position } := expression
+    case expression
+      when Identifier
+        @make('Parameter', [named('name', text(expression.name, position))], position)
+      when Member then @member(expression, names)
+      when Call then @method_call(expression, names)
+      when If then @optional(expression, names)
+      when UnaryOperation
+        @operation(
+          'UnaryOperation'
+          expression.operator
+          [named('operand', @term(expression.operand, names))]
+          position
+        )
+      when BinaryOperation
+        @operation(
+          'BinaryOperation'
+          expression.operator
+          [
+            named('left', @term(expression.left, names))
+            named('right', @term(expression.right, names))
+          ]
+          position
+        )
+      when Coalesce
+        args :=
+          named('value', @term(expression.value, names))
+          named('fallback', @term(expression.fallback, names))
+        @make('Otherwise', args, position)
+      when RecordLiteral then @record(expression, names)
+      when TupleLiteral
+        items := array(expression.items.map((item) -> @term(item, names)).to_array(), position)
+        @make('Tuple', [named('items', items)], position)
+      else @reject(position)
+
+  private
+    make := (name: String, args: NamedValue[], position: Position): Expression ->
+      type := @terms[name]!
+      construction := struct_construction(type, args, nil, position)
+      @body.facts.made_constructions[construction] = type
+      construction
+
+    reject := (position: Position) ->
+      message := 'a formula computes from its parameters by members, methods, operators, ' +
+        '`else`, records and tuples alone'
+      fail @body.program, position, message
+
+    outside_term := (expression: Expression) ->
+      { position } := expression
+      index := @outside.length
+      @outside.push expression
+
+      # It is of the type that it has in the function, as `'a'` beside a Char, whatever V takes.
+      @body.retyped_hints[expression] = type if type := @body.facts.types[expression]
+      literal := IntegerLiteral({ position, text: "#{index}", value: index })
+      @make('Outside', [named('index', literal)], position)
+
+    operation := (name: String, operator: String, operands: NamedValue[], position: Position) ->
+      @reject position if operator == 'in'
+      @make(name, [named('operator', text(operator, position)), operands...], position)
+
+    # Whether the object of a method is computed from a parameter, as that of `x?.rest` is, which
+    # is so read.
+    reads_parameter := (object: Expression, names: Set<String>) ->
+      is_nil_safe := object is Identifier and object.name in @nil_safe
+      is_nil_safe or mentions(object, names)
+
+    # The Term of the object of a member or a method, and whether it is that of `x?.rest`.
+    object_of := (object: Expression, names: Set<String>): (Expression, Bool) ->
+      if object is Identifier
+        return (safe, true) if safe := @nil_safe[object.name]
+      (@term(object, names), false)
+
+    member := (member: Member, names: Set<String>) ->
+      { position } := member
+      @reject position unless member.object_args.is_empty()
+      (object, optional) := @object_of(member.object, names)
+      args :=
+        named('object', object)
+        named('name', text(member.name.name, position))
+        named('optional', BooleanLiteral({ position, value: optional }))
+      @make('Member', args, position)
+
+    method_call := (call: Call, names: Set<String>) ->
+      { callee, position } := call
+      @reject position unless callee is Member
+      @reject position unless @reads_parameter(callee.object, names)
+      @reject position if call.args.any(is_spread)
+      takes_types := not call.type_args.is_empty() or not callee.object_args.is_empty()
+      @reject position if takes_types or not call.named_args.is_empty()
+      (object, optional) := @object_of(callee.object, names)
+      arguments := [
+        for arg in call.args
+          @argument(arg, names)
+      ]
+      args :=
+        named('object', object)
+        named('name', text(callee.name.name, position))
+        named('arguments', array(arguments, position))
+        named('optional', BooleanLiteral({ position, value: optional }))
+      @make('MethodCall', args, position)
+
+    # An argument of a method: a function literal is a Function of its own parameters too.
+    argument := (arg: Expression, names: Set<String>): Expression ->
+      return @term(arg, names) unless arg is FunctionLiteral
+      { position } := arg
+      reject_unreadable @body.program, arg
+      own := parameter_names(arg)
+      args :=
+        named('parameters', texts(own, position))
+        named('body', @term(expression_of(@body.program, arg), names | Set(own)))
+      @make('Function', args, position)
+
+    # `x?.rest`: the rest, whose object is x.
+    optional := (nil_safe: If, names: Set<String>) ->
+      @reject nil_safe.position unless nil_safe.nil_safe
+      binding := nil_safe.condition as Binding!
+
+      # The object of `x?.rest` reads a parameter, as the whole does, which its rest alone may not.
+      @reject nil_safe.position unless @reads_parameter(binding.value, names)
+      name := binding.name.name
+      @nil_safe[name] = @term(binding.value, names)
+      rest := nil_safe.then_body[0] as Expression!
+      @term(rest, names | Set([name]))
+
+    record := (record: RecordLiteral, names: Set<String>) ->
+      { position } := record
+      @reject position if record.spread != nil
+      field := (given: NamedValue) ->
+        args :=
+          named('name', text(given.name.name, position))
+          named('value', @term(given.value, names))
+        @make('RecordField', args, given.value.position)
+      fields := array(record.fields.map(field).to_array(), position)
+      @make('Record', [named('fields', fields)], position)

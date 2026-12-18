@@ -1,0 +1,213 @@
+# A Formula of std:formula: the tree of the function literal written where one is expected, and
+# the values that it takes from outside it.
+import Formula from 'std:formula'
+import describe, test from 'std:test'
+import show from './lib/show'
+
+type Value = Int | String | Bool
+
+interface Many<R>
+  any: ((R) -> Bool) -> Bool
+  count: () -> Int
+
+interface Team
+  name: String
+  min_age: Int
+  people: Many<Person>
+
+interface Person
+  name: String
+  initial: Char
+  share: Float
+  age: Int
+  team_id: Int?
+  team: Team?
+  manager: Person?
+
+# What a formula's tree and the values outside it read as.
+text := <F>(formula: Formula<F, Value?>) -> "#{show(formula.body)} #{formula.outside}"
+
+class Query<R>
+  where := (condition: Formula<(R) -> Bool, Value?>) -> text(condition)
+  select := <S>(selection: Formula<(R) -> S, Value?>): (String, S[]) -> (text(selection), [])
+
+by_default := (condition: Formula<(Person) -> Bool, Value?> = (p) -> p.age > 1) -> text(condition)
+
+# A class named as one of std:formula, which a formula's tree is not made of.
+class Member
+  args
+    name: String
+
+interface Named
+  name: String
+
+struct Team_named: Named
+  name: String
+
+struct Member_named: Named
+  name: String
+
+named := <T: Named>(item: T) ->
+  condition: Formula<(T) -> Bool, Value?> = (each) -> each.name == item.name
+  text(condition)
+
+matching := <T: Named>(item: T, condition: Formula<(T) -> Bool, Value?>) -> text(condition)
+
+conditions := (): Iter<String> ->
+  for limit in 1..=2
+    yield people.where((p) -> p.age > limit)
+
+people := Query<Person>()
+teams := Query<Team>()
+
+describe 'the tree of a formula', ->
+  test 'holds members, operators and the values outside it in the order written', ->
+    min := 18
+    condition := people.where((p) -> p.age >= min + 1 and (p.name == 'ann' or p.team_id == nil))
+    assert condition == "((p.age >= $0) and ((p.name == $1) or (p.team_id == $2))) [19, 'ann', nil]"
+    assert people.where((p) -> not -p.age < 0) == '(not ((- p.age) < $0)) [0]'
+
+  test 'marks the member and the method of an object that may be nil', ->
+    assert
+      people.where((p) -> p.manager?.manager?.name == 'ann') ==
+        "(p.manager?.manager?.name == $0) ['ann']"
+    assert people.where((p) -> p.team?.people.count() == 0) == '(p.team?.people.count() == $0) [0]'
+    assert
+      people.where((p) -> p.age >= p.team?.min_age else 0) ==
+        '(p.age >= (p.team?.min_age else $0)) [0]'
+
+  test 'holds a function that is an argument of a method, which reads the parameters around it', ->
+    condition := teams.where((t) -> t.people.any((p) -> p.age >= 60 and p.name == t.name))
+    assert condition == 't.people.any((p) -> ((p.age >= $0) and (p.name == t.name))) [60]'
+
+  test 'holds a record and a tuple, whose types are the result of the function', ->
+    (record, rows) := people.select((p) -> { name: p.name, team: p.team?.name })
+    assert record == '{ name: p.name, team: p.team?.name } []'
+    names := rows
+    assert names.is_empty()
+    (tuple, pairs) := people.select((p) -> (p.name, p.age + 1))
+    assert tuple == '(p.name, (p.age + $0)) [1]'
+    ages := pairs
+    assert ages.is_empty()
+
+  test 'is made where one is expected: a default, an item, an optional and a result', ->
+    assert by_default() == '(p.age > $0) [1]'
+    several: Formula<(Person) -> Bool, Value?>[] = [(p) -> p.age > 2, (p) -> p.name == 'ann']
+    assert
+      several.map((each) -> text(each)).to_array() == ['(p.age > $0) [2]', "(p.name == $0) ['ann']"]
+    var maybe: Formula<(Person) -> Bool, Value?>?
+    maybe = (p) -> p.age > 3
+    assert text(maybe!) == '(p.age > $0) [3]'
+    made := (): Formula<(Person) -> Bool, Value?> -> (p) -> p.age > 4
+    assert text(made()) == '(p.age > $0) [4]'
+
+  test 'is made in a generic function, of each of its instances, and in a generator', ->
+    assert named(Team_named('core')) == "(each.name == $0) ['core']"
+    assert named(Member_named('ann')) == "(each.name == $0) ['ann']"
+    assert conditions().to_array() == ['(p.age > $0) [1]', '(p.age > $0) [2]']
+
+  test 'takes the type arguments of its function type from an argument before it', ->
+    assert
+      matching(Team_named('core'), (each) -> each.name == 'web') == "(each.name == $0) ['web']"
+
+  test 'holds functions in functions, which read the parameters of those around them', ->
+    condition :=
+      teams.where((t) -> t.people.any((p) -> p.team?.people.any((q) -> q.name == t.name) == true))
+    assert
+      condition ==
+        't.people.any((p) -> (p.team?.people.any((q) -> (q.name == t.name)) == $0)) [true]'
+
+  test 'is of the classes of std:formula, whatever the module names as they are named', ->
+    own := Member('mine')
+    assert own.name == 'mine'
+    assert people.where((p) -> p.name == 'ann') == "(p.name == $0) ['ann']"
+
+  test 'reads a parameter of a function in it, named as one around it, as its own', ->
+    assert
+      teams.where((t) -> t.people.any((t) -> t.name == 'ann')) ==
+        "t.people.any((t) -> (t.name == $0)) ['ann']"
+
+  test 'names every parameter, and is all outside where it reads none', ->
+    order: Formula<(Person, Person) -> Bool, Value?> = (a, b) -> a.age < b.age
+    assert order.parameters == ['a', 'b']
+    assert text(order) == '(a.age < b.age) []'
+    constant: Formula<() -> Int, Value?> = -> 1 + 2
+    assert constant.parameters.is_empty()
+    assert text(constant) == '$0 [3]'
+    assert people.where((p) -> true) == '$0 [true]'
+
+describe 'the values outside a formula', ->
+  test 'of a function in it are computed once too, where the formula is written', ->
+    var count = 0
+    next := ->
+      count += 1
+      count
+    assert
+      teams.where((t) -> t.people.any((p) -> p.age > next())) ==
+        't.people.any((p) -> (p.age > $0)) [1]'
+    assert count == 1
+
+  test 'are of the types that they have in the function, as a Char beside a Char', ->
+    initial: Formula<(Person) -> Bool, Char | String> = (p) -> p.initial == 'a'
+    first := initial.outside[0]
+    assert first is Char
+    half: Formula<(Person) -> Bool, Float | Int> = (p) -> p.age == 1 and p.share > 1
+    assert half.outside == [1, 1.0]
+
+  test 'are what reads no parameter, though a function or a comprehension in it names one alike', ->
+    ages := [1, 2]
+    assert people.where((p) -> p.age == [p + 2 for p in ages][0]) == '(p.age == $0) [3]'
+    pairs := [(1, 2)]
+    assert people.where((p) -> p.age == [p + q for (p, q) in pairs][0]) == '(p.age == $0) [3]'
+    assert people.where((p) -> p.age == ages.map((p) -> p + 1).to_array()[0]) == '(p.age == $0) [2]'
+
+  test 'are computed once, in order, where the formula is written', ->
+    var count = 0
+    next := ->
+      count += 1
+      count
+    assert
+      people.where((p) -> p.age >= next() and p.age < next()) ==
+        '((p.age >= $0) and (p.age < $1)) [1, 2]'
+    assert count == 2
+
+  test
+    'are read as they are there: a var, a narrowed const, and the result of a function literal'
+    ->
+      var limit = 65
+      kept: Formula<(Person) -> Bool, Value?> = (p) -> p.age < limit
+      limit = 70
+      assert text(kept) == '(p.age < $0) [65]'
+      maybe: Int? = 3
+      if known := maybe
+        assert people.where((p) -> p.age < known) == '(p.age < $0) [3]'
+      names := ['ann', 'bob']
+      assert
+        people.where((p) -> p.name == names.map((name) -> name + '!').to_array()[1]) ==
+          "(p.name == $0) ['bob!']"
+
+  test
+    'are a field of a record written short, a member named as a parameter, and another formula'
+    ->
+      name := 'ann'
+      (record, _) := people.select((p) -> { name, age: p.age })
+      assert record == "{ name: $0, age: p.age } ['ann']"
+      limits := Limits(18)
+      assert people.where((low) -> low.age == limits.low) == '(low.age == $0) [18]'
+      assert
+        people.where((p) -> p.name == people.where((q) -> q.age > 1)) ==
+          "(p.name == $0) ['(q.age > $0) [1]']"
+
+  test 'read the object of the method that the formula is written in', ->
+    limits := Limits(18)
+    assert text(limits.condition()) == '((p.age >= $0) or (p.age == $1)) [18, 65]'
+    later := limits.later()
+    limits.high = 70
+    assert later() == '(p.age == $0) [70]'
+
+class Limits
+  args
+    low: Int
+  var high = 65
+  condition := (): Formula<(Person) -> Bool, Value?> -> (p) -> p.age >= @low or p.age == @high
+  later := (): (() -> String) -> -> people.where((p) -> p.age == @high)

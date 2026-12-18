@@ -5,7 +5,7 @@
 
   | Page | Modules |
   |---|---|
-  | This one | [`'std:args'`](#stdargs), [`'std:async'`](#stdasync), [`'std:crypto'`](#stdcrypto), [`'std:html'`](#stdhtml), [`'std:math'`](#stdmath), [`'std:random'`](#stdrandom), [`'std:scanner'`](#stdscanner), [`'std:test'`](#stdtest), [`'std:time'`](#stdtime) |
+  | This one | [`'std:args'`](#stdargs), [`'std:async'`](#stdasync), [`'std:crypto'`](#stdcrypto), [`'std:formula'`](#stdformula), [`'std:html'`](#stdhtml), [`'std:math'`](#stdmath), [`'std:random'`](#stdrandom), [`'std:scanner'`](#stdscanner), [`'std:test'`](#stdtest), [`'std:time'`](#stdtime) |
   | [Data](std-data.md) | [`'std:serialize'`](std-data.md#stdserialize), [`'std:enums'`](std-data.md#stdenums), [`'std:json'`](std-data.md#stdjson) |
   | [Input and output](std-io.md) | [`'std:io'`](std-io.md#stdio), [`'std:path'`](std-io.md#stdpath), [`'std:process'`](std-io.md#stdprocess), [`'std:shared'`](std-io.md#stdshared) |
   | [The network](std-net.md) | [`'std:http'`](std-net.md#stdhttp), [`'std:net'`](std-net.md#stdnet), [`'std:url'`](std-net.md#stdurl) |
@@ -156,6 +156,65 @@ assert sha1(b'abc').length == 20
 | `key.encrypt_oaep(data: Binary, hash: HashAlgorithm): Binary` | The data encrypted by RSA-OAEP with the hash and an empty label, as long as the key, and different each time. Data longer than the key's length less twice the hash's and 2 throws a `ValueError`, `data too long for RSA-OAEP with the key`. |
 | `RSAPrivateKey.parse(pem: String): RSAPrivateKey` | An RSA private key in PEM that is not encrypted, of PKCS #8 (`BEGIN PRIVATE KEY`) or PKCS #1 (`BEGIN RSA PRIVATE KEY`), of whole bytes up to 4096 bits, as Mbed TLS takes them; a `ValueError`, `not an RSA private key in PEM, of whole bytes up to 4096 bits`, for any other text. |
 | `key.decrypt_oaep(data: Binary, hash: HashAlgorithm): Binary` | The data decrypted by RSA-OAEP with the hash; a `ValueError`, `cannot decrypt the data with the key by RSA-OAEP`, if it is not data that the key's public key encrypted with that hash. |
+
+## std:formula
+
+- A `Formula<F, V>` is a function literal of the type `F` taken as a tree, not as a function to call: what a library needs to compute it elsewhere, as a query does a condition in SQL.
+- Where one is expected, a function literal makes it. The literal is checked as a function of `F`: its parameters take their types from `F`, and its result gives the type arguments that `F` names, as `S` of `select` below.
+- `V` is the type of the values outside the formula: an expression of its body that reads none of its parameters is computed where the formula is written, and must be a `V`. A literal is one too, as `18` and `nil`.
+  - Each is computed once, in the order written, whether or not the body would compute it: `xs.length > 0 and p.age == xs[0]` reads `xs[0]` of an empty `xs`. What the body tests of a value outside it is tested before the formula instead.
+  - It has the type that it has in the function, as `'a'` beside a `Char` is one, and is checked again where the formula is written, without what the body's own tests tell of it.
+
+```lerta
+import BinaryOperation, Formula, Member, Outside, Parameter, Term from 'std:formula'
+
+struct Person
+  name: String
+  age: Int
+
+show := (term: Term): String ->
+  case term
+    when Parameter then term.name
+    when Member then "#{show(term.object)}.#{term.name}"
+    when BinaryOperation then "#{show(term.left)} #{term.operator} #{show(term.right)}"
+    when Outside then '?'
+    else 'unknown'
+
+where := (condition: Formula<(Person) -> Bool, Int | String>) ->
+  "WHERE #{show(condition.body)} #{condition.outside}"
+
+min := 18
+print where((p) -> p.age >= min and p.name == 'ann')
+```
+
+```output
+WHERE p.age >= ? and p.name == ? [18, 'ann']
+```
+
+- The body is one expression. What reads a parameter is made of these alone, and anything else is an error, `a formula computes from its parameters by members, methods, operators, `else`, records and tuples alone`:
+
+  | Term | Written |
+  |---|---|
+  | `Parameter(name)` | A parameter of the formula, or of a `Function` around it. |
+  | `Member(object, name, optional)` | `object.name`, and `object?.name` where `optional`. |
+  | `Outside(index)` | A value outside the formula: that of the index in `outside`. |
+  | `UnaryOperation(operator, operand)` | `-x`, `not x`. |
+  | `BinaryOperation(operator, left, right)` | `a + b`, `a == b`, `a and b` and the like, but `in`. |
+  | `Otherwise(value, fallback)` | `x else y`. |
+  | `MethodCall(object, name, arguments, optional)` | `object.name(a, b)`, without named or type arguments or a spread. |
+  | `Function(parameters, body)` | A function literal that is an argument of a method, of one expression too, which reads the parameters around it. |
+  | `Record(fields)` | `{ name: value }`, each a `RecordField(name, value)`; no spread. |
+  | `Tuple(items)` | `(a, b)`. |
+
+- `Term` is the union of these classes. A `Formula` holds `parameters`, the names of the literal's, `body`, a `Term`, and `outside`, a `V[]`.
+- The tree is as written: what a method or an operator means there, as `== nil`, is for the code that reads it, and a method that it does not know is its error, when it reads the tree.
+- The literal is of `F`: one whose own types differ is an error, `expected a function of the type (Person) -> Bool, got () -> Bool`, and so is an `F` that is no function type, `a formula is of a function type, not Int`.
+- Its parameters are names: `a parameter of a formula is a name, which its tree reads`. So are those of a `Function`. A value outside reads none of them by their names: a function literal in it may name a parameter of its own alike, and a comprehension its item, but any other name that it declares alike is taken for the formula's, an error.
+- A method is of what reads a parameter: `ages.contains(p.age)`, of a value outside, is an error, and so is `nick?.contains(p.name)`.
+- A formula cannot `await` or `yield`: `a formula is a function of one expression, which cannot wait or yield`; nor be `weak`: `a formula is no weak function, as it is not called`. Nor can a `Function` in it.
+- Only a function literal makes one: a function that is a value is an error where one is expected. A `Formula` is a value, which is passed on and kept; at the top level, and as a member of a class or struct, a function literal declares a function, so one is kept there by a function that gives it.
+- `V` is known where the formula is written: `the type of the values outside a formula is not known here; write it`.
+- Why: a query written as a string, or built of values that stand for columns, is checked late or reads unlike code. A formula is checked as any function of the row's type, with its operators, and its result's type is the query's.
 
 ## std:html
 

@@ -26,7 +26,7 @@ In priority order:
 
 ## Non-goals
 
-- Macros and compile-time evaluation written by the user. The compiler has built-in special cases instead, such as code generation for serialization to JSON.
+- Macros and compile-time evaluation written by the user. The compiler has built-in special cases instead, such as code generation for serialization to JSON. A [formula](reference/std.md#stdformula) gives a library the tree of a function literal as a value to read when the program runs: no code of the program runs in the compiler, and none is rewritten.
 - Runtime reflection, beyond type IDs and downcasts: nothing tells the fields of a value whose type the code does not name. What the compiler tells of a type that the code names, as `field_shapes<T>()` of [std:serialize](reference/std-data.md#fields-and-defaults), it generates for that type.
 - A thread API.
 - ABI stability for dynamic libraries.
