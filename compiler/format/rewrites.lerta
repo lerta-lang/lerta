@@ -29,7 +29,9 @@ import parentheses_of, unvisited_parts from './parentheses'
 import is_layout, SourceTokens from './text'
 import counted_range, index_ranges from './ranges'
 import Tokens from './tokens'
-import annotating_of, annotation_edits, annotation_statement_edits from './annotations'
+import
+  annotating_of, annotation_edits, annotation_statement_edits, function_facts
+from './annotations'
 import typed_edits, typed_statement_edits, Typed from './typed'
 import union_test_edits from './union_tests'
 import comprehension_edit, spread_comprehension from './comprehensions'
@@ -37,6 +39,7 @@ import argument_values, long_argument_edits, whole_call from './argument_block'
 import
   holds_two_way, interpolated_values, long_two_way_edit, long_two_way_report, whole_value
 from './two_way'
+import implicit_returns from './implicit_returns'
 import returned_branches from './returned_branches'
 import
   bare_function_items, bracket_depths, holds_joined_lists, joined_constants, joined_list,
@@ -65,6 +68,8 @@ export rewrites_of := (
   places_of program, {
     before: (value) ->
       add edit for edit in rewriting.edits_within(value)
+      if value is FunctionLiteral
+        add edit for edit in implicit_returns(tokens, value, function_facts(annotated, value))
       if annotating := annotated
         add edit for edit in annotation_edits(tokens, value, annotating)
         if value is FunctionLiteral
@@ -155,6 +160,10 @@ class Rewriting
     return nil if bodies.any((body) -> facts.types[body] else void_type == void_type)
     two_way_value(@tokens, branch)
 
+  # One that ends a function gives its value without `return` (see implicit_returns.lerta).
+  returned_branches := (statement: Statement) ->
+    statement in @ends_functions then nil else returned_branches(@tokens, statement)
+
   # What a statement tells the rewrites of others, before they are found.
   prepare_statement := (statement: Statement): void ->
     @taken.add value if value := whole_value(statement)
@@ -240,10 +249,8 @@ class Rewriting
       when Return then [two_way_value(tokens, statement.value), long_value, long_arguments...]
       when Conditional then [long_value]
       when Call, Throw then long_arguments
-      when If
-        ends_function := statement in @ends_functions
-        [@two_way_end(statement), returned_branches(tokens, statement, ends_function)]
-      when Case then [returned_branches(tokens, statement, statement in @ends_functions)]
+      when If then [@two_way_end(statement), @returned_branches(statement)]
+      when Case then [@returned_branches(statement)]
       when TypeDeclaration
         nil_fields := [
           for member in statement.members

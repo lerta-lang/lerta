@@ -1,0 +1,96 @@
+# The `return`s that end a function, after which nothing of it runs (see Implicit return): in its
+# last statement, and in the last statements of the branches of an `if`, a `case` or a `try` that
+# ends it.
+import Case, FunctionLiteral, If, Position, Return, Statement, Throw, Try from '../ast'
+import NodeFacts from '../checker/shared'
+import is_one_of_kinds from '../types'
+import Change, Edit from './edits'
+import has_arrow from './forms'
+import block_end, statement_end from './returned_branches'
+import IMPLICIT_RETURNS from './rules'
+import Tokens from './tokens'
+
+# A `return` alone is left out only where the types tell that the statement before it gives no
+# value, which the block would give in its place.
+export implicit_returns := (
+  tokens: Tokens, function: FunctionLiteral, facts: NodeFacts?
+): Edit?[] ->
+  if has_arrow(function)
+    ending_returns(tokens, facts, function.body, true)
+  else
+    []
+
+# Those that end the block; with a value only where `gives`, the block's value being the function's.
+ending_returns := (tokens: Tokens, facts: NodeFacts?, block: Statement[], gives: Bool): Edit?[] ->
+  last := block.last() else return []
+  if last is Return
+    if last.value != nil
+      return [gives then value_return(tokens, last)]
+    before := block.length > 1 then block[block.length - 2] else return []
+    return [gives_nothing(facts, before) then bare_return(tokens, last)]
+  bodies := branch_bodies(last) else return []
+  branches_give := gives and returns_values(block)
+  found: Edit?[]
+  for body in bodies
+    found.append ending_returns(tokens, facts, body, branches_give)
+  found
+
+# The blocks of the branches of an `if`, a `case` or a `try`, each a way through it: an empty one
+# for an `if` or a `case` without `else`, which goes on past it.
+branch_bodies := (statement: Statement): Statement[][]? ->
+  case statement
+    when If then [statement.then_body, statement.else_body]
+    when Case then [arm.body for arm in statement.arms] + [statement.otherwise else []]
+    when Try then [statement.body] + [handler.body for handler in statement.catches]
+    else nil
+
+# Whether each way through the block ends by returning a value or by throwing, which only then
+# makes the value of a branch the function's: another way would give none, or one of its own. A
+# `case` without `else` that handles each type or member of its subject ends each way, which only
+# the types tell, and keeps its `return`s.
+returns_values := (block: Statement[]): Bool ->
+  last := block.last() else return false
+  case last
+    when Return then last.value != nil
+    when Throw then true
+    else
+      bodies := branch_bodies(last) else return false
+      bodies.all(returns_values)
+
+# Whether the types tell that the statement gives no value.
+gives_nothing := (facts: NodeFacts?, statement: Statement) ->
+  known := facts else return false
+  type := known.types[statement] else return true
+  is_one_of_kinds(type, ['void', 'never'])
+
+bare_return := (tokens: Tokens, node: Return) ->
+  keyword := tokens.at(node.position) else return nil
+  tokens.edit_at(IMPLICIT_RETURNS, node.position, [tokens.removed_with_spaces_before(keyword)])
+
+# The value without `return`. A literal without brackets on the lines below `return`, which only
+# `return` can take, keeps it (see Multi-line literals); an `if`, a `case` or a `try` there goes on
+# its line, or is only reported where that would change a literal in it.
+value_return := (tokens: Tokens, node: Return) ->
+  keyword := tokens.at(node.position) else return nil
+  if tokens.code[keyword + 1].line == tokens.code[keyword].line
+    return tokens.edit_at(IMPLICIT_RETURNS, node.position, [tokens.removed(keyword)])
+  return nil unless node.value is If | Case | Try
+  changes := raised(tokens, keyword) else return tokens.report(IMPLICIT_RETURNS, node.position)
+  tokens.edit_at(IMPLICIT_RETURNS, node.position, changes)
+
+# The value below the `return` at `keyword` on its line, and the lines after it one level less deep;
+# nil where that would change a `"""` or `'''` literal.
+raised := (tokens: Tokens, keyword: Int): Change[]? ->
+  last := statement_end(tokens, keyword, false)
+  return nil if tokens.code[keyword..=last].any((token) -> token.end_line > token.line)
+  columns := tokens.line_indentation(tokens.code[keyword].line) else 0
+  changes: Change[] = [{ from: tokens.start(keyword), to: tokens.start(keyword + 1), text: '' }]
+  first_line := tokens.code[keyword + 1].line + 1
+  for line in first_line..=block_end(tokens, tokens.code[last].end_line, columns)
+    continue unless tokens.line_indentation(line)
+    changes.push {
+      from: Position({ line, column: 1 })
+      to: Position({ line, column: 3 })
+      text: ''
+    }
+  changes

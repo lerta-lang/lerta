@@ -1,12 +1,13 @@
 # An `if` or a `case` with `else` whose branches each return a value, written as the `return` of
 # its value (see Branches): `return`, with the `if` or the `case` on the lines below it, one level
-# deeper, and each branch its value alone; at the end of a function, its value alone.
+# deeper, and each branch its value alone. At the end of a function, the branches give its value
+# without `return` (see implicit_returns.lerta).
 import Case, If, Position, Return, Statement from '../ast'
 import Change, Edit from './edits'
 import RETURNED_BRANCHES from './rules'
 import Tokens from './tokens'
 
-export returned_branches := (tokens: Tokens, statement: Statement, ends_function: Bool): Edit? ->
+export returned_branches := (tokens: Tokens, statement: Statement): Edit? ->
   branches := branches_of(statement) else return nil
   returns := [
     for branch in branches
@@ -22,17 +23,14 @@ export returned_branches := (tokens: Tokens, statement: Statement, ends_function
   at := tokens.start(start)
   changes: Change[]
 
-  # The value of a function, its last statement, is its result without `return` (see Implicit
-  # return); elsewhere `return` takes the `if` or the `case` on the lines below it, one level
-  # deeper.
-  unless ends_function
-    head_line := tokens.code[start].line
-    columns := tokens.line_indentation(head_line) else 0
-    changes.push { from: at, to: at, text: "return\n#{' '.repeat(columns + 2)}" }
-    for line in (head_line + 1)..=block_end(tokens, tokens.code[last].end_line, columns)
-      continue unless tokens.line_indentation(line)
-      line_start := Position({ line, column: 1 })
-      changes.push { from: line_start, to: line_start, text: '  ' }
+  # `return` takes the `if` or the `case` on the lines below it, one level deeper.
+  head_line := tokens.code[start].line
+  columns := tokens.line_indentation(head_line) else 0
+  changes.push { from: at, to: at, text: "return\n#{' '.repeat(columns + 2)}" }
+  for line in (head_line + 1)..=block_end(tokens, tokens.code[last].end_line, columns)
+    continue unless tokens.line_indentation(line)
+    line_start := Position({ line, column: 1 })
+    changes.push { from: line_start, to: line_start, text: '  ' }
   for returned in returns
     keyword := tokens.at(returned.position) else return nil
     changes.push { from: tokens.start(keyword), to: tokens.start(keyword + 1), text: '' }
@@ -59,7 +57,7 @@ branches_of := (statement: Statement): Statement[]? ->
 
 # The last code token of the statement that starts at `start`: before the next line no deeper than
 # it, but the `else` of an `if`, as deep as the `if`.
-statement_end := (tokens: Tokens, start: Int, continues_with_else: Bool) ->
+export statement_end := (tokens: Tokens, start: Int, continues_with_else: Bool) ->
   { code } := tokens
   column := code[start].column
   var last = start
@@ -73,7 +71,7 @@ statement_end := (tokens: Tokens, start: Int, continues_with_else: Bool) ->
 
 # The last line of the block that ends at `end_line`, through the lines of comments deeper than
 # `columns` after it, which end the block.
-block_end := (tokens: Tokens, end_line: Int, columns: Int) ->
+export block_end := (tokens: Tokens, end_line: Int, columns: Int) ->
   comment_lines := Set([comment.line for comment in tokens.comments when comment.own_line])
   var last = end_line
   last += 1 while last + 1 in comment_lines and tokens.line_indentation(last + 1) else 0 > columns

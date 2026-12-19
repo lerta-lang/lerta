@@ -102,6 +102,7 @@ The rewrites below depend on the checking of a program that holds the file.
 | [Cases of one arm written with `if`](#cases-of-one-arm-written-with-if) | [Branches](style.md#branches) |
 | [Copies written as spreads](#copies-written-as-spreads) | [Spreads](style.md#spreads) |
 | [Casts left out](#casts-left-out) | [Redundant casts](style.md#redundant-casts) |
+| [Returns alone left out](#returns-alone-left-out) | [Implicit return](style.md#implicit-return) |
 | [Unused names left out](#unused-names-left-out) | [Unused names](style.md#unused-names) |
 
 - None is made in the body of a generic function, whose instances may give its values other types.
@@ -285,6 +286,11 @@ Besides:
 ## Casts left out
 
 - It leaves out a cast that throws, `x as T!`, of a value that is a `T` already, as narrowing makes it, where the checking shows it.
+
+## Returns alone left out
+
+- It leaves out a `return` alone that ends a function where the statement before it gives no value, which would otherwise be the function's: `xs.pop()` keeps the `return` after it.
+- A `return` with a value is left out whether or not the program checks; one before an `if`, a `case` or a `try` on the lines below it whose lines hold a `"""` or `'''` literal, which moving them would change, is only reported.
 
 ## Unused names left out
 
