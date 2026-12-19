@@ -66,10 +66,10 @@ print area({ width: 2, height: 3 })
 struct Point
   x: Int
   y: Int
-  static dimensions := 2
+  static DIMENSIONS := 2
   static origin := -> Point(x: 0, y: 0)
 
-print Point.dimensions
+print Point.DIMENSIONS
 print Point.origin()
 ```
 

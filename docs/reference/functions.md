@@ -157,15 +157,15 @@ struct Person
   age: Int
 
 people: Person[] = [{ name: 'Ann', age: 30 }, { name: 'Bob', age: 12 }]
-least := 18
-print people.filter(.age >= least).map(.name).to_array()
+LEAST := 18
+print people.filter(.age >= LEAST).map(.name).to_array()
 ```
 
 ```output
 ['Ann']
 ```
 
-- An argument in parentheses that reads a member of no object, `.name`, is a function of one parameter, whose member it is: `people.filter(.age >= least)` is `people.filter((person) -> person.age >= least)`.
+- An argument in parentheses that reads a member of no object, `.name`, is a function of one parameter, whose member it is: `people.filter(.age >= LEAST)` is `people.filter((person) -> person.age >= LEAST)`.
 - The function is the whole argument, positional or named, and each `.name` in it reads the one parameter: `.age >= 18 and .name != 'Bob'`. So does one in an array, a struct, a tuple, parentheses or an interpolation in it: `people.map({ id: .age, label: "#{.name}!" })`.
 - The innermost argument is the function: in `teams.filter(.people.any(.age >= 60))`, `.age` reads a person and `.people` a team. So an argument of a call inside reads none of the parameter: `people.filter(.name == normalize(.nick))` makes `.nick` a function, an error there; write the parameter, `(person) -> person.name == normalize(person.nick)`.
 - The parameter has no name, so the argument reads it by its members alone, and hides no name around it.

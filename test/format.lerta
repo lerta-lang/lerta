@@ -76,10 +76,10 @@ modified_time := (path: String) -> stat(path)!.modified_time
 expect_unchanged := (path: String, time: Float): String[] ->
   modified_time(path) == time then [] else ["#{path} was written"]
 
-unformatted := "print(1)\n"
+UNFORMATTED := "print(1)\n"
 
 # What `lerta fmt` reports on it.
-calls_report := "call without parentheses at a statement's start, or after `->` for one final " +
+CALLS_REPORT := "call without parentheses at a statement's start, or after `->` for one final " +
   'argument (Calls without parentheses)'
 
 type_report := (at: String) ->
@@ -91,43 +91,43 @@ command_checks: Check[] =
     expect_status(2, (await fmt(work_dir, [])).status)
   }
   { name: 'lerta fmt reports a path that names nothing, and goes on with the others', run: ->
-    dir := await tree('missing', { 'a.lerta': unformatted })
+    dir := await tree('missing', { 'a.lerta': UNFORMATTED })
     result := await fmt(dir, ['missing.lerta', 'a.lerta'])
-    expected := "'missing.lerta' is not a file or a directory\na.lerta:1:6: #{calls_report}\n"
+    expected := "'missing.lerta' is not a file or a directory\na.lerta:1:6: #{CALLS_REPORT}\n"
     expect_run(result, expected, 1)
   }
   {
     name: 'lerta fmt takes the .lerta files of a directory, in order, but not in . directories'
     run: ->
       dir := await tree('walk', {
-        'src/b.lerta': unformatted
-        'src/a.lerta': unformatted
-        'src/notes.txt': unformatted
-        'src/inner/c.lerta': unformatted
-        'src/.hidden/d.lerta': unformatted
+        'src/b.lerta': UNFORMATTED
+        'src/a.lerta': UNFORMATTED
+        'src/notes.txt': UNFORMATTED
+        'src/inner/c.lerta': UNFORMATTED
+        'src/.hidden/d.lerta': UNFORMATTED
       })
       result := await fmt(dir, ['src/'])
       paths := ['src/a.lerta', 'src/b.lerta', 'src/inner/c.lerta']
-      expect_run(result, ["#{path}:1:6: #{calls_report}\n" for path in paths].join(), 1)
+      expect_run(result, ["#{path}:1:6: #{CALLS_REPORT}\n" for path in paths].join(), 1)
   }
   {
     name: 'lerta fmt leaves a file that is off throughout, and takes a file of a directory given ' +
       'too once'
     run: ->
-      off := "# fmt: off\n#{unformatted}"
-      dir := await tree('off', { 'src/a.lerta': unformatted, 'src/off.lerta': off })
+      off := "# fmt: off\n#{UNFORMATTED}"
+      dir := await tree('off', { 'src/a.lerta': UNFORMATTED, 'src/off.lerta': off })
       result := await fmt(dir, ['src', 'src/a.lerta'])
-      expect_run(result, "src/a.lerta:1:6: #{calls_report}\n", 1)
+      expect_run(result, "src/a.lerta:1:6: #{CALLS_REPORT}\n", 1)
   }
   { name: 'lerta fmt reports a file that is not valid UTF-8, in the order of the paths', run: ->
-    dir := await tree('utf8', { 'a.lerta': unformatted, 'c.lerta': unformatted })
+    dir := await tree('utf8', { 'a.lerta': UNFORMATTED, 'c.lerta': UNFORMATTED })
     bytes: Byte[] = [0x70, 0xff, 0x0a]
     await write_file("#{dir}/bad.lerta", bytes.to_binary())
     result := await fmt(dir, ['a.lerta', 'bad.lerta', 'c.lerta'])
     reports :=
-      "a.lerta:1:6: #{calls_report}\n"
+      "a.lerta:1:6: #{CALLS_REPORT}\n"
       "bad.lerta: the file is not valid UTF-8\n"
-      "c.lerta:1:6: #{calls_report}\n"
+      "c.lerta:1:6: #{CALLS_REPORT}\n"
     expect_run(result, reports.join(), 1)
   }
   {
@@ -162,7 +162,7 @@ command_checks: Check[] =
         'std/internal/json_writer.lerta': writer
         'std/builtins/text.lerta': text
         # No module of std, so checked as a program of its own.
-        'std/extra.lerta': "x: Int = 1\nprint x\n"
+        'std/extra.lerta': "X: Int = 1\nprint X\n"
       })
       paths :=
         'std/json.lerta'
@@ -189,7 +189,7 @@ command_checks: Check[] =
         'a.lerta': "import b from './b'\nexport a := (): Int -> 1\nprint b()\n"
         'b.lerta': "import a from './a'\nexport b := (): Int -> a()\n"
         'c.lerta': "(\n"
-        'd.lerta': "import c from './c'\nd: Int = 1\nprint d\n"
+        'd.lerta': "import c from './c'\nD: Int = 1\nprint D\n"
         # A comment before a `(` that is never closed, which may open parameters.
         'e.lerta': "# c\n(1\n"
       })
@@ -308,35 +308,36 @@ command_checks: Check[] =
         'made.lerta': "import Field, Kind from './kinds'\n\n" +
           "export made := Field(name: 'a', kind: Kind.A)\n"
         'named.lerta': "import Field from './kinds'\nimport Kind from './kinds'\n\n" +
-          "name := 'b'\nexport named := Field(name: name, kind: Kind.B)\n"
+          "name := 'b'.to_upper()\nexport named := Field(name: name, kind: Kind.B)\n"
         'counted.lerta': "import count from './kinds'\nimport Kind from './kinds'\n\n" +
           "export counted := count(Kind.A, Kind.A)\n"
         'picked.lerta': "import Kind, pick from './kinds'\n\n" +
           "export picked := pick(1, kind: Kind.A)\n"
         'test.lerta': "import Kind from './kinds'\n\n" +
           "export is_b := (kind: Kind) -> kind == Kind.B\n"
-        'unused.lerta': "import Kind from './kinds'\n\nexport one := 1\n"
+        'unused.lerta': "import Kind from './kinds'\n\nexport ONE := 1\n"
         'typed.lerta': "import Kind, pick from './kinds'\n\nexport typed := (n: Int) ->\n" +
           "  kind: Kind = pick(n, kind: A)\n  kind\n"
         'parsed.lerta': "import Kind from './kinds'\nimport parse from 'std:enums'\n\n" +
           "export parsed := parse<Kind>('A')\n"
         'main.lerta': "import counted from './counted'\nimport made from './made'\n" +
           "import named from './named'\nimport picked from './picked'\n" +
-          "import is_b from './test'\nimport one from './unused'\nimport typed from './typed'\n" +
+          "import is_b from './test'\nimport ONE from './unused'\nimport typed from './typed'\n" +
           "import parsed from './parsed'\n\nprint is_b(made.kind).to_string()\nprint counted\n" +
-          "print is_b(picked).to_string()\nprint named.name\nprint one\n" +
+          "print is_b(picked).to_string()\nprint named.name\nprint ONE\n" +
           "print is_b(typed(1)).to_string()\nprint parsed == nil\n"
       })
       result := await fmt(dir, ['--fix', '.'])
       expected :=
         'made.lerta': "import Field from './kinds'\n\nexport made := Field(name: 'a', kind: A)\n"
-        'named.lerta': "import Field from './kinds'\nimport Kind from './kinds'\n\nname := 'b'\n" +
-          "export named := Field({ name, kind: B })\n"
+        'named.lerta':
+          "import Field from './kinds'\nimport Kind from './kinds'\n\nname := 'b'.to_upper()\n" +
+            "export named := Field({ name, kind: B })\n"
         'counted.lerta': "import count from './kinds'\nimport Kind from './kinds'\n\n" +
           "export counted := count(A, A)\n"
         'picked.lerta': "import pick from './kinds'\n\nexport picked := pick(1, kind: A)\n"
         'test.lerta': "import Kind from './kinds'\n\nexport is_b := (kind: Kind) -> kind == B\n"
-        'unused.lerta': "import Kind from './kinds'\n\nexport one := 1\n"
+        'unused.lerta': "import Kind from './kinds'\n\nexport ONE := 1\n"
         # A type that names an import stays, as leaving it out may leave the import unused.
         'typed.lerta': "import Kind, pick from './kinds'\n\nexport typed := (n: Int) ->\n" +
           "  kind: Kind = pick(n, kind: A)\n  kind\n"
@@ -366,7 +367,7 @@ command_checks: Check[] =
   {
     name: 'lerta fmt --fix writes only the files that change, and fails on one that does not parse'
     run: ->
-      dir := await tree('fix', { 'a.lerta': unformatted, 'b.lerta': "print 1\n", 'c.lerta': "(\n" })
+      dir := await tree('fix', { 'a.lerta': UNFORMATTED, 'b.lerta': "print 1\n", 'c.lerta': "(\n" })
       (b, c) := ("#{dir}/b.lerta", "#{dir}/c.lerta")
       await make_old([b, c])
       (b_time, c_time) := (modified_time(b), modified_time(c))
@@ -405,7 +406,7 @@ command_checks: Check[] =
   }
   { name: 'lerta fmt checks a file alone where the program of one that imports it does not', run: ->
     files :=
-      'a.lerta': "import b from './b'\nx: Int = 'a'\nprint b()\n"
+      'a.lerta': "import b from './b'\nX: Int = 'a'\nprint b()\n"
       'b.lerta': "export b := (): Int -> 1\n"
     dir := await tree('alone', files)
     expect_run(await fmt(dir, ['a.lerta', 'b.lerta']), type_report('b.lerta:1:15'), 1)

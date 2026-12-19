@@ -9,12 +9,16 @@
 
 | Kind | Case |
 |---|---|
-| Variables, functions, methods, fields, module names | `snake_case` |
-| Types, classes, interfaces | `PascalCase` |
-| A `const` whose value is a literal (`MAX_SIZE := 100`), an enum member | `SCREAMING_CASE` |
-| A `const` holding a computed result | `snake_case`, as an ordinary variable |
+| Variables, functions, methods, fields, parameters, module names | `snake_case` |
+| Types, classes, interfaces, type aliases, type parameters | `PascalCase` |
+| A top-level `const` or a static value whose value is a literal, or an operation of literals and of such constants (`MAX_SIZE := 100`, `LIMIT := 2 * MAX_SIZE`); an enum member | `SCREAMING_CASE` |
+| A top-level `const` or a static value holding a computed result | `snake_case` or `SCREAMING_CASE` |
+| A local, whatever its value | `snake_case` |
+| The alias of an imported name | The case of the name |
 
 - This matches C names imported through FFI naturally.
+- An enum member whose text matters, as a command's name that [std:args](std.md#stdargs) reads, is a string literal: `'build'`, `'dump_tokens'`, which std:args writes `dump-tokens`.
+- `lerta fmt` reports a name in another case, to be renamed by hand, as its uses may be in other modules.
 - An initialism, read letter by letter, is in capitals in `PascalCase` and in lower case in `snake_case`: `URL`, `JSONError`, `IOError`, `TLSConfig`; `parse_json`, `url`.
   - Why: it reads as it is spoken and written elsewhere, as Go and Swift write it.
   - Two side by side are in capitals too, `JSONURL`, though they run together: name it otherwise where a word can stand between them.

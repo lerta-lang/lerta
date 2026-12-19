@@ -12,62 +12,62 @@ raw_texts := (texts: Map<String, String | Binary>) ->
   raw_server(reply)
 
 describe 'fetch, of the body of a response,', ->
-  MANY_CHUNKS := "1;#{'e'.repeat(1000)}\r\nx\r\n".repeat(70)
-  NOT_UTF8: Byte[] = [0xFF]
-  OK_CHUNKED := "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n"
+  many_chunks := "1;#{'e'.repeat(1000)}\r\nx\r\n".repeat(70)
+  not_utf8: Byte[] = [0xFF]
+  ok_chunked := "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n"
 
-  CHUNKED := "HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n5;x=y\r\nhello\r\nA\r\n" +
+  chunked := "HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n5;x=y\r\nhello\r\nA\r\n" +
     ", chunked!\r\n0\r\nx-trailer: t\r\n\r\n"
-  CONTINUED := "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nlink: </a>\r\n\r\n" +
+  continued := "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nlink: </a>\r\n\r\n" +
     "HTTP/1.1 201 Created\r\ncontent-length: 4\r\n\r\ndone"
-  CHUNKED_OVER_LENGTH := "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ncontent-length: 1\r\n" +
+  chunked_over_length := "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ncontent-length: 1\r\n" +
     "\r\n3\r\nabc\r\n0\r\n\r\n"
-  NOT_UTF8_BODY := b"HTTP/1.1 200 OK\r\ncontent-length: 1\r\n\r\n" + NOT_UTF8.to_binary()
+  not_utf8_body := b"HTTP/1.1 200 OK\r\ncontent-length: 1\r\n\r\n" + not_utf8.to_binary()
 
   # Of a GET, the path, what the server answers and the status and the text that fetch gives.
   read: (String, String | Binary, String)[] =
     ('/length', "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", "200 'hello'")
-    ('/chunked', CHUNKED, "200 'hello, chunked!'")
+    ('/chunked', chunked, "200 'hello, chunked!'")
     ('/until-close', "HTTP/1.1 200 OK\r\n\r\nuntil the end", "200 'until the end'")
     ('/no-content', "HTTP/1.1 204 No Content\r\ncontent-length: 5\r\n\r\n", "204 ''")
     ('/not-modified', "HTTP/1.1 304 Not Modified\r\ncontent-length: 5\r\n\r\n", "304 ''")
-    ('/continue', CONTINUED, "201 'done'")
-    ('/space-before-extension', "#{OK_CHUNKED}3 \t;x\r\nabc\r\n0\r\n\r\n", "200 'abc'")
-    ('/chunked-over-length', CHUNKED_OVER_LENGTH, "200 'abc'")
-    ('/not-utf8', NOT_UTF8_BODY, "200 '(not UTF-8)'")
+    ('/continue', continued, "201 'done'")
+    ('/space-before-extension', "#{ok_chunked}3 \t;x\r\nabc\r\n0\r\n\r\n", "200 'abc'")
+    ('/chunked-over-length', chunked_over_length, "200 'abc'")
+    ('/not-utf8', not_utf8_body, "200 '(not UTF-8)'")
     ('/empty-body', "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n", "200 ''")
-    ('/zeros-before-size', "#{OK_CHUNKED}00000000000000003\r\nabc\r\n0\r\n\r\n", "200 'abc'")
-    ('/many-chunks', "#{OK_CHUNKED}#{MANY_CHUNKS}0\r\n\r\n", "200 '#{'x'.repeat(70)}'")
-  TWO_LENGTHS := "HTTP/1.1 200 OK\r\ncontent-length: 5\r\ncontent-length: 5\r\n\r\nhello"
-  SWITCH := "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n\r\nframes"
-  SWITCH_AFTER_CONTINUE := "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 101 Switching Protocols\r\n\r\n"
-  LONG_TRAILER := "#{OK_CHUNKED}0\r\nx: #{'t'.repeat(65536)}\r\n\r\n"
-  GZIP := "HTTP/1.1 200 OK\r\ntransfer-encoding: gzip, chunked\r\n\r\n"
+    ('/zeros-before-size', "#{ok_chunked}00000000000000003\r\nabc\r\n0\r\n\r\n", "200 'abc'")
+    ('/many-chunks', "#{ok_chunked}#{many_chunks}0\r\n\r\n", "200 '#{'x'.repeat(70)}'")
+  two_lengths := "HTTP/1.1 200 OK\r\ncontent-length: 5\r\ncontent-length: 5\r\n\r\nhello"
+  switch := "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n\r\nframes"
+  switch_after_continue := "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 101 Switching Protocols\r\n\r\n"
+  long_trailer := "#{ok_chunked}0\r\nx: #{'t'.repeat(65536)}\r\n\r\n"
+  gzip := "HTTP/1.1 200 OK\r\ntransfer-encoding: gzip, chunked\r\n\r\n"
 
   # The path, what the server answers and the message that fetch rejects it with.
   rejected :=
     ('/short', "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nshort", 'a response ended early')
-    ('/short-chunk', "#{OK_CHUNKED}9\r\nshort", 'a response ended early')
-    ('/bad-chunk', "#{OK_CHUNKED}zz\r\n", 'a malformed response')
-    ('/space-before-size', "#{OK_CHUNKED} 3\r\nabc\r\n0\r\n\r\n", 'a malformed response')
-    ('/space-after-size', "#{OK_CHUNKED}3 \r\nabc\r\n0\r\n\r\n", 'a malformed response')
-    ('/cr-after-size', "#{OK_CHUNKED}3\r\r\nabc\r\n0\r\n\r\n", 'a malformed response')
-    ('/chunk-without-end', "#{OK_CHUNKED}2\r\nabc\r\n", 'a malformed response')
+    ('/short-chunk', "#{ok_chunked}9\r\nshort", 'a response ended early')
+    ('/bad-chunk', "#{ok_chunked}zz\r\n", 'a malformed response')
+    ('/space-before-size', "#{ok_chunked} 3\r\nabc\r\n0\r\n\r\n", 'a malformed response')
+    ('/space-after-size', "#{ok_chunked}3 \r\nabc\r\n0\r\n\r\n", 'a malformed response')
+    ('/cr-after-size', "#{ok_chunked}3\r\r\nabc\r\n0\r\n\r\n", 'a malformed response')
+    ('/chunk-without-end', "#{ok_chunked}2\r\nabc\r\n", 'a malformed response')
     # Lines of chunks that end with a lone LF, or hold a lone CR, as the server takes them.
-    ('/lf-after-size', "#{OK_CHUNKED}3\nabc\r\n0\r\n\r\n", 'a malformed response')
-    ('/lf-after-chunk', "#{OK_CHUNKED}3\r\nabc\n0\r\n\r\n", 'a malformed response')
-    ('/lf-in-trailer', "#{OK_CHUNKED}0\r\nx: t\n\r\n", 'a malformed response')
-    ('/cr-in-extension', "#{OK_CHUNKED}3;a\rb\r\nabc\r\n0\r\n\r\n", 'a malformed response')
-    ('/long-chunk-size', "#{OK_CHUNKED}1000000000000000\r\n", 'a malformed response')
-    ('/two-lengths', TWO_LENGTHS, 'a malformed response')
-    ('/short-trailer', "#{OK_CHUNKED}0\r\nx-trailer: t\r\n", 'a response ended early')
-    ('/switch', SWITCH, 'switching protocols not supported')
+    ('/lf-after-size', "#{ok_chunked}3\nabc\r\n0\r\n\r\n", 'a malformed response')
+    ('/lf-after-chunk', "#{ok_chunked}3\r\nabc\n0\r\n\r\n", 'a malformed response')
+    ('/lf-in-trailer', "#{ok_chunked}0\r\nx: t\n\r\n", 'a malformed response')
+    ('/cr-in-extension', "#{ok_chunked}3;a\rb\r\nabc\r\n0\r\n\r\n", 'a malformed response')
+    ('/long-chunk-size', "#{ok_chunked}1000000000000000\r\n", 'a malformed response')
+    ('/two-lengths', two_lengths, 'a malformed response')
+    ('/short-trailer', "#{ok_chunked}0\r\nx-trailer: t\r\n", 'a response ended early')
+    ('/switch', switch, 'switching protocols not supported')
     # The most digits that a size may have past its zeros.
-    ('/largest-size', "#{OK_CHUNKED}000fffffffffffffff\r\nabc", 'a response ended early')
-    ('/switch-after-continue', SWITCH_AFTER_CONTINUE, 'switching protocols not supported')
-    ('/gzip', GZIP, 'a transfer coding not supported: gzip, chunked')
+    ('/largest-size', "#{ok_chunked}000fffffffffffffff\r\nabc", 'a response ended early')
+    ('/switch-after-continue', switch_after_continue, 'switching protocols not supported')
+    ('/gzip', gzip, 'a transfer coding not supported: gzip, chunked')
     # A line that comes to more than 64 KiB, between pieces of data.
-    ('/long-trailer-line', LONG_TRAILER, 'a malformed response')
+    ('/long-trailer-line', long_trailer, 'a malformed response')
     ('/bad-length', "HTTP/1.1 200 OK\r\ncontent-length: +5\r\n\r\nhello", 'a malformed response')
     ('/bad-status', "HTTP/1.1 2000 OK\r\n\r\n", 'a malformed response')
     ('/low-status', "HTTP/1.1 099 Early\r\n\r\nHTTP/1.1 200 OK\r\n\r\n", 'a malformed response')
@@ -117,8 +117,8 @@ describe 'fetch, of a field folded onto lines that start with a space or a tab,'
   head := (fields: String) -> "HTTP/1.1 200 OK\r\n#{fields}content-length: 0\r\n\r\n"
 
   # Lines that come to 64 KiB once joined.
-  A := 'a'.repeat(40000)
-  B := 'b'.repeat(25535)
+  a := 'a'.repeat(40000)
+  b := 'b'.repeat(25535)
 
   # The fields, and the value of x-folded and of x-next that fetch reads.
   read :=
@@ -127,14 +127,14 @@ describe 'fetch, of a field folded onto lines that start with a space or a tab,'
     ("x-folded:\r\n b\r\n", 'b', 'none')
     ("x-folded: a\r\n \r\n", 'a', 'none')
     ("x-folded: a\r\n#{" b\r\n".repeat(254)}", 'a' + ' b'.repeat(254), 'none')
-    ("x-folded: #{A}\r\n #{B}\r\n", "#{A} #{B}", 'none')
+    ("x-folded: #{a}\r\n #{b}\r\n", "#{a} #{b}", 'none')
 
   # A fold before any field; more than 256 lines of fields, folded or not; a value joined longer
   # than 64 KiB; a control character; and a folded Content-Length, read as it is joined.
   malformed :=
     head(" x-folded: a\r\n")
     head("x-folded: a\r\n#{" b\r\n".repeat(255)}")
-    head("x-folded: #{A}\r\n #{B}b\r\n")
+    head("x-folded: #{a}\r\n #{b}b\r\n")
     head("x-folded: \x0Ca\r\n")
     head("x-folded: a\r\n \x0Bb\r\n")
     "HTTP/1.1 200 OK\r\ncontent-length: 1\r\n 0\r\n\r\n#{'x'.repeat(10)}"

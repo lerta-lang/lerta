@@ -40,7 +40,7 @@ The members of a type, one per line, are declared as locals are (see [declaratio
 | `private` before any of the above or below | A member of a class that only the code of its module reaches (see [private members](#private-members)). |
 | `name := (params) -> body` | A method (see below). |
 | `static name := (params) -> body` | A function called on the type, as `Point.origin()` (see [static members](#static-members)). |
-| `static name := value`, `static name: Type = value` | A value read on the type, as `Point.dimensions` (see [static values](#static-values)). |
+| `static name := value`, `static name: Type = value` | A value read on the type, as `Point.DIMENSIONS` (see [static values](#static-values)). |
 | `pass` alone | No members: a type without them, as an empty struct (see [pass](syntax.md#pass)). |
 
 - A class that takes constructor arguments declares them in `args`, and one without `args` takes none. Outside `args`, a field of a type alone is an error, `a field outside 'args' is no constructor argument: give it a value`, but a `var` of an optional type, which starts nil as a local does. A field that its interface asks for is declared in `args` too: `A does not declare 'message' of Error: declare it in 'args'`.
@@ -101,11 +101,11 @@ Point(x: 0, y: 0)
 struct Point
   x: Int
   y: Int
-  static dimensions := 2
+  static DIMENSIONS := 2
   static axes := ['x', 'y']
-  static last_axis := Point.axes[Point.dimensions - 1]
+  static last_axis := Point.axes[Point.DIMENSIONS - 1]
 
-print Point.dimensions
+print Point.DIMENSIONS
 print Point.last_axis
 ```
 
@@ -114,16 +114,16 @@ print Point.last_axis
 y
 ```
 
-- `static` before a member whose value is no function literal makes it a value of the type, read on the type, `Point.dimensions`, by its type's code too. Its type is written or inferred, as a field's: `static name: String? = nil`. A member with no value is an error: `a static member has a value, as in `static name := value``.
+- `static` before a member whose value is no function literal makes it a value of the type, read on the type, `Point.DIMENSIONS`, by its type's code too. Its type is written or inferred, as a field's: `static name: String? = nil`. A member with no value is an error: `a static member has a value, as in `static name := value``.
   - Why: a value that belongs to a type, as the name of the table that a struct's rows are read from, is found by the type, and generic code reads it of a type parameter (see [static interface members](#static-interface-members)).
 - It is a top-level `const` of its type's module, declared where the type is (see [top-level values](functions.md#top-level-values)):
   - its value is made once, as the top-level code reaches the type, and released at the end of the program;
-  - it is not assigned, `'Point.dimensions' is not a var`, though an array or an object that it holds changes as any does;
+  - it is not assigned, `'Point.DIMENSIONS' is not a var`, though an array or an object that it holds changes as any does;
   - top-level code above it cannot read it, `'Point.axes' has no value yet: this code runs before it is given one`, nor can the value of a static value above it in the type; a function that reads it before then throws an `InitError`, unless it is initialized from the start;
   - its value names what top-level code may there: no `@`, and no field of the type.
 - A test of it does not [narrow](control-flow.md#narrowing) it, as none does `module.name`: bind it, `if found := Point.found`.
 - Code that is checked before the top-level code reaches it, as that above its type, can name a type that it satisfies a bound by (see [static interface members](#static-interface-members)) only if its type is written: `the type of 'Point.axes' is not known here yet: write it, as `static axes: Type = value``.
-- It is not a field: an object does not hold it, and it is not [serialized](std-data.md#serializable). Read on an object, it is an error: `type Point has no property 'dimensions': 'dimensions' is static, read on its type, as `Point.dimensions``.
+- It is not a field: an object does not hold it, and it is not [serialized](std-data.md#serializable). Read on an object, it is an error: `type Point has no property 'DIMENSIONS': 'DIMENSIONS' is static, read on its type, as `Point.DIMENSIONS``.
 - What holds of a static function's name, of `private` and of the members that cannot be static holds of it.
 - A generic type has none so far: `a generic type has no static values so far, only functions`.
 

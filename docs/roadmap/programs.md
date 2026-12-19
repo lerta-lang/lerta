@@ -140,7 +140,7 @@ A page of the site where code is edited and run in the browser.
 ### fmt
 
 - **The rest of the style** in [`lerta fmt`](../reference/compiler.md):
-  - reporting what it cannot fix, such as a name in the wrong case;
+  - reporting what it cannot fix, such as a function that ends with `return x`, or a top-level value declared below its use;
   - the rules that change the syntax tree, such as implicit return;
   - applied only when the file type-checks, the rules that need types, such as whether a `case` handles every member of its subject.
   - The compiler reports only what concerns correctness, such as unused names.

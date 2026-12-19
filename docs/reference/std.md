@@ -184,8 +184,8 @@ show := (term: Term): String ->
 where := (condition: Formula<(Person) -> Bool, Int | String>) ->
   "WHERE #{show(condition.body)} #{condition.outside}"
 
-min := 18
-print where((p) -> p.age >= min and p.name == 'ann')
+MIN_AGE := 18
+print where((p) -> p.age >= MIN_AGE and p.name == 'ann')
 ```
 
 ```output

@@ -15,9 +15,9 @@ A program is a file of statements, run from the top. `print` is called without p
 ## Names
 
 ```lerta
-limit := 3
+LIMIT := 3
 var count = 0
-count += limit
+count += LIMIT
 print count
 ```
 
@@ -25,14 +25,14 @@ print count
 3
 ```
 
-`:=` declares a name that is never reassigned, the most common kind, and `var` one that is. The types come from the values: `limit` and `count` are `Int`s.
+`:=` declares a name that is never reassigned, the most common kind, and `var` one that is. The types come from the values: `LIMIT` and `count` are `Int`s.
 
 A type may be written after the name, where the value does not determine it:
 
 ```lerta
-ratio: Float = 1
+RATIO: Float = 1
 var found: String?
-print ratio
+print RATIO
 print found else 'not found'
 ```
 
@@ -46,9 +46,9 @@ not found
 ## Strings
 
 ```lerta
-name := 'Lerta'
-version := 1
-print "#{name} #{version}: #{name.count()} letters, #{name.to_upper()}"
+NAME := 'Lerta'
+VERSION := 1
+print "#{NAME} #{VERSION}: #{NAME.count()} letters, #{NAME.to_upper()}"
 ```
 
 ```output

@@ -37,7 +37,8 @@ What `lerta fmt` (see [the compiler](compiler.md#fmt)) checks, and what `--fix` 
   - a spread comprehension (see [Spreads](style.md#spreads));
   - a body inside brackets whose multi-line literal more items follow (see [Function bodies](style.md#function-bodies));
   - a change of the layout that a rewrite of tokens would make, as the commas between items or the brackets of a literal, where it would take out a comment;
-  - a comment that it cannot place.
+  - a comment that it cannot place;
+  - a declared name in another case than its kind's (see [Naming](style.md#naming)).
 
 ## What it keeps
 

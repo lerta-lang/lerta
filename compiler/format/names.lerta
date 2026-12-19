@@ -1,0 +1,170 @@
+# The names that declarations give, each reported where it is not written in the case that the style
+# gives its kind (see Naming in docs/reference/style.md). Only reported: a name is renamed by hand,
+# as its uses may be in other modules.
+import
+  BinaryOperation, Binding, BooleanLiteral, Comprehension, Declaration, EnumDeclaration, Expression,
+  Extend, Extern, FloatLiteral, For, FunctionLiteral, FunctionTypeName, Identifier, If, Import,
+  IntegerLiteral, InterfaceDeclaration, Interpolation, Intrinsic, Member, MemberDeclaration,
+  Parameter, Statement, StringLiteral, Try, TypeAlias, TypeDeclaration, TypeParameter,
+  UnaryOperation, While
+from '../ast'
+import TextPart from '../lexer/string_literal'
+import Edit from './edits'
+import places_of from './places'
+import
+  ALIASES, NAMES_IN_PASCAL_CASE, NAMES_IN_SCREAMING_CASE, NAMES_IN_SNAKE_CASE, NAMES_OF_CONSTANTS,
+  StyleRule
+from './rules'
+import Tokens from './tokens'
+
+export name_reports := (tokens: Tokens, program: Statement[]): Edit[] ->
+  naming := Naming({ tokens })
+  top_level: Set<Statement>
+  for statement in program
+    top_level.add statement
+    naming.top_level statement
+  places_of program, { before: (value) -> naming.expression(value), statement: (statement, _) ->
+    naming.local statement unless statement in top_level
+  }
+  naming.found
+
+class Naming
+  args
+    tokens: Tokens
+
+  var found: Edit[] = []
+
+  # A top-level statement: its declarations, which may be constants, and the type parameters and
+  # members of the types that it declares.
+  top_level := (statement: Statement) ->
+    case statement
+      when Declaration
+        if statement.mutable or statement.value is FunctionLiteral
+          @snake statement.name
+        else
+          @constant statement.name, statement.value
+      when TypeDeclaration
+        @pascal statement.name
+        @type_params statement.type_params
+        @member member for member in statement.members
+      when InterfaceDeclaration
+        @pascal statement.name
+        @type_params statement.type_params
+        @member member for member in statement.members
+      when EnumDeclaration
+        @pascal statement.name
+        for member in statement.members
+          @screaming member if member is Identifier
+      when TypeAlias then @pascal(statement.name)
+      when Extend
+        @type_params statement.type_params
+        @member member for member in statement.members
+      when Import then @imported(statement)
+      when Extern
+        # One without `as` keeps the name of its C function.
+        @snake statement.name if statement.name.name != statement.symbol.name
+      when Intrinsic then @snake(statement.name)
+      else @local(statement)
+
+  # A statement inside a function, whose names are all variables.
+  local := (statement: Statement) ->
+    case statement
+      when Declaration then @snake(statement.name)
+      when For
+        @snake statement.variable
+        @snake index if index := statement.index
+      when While
+        @snake condition.name if condition := statement.condition as Binding?
+      else pass
+
+  # The names that an expression declares: parameters, the names of comprehensions, catches and
+  # the bindings of conditions.
+  expression := (value: Expression) ->
+    case value
+      when FunctionLiteral
+        @type_params value.type_params
+        @param param for param in value.params
+      when Comprehension
+        @snake value.variable
+        @snake index if index := value.index
+        @local binding for binding in value.bindings
+      when Try
+        @snake catch_clause.name for catch_clause in value.catches
+      when If
+        @snake condition.name if condition := value.condition as Binding?
+      else pass
+
+  private
+    # A static value is a constant, and so is one that an interface declares, which a type's
+    # static value of the same name satisfies.
+    member := (member: MemberDeclaration) ->
+      { name, value, type } := member
+      is_function := value then value is FunctionLiteral else type is FunctionTypeName
+      if member.is_static and not member.is_mutable() and not is_function
+        @constant name, value
+      else
+        @snake name
+
+    param := (param: Parameter) ->
+      @snake param.name
+      @snake part for part in param.parts
+      @snake named.name for named in param.named
+
+    type_params := (params: TypeParameter[]) -> @pascal param.name for param in params
+
+    # An imported name keeps its own case under its alias; a module's alias is a variable.
+    imported := (statement: Import) ->
+      for imported in statement.names
+        if alias := imported.alias
+          @report ALIASES, alias unless same_case(imported.name.name, alias.name)
+      if alias := statement.alias
+        if statement.type
+          @constant alias, nil
+        else
+          @snake alias
+
+    # A constant whose value is a literal is in SCREAMING_CASE; one computed, as most values that
+    # the code reads as constants are, in either case.
+    constant := (name: Identifier, value: Expression?) ->
+      if value and is_literal(value)
+        @screaming name
+      else
+        text := name.name
+        @report NAMES_OF_CONSTANTS, name if not is_snake(text) and not is_screaming(text)
+
+    snake := (name: Identifier) -> @check(name, NAMES_IN_SNAKE_CASE, is_snake)
+    pascal := (name: Identifier) -> @check(name, NAMES_IN_PASCAL_CASE, is_pascal)
+    screaming := (name: Identifier) -> @check(name, NAMES_IN_SCREAMING_CASE, is_screaming)
+
+    # Not a name that the parser makes, as of `x?.y`, which no source writes.
+    check := (name: Identifier, rule: StyleRule, holds: (String) -> Bool) ->
+      @report rule, name if is_written(name.name) and not holds(name.name)
+
+    report := (rule: StyleRule, name: Identifier) ->
+      @found.push report if report := @tokens.report(rule, name.position)
+
+is_written := (name: String) ->
+  name.binary.all((byte) -> byte.is_letter() or byte.is_digit() or byte == b'_')
+
+is_snake := (name: String) -> not name.binary.any((byte) -> byte.is_upper())
+
+is_screaming := (name: String) -> not name.binary.any((byte) -> byte.is_lower())
+
+# An initialism alone, as `URL`, is in PascalCase too.
+is_pascal := (name: String) -> name.binary[0].is_upper() and '_' not in name
+
+same_case := (name: String, alias: String) ->
+  cases := [is_snake, is_pascal, is_screaming]
+  cases.any((holds) -> holds(name) and holds(alias))
+
+# A literal, or an operation of literals and of constants, which are in SCREAMING_CASE: the value
+# of a constant expression (see docs/reference/types.md#constant-expressions), and true and false.
+is_literal := (value: Expression): Bool ->
+  case value
+    when IntegerLiteral, FloatLiteral, StringLiteral, BooleanLiteral then true
+    when Interpolation then value.parts.all((part) -> part is TextPart)
+    when Identifier then is_screaming(value.name)
+    when Member then is_screaming(value.name.name)
+    when UnaryOperation then is_literal(value.operand)
+    when BinaryOperation then is_literal(value.left) and is_literal(value.right)
+    else false
