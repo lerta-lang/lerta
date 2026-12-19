@@ -1,20 +1,23 @@
 # Expressions, from the weakest operators down to primaries, which `primary` reads, as `compound`
-# reads compound expressions.
+# reads compound expressions, `arguments` the arguments of calls and `destructuring` the names that
+# a value is taken apart into.
 import
-  Await, BinaryOperation, Binding, Call, Cast, Conditional, Coalesce, copy_identifier, Declaration,
-  Expression, FloatLiteral, FunctionLiteral, Identifier, If, implicit_parameter, Index, is_spread,
-  IsTest, Member, NamedValue, nil_safe_object, NilLiteral, Parameter, Position, Range, Statement,
-  TupleItem, TypeName, UnaryOperation, Unwrap
+  Await, BinaryOperation, Binding, Cast, Coalesce, Conditional, copy_identifier, Expression,
+  FloatLiteral, Identifier, If, Index, IsTest, Member, nil_safe_object, NilLiteral, Position, Range,
+  UnaryOperation, Unwrap
 from '../ast'
-import Token, TokenKind from '../lexer/tokens'
+import TokenKind from '../lexer/tokens'
 import at_block, parse_block_literal, starts_member from './block_literal'
 import integer_literal, parse_primary from './primary'
-import parse_element, spread_of from './compound'
-import ImplicitParameter, TokenStream from './token_stream'
+import TokenStream from './token_stream'
 import
   at_object_type_arguments, at_type_arguments, parse_cast_type, parse_tested_type,
-  parse_type_arguments, type_arguments_end
+  parse_type_arguments
 from './type'
+import
+  at_block_arguments, at_block_callee, call_of, parse_block_arguments, parse_command_call,
+  parse_parenthesized_arguments
+from './arguments'
 
 # Arithmetic and bitwise operators by precedence, weakest first. Comparisons are weaker than all of
 # them. `<<` and `>>` bind as `*` does, each two tokens (see shift_at). `**` binds more tightly
@@ -27,20 +30,6 @@ COMPARISON_OPERATORS: TokenKind[] = ['==', '!=', '<', '<=', '>', '>=']
 
 # Not keywords, but `x is T` is a test, `x as T?` a cast and `x in xs` and `x not in xs` tests.
 export COMPARISON_WORDS := ['is', 'as', 'in']
-
-struct Arguments
-  args: Expression[]
-  named_args: NamedValue[]
-
-# `for x in xs`, or `for x at i in xs` with the item's place, with `when guard` after it if there is
-# one. `for (a, b) in xs` takes the item, a tuple, apart into `parts`, which the loop declares
-# from `variable` (see take_apart).
-export struct LoopHeader
-  variable: Identifier
-  index: Identifier?
-  iterable: Expression
-  guard: Expression?
-  parts: Identifier[]
 
 export parse_expression := (tokens: TokenStream) -> tokens.nested(-> parse_conditional(tokens))
 
@@ -111,40 +100,6 @@ parse_member_line := (tokens: TokenStream, object: Expression): Expression ->
   tokens.next()
   position := object.position
   parse_postfix(tokens, Member({ position, object, name: parse_identifier(tokens) }))
-
-# `f`, `f x` or `f(x)`, followed by an indented block of the arguments after those on the line.
-export parse_block_arguments := (tokens: TokenStream, callee: Expression) ->
-  no_arguments := Arguments(args: [], named_args: [])
-  call := callee is Call then callee else call_of(callee, no_arguments, [])
-  items: Argument[]
-  tokens.with_implicit nil, -> tokens.read_block_items(-> items.push(parse_block_argument(tokens)))
-  { args, named_args } := to_arguments(tokens, items)
-  if not call.named_args.is_empty() and not named_args.is_empty()
-    message := 'named arguments are all on the line or all in the indented block'
-    tokens.fail named_args[0].name.position, message
-  if not call.named_args.is_empty() and not args.is_empty()
-    tokens.fail args[0].position, POSITIONAL_AFTER_NAMED
-  call.args.append args
-  call.named_args.append named_args
-  call
-
-# An argument as on the line, but a positional one may take its own block of arguments and the
-# member lines after it, as a named one's value may; a key, as of a map's entry, is not taken for a
-# name.
-parse_block_argument := (tokens: TokenStream) ->
-  return parse_argument(tokens) if at_named_argument(tokens)
-  value := spread_of(tokens, parse_continued_value(tokens))
-  message := 'an argument is named by a name, not by a key'
-  tokens.fail value.position, message if tokens.peek().kind == ':'
-  Argument(value)
-
-export at_block_arguments := (tokens: TokenStream, expression: Expression) ->
-  is_callee := expression is Call | Identifier | Member
-  is_callee and at_block(tokens)
-
-export call_of := (callee: Expression, arguments: Arguments, type_args: TypeName[]) ->
-  { args, named_args } := arguments
-  Call({ callee, args, named_args, type_args, position: callee.position })
 
 parse_conditional := (tokens: TokenStream): Expression ->
   condition := parse_or(tokens)
@@ -469,61 +424,6 @@ extend_by_postfix := (tokens: TokenStream, expression: Expression): Expression? 
     when '[' then parse_index(tokens, expression, position)
     else Member({ position, object: expression, name: parse_identifier(tokens) })
 
-# The number of tokens of the callee of a call without parentheses at the next token: a name or
-# `@name`, followed by any number of `.name`, all without spaces; 0 if there is none. The tokens
-# are walked by their index, as a peek at each offset would walk from the start each time.
-command_callee_length := (tokens: TokenStream) ->
-  var index = tokens.index_at(0)
-  token := -> tokens.tokens[index]
-  advance := -> index = tokens.index_after(index)
-  var length = 1
-  if token().kind == '@'
-    advance()
-    return 0 unless is_attached_name(token())
-    length = 2
-  else if token().kind != IDENTIFIER
-    return 0
-  advance()
-  while token().kind == '.' and not token().spaced
-    advance()
-    return 0 unless is_attached_name(token())
-    advance()
-    length += 2
-  length
-
-is_attached_name := (token: Token) -> token.kind == IDENTIFIER and not token.spaced
-
-# The offset past the callee of a call without parentheses at the next token and its type arguments,
-# if any, as in `xs.push` or `f<Int>`; 0 if there is none. Comparisons do not chain, so `a<b> c` and
-# `a<b>` before a block cannot be read otherwise.
-export command_callee_end := (tokens: TokenStream) ->
-  callee_length := command_callee_length(tokens)
-  return 0 if callee_length == 0
-  type_arguments_end(tokens, callee_length) else callee_length
-
-# Whether the callee of a call without parentheses comes before a block of its arguments.
-export at_block_callee := (tokens: TokenStream) ->
-  end := command_callee_end(tokens)
-  end > 0 and at_block(tokens, end)
-
-# `f x, y` or `f<Int> x, y`, whose arguments run to the end of the line, or `f` or `f<Int>` before a
-# block of them, which the caller parses after it.
-export parse_command_call := (tokens: TokenStream) ->
-  var callee = parse_primary(tokens)
-  position := callee.position
-  nesting := tokens.nesting
-  while tokens.accept('.')
-    tokens.deepen()
-    callee = Member({ position, object: callee, name: parse_identifier(tokens) })
-  tokens.nesting = nesting
-  type_args: TypeName[] = tokens.peek().kind == '<' then parse_type_arguments(tokens) else []
-  arguments :=
-    if at_block(tokens)
-      Arguments(args: [], named_args: [])
-    else
-      tokens.with_implicit(nil, -> parse_arguments(tokens))
-  call_of(callee, arguments, type_args)
-
 # The index after `[`, and the default of a map's value after it, `m[k, default: d]`, through `]`;
 # a line end before `default` separates the two as a comma does, as a list's items are.
 parse_index := (tokens: TokenStream, object: Expression, position: Position) ->
@@ -547,175 +447,3 @@ parse_index_default := (tokens: TokenStream): Expression? ->
   tokens.expect_word 'default'
   tokens.expect ':'
   parse_expression(tokens)
-
-# `at`, `in` and `when` are not keywords, so that they stay usable as names.
-export parse_loop_header := (tokens: TokenStream) ->
-  tokens.expect 'for'
-  position := tokens.peek().position()
-  parts: Identifier[] = tokens.peek().kind == '(' then parse_tuple_names(tokens) else []
-  variable := not parts.is_empty() then tuple_holder(position) else parse_identifier(tokens)
-  comma := tokens.peek()
-  if comma.kind == ','
-    tokens.fail comma.position(), 'write the index after `at`: `for x at i in xs`'
-  index := tokens.accept_word('at') then parse_identifier(tokens)
-  tokens.expect_word 'in'
-  iterable := parse_expression(tokens)
-  tokens.continue_line_before 'when'
-  guard := tokens.accept_word('when') then parse_expression(tokens)
-  LoopHeader({ variable, index, iterable, guard, parts })
-
-# `(a, b)`, the names that a tuple is taken apart into.
-parse_tuple_names := (tokens: TokenStream) ->
-  open := tokens.next()
-  names := tokens.parse_list(')', -> parse_identifier(tokens))
-  tokens.fail open.position(), 'a tuple has two or more items' if names.length < 2
-  names
-
-# The name of what holds a tuple while it is taken apart: it cannot be written (`.` is not allowed
-# in names), and it starts with `_` as it may not be read, when every part is `_`.
-tuple_holder := (position: Position) ->
-  Identifier({ position, name: "_tuple.#{position.line}.#{position.column}" })
-
-# The declarations of the names from the items of the tuple that `holder` names; `_` discards its
-# item.
-take_apart := (holder: Identifier, names: Identifier[], mutable: Bool, of_loop: Bool) ->
-  count := names.length
-  declaration := (name: Identifier, index: Int): Statement ->
-    { position } := name
-    value := TupleItem({ index, count, position, tuple: copy_identifier(holder) })
-    Declaration({ mutable, name, value, position, of_loop })
-  [
-    for name at i in names when name.name != '_'
-      declaration(name, i)
-  ]
-
-# `{ a, b }`, the names of the fields that a struct is taken apart into, or `(a, b)`, those of the
-# items of a tuple.
-export struct Destructuring
-  names: Identifier[]
-  of_tuple: Bool
-
-export at_destructuring_names := (tokens: TokenStream) -> tokens.peek().kind in ['{', '(']
-
-export parse_destructuring_names := (tokens: TokenStream): Destructuring ->
-  if tokens.peek().kind == '('
-    return { names: parse_tuple_names(tokens), of_tuple: true }
-  tokens.expect '{'
-  names := tokens.parse_list('}', -> parse_identifier(tokens))
-  tokens.fail_expecting tokens.peek(), 'a name' if names.is_empty()
-  { names, of_tuple: false }
-
-# What holds the value that the destructuring takes apart, named after `at`, where an error about
-# the value is reported.
-export destructured_holder := (destructuring: Destructuring, at: Position) ->
-  return tuple_holder(at) if destructuring.of_tuple
-  Identifier(position: at, name: "destructured.#{at.line}.#{at.column}")
-
-# The declarations of the names, each from the field of its name, or from the item at its place, of
-# what `holder` holds.
-export take_apart_held := (destructuring: Destructuring, holder: Identifier, mutable: Bool) ->
-  { names } := destructuring
-  if destructuring.of_tuple
-    return take_apart(holder, names, mutable, false)
-  field_of := (name: Identifier) ->
-    Member(object: copy_identifier(holder), name: copy_identifier(name), position: name.position)
-  declare := (name: Identifier): Statement ->
-    Declaration({ mutable, name, value: field_of(name), position: name.position })
-  [declare(name) for name in names]
-
-# The declarations of the parts of a loop's item (see LoopHeader).
-export take_apart_item := (header: LoopHeader) ->
-  take_apart(header.variable, header.parts, false, true)
-
-# The arguments after an opening parenthesis, through the closing one.
-parse_parenthesized_arguments := (tokens: TokenStream) ->
-  to_arguments(tokens, tokens.parse_list(')', -> parse_parenthesized_argument(tokens)))
-
-# An argument in parentheses is a function of one parameter if it reads the members of no object,
-# `.name`: `people.filter(.age >= 18)` is `people.filter((person) -> person.age >= 18)`. The members
-# are the parameter's; what the argument marks is the function's then, and its own function's
-# otherwise.
-parse_parenthesized_argument := (tokens: TokenStream) ->
-  position := tokens.peek().position()
-  parameter := ImplicitParameter(implicit_parameter(position))
-  parsed := tokens.with_implicit(parameter, -> tokens.in_function(-> parse_argument(tokens)))
-  { marks } := parsed
-  argument := parsed.body
-  unless parameter.read
-    tokens.innermost_function()?.add(marks)
-    return argument
-  tokens.fail at, RETURN_OF_IMPLICIT if at := marks.return_at
-  { value } := argument
-  tokens.fail value.position, SPREAD_OF_IMPLICIT if is_spread(value)
-  function := FunctionLiteral({
-    position: value.position
-    params: [Parameter(parameter.name)]
-    body: [value]
-    type_params: []
-    yields: marks.yields
-    await_at: marks.await_at
-    weak: false
-  })
-  function.written_as = value
-  Argument(argument..., value: function)
-
-RETURN_OF_IMPLICIT := "'return' cannot be in a function written without its parameter"
-
-SPREAD_OF_IMPLICIT := 'a function written without its parameter cannot be spread'
-
-# `.name` where an expression starts: the member of the parameter of the function that the argument
-# it is in is (see parse_parenthesized_argument).
-export parse_implicit_member := (tokens: TokenStream, dot: Token) ->
-  position := dot.position()
-
-  # A `.` that starts a line there is a member line where none can be (see at_member_line).
-  tokens.fail_expecting dot, 'expression' if tokens.implicit == nil and tokens.read_first_of_line()
-  parameter := tokens.implicit else tokens.fail(position, IMPLICIT_OUTSIDE)
-  parameter.read = true
-
-  # The parameter is read where the `.` is, the token that stands for it.
-  object := Identifier(parameter.name..., position: position)
-  Member({ position, object, name: parse_identifier(tokens) })
-
-IMPLICIT_OUTSIDE :=
-  '`.name` reads the parameter of a function written as an argument in parentheses: f(.name)'
-
-# Arguments separated by commas, to the end of the line, as a call without parentheses has.
-export parse_arguments := (tokens: TokenStream) ->
-  items := [parse_argument(tokens)]
-  while tokens.peek_continuation() == ','
-    tokens.next()
-    tokens.continue_line()
-    next := tokens.peek()
-    tokens.fail_expecting next, "an item after ','" if next.kind == NEWLINE
-    items.push parse_argument(tokens)
-  to_arguments(tokens, items)
-
-struct Argument
-  name: Identifier?
-  value: Expression
-
-at_named_argument := (tokens: TokenStream) ->
-  tokens.peek().kind == IDENTIFIER and tokens.peek_at(1).kind == ':'
-
-POSITIONAL_AFTER_NAMED := 'a positional argument cannot follow a named one'
-
-parse_argument := (tokens: TokenStream) ->
-  # A spread, `xs...`, gives its items to a variadic parameter (see packed_arguments).
-  return Argument(parse_element(tokens)) unless at_named_argument(tokens)
-  name := parse_identifier(tokens)
-  tokens.next()
-  Argument({ name, value: parse_value(tokens) })
-
-# Named arguments come last.
-to_arguments := (tokens: TokenStream, items: Argument[]) ->
-  args: Expression[]
-  named_args: NamedValue[]
-  for item in items
-    if name := item.name
-      named_args.push { name, value: item.value }
-    else if not named_args.is_empty()
-      tokens.fail item.value.position, POSITIONAL_AFTER_NAMED
-    else
-      args.push item.value
-  Arguments({ args, named_args })

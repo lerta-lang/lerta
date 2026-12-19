@@ -1,0 +1,95 @@
+# The names that a value is taken apart into, as by `for (a, b) in xs` and `{ a, b } := x`.
+import
+  copy_identifier, Declaration, Expression, Identifier, Member, Position, Statement, TupleItem
+from '../ast'
+import TokenStream from './token_stream'
+import parse_expression, parse_identifier from './expression'
+
+# `for x in xs`, or `for x at i in xs` with the item's place, with `when guard` after it if there is
+# one. `for (a, b) in xs` takes the item, a tuple, apart into `parts`, which the loop declares
+# from `variable` (see take_apart).
+export struct LoopHeader
+  variable: Identifier
+  index: Identifier?
+  iterable: Expression
+  guard: Expression?
+  parts: Identifier[]
+
+# `at`, `in` and `when` are not keywords, so that they stay usable as names.
+export parse_loop_header := (tokens: TokenStream) ->
+  tokens.expect 'for'
+  position := tokens.peek().position()
+  parts: Identifier[] = tokens.peek().kind == '(' then parse_tuple_names(tokens) else []
+  variable := not parts.is_empty() then tuple_holder(position) else parse_identifier(tokens)
+  comma := tokens.peek()
+  if comma.kind == ','
+    tokens.fail comma.position(), 'write the index after `at`: `for x at i in xs`'
+  index := tokens.accept_word('at') then parse_identifier(tokens)
+  tokens.expect_word 'in'
+  iterable := parse_expression(tokens)
+  tokens.continue_line_before 'when'
+  guard := tokens.accept_word('when') then parse_expression(tokens)
+  LoopHeader({ variable, index, iterable, guard, parts })
+
+# `(a, b)`, the names that a tuple is taken apart into.
+parse_tuple_names := (tokens: TokenStream) ->
+  open := tokens.next()
+  names := tokens.parse_list(')', -> parse_identifier(tokens))
+  tokens.fail open.position(), 'a tuple has two or more items' if names.length < 2
+  names
+
+# The name of what holds a tuple while it is taken apart: it cannot be written (`.` is not allowed
+# in names), and it starts with `_` as it may not be read, when every part is `_`.
+tuple_holder := (position: Position) ->
+  Identifier({ position, name: "_tuple.#{position.line}.#{position.column}" })
+
+# The declarations of the names from the items of the tuple that `holder` names; `_` discards its
+# item.
+take_apart := (holder: Identifier, names: Identifier[], mutable: Bool, of_loop: Bool) ->
+  count := names.length
+  declaration := (name: Identifier, index: Int): Statement ->
+    { position } := name
+    value := TupleItem({ index, count, position, tuple: copy_identifier(holder) })
+    Declaration({ mutable, name, value, position, of_loop })
+  [
+    for name at i in names when name.name != '_'
+      declaration(name, i)
+  ]
+
+# `{ a, b }`, the names of the fields that a struct is taken apart into, or `(a, b)`, those of the
+# items of a tuple.
+export struct Destructuring
+  names: Identifier[]
+  of_tuple: Bool
+
+export at_destructuring_names := (tokens: TokenStream) -> tokens.peek().kind in ['{', '(']
+
+export parse_destructuring_names := (tokens: TokenStream): Destructuring ->
+  if tokens.peek().kind == '('
+    return { names: parse_tuple_names(tokens), of_tuple: true }
+  tokens.expect '{'
+  names := tokens.parse_list('}', -> parse_identifier(tokens))
+  tokens.fail_expecting tokens.peek(), 'a name' if names.is_empty()
+  { names, of_tuple: false }
+
+# What holds the value that the destructuring takes apart, named after `at`, where an error about
+# the value is reported.
+export destructured_holder := (destructuring: Destructuring, at: Position) ->
+  return tuple_holder(at) if destructuring.of_tuple
+  Identifier(position: at, name: "destructured.#{at.line}.#{at.column}")
+
+# The declarations of the names, each from the field of its name, or from the item at its place, of
+# what `holder` holds.
+export take_apart_held := (destructuring: Destructuring, holder: Identifier, mutable: Bool) ->
+  { names } := destructuring
+  if destructuring.of_tuple
+    return take_apart(holder, names, mutable, false)
+  field_of := (name: Identifier) ->
+    Member(object: copy_identifier(holder), name: copy_identifier(name), position: name.position)
+  declare := (name: Identifier): Statement ->
+    Declaration({ mutable, name, value: field_of(name), position: name.position })
+  [declare(name) for name in names]
+
+# The declarations of the parts of a loop's item (see LoopHeader).
+export take_apart_item := (header: LoopHeader) ->
+  take_apart(header.variable, header.parts, false, true)
