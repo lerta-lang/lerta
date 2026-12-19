@@ -1,7 +1,7 @@
 # Style
 
 - The compiler does not check these conventions.
-- [`lerta fmt`](compiler.md#fmt) checks and fixes them, except those that [the roadmap](../roadmap/programs.md#tools) lists as not applied yet.
+- [`lerta fmt`](compiler.md#fmt) checks and fixes many of them, but not all: some it only reports, and some it does not check yet.
 
 ## Names
 

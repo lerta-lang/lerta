@@ -31,7 +31,7 @@ A build for another target needs more (see [`--target`](#--target-target)).
 
 - They are read by [std:args](std.md#stdargs): `lerta -h` lists the commands and `--version`, and `lerta <command> -h` prints the usage of the command, with what each option does.
 - Arguments that do not fit a command's usage print `lerta: ` and what does not fit, then the usage, to stderr, and exit with code 2.
-- An argument that starts with `-` is taken as an option, but for `-` alone, a source, and the value of an option that takes one, as `-o`, `--target` and `--linker-flag`, which is the next argument whatever it starts with, or what follows `=` after a long option, as `--target=linux-amd64`. An option given twice is an error, but for `--linker-flag`.
+- An argument that starts with `-` is taken as an option, but for `-` alone, a source, and the value of an option that takes one, as `-o`, `--target` and `--linker-flag`, which is the next argument whatever it starts with, or what follows `=` after a long option, as `--target=linux-amd64`. An option given twice is an error, but for `--linker-flag` and `-k`.
 - A path that starts with `-` is written as `./-name.lerta`.
 - A `<source>`, in every command that takes one, is a file, or a standard module as `std:<name>`, such as `std:io`, read from the compiler's files.
   - An unknown one prints `unknown standard module 'std:<name>'` and exits with code 1.

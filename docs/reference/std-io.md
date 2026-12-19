@@ -237,10 +237,10 @@ A struct, exported, of a `writer` and a `reader`, a `Reader` that reads what the
 | `executable(): String` | The absolute path of the program's executable file, as the system tells it: what the program runs to run itself again, as `run(executable(), 'worker')`. Throws an `IOError`, `cannot read the path of the program`, if the system does not tell it, or if it is not valid UTF-8. |
 | `exit(code: Int): never` | Runs the functions of `at_exit` that have not run yet, writes out the buffer of `stdout` and `stderr` and ends the program with the exit code, from 0 to 255; another code throws a `ValueError`. A failed write to `stdout` turns 0 into 1 (see [stdout and stderr](#stdout-and-stderr)). |
 | `at_exit(f: () -> Promise)` | Adds a function that the program awaits as it ends (below). |
-| `run(command: String, args: String..., { stdin, stdout, stderr, cwd, env, kill_after, socket }): Promise<Exit>` | Runs a program with the arguments, and the [named parameters](functions.md#named-parameters) below. |
+| `run(command: String, args: String..., { stdin, stdout, stderr, cwd, env, kill_after, share }): Promise<Exit>` | Runs a program with the arguments, and the [named parameters](functions.md#named-parameters) below. |
 | `Output` | An enum of where `run` sends a program's output or errors besides a `Writer` or a `Pipe`: `DISCARD` and `STDOUT` (see [the options of run](#the-options-of-run)). |
 | `Exit` | A struct of how a program ended (below). |
-| `cwd(): String` | The absolute path of the current directory, which relative paths start from. Throws `cannot read the current directory` on failure, or if its path is not valid UTF-8. |
+| `cwd(): String` | The absolute path of the current directory, which relative paths start from. Throws `cannot read the current directory` on failure, and `cannot read the current directory, as its path is not valid UTF-8` if it is not. |
 | `env: Map<String, String>` | The environment variables, by name, which `run` gives the programs that it runs: `env['HOME']`, `env['LANG'] = 'C'`, `env.remove 'LANG'` (below). |
 | `Platform` | `enum Platform`: `'macos'`, `'linux'` and `'windows'`, the systems that a program may be built for. |
 | `platform: Platform` | The system the program is built for, which the compiler writes in the code: a member of `enum Platform`, `'macos'`, `'linux'` or `'windows'`. |

@@ -194,7 +194,6 @@ print [kana(c) for c in 'ひらがな'].join()
 ### Keys, items and JSON
 
 - `Char`s are map keys, set items, patterns of a `case`, items of arrays and members of unions.
-- `std:json` does not convert `Char`s so far.
 
 ### Why
 

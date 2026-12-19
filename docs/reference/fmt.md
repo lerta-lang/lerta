@@ -18,7 +18,7 @@ What `lerta fmt` (see [the compiler](compiler.md#fmt)) checks, and what `--fix` 
   - each gap between its tokens and comments that the style decides otherwise: the spaces, the line start and its indentation, the blank lines;
   - each [rewrite](#rewrites) of its tokens that the style asks for.
 
-  The rule is named by its heading in the style: the one that decides the gap, or that asks for the rewrite.
+  The rule is named by its heading in the style: the one that decides the gap, or that asks for the rewrite; [Exported return types](#exported-return-types), which the style does not ask for, by its heading here.
 - What a rewrite changes in the layout of the statement that holds it is reported once the rewrite is made.
 - A comment that it cannot place where it is, as one after a `(` that opens an operand, is reported under [Comments](style.md#comments) with a message saying to move it, and its statement keeps its gaps as written.
 - A line over 100 columns that it keeps or writes, such as one of a comment, a string, an operation that stays on one line (see [Long operations](style.md#long-operations)) or a condition (see [Long lists](style.md#long-lists)), which it cannot break, is reported under [Line length](style.md#line-length) with a message saying to shorten it by hand: one that it keeps at its 101st column, but one [kept as written](#code-kept-as-written).
@@ -33,7 +33,9 @@ What `lerta fmt` (see [the compiler](compiler.md#fmt)) checks, and what `--fix` 
   - the parentheses that clarify a value whose end it cannot find, as one that ends with `is T` (see [Parentheses](style.md#parentheses));
   - a two-way value written `c then a else b` where it fits neither on its line nor on the next, which an `if` then writes (see [Branches](style.md#branches)); one written as an `if` that fits on a line so it rewrites, with the parentheses that a part needs there, where it is the value of a declaration, an assignment or a `return`, or, giving a value other than `void`, the end of a function;
   - a long two-way value or a chain of them where no block can take it, as in an operand, or that takes several lines (see [Branches](style.md#branches));
-  - a comprehension on one line with a long part where it cannot write it with its `for` first, as in an argument (see [Comprehensions](style.md#comprehensions));
+  - a comprehension on one line with a long part where it cannot write it with its `for` first, as in an argument, or with more `for`s (see [Comprehensions](style.md#comprehensions));
+  - a spread comprehension (see [Spreads](style.md#spreads));
+  - a body inside brackets whose multi-line literal more items follow (see [Function bodies](style.md#function-bodies));
   - a change of the layout that a rewrite of tokens would make, as the commas between items or the brackets of a literal, where it would take out a comment;
   - a comment that it cannot place.
 
