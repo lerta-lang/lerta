@@ -7,7 +7,6 @@ The planned design of safety, errors and exceptions, memory management, concurre
 The definition of safety is in [philosophy](../philosophy.md#goals). Planned:
 
 - FFI and raw pointer operations only inside `unsafe` blocks.
-- A panic prints a stack trace besides its message, perhaps through a **frame record** per function, linked to a global `current_frame` (the LLVM shadow stack approach). Exceptions need none: their traces are made as they unwind ([internals](../internals/execution.md#exception-traces)).
 
 ## Index checks
 
@@ -114,7 +113,7 @@ The size classes of the allocator ([internals](../internals/memory.md#allocation
   - One that is a single small system call stays synchronous: `is_file`, `stat`, `real_path`, `make_dir`, `make_temp_dir`, `make_link` and `rename`.
   - Why: it is over in microseconds on a local disk, less than handing it to libuv's thread pool takes, and an `await` would spread to every caller, as it cannot be written in a lazy comprehension.
   - An asynchronous version can be added where a slow file system, such as a network one, calls for it.
-- **Parallelism** uses **workers that do not share a heap, with message passing** (Node's worker_threads / the Erlang approach). Programs stay single-threaded, with no thread API (see [philosophy](../philosophy.md#non-goals)). Why: to avoid the GIL path of Python and Ruby.
+- **Parallelism** builds on [std:shared](../reference/std-io.md#stdshared): programs that `run` starts, each single-threaded, work on memory that they share. There is no thread API (see [philosophy](../philosophy.md#non-goals)). Why: to avoid the GIL path of Python and Ruby.
 - **Event loop queues.** The queues of the tasks that are ready and of the writers that wait for the output's buffer (`LertaQueue` in `runtime/internal.h`) move their items to the front whenever they are full and the front has room. So a queue kept just under its capacity moves them all at almost every push. A queue should instead:
   - move them only once the front holds at least as many places as the items, and grow otherwise;
   - start again at the front once it is empty.
@@ -138,4 +137,3 @@ The size classes of the allocator ([internals](../internals/memory.md#allocation
 ## Open questions
 
 - Whether stack overflow should be an exception that can be caught, instead of a panic. That needs the remaining stack checked at function entry instead of [the guard page](../internals/execution.md#stack-overflow), as on the targets without one, such as [microcontrollers](#platforms). Catching it then works like any throw, since the handler runs after unwinding.
-- How to pass values to workers (candidates: deep copy only + sharing immutable `Binary` / run-time moves like JS transfer).

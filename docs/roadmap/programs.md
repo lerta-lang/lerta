@@ -38,7 +38,7 @@ Later:
 
 - a dependency on a commit without a tag, which has no order; until then, by a path to a clone;
 - a package in a directory of a repository other than its root; until then, such packages name each other by paths;
-- dependencies that only tests need, which a package's users need not fetch, decided with fetching;
+- dependencies that only tests need, which a package's users need not fetch;
 - finding a library of the system by `pkg-config`;
 - a site that lists packages, with their [doc comments](language.md#syntax).
 
@@ -114,7 +114,7 @@ See [the reference](../reference/std-io.md#stdprocess).
 - Formatting dates and times.
 - Text helpers:
   - `skip(count)` of a [Scanner](../reference/std.md#stdscanner);
-  - `s.index_of(part)`: the byte offset of the first occurrence of `part`, or nil.
+  - `s.index_of(part)` of a `String`: the byte offset of the first occurrence of `part`, or nil, as `s.binary.index_of(part.binary)` gives now.
 
 ## Tools
 
@@ -177,7 +177,6 @@ The rest of [`lerta lsp`](../reference/compiler.md#lsp):
 - Whether the runtime checks keep running `script` for a terminal, or `std:process` gives one (a pty).
 - Whether `remainder` of [std:math](../reference/std.md#stdmath) is renamed, as it is C's `fmod` rather than its `remainder`.
 - Whether `listen_tcp` takes a default host, as the `host` of `Server.create` of std:http has, `'127.0.0.1'`.
-- Whether a handler of std:http that throws prints the error's trace besides answering 500, which it does without a word now.
 
 ### Compiler and FFI
 
@@ -194,4 +193,3 @@ The rest of [`lerta lsp`](../reference/compiler.md#lsp):
 
 - Whether `lerta run` runs the program with LLVM's JIT, and `lerta repl`. The JIT would save each run's link, but each run would load LLVM, which takes a time of its own.
 - The formatter's settings in the [manifest](#manifest), such as the line length.
-- The name of the file of hashes beside the manifest (see [fetching](#fetching)).

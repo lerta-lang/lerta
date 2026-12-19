@@ -69,7 +69,7 @@ What is implemented, ranges as values of `Range<T>`, is in [the reference](../re
 ## Numeric types
 
 - Conversions from `Float` to the sized integer types, which now go through `to_int()`.
-- `Int` divides as `Div<Int, Int>` (see [operators](../reference/builtins.md#operators)). To divide as `Float`, convert explicitly. For an always non-negative remainder, use `x.mod(n)`.
+- `x.mod(n)` of the integer types: a remainder that is never negative, beside `%`, whose remainder has the sign of `x`.
 
 ## Operator overloading
 
@@ -77,7 +77,6 @@ What is implemented, ranges as values of `Range<T>`, is in [the reference](../re
 
 ## Open questions
 
-- Whether `-1.abs()` is `(-1).abs()` (the negative literal binds first) or `-(1.abs())` (as in Rust and Python). Decide when methods on literals are implemented.
 - Renaming in destructuring (`{ a: x } := value`).
 - Indentation that stops between two open levels, as CoffeeScript allows, instead of the error it is now (see [indentation](../reference/syntax.md#indentation)). The level it stops at would be a block opened above the deeper lines, which become its first item:
   - A line starting with `,` would separate items that are each an indented block without a head: an array of anonymous structs or of arrays without brackets, and arguments after a function literal (`set_timeout ->`, the body, then `, 1000` between).
