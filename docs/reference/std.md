@@ -164,6 +164,7 @@ assert sha1(b'abc').length == 20
 - `V` is the type of the values outside the formula: an expression of its body that reads none of its parameters is computed where the formula is written, and must be a `V`. A literal is one too, as `18` and `nil`.
   - Each is computed once, in the order written, whether or not the body would compute it: `xs.length > 0 and p.age == xs[0]` reads `xs[0]` of an empty `xs`. What the body tests of a value outside it is tested before the formula instead.
   - It has the type that it has in the function, as `'a'` beside a `Char` is one, and is checked again where the formula is written, without what the body's own tests tell of it.
+  - An array that a value is tested `in`, as `ids` of `p.id in ids`, is a list of them instead, a `V[]` of its items, which must be `V`s. The lists are computed after the values. A list outside of another type is an error, `a formula tests a value in a list outside it, an array, not String`: `p.name in 'ann bob'` would find a text, not an item.
 
 ```lerta
 import BinaryOperation, Formula, Member, Outside, Parameter, Term from 'std:formula'
@@ -198,8 +199,9 @@ WHERE p.age >= ? and p.name == ? [18, 'ann']
   | `Parameter(name)` | A parameter of the formula, or of a `Function` around it. |
   | `Member(object, name, optional)` | `object.name`, and `object?.name` where `optional`. |
   | `Outside(index)` | A value outside the formula: that of the index in `outside`. |
+  | `OutsideList(index)` | The right of `x in xs`, a list outside the formula: that of the index in `outside_lists`. |
   | `UnaryOperation(operator, operand)` | `-x`, `not x`. |
-  | `BinaryOperation(operator, left, right)` | `a + b`, `a == b`, `a and b` and the like, but `in`. |
+  | `BinaryOperation(operator, left, right)` | `a + b`, `a == b`, `a and b`, `x in xs` and the like. |
   | `Within(value, first, last, inclusive)` | `x in a..b`, and `x in a..=b` where `inclusive`; `x not in a..b` is its `not`. |
   | `Otherwise(value, fallback)` | `x else y`. |
   | `MethodCall(object, name, arguments, optional)` | `object.name(a, b)`, without named or type arguments or a spread. |
@@ -207,7 +209,7 @@ WHERE p.age >= ? and p.name == ? [18, 'ann']
   | `Record(fields)` | `{ name: value }`, each a `RecordField(name, value)`; no spread. |
   | `Tuple(items)` | `(a, b)`. |
 
-- `Term` is the union of these classes. A `Formula` holds `parameters`, the names of the literal's, `body`, a `Term`, and `outside`, a `V[]`.
+- `Term` is the union of these classes. A `Formula` holds `parameters`, the names of the literal's, `body`, a `Term`, `outside`, a `V[]`, and `outside_lists`, a `V[][]`.
 - The tree is as written: what a method or an operator means there, as `== nil`, is for the code that reads it, and a method that it does not know is its error, when it reads the tree.
 - The literal is of `F`: one whose own types differ is an error, `expected a function of the type (Person) -> Bool, got () -> Bool`, and so is an `F` that is no function type, `a formula is of a function type, not Int`.
 - Its parameters are names: `a parameter of a formula is a name, which its tree reads`. So are those of a `Function`. An [implicit parameter](functions.md#implicit-parameter) is named `it` in the tree: `where(.age >= 18)`. So a function of one cannot be in a function whose parameter is written `it`: `a parameter named 'it' is taken for the implicit parameter of a function in a formula: rename it`. A value outside reads none of them by their names: a function literal in it may name a parameter of its own alike, and a comprehension its item, but any other name that it declares alike is taken for the formula's, an error.

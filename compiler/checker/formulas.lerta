@@ -4,8 +4,8 @@
 import
   ArrayLiteral, BinaryOperation, Binding, BooleanLiteral, Call, children_of, Coalesce,
   Comprehension, Declaration, is_spread, Expression, FunctionLiteral, Identifier, If, IMPLICIT_NAME,
-  IntegerLiteral, Member, NamedValue, Position, Range, RecordLiteral, Statement, StringLiteral,
-  TupleLiteral, UnaryOperation
+  IntegerLiteral, Member, NamedValue, Position, Range, RecordLiteral, spread_of_value, Statement,
+  StringLiteral, TupleLiteral, UnaryOperation
 from '../ast'
 import type_of_literal_as from './closure'
 import fail from './diagnostics'
@@ -53,6 +53,7 @@ export type_of_formula := (body: Body, literal: FunctionLiteral, formula: Object
     named('parameters', texts(shown_names(literal), position))
     named('body', term)
     named('outside', array(builder.outside, position))
+    named('outside_lists', array(builder.outside_lists, position))
   construction := struct_construction(instance, args, nil, position)
   body.facts.made_constructions[construction] = instance
   body.facts.replacements[literal] = construction
@@ -139,6 +140,9 @@ class Builder
     terms: Map<String, ObjectType>
   outside: Expression[] = []
 
+  # Each as `[xs...]`, an array of the values V, whatever the type of its items.
+  outside_lists: Expression[] = []
+
   # The objects of `x?.rest`, as Terms, by the names that their rests read them by.
   private nil_safe := Map<String, Expression>()
 
@@ -162,6 +166,7 @@ class Builder
         )
       when BinaryOperation
         return @within(expression, names) if expression.right is Range
+        return @in_outside_list(expression, names) if @is_outside_list(expression, names)
         @operation(
           'BinaryOperation'
           expression.operator
@@ -205,7 +210,6 @@ class Builder
       @make('Outside', [named('index', literal)], position)
 
     operation := (name: String, operator: String, operands: NamedValue[], position: Position) ->
-      @reject position if operator == 'in'
       @make(name, [named('operator', text(operator, position)), operands...], position)
 
     within := (test: BinaryOperation, names: Set<String>) ->
@@ -216,6 +220,27 @@ class Builder
         named('last', @term(range.end!, names))
         named('inclusive', BooleanLiteral({ position: range.position, value: range.inclusive }))
       @make('Within', args, test.position)
+
+    is_outside_list := (test: BinaryOperation, names: Set<String>) ->
+      test.operator == 'in' and not mentions(test.right, names)
+
+    # A list outside is tested by its items, which only an array's are: a String's `in` finds a
+    # text in it and a Map's a key, which its items are not.
+    in_outside_list := (test: BinaryOperation, names: Set<String>) ->
+      { right, position } := test
+      type := @body.facts.types[right]!
+      unless type is ArrayType
+        listed := format_type(type)
+        message := "a formula tests a value in a list outside it, an array, not #{listed}"
+        fail @body.program, right.position, message
+      index := @outside_lists.length
+      @outside_lists.push array([spread_of_value(right)], right.position)
+      literal := IntegerLiteral({ position: right.position, text: "#{index}", value: index })
+      args :=
+        named('operator', text('in', position))
+        named('left', @term(test.left, names))
+        named('right', @make('OutsideList', [named('index', literal)], right.position))
+      @make('BinaryOperation', args, position)
 
     # Whether the object of a method is computed from a parameter, as that of `x?.rest` is, which
     # is so read.

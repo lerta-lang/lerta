@@ -23,9 +23,12 @@ interface Person
   team_id: Int?
   team: Team?
   manager: Person?
+  tags: String[]
 
 # What a formula's tree and the values outside it read as.
-text := <F>(formula: Formula<F, Value?>) -> "#{show(formula.body)} #{formula.outside}"
+text := <F>(formula: Formula<F, Value?>) ->
+  lists := formula.outside_lists.is_empty() then '' else " #{formula.outside_lists}"
+  "#{show(formula.body)} #{formula.outside}#{lists}"
 
 class Query<R>
   where := (condition: Formula<(R) -> Bool, Value?>) -> text(condition)
@@ -81,6 +84,20 @@ describe 'the tree of a formula', ->
     assert
       people.where(.age in 1..10 and .name in 'a'..'b') ==
         "((it.age in $0..$1) and (it.name in $2..$3)) [1, 10, 'a', 'b']"
+
+  test 'tests a value in a list outside, which is an array of the values', ->
+    ids := [3, 5]
+    names := ['ann']
+    assert
+      people.where(.age > 1 and .age in ids and .name not in names) ==
+        "(((it.age > $0) and (it.age in @0)) and (not (it.name in @1))) [1] [[3, 5], ['ann']]"
+    assert people.where('ann' in .tags) == "($0 in it.tags) ['ann']"
+    assert people.where(.age in []) == '(it.age in @0) [] [[]]'
+    lists := [ids]
+    assert people.where(.age in lists[0]) == '(it.age in @0) [] [[3, 5]]'
+    assert
+      teams.where(.people.any(.name in names)) ==
+        "it.people.any((it) -> (it.name in @0)) [] [['ann']]"
 
   test 'marks the member and the method of an object that may be nil', ->
     assert
@@ -161,6 +178,14 @@ describe 'the tree of a formula', ->
     assert people.where((p) -> true) == '$0 [true]'
 
 describe 'the values outside a formula', ->
+  test 'are computed before the lists outside', ->
+    var count = 0
+    next := ->
+      count += 1
+      count
+    condition := people.where(.age in [next()] and .age == next())
+    assert condition == '((it.age in @0) and (it.age == $0)) [1] [[2]]'
+
   test 'of a function in it are computed once too, where the formula is written', ->
     var count = 0
     next := ->
