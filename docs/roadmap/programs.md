@@ -25,8 +25,6 @@ The [manifest](../reference/modules.md#packages) gives a package's C files and f
   - Prebuilt objects and archives go in a package of their own for each target, which the package depends on under `targets`, so that a build fetches only those of its target, and the package's own tree stays sources that can be read. They suit a library whose sources are not published, or need tools to build.
 - A package's C files are compiled when a program is built, not when the package is added, as only a build knows the target and `-O`, and kept in the [cache](../reference/compiler.md#cache) as any linked file is.
 - Two majors of a package that define a C function of the same name fail to link, so a new major renames them.
-- **Only the files of the packages used.** A build links the files of a package that has `exports` only with a program that loads a module of it, not with every program that depends on it ([the manifest](../reference/modules.md#packages)). Those of a package without `exports`, which only carries C files, are linked as now.
-  - Why: a package that gives one module for each of several others, as one for each database that it reads, depends on them all, and a program that imports one of its modules links the C files of the others now, as all of SQLite for a program that reads PostgreSQL.
 
 ### Diagnostics
 

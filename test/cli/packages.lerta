@@ -149,6 +149,34 @@ c_files := ->
     compare_output('stderr', b'', ran.stderr)...
   ]
 
+# A package with exports, an entry module or a directory of them, that the program depends on but
+# loads no module of is not linked, nor the package without exports behind it, as their broken C
+# files show; offset, behind glue, which the program loads, still is.
+unused_c_files := ->
+  dir := new_cli_dir('package-unused-c-files')
+  await write_c_packages(dir)
+  make_dir "#{dir}/unused"
+  make_dir "#{dir}/unused/exports"
+  make_dir "#{dir}/behind"
+  unused_manifest := "linked_files: ['unused.c']\ndependencies:\n  'behind': '../behind'\n"
+  await write_file("#{dir}/unused/package.llit", unused_manifest)
+  await write_file("#{dir}/unused/exports/value.lerta", "export UNUSED := 1\n")
+  await write_file("#{dir}/unused/unused.c", "#error unused\n")
+  await write_file("#{dir}/behind/package.llit", "linked_files: ['behind.c']\n")
+  await write_file("#{dir}/behind/behind.c", "#error behind\n")
+  make_dir "#{dir}/entry"
+  await write_file("#{dir}/entry/package.llit", "linked_files: ['entry.c']\n")
+  await write_file("#{dir}/entry/exports.lerta", "export ENTRY := 1\n")
+  await write_file("#{dir}/entry/entry.c", "#error entry\n")
+  manifest := "dependencies:\n  'glue': '../glue'\n  'unused': '../unused'\n  'entry': '../entry'\n"
+  await write_file("#{dir}/app/package.llit", manifest)
+  ran := await run_command(compiler, ['run', 'app/main.lerta'], dir)
+  [
+    expect_status(0, ran.status)...
+    compare_output('stdout', b"42\n", ran.stdout)...
+    compare_output('stderr', b'', ran.stderr)...
+  ]
+
 # A failed compile of a package's C file is followed by a note that names the packages that the
 # build links C files of.
 failed_c_file := ->
@@ -298,6 +326,9 @@ entry_checks: Check[] =
     await refused_from_stdin()
   }
   { name: 'lerta run links the C files of packages with their flags', run: -> await c_files() }
+  { name: 'lerta run links no C files of a package that it loads no module of', run: ->
+    await unused_c_files()
+  }
   { name: 'lerta run names the packages of a failed C file', run: -> await failed_c_file() }
   { name: 'lerta run links the linker flags of packages', run: -> await refused_linker_flag() }
   { name: 'lerta run compiles with the C flags of packages', run: -> await refused_c_flag() }

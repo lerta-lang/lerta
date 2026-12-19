@@ -13,7 +13,9 @@ from './fetch'
 import base_name, dir_name, is_absolute, join, normalize, relative from 'std:path'
 import SYSTEMS, target_name, target_system from './platform_description'
 import packages_cache from './runtime_cache'
-import has_source, is_file_module, local_display_path, module_location, read_source from './source'
+import
+  has_source, is_file_module, local_display_path, module_location, read_source, SOURCE_EXTENSION
+from './source'
 import select, Selection from './selection'
 import is_newer, package_key, parse_versioned, SCHEME, VersionedPackage from './versions'
 
@@ -246,12 +248,17 @@ rooted_flag := (root: String, flag: String) ->
   is_absolute(dir) then flag else "-I#{join(root, dir)}"
 
 # The packages whose C files and flags a program is linked with, of the roots of its modules'
-# packages: those and the packages that they depend on, directly or through others, each once.
+# packages: those and, each once, the packages without exports that they depend on, directly or
+# through other packages without exports. The manifests of all that they depend on are read, as
+# their faults are the program's.
 export linked_packages := (packages: Packages, roots: String[]) ->
   reached: Map<String, Package>
   for root in roots
     await reach(packages, root, reached)
-  [package for (_, package) in reached]
+  linked: Map<String, Package>
+  for root in roots
+    link root, reached, linked
+  [package for (_, package) in linked]
 
 reach := (packages: Packages, root: String, reached: Map<String, Package>): Promise ->
   return if root in reached
@@ -259,6 +266,19 @@ reach := (packages: Packages, root: String, reached: Map<String, Package>): Prom
   reached[root] = package
   for (_, dependency) in package.dependencies
     await reach(packages, dependency, reached)
+
+link := (root: String, reached: Map<String, Package>, linked: Map<String, Package>): void ->
+  return if root in linked
+  package := reached[root]!
+  linked[root] = package
+  for (_, dependency) in package.dependencies
+    unless has_exports(dependency)
+      link dependency, reached, linked
+
+# Why only those without: a package can depend on one package for each database, say, of which a
+# program uses only some.
+has_exports := (root: String) ->
+  has_source(join(root, "#{EXPORTS}#{SOURCE_EXTENSION}")) or is_dir(join(root, EXPORTS))
 
 # A URL that a manifest writes with SCHEME, which `lerta add` takes, is told to be written without
 # it, where that is all it lacks.
