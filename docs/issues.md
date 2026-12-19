@@ -15,11 +15,3 @@ An error in an instance of a generic function names the calls that made it (see 
 ## `lerta fmt` breaks a chain that is a whole item in brackets into lines that do not parse
 
 A chain of members that is a whole argument, or a whole item of an array, and too long for a line of its own, is laid out one member a line, with its first member deeper than nothing above it: `print [q.trim().to_upper()...]`, of more than 100 columns, ends `lerta fmt` with `its layout would not parse: ... expected expression, found indentation, which is a fault of the formatter`. So does one that starts with an [implicit parameter](reference/functions.md#implicit-parameter), `xs.map(.name.trim()...)`. One that is an operand, as before `+ 1`, is reported as a line to shorten by hand. To fix: find, in `link` of `compiler/format/walk_expressions.lerta` and the layout of a `ChainShape`, why the lines of such a chain start deeper than its base, and report the line where the chain cannot break.
-
-## `lerta fmt` adds a comma after a call without parentheses in a record of several lines
-
-A record laid out one field a line, whose field's value is a call without parentheses, as `{ before: (value) -> visit value, … }`, gets a `,` after that call from the Long lists rule, which joins it to the call's arguments, and `lerta fmt` ends with `its rewrites would change the program`. To fix: have Long lists add no comma after an item that ends with a call without parentheses, or put the call in parentheses first.
-
-## `lerta fmt` ends with a fault on a postfix `for` with `when`
-
-Postfix forms rewrites `f x for x in xs when x > 0` into a `for` block holding an `if`, which changes the tree, but that rewrite is not in `TREE_CHANGES`, and `lerta fmt` ends with `its rewrites would change the program`. To fix: add the rewrite to `TREE_CHANGES`, or compare the trees with the postfix `for` and its block as one.

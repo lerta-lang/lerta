@@ -122,6 +122,9 @@ export class Breaker
     # The closing brackets of the lists decided.
     closes := Set<Int>()
 
+  # The last tokens of the lists without brackets, after which a comma would add an item to them.
+  unbracketed_ends := Set<Int>()
+
   # Whether the statement being decided keeps its gaps as written, whether it has a rewrite to
   # apply, and the rule and the token of its report where it is held as written (see hold).
   var keeps = false
@@ -240,6 +243,7 @@ export class Breaker
               @kept_lines.push { first: shape.first, dot: shape.dots[0] }
           when ListShape
             @undecided.add shape.items[0] unless shape.items.is_empty()
+            @unbracketed_ends.add shape.close - 1 unless shape.bracketed
             @prepare shape.shapes
           when OperationShape then @prepare(shape.shapes)
           when ComprehensionShape
@@ -280,7 +284,9 @@ export class Breaker
       else
         @gaps[first.start] = LineStart(0)
       closer := @closers[body.head] else return
-      return unless closer.at == first.end
+
+      # A list decided around the body has put its closing bracket already (see close).
+      return if closer.at != first.end or closer.at in @closes
       if not body.joinable
         @gaps[closer.at] = LineStart(0)
       else if closer.flat is Spaces
