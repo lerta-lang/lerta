@@ -386,8 +386,8 @@ A list is parameters, arguments, an index, the items of an array or a map, the f
 
 ### Type bodies
 
-- Write the constructor arguments of a type alone first, then those with a value.
-- Declare a class's field `var` only if it is assigned.
+- Write the constructor arguments of a type alone first, then those with a value. `lerta fmt` does not check it yet.
+- Declare a class's field `var` only if it is assigned. `lerta fmt` leaves out the `var` of a private field that its module does not assign, as no other module can; a field that is not private may be assigned where its object goes.
 
 ### Private blocks
 

@@ -1,0 +1,49 @@
+# The rewrites of the members of a type (see Type bodies in docs/reference/style.md): `var` only on
+# a field that is assigned.
+import FunctionLiteral, MemberDeclaration, TypeDeclaration from '../ast'
+import VAR_FIELDS from './rules'
+import Edit from './edits'
+import depth_change from '../lexer/tokens'
+import Tokens from './tokens'
+
+# `assigned` holds the names of the members that the module assigns to, of any object.
+export type_body_edits := (tokens: Tokens, node: TypeDeclaration, assigned: Set<String>): Edit?[] ->
+  [
+    for member in node.members
+      unassigned_var(tokens, member, assigned)
+  ]
+
+# Whether the field goes without `var`: a private one that the module does not assign to, as only
+# the module's code reaches it. Not a function, which without `var` would be a method.
+export drops_var := (member: MemberDeclaration, assigned: Set<String>) ->
+  return false if not member.private or not member.is_mutable() or member.name.name in assigned
+  member.value is not FunctionLiteral
+
+unassigned_var := (tokens: Tokens, member: MemberDeclaration, assigned: Set<String>) ->
+  return nil unless drops_var(member, assigned)
+  name := tokens.at(member.name.position) else return nil
+  changes := [tokens.removed(name - 1)]
+
+  # The edit goes through the `=`, which the type before it decides, so that no rewrite of the type
+  # applies with it.
+  if member.value != nil
+    var equals = name + 1
+    equals += 1 while tokens.code[equals].kind != '='
+    changes.push tokens.replaced(equals, member.type == nil then ':=' else '=')
+
+  # An optional field outside `args` that `var` let start nil takes the value that it had.
+  else if not member.in_args
+    last := declaration_end(tokens, name)
+    changes.push { from: tokens.end(last), to: tokens.end(last), text: ' = nil' }
+  tokens.edit_at(VAR_FIELDS, member.name.position, changes)
+
+# The last code token of the member declared at `name`: before the next line that starts outside
+# the brackets of its type.
+declaration_end := (tokens: Tokens, name: Int) ->
+  var depth = 0
+  var last = name
+  for at in (name + 1)..tokens.code.length
+    break if depth == 0 and at in tokens.text.line_starts
+    depth += depth_change(tokens.code[at].kind)
+    last = at
+  last

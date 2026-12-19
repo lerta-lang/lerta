@@ -12,6 +12,7 @@ import Comment, Lexed, Token, TokenKind from '../lexer/tokens'
 import bool_type, void_type from '../types'
 import places_of from './places'
 import private_block_edits from './private_blocks'
+import drops_var, type_body_edits from './type_bodies'
 import cast_of from './precedence'
 import
   BINARY_LITERALS, CAST_FALLBACKS, ELSE_NIL, EMPTY_INITIAL_VALUES, ESCAPES,
@@ -133,6 +134,9 @@ class Rewriting
     # The last statements of functions, which give their results.
     ends_functions := Set<Statement>()
 
+    # The names of the members that the module assigns to (see type_bodies.lerta).
+    assigned := Set<String>()
+
   # What a value tells the rewrites of others, before they are found.
   prepare_value := (value: Expression): void ->
     @with_else.add value.condition if value is If and not value.else_body.is_empty()
@@ -166,6 +170,8 @@ class Rewriting
 
   # What a statement tells the rewrites of others, before they are found.
   prepare_statement := (statement: Statement): void ->
+    if assignment := statement as Assignment?
+      @assigned.add target.name.name if target := assignment.target as Member?
     @taken.add value if value := whole_value(statement)
     if comprehension := whole_value(statement) as Comprehension?
       { line, column } := statement.position
@@ -252,11 +258,17 @@ class Rewriting
       when If then [@two_way_end(statement), @returned_branches(statement)]
       when Case then [@returned_branches(statement)]
       when TypeDeclaration
+        # A field that goes without `var` keeps its value, which it needs then.
         nil_fields := [
-          for member in statement.members
+          for member in statement.members when not drops_var(member, @assigned)
             nil_field(tokens, statement, member)
         ]
-        [unneeded_pass(tokens, statement), nil_fields..., private_block_edits(tokens, statement)...]
+        [
+          unneeded_pass(tokens, statement)
+          nil_fields...
+          private_block_edits(tokens, statement)...
+          type_body_edits(tokens, statement, @assigned)...
+        ]
       when For then [counted_range(tokens, statement.iterable)]
       else []
 

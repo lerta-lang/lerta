@@ -15,3 +15,7 @@ An error in an instance of a generic function names the calls that made it (see 
 ## `lerta fmt` breaks a chain that is a whole item in brackets into lines that do not parse
 
 A chain of members that is a whole argument, or a whole item of an array, and too long for a line of its own, is laid out one member a line, with its first member deeper than nothing above it: `print [q.trim().to_upper()...]`, of more than 100 columns, ends `lerta fmt` with `its layout would not parse: ... expected expression, found indentation, which is a fault of the formatter`. So does one that starts with an [implicit parameter](reference/functions.md#implicit-parameter), `xs.map(.name.trim()...)`. One that is an operand, as before `+ 1`, is reported as a line to shorten by hand. To fix: find, in `link` of `compiler/format/walk_expressions.lerta` and the layout of a `ChainShape`, why the lines of such a chain start deeper than its base, and report the line where the chain cannot break.
+
+## `lerta fmt` joins a type that spans lines into a line too long
+
+A field's type in parentheses that its declaration writes over several lines, as `a: (` with a union over 100 columns on the next line and `)? = nil` below it, is laid out on one line, as the field moves into a `private` block, and the line is then reported as one to shorten by hand, which the formatter cannot break; it was not too long as written. To fix: break a type in parentheses after its `(` and before its `)`, as a list, where it does not fit on its line.
