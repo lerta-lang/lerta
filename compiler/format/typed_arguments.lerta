@@ -3,7 +3,7 @@
 import Call, Identifier, Member, NamedValue, Position, RecordLiteral from '../ast'
 import NodeFacts from '../checker/shared'
 import copied_source from './expressions'
-import EXPECTED_TYPES, SPREADS, SHORTHAND_ARGUMENTS, VALUES_ALONE from './rules'
+import EXPECTED_TYPES, NAMED_ARGUMENTS, SPREADS, SHORTHAND_ARGUMENTS, VALUES_ALONE from './rules'
 import Change, Edit from './edits'
 import Tokens from './tokens'
 
@@ -79,6 +79,30 @@ export record_arguments := (tokens: Tokens, call: Call, facts: NodeFacts): Edit?
     alone_changes.push change
   changes := (braces + alone_changes).sorted_by((a) -> a.from)
   tokens.edit_at(SHORTHAND_ARGUMENTS, first, changes)
+
+# `f(1, b: 2)` for `f(1, { b: 2 })`, and `S(x: 1)` for `S({ x: 1 })`: a record that gives the
+# named arguments without braces, where none is a variable of its name (see Shorthand), but one
+# that starts its line or takes lines of a call without parentheses; the layout then places the
+# arguments of one that takes lines.
+export named_records := (tokens: Tokens, call: Call, facts: NodeFacts): Edit? ->
+  record := call.args.last() as RecordLiteral else return nil
+  return nil unless record in facts.argument_records
+  return nil if record.fields.is_empty() or record.fields.any(is_shorthand)
+  open := tokens.at(record.position) else return nil
+
+  # Named arguments on a line of their own would not parse, as of a block of arguments.
+  return nil if not tokens.is_kind(open, '{') or starts_line(tokens, open)
+  close := tokens.matching(open) else return nil
+
+  # Nor would those that take lines of a call without parentheses, as a block of arguments.
+  on_lines := tokens.code[open].line != tokens.code[close].line
+  return nil if on_lines and not is_parenthesized(tokens, call)
+  changes := [tokens.replaced(open, ''), tokens.replaced(close, '')]
+  tokens.edit_at(NAMED_ARGUMENTS, record.position, changes)
+
+is_parenthesized := (tokens: Tokens, call: Call) ->
+  open := after_callee(tokens, call) else return false
+  tokens.is_kind(open, '(')
 
 is_shorthand := (named: NamedValue) ->
   named.value is Identifier and named.value.name == named.name.name

@@ -19,3 +19,7 @@ A chain of members that is a whole argument, or a whole item of an array, and to
 ## `lerta fmt` joins a type that spans lines into a line too long
 
 A field's type in parentheses that its declaration writes over several lines, as `a: (` with a union over 100 columns on the next line and `)? = nil` below it, is laid out on one line, as the field moves into a `private` block, and the line is then reported as one to shorten by hand, which the formatter cannot break; it was not too long as written. To fix: break a type in parentheses after its `(` and before its `)`, as a list, where it does not fit on its line.
+
+## `lerta fmt` keeps two arguments on one line of a call that a comment breaks
+
+A comment after the last argument of a call breaks the call, and the layout then writes the other arguments on one line before it, unreported: `print k(1, a: 2 # c` and `)` on the next line are written as `print`, `  k(`, `    1, a: 2  # c` and `  )`, which breaks [Long lists](reference/style.md#long-lists); a second run reports nothing. To fix: find, in the layout of the arguments of a call in `compiler/format/`, why a trailing comment breaks the call's brackets but not its items, and put each item on a line of its own.

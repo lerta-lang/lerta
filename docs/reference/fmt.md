@@ -81,6 +81,7 @@ The rewrites below depend on the checking of a program that holds the file.
 | [Types written once](#types-written-once) | [Expected types](style.md#expected-types) |
 | [Exported return types](#exported-return-types) | [Type annotations](style.md#type-annotations) |
 | [Named arguments written in records](#named-arguments-written-in-records) | [Shorthand](style.md#shorthand) |
+| [Records of named arguments left out](#records-of-named-arguments-left-out) | [Shorthand](style.md#shorthand) |
 | [Values written alone](#values-written-alone) | [Values alone](style.md#values-alone) |
 | [Default comparisons left out](#default-comparisons-left-out) | [Default comparisons](style.md#default-comparisons) |
 | [Sort keys written with `sorted_by`](#sort-keys-written-with-sorted_by) | [Sort keys](style.md#sort-keys) |
@@ -164,6 +165,11 @@ Besides:
 - It writes the named arguments of a construction of a class or a struct, or of a call of named parameters, one of which is a variable of its name, `Point(y: 2, x: x)`, in a record, where each such is the name alone, `Point({ y: 2, x })`.
 - Not those of a construction of its one argument by its name, `Box(value: value)`, which it writes as the value alone, `Box(value)` (see [Values written alone](#values-written-alone)); nor of one with a spread, nor of one that it writes as a record itself (see [Structs constructed with `{}`](#structs-constructed-with-)).
 - Around the arguments on the line of the parentheses, or on lines of their own between them, `Point({` and `})`; of a call without parentheses, those on the line of its callee, or in a block below it, `Point({` and `})` then. It only reports the others.
+
+## Records of named arguments left out
+
+- It writes a record that gives the named arguments of a call or of a construction, `fetch(url, { method: 'POST' })`, `Point({ x: 1, y: 2 })`, without braces, `fetch(url, method: 'POST')`, `Point(x: 1, y: 2)`, where none of its fields is a variable of its name (see [Named arguments written in records](#named-arguments-written-in-records)).
+- Not an empty record, nor one that starts its line or takes lines of a call without parentheses, where named arguments would not parse.
 
 ## Values written alone
 
