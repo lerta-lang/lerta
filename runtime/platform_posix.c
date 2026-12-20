@@ -461,9 +461,25 @@ static bool names_dir_or_link(int dir, const char *name) {
          (S_ISDIR(found.st_mode) || S_ISLNK(found.st_mode));
 }
 
+// The file moved above the stream that a program run is given it as, or -1, leaving it open, if it
+// cannot be: libuv gives it there by posix_spawn's dup2, which glibc's leaves to close on exec if
+// it is already there.
+static int above_shared_stream(int file) {
+  int moved = fcntl(file, F_DUPFD_CLOEXEC, LERTA_SHARED_STREAM + 1);
+  if (moved >= 0) close(file);
+  return moved;
+}
+
+static int made_above_shared_stream(int file) {
+  if (file < 0) return -1;
+  int moved = above_shared_stream(file);
+  if (moved < 0) close(file);
+  return moved;
+}
+
 static int new_shared_file(void) {
 #ifdef __linux__
-  return memfd_create("lerta", MFD_CLOEXEC);
+  return made_above_shared_stream(memfd_create("lerta", MFD_CLOEXEC));
 #else
   // macOS has no anonymous file that it maps shared: a named one, unlinked once made.
   for (int attempt = 0; attempt < 16; attempt++) {
@@ -474,8 +490,7 @@ static int new_shared_file(void) {
     int file = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
     if (file >= 0) {
       shm_unlink(name);
-      fcntl(file, F_SETFD, FD_CLOEXEC);
-      return file;
+      return made_above_shared_stream(file);
     }
     if (errno != EEXIST) return -1;
   }
@@ -518,7 +533,15 @@ void lerta_os_drop_opened_shared(void *memory, int64_t size, int64_t file) {
   munmap(memory, (size_t)size);
 }
 
-void lerta_os_keep_shared(int64_t file) { fcntl((int)file, F_SETFD, FD_CLOEXEC); }
+// Only the stream that a program is given memory as is moved: a name may give another file, which
+// the program may use itself.
+int64_t lerta_os_keep_shared(int64_t file) {
+  if (file != LERTA_SHARED_STREAM) {
+    fcntl((int)file, F_SETFD, FD_CLOEXEC);
+    return file;
+  }
+  return above_shared_stream((int)file);
+}
 
 void lerta_os_close_shared(void *memory, int64_t size, int64_t file) {
   munmap(memory, (size_t)size);

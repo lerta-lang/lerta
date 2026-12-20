@@ -452,7 +452,7 @@ void lerta_os_drop_opened_shared(void *memory, int64_t size, int64_t file) {
 }
 
 // Never inherited: libuv gives a program run its streams alone.
-void lerta_os_keep_shared(int64_t file) { (void)file; }
+int64_t lerta_os_keep_shared(int64_t file) { return file; }
 
 void lerta_os_close_shared(void *memory, int64_t size, int64_t file) {
   (void)size;

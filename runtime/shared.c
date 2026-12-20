@@ -59,8 +59,12 @@ static int64_t checked_shared(uint8_t *mapping, int64_t mapped_size, int64_t fil
     lerta_os_drop_opened_shared(mapping, mapped_size, file);
     return 0;
   }
-  lerta_os_keep_shared(file);
-  return new_shared(size, mapping, mapped_size, file, name);
+  int64_t kept = lerta_os_keep_shared(file);
+  if (kept == -1) {
+    lerta_os_drop_opened_shared(mapping, mapped_size, file);
+    return 0;
+  }
+  return new_shared(size, mapping, mapped_size, kept, name);
 }
 
 // The memory that the program that ran this one shared with it by the name, or 0 if it cannot be

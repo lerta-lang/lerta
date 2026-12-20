@@ -323,12 +323,13 @@ void lerta_os_discard_region(void *region, int64_t size);
 // can guess. lerta_os_open_shared maps what the name gives and writes the file and the bytes
 // mapped, at least those made, as Windows maps whole pages; lerta_os_drop_opened_shared undoes it,
 // and leaves open on POSIX the file that the program was given, which may be its own.
-// lerta_os_keep_shared keeps the file from the programs this one runs, as it is when made.
+// lerta_os_keep_shared keeps the file from the programs this one runs, as it is when made, and
+// gives the file to use, moved on POSIX as a made one is, or -1, leaving it open, if it cannot.
 enum { LERTA_SHARED_NAME_SIZE = 64 };
 void *lerta_os_new_shared(int64_t size, int64_t *file, char *name);
 void *lerta_os_open_shared(const char *name, int64_t *file, int64_t *size);
 void lerta_os_drop_opened_shared(void *memory, int64_t size, int64_t file);
-void lerta_os_keep_shared(int64_t file);
+int64_t lerta_os_keep_shared(int64_t file);
 void lerta_os_close_shared(void *memory, int64_t size, int64_t file);
 // Gives the rest of the thread's time slice to another, as a program waiting on shared memory does.
 void lerta_os_yield(void);
