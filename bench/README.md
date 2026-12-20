@@ -61,29 +61,30 @@ What to keep in mind when reading the results:
 
 ## Results
 
-Seconds, lower is better. Measured on 2026-12-02 with `make bench` on Ubuntu 22.04 with an Intel Core i7-12700KF, on commit c1763a87 with the benchmark programs and the runner as they are here.
+Seconds, lower is better. Measured on 2026-12-20 with `make bench` on Ubuntu 22.04 with an Intel Core i7-12700KF, on commit 11c5c7a7 with the benchmark programs and the runner as they are here.
 
 ```
-go: go version go1.27.4 linux/amd64
+lerta: 0.4.0-dev (11c5c7a77)
+go: go version go1.27.5 linux/amd64
 swift: Swift version 6.4.1 (swift-6.4.1-RELEASE)
 node: v24.22.2
-c: cc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0
+c: cc (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0
 
 benchmark       lerta       go    swift     node        c
 ---------------------------------------------------------
-binary_trees     0.13     0.21     0.29     0.13     0.13
-expr             0.30     0.36     0.39     1.00     0.36
-fib              0.32     0.35     0.35     0.63     0.10
-iter             0.19     0.19     0.19     1.58     0.25
-json             0.46     0.42     0.99     0.72     0.52
+binary_trees     0.12     0.21     0.28     0.13     0.13
+expr             0.30     0.36     0.39     1.01     0.36
+fib              0.33     0.34     0.35     0.63     0.10
+iter             0.19     0.19     0.19     1.57     0.25
+json             0.43     0.42     1.03     0.74     0.54
 mandelbrot       0.32     0.34     0.32     0.35     0.32
-nbody            0.33     0.53     0.32     0.49     0.34
-regex            0.24     0.75     4.21     0.32        -
-sieve            0.24     0.23     0.25     0.31     0.23
-tokens           0.18     0.22     0.31     0.45     0.14
-word_count       0.64     0.56     1.84     0.86     0.52
+nbody            0.33     0.54     0.33     0.49     0.35
+regex            0.23     0.75     4.18     0.31        -
+sieve            0.25     0.23     0.26     0.32     0.23
+tokens           0.18     0.22     0.30     0.45     0.14
+word_count       0.56     0.56     1.86     0.89     0.54
 ---------------------------------------------------------
-geomean          0.28     0.34     0.50     0.51     0.25
+geomean          0.27     0.34     0.50     0.51     0.26
 ```
 
 ### HTTP
