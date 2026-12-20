@@ -5,7 +5,7 @@ FROM lerta-test-linux
 USER root
 RUN dpkg --add-architecture i386 \
   && apt-get update \
-  && apt-get install -y --no-install-recommends curl ca-certificates unzip mingw-w64 lld wine wine64 wine32:i386 \
+  && apt-get install -y --no-install-recommends unzip mingw-w64 lld wine wine64 wine32:i386 \
   && rm -rf /var/lib/apt/lists/*
 # Without these, Wine writes its own messages to the programs' stderr.
 ENV WINEDEBUG=-all XDG_RUNTIME_DIR=/tmp/xdg
